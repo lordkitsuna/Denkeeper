@@ -2584,6 +2584,82 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     .await
     .unwrap();
     drop(connection);
+    // D186 (20e): extra versions added, changed and removed on the page.
+    let added = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/versions",
+        &cookie,
+        Some("name=4K+HDR&qualityProfileId=1&monitored=on"),
+    )
+    .await;
+    assert_eq!(
+        added.location.as_deref(),
+        Some("/series/possible-agents?notice=versionAdded#versions"),
+        "{}",
+        added.body
+    );
+    let taken = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/versions",
+        &cookie,
+        Some("name=4k+hdr&qualityProfileId=1"),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::BAD_REQUEST);
+    assert!(
+        taken.body.contains("already has a version"),
+        "{}",
+        taken.body
+    );
+    let series_id: i32 = sqlx::query_scalar("SELECT id FROM series LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let version: i32 = sqlx::query_scalar("SELECT id FROM series_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let saved = signed_in(
+        &app,
+        "POST",
+        &format!("/series/possible-agents/versions/{version}"),
+        &cookie,
+        Some("name=Remux&qualityProfileId=1"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/series/possible-agents?notice=versionSaved#versions")
+    );
+    let with_version = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
+    assert!(
+        with_version
+            .body
+            .contains("Remux <span class=\"badge muted\">Unmonitored</span>")
+            && with_version.body.contains("0 files"),
+        "{}",
+        with_version.body
+    );
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/series/possible-agents/versions/{version}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/series/possible-agents?notice=versionDeleted#versions")
+    );
+    assert!(
+        denkeeper_db::library::series_versions(&pool, Some(&[series_id]))
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let page = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
     for text in [
         ">Bluray-1080p</span>",

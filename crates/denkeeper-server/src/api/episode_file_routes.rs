@@ -416,7 +416,7 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
 }
 
 /// Why the root folder can't be trusted: missing, or empty (unmounted).
-fn root_folder_problem(root: &str) -> Option<&'static str> {
+pub(crate) fn root_folder_problem(root: &str) -> Option<&'static str> {
     let path = FilePath::new(root);
     if !path.is_dir() {
         return Some("doesn't exist");

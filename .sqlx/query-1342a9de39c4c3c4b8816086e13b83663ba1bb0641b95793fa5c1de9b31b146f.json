@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM episodes e\n        WHERE e.id = ANY($1)\n          AND NOT EXISTS (SELECT 1 FROM episode_file_coverage c WHERE c.episode_id = e.id)\n          AND NOT EXISTS (SELECT 1 FROM episode_version_file_coverage v\n                          WHERE v.episode_id = e.id)\n        RETURNING e.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1342a9de39c4c3c4b8816086e13b83663ba1bb0641b95793fa5c1de9b31b146f"
+}

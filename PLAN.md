@@ -1315,4 +1315,12 @@ its own commit:
 - 20d: automatic searches, missing and cutoff searches and RSS sync
   judging each monitored version; `MovieVersionsSearch` for a
   version's own search and its failed downloads.
-- 20e: series versions, the same steps for episodes.
+- 20e: series versions, the same steps for episodes:
+  - 20e1: storage (versions, their episode files and coverage, the
+    download and history links), the series page's Versions section,
+    scans leaving version files alone and forgetting vanished ones.
+  - 20e2: a version's judge, interactive search and grabs for an
+    episode or season of a version.
+  - 20e3: a version's downloads imported into its own files.
+  - 20e4: scans adopting version-named files, renames, failures.
+  - 20e5: automatic searches and RSS for series versions.

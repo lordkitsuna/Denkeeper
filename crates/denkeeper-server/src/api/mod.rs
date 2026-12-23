@@ -22,7 +22,7 @@ mod custom_filter_routes;
 mod custom_format_routes;
 mod delay_profile_routes;
 pub(crate) mod download_client_provider;
-mod episode_file_routes;
+pub(crate) mod episode_file_routes;
 mod episode_routes;
 mod filesystem_routes;
 mod format_scores;

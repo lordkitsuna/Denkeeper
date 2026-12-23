@@ -40,7 +40,13 @@ pub struct NewHistory {
 impl NewHistory {
     /// Writes the rows in the caller's transaction.
     pub async fn insert(&self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
-        sqlx::query!(
+        self.insert_ids(connection).await.map(drop)
+    }
+
+    /// [`Self::insert`], returning the rows' ids (a version's history is
+    /// linked by them; D186).
+    pub async fn insert_ids(&self, connection: &mut PgConnection) -> Result<Vec<i32>, sqlx::Error> {
+        sqlx::query_scalar!(
             r#"
             INSERT INTO history (series_id, episode_id, source_title, quality_id, revision_version,
                                  revision_real, revision_is_repack, languages, event_type,
@@ -52,6 +58,7 @@ impl NewHistory {
                    coalesce(($4::jsonb -> 'revision' ->> 'isRepack')::boolean, false),
                    $5, $6::text::history_event_type, $7, $8
             FROM unnest($2::int4[]) AS episode
+            RETURNING id
             "#,
             self.series_id,
             &self.episode_ids,
@@ -62,9 +69,8 @@ impl NewHistory {
             self.download_id,
             self.data,
         )
-        .execute(connection)
-        .await?;
-        Ok(())
+        .fetch_all(connection)
+        .await
     }
 }
 

@@ -1,6 +1,7 @@
 //! Importing finished downloads and scanning series folders (D8, D28).
 
 pub mod disk_scan;
+pub mod episode_version_files;
 pub mod existing_extras;
 pub mod extra_files;
 pub mod file_attributes;

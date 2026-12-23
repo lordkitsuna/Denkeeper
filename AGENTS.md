@@ -284,7 +284,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     extras, and the consumers' files found by a scan; D146, D150), `source_folder.rs` (deleting a
     download folder once only samples are left, D89; a music one once no
     audio is, D177), `disk_scan.rs`
-    (`RescanSeries`: files added and removed).
+    (`RescanSeries`: files added and removed), `episode_version_files.rs`
+    (a series version's files deleted, a found file's version; D186).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
     viewer), `ui_access.rs` (sessions, local addresses and allowed hosts,
     external sign-in through a trusted proxy, same-origin POSTs, cookies; D180), `credentials.rs` (argon2id, session tokens,
@@ -307,7 +308,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D177), `movie_pages.rs` (Movies: index with sorting and filters, details, add, edit,
     delete, Settings > Movies; D102; the movie's file and commands,
     D152), `movie_select_pages.rs` (the Movies list's select mode; D185),
-    `movie_version_pages.rs` (a movie's extra versions on its page; D186), `movie_import_page.rs` (Movies > Manual Import; D152),
+    `movie_version_pages.rs` (a movie's extra versions on its page; D186),
+    `series_version_pages.rs` (a series' on its; D186), `movie_import_page.rs` (Movies > Manual Import; D152),
     `movie_naming_page.rs` (Settings > Movies > Naming; D152),
     `music_naming_page.rs` (Settings > Music > Naming; D177),
     `music_import_page.rs` (Music > Manual Import; D177),
@@ -724,6 +726,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     episode flags and the display ordering by kind (D19); `match_data.rs`
     loads what matching reads (D21); `wanted.rs` the Wanted lists' pages
     (filtered, sorted and paged in SQL); `calendar.rs` episodes airing in a window.
+  - `src/library/series_version.rs`: a series' extra versions, their
+    episode files and the download and history links (D186).
   - `src/movies/`: the movie library (D98, D99): `movie.rs` (movie rows,
     tags, alternative titles, translations; D127), `movie_match_data.rs`
     (what movie matching loads; D128), `movie_quality.rs` (movie quality

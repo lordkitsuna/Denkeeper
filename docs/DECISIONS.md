@@ -6121,4 +6121,16 @@ duplicated queries for the version files.
   client so the grab finds what the search found.
 - **Deleting a version** is refused while it has a download in the
   queue; its file is deleted (to the recycle bin) when asked.
+- **Series versions** (20e) follow the movies': `series_versions`
+  beside the series, `episode_version_files` with their own coverage
+  (`episode_version_file_coverage`, per version, the same whole-or-parts
+  rule) beside `episode_files`, so the trigger-kept copies on episodes
+  and seasons and every API read stay the main version's. A refresh
+  keeps an episode a version's file holds, as it keeps the main's.
+  Downloads are linked through `tracked_download_series_versions`;
+  history through `history_series_versions`, which has no key to
+  `history` because archived rows keep their ids and their links. A
+  version's file deleted (by hand or missing from disk) records
+  linked history but doesn't unmonitor episodes or tell connections:
+  they follow the main files. Removing a version recycles its files.
 - **Music** has no versions (D184).

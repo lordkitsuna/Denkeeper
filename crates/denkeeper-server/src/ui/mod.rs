@@ -57,6 +57,7 @@ pub mod series_index_page;
 pub mod series_organize_page;
 pub mod series_select_pages;
 pub mod series_summary;
+pub mod series_version_pages;
 pub mod settings_pages;
 pub mod sign_in_pages;
 pub mod system_pages;

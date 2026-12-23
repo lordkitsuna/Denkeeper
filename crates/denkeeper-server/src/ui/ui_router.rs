@@ -55,6 +55,7 @@ use crate::ui::series_filter_pages;
 use crate::ui::series_index_page;
 use crate::ui::series_organize_page;
 use crate::ui::series_select_pages;
+use crate::ui::series_version_pages;
 use crate::ui::settings_pages;
 use crate::ui::sign_in_pages;
 use crate::ui::system_pages;
@@ -124,6 +125,18 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/series/select",
             routing::get(series_select_pages::reopen).post(series_select_pages::choose),
+        )
+        .route(
+            "/series/{slug}/versions",
+            routing::post(series_version_pages::add),
+        )
+        .route(
+            "/series/{slug}/versions/{id}",
+            routing::post(series_version_pages::update),
+        )
+        .route(
+            "/series/{slug}/versions/{id}/delete",
+            routing::post(series_version_pages::delete),
         )
         .route(
             "/movies/{slug}/versions",

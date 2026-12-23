@@ -189,7 +189,8 @@ pub async fn update_episode(
     Ok(())
 }
 
-/// Deletes those of `episode_ids` that no file holds; returns the ids deleted.
+/// Deletes those of `episode_ids` that no file (a version's included,
+/// D186) holds; returns the ids deleted.
 /// The others stay (D8, D13: never lose track of a file's episode).
 pub async fn delete_episodes_without_files(
     connection: &mut PgConnection,
@@ -200,6 +201,8 @@ pub async fn delete_episodes_without_files(
         DELETE FROM episodes e
         WHERE e.id = ANY($1)
           AND NOT EXISTS (SELECT 1 FROM episode_file_coverage c WHERE c.episode_id = e.id)
+          AND NOT EXISTS (SELECT 1 FROM episode_version_file_coverage v
+                          WHERE v.episode_id = e.id)
         RETURNING e.id
         "#,
         episode_ids,

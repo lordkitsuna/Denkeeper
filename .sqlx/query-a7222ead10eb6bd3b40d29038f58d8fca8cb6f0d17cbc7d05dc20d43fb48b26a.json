@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tracked_download_id, version_id FROM tracked_download_series_versions\n         WHERE tracked_download_id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tracked_download_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_download_series_versions",
+            "name": "tracked_download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_download_series_versions",
+            "name": "version_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a7222ead10eb6bd3b40d29038f58d8fca8cb6f0d17cbc7d05dc20d43fb48b26a"
+}

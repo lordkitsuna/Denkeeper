@@ -42,6 +42,9 @@ struct SeriesDetailsPage {
     alternate_titles: Vec<String>,
     /// Upstream's `SeriesDetailsLinks`: (name, URL).
     links: Vec<(&'static str, String)>,
+    /// Extra versions (D186), and the profiles their forms offer.
+    versions: Vec<crate::ui::series_version_pages::SeriesVersionItem>,
+    profile_choices: Vec<(i32, String)>,
 }
 
 struct SeasonBlock {
@@ -175,6 +178,9 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "saved" => "Changes saved.",
         "grabbed" => "Release sent to the download client.",
         "added" => "Series added.",
+        "versionAdded" => "Version added.",
+        "versionSaved" => "Version saved.",
+        "versionDeleted" => "Version removed.",
         _ => return None,
     })
 }
@@ -213,11 +219,25 @@ pub async fn show(
         Ok(profiles) => profiles,
         Err(error) => return page_frame::server_error(&error),
     };
-    let quality_profile = profiles
+    let profile_choices: Vec<(i32, String)> = profiles
         .into_iter()
-        .find(|profile| profile.id == series.quality_profile_id)
-        .map(|profile| profile.name)
+        .map(|profile| (profile.id, profile.name))
+        .collect();
+    let quality_profile = profile_choices
+        .iter()
+        .find(|(id, _)| *id == series.quality_profile_id)
+        .map(|(_, name)| name.clone())
         .unwrap_or_default();
+    let versions = match crate::ui::series_version_pages::versions_of(
+        &ui,
+        series.id,
+        &profile_choices,
+    )
+    .await
+    {
+        Ok(versions) => versions,
+        Err(error) => return page_frame::server_error(&error),
+    };
     let seasons = season_blocks(&series, &episodes, &file_facts(&files), Utc::now());
     let rating = series
         .ratings
@@ -254,6 +274,8 @@ pub async fn show(
         tags,
         alternate_titles,
         links: links(&series),
+        versions,
+        profile_choices,
         series,
         frame,
     };

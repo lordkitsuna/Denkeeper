@@ -3373,3 +3373,11 @@ D180. The findings D179 left, fixed one commit each.
 - `MoviesSearch`, `MissingMoviesSearch`, `CutoffUnmetMoviesSearch` and the movie RSS sync process versions after the movie; movies wanted only for a version are searched for their versions alone.
 - A failed version download queues `MovieVersionsSearch`; the version's row on the movie page has an automatic Search beside Interactive.
 - Tests: the movie search test runs a version's search (linked grab, main history unchanged); the import test checks the failed version's redownload; the UI test the Search button.
+
+## 2026-12-23: Series versions stored and kept on the series page (20e1)
+
+- Migration 106: `series_versions`, `episode_version_files`, `episode_version_file_coverage` (whole-or-parts trigger), `tracked_download_series_versions`, `history_series_versions` (no key to `history`, so archived rows keep their links).
+- `denkeeper_db::library::series_version`: versions (add, update, delete with their history), version files with coverage, links; `NewHistory::insert_ids`; refreshes keep episodes a version's file holds.
+- `import/episode_version_files.rs`: deleting a version's files to the recycle bin with linked history, `version_of_found`; `RescanSeries` leaves version files out of the main's and forgets vanished ones.
+- `ui/series_version_pages.rs` and the series page's Versions section (add, edit, remove).
+- Tests: `series_versions_keep_their_files_apart` (api_v5), the series page test's versions, unit tests.

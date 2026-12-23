@@ -168,6 +168,30 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         }
     }
 
+    // Extra versions' files (D186): one gone from disk is forgotten; the
+    // others, and files named for a version, aren't the main version's.
+    let versions = library::series_versions(pool, Some(&[series_id])).await?;
+    let mut version_files = library::episode_version_files(pool, series_id, None).await?;
+    for file in version_files.iter().filter(|file| {
+        !found
+            .iter()
+            .any(|found| found.relative_path == file.relative_path)
+    }) {
+        crate::import::episode_version_files::forget_version_file(
+            pool,
+            &folder.join(&file.relative_path),
+            file,
+            "MissingFromDisk",
+        )
+        .await?;
+        result.removed += 1;
+    }
+    version_files.retain(|file| {
+        found
+            .iter()
+            .any(|found| found.relative_path == file.relative_path)
+    });
+
     let Some(series_library) = library::series_library(pool, series_id).await? else {
         return Ok(result);
     };
@@ -187,6 +211,12 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         if stored
             .iter()
             .any(|known| known.relative_path == file.relative_path)
+            || crate::import::episode_version_files::version_of_found(
+                &file.relative_path,
+                &versions,
+                &version_files,
+            )
+            .is_some()
         {
             continue;
         }

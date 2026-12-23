@@ -13,6 +13,7 @@ mod pending_add;
 mod root_folder;
 mod scene_numbering;
 mod series;
+mod series_version;
 mod tag;
 mod wanted;
 
@@ -73,6 +74,14 @@ pub use series::{
     series_names, series_path_for_move, series_quality_profiles, series_refresh_facts,
     set_series_choices, set_series_external_id, set_series_pending_path, set_series_tags,
     update_series, update_series_metadata,
+};
+pub use series_version::{
+    EpisodeVersionFile, SaveSeriesVersionError, SeriesVersionRow, add_series_version,
+    delete_episode_version_files, delete_series_version, episode_version_files,
+    link_series_download_version, link_series_history_version, replace_episode_version_files,
+    series_download_versions, series_history_versions, series_version,
+    series_version_downloads_in_queue, series_versions, set_episode_version_file_path,
+    update_series_version,
 };
 pub use tag::{
     Tag, TagChangeError, TagUsage, add_tag, delete_tag, ensure_tag, rename_tag, tag, tag_usage,

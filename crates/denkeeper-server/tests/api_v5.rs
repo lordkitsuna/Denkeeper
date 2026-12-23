@@ -12069,3 +12069,117 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
         "{messages}"
     );
 }
+
+/// D186 (20e): a series' extra versions keep their files apart: a scan
+/// leaves a file named for a version out of the main version's, and
+/// forgets a version's file gone from disk, its history linked; an
+/// episode a version's file holds isn't deleted by a refresh.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn series_versions_keep_their_files_apart(pool: PgPool) {
+    let (show, app, _transmission, _fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    let version = denkeeper_db::library::add_series_version(&pool, show.series, "2160p", 1, true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        denkeeper_db::library::add_series_version(&pool, show.series, "2160P", 1, true).await,
+        Err(denkeeper_db::library::SaveSeriesVersionError::NameTaken)
+    ));
+    assert!(matches!(
+        denkeeper_db::library::add_series_version(&pool, show.series, " bad", 1, true).await,
+        Err(denkeeper_db::library::SaveSeriesVersionError::BadName)
+    ));
+    let versioned = folders
+        .series
+        .join("Season 1/Possible Agents - S01E03 - 2160p.mkv");
+    write_file(&versioned, 2048);
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!((scanned.added, scanned.unmatched), (0, 0), "not the main's");
+
+    let episode: i32 = sqlx::query_scalar(
+        "SELECT id FROM episodes WHERE series_id = $1
+         AND display_season_number = 1 AND display_episode_number = 3",
+    )
+    .bind(show.series)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::library::replace_episode_version_files(
+        &mut connection,
+        version,
+        &[],
+        &denkeeper_db::library::ImportedFile {
+            series_id: show.series,
+            relative_path: "Season 1/Possible Agents - S01E03 - 2160p.mkv".to_owned(),
+            size: 2048,
+            scene_name: None,
+            release_group: Some("UHD".to_owned()),
+            original_file_path: None,
+            release_type: "singleEpisode".to_owned(),
+            indexer_flags: 0,
+            quality: json!({"quality": {"id": 19}, "revision": {"version": 1, "real": 0, "isRepack": false}}),
+            languages: json!([]),
+            coverage: vec![denkeeper_db::library::Coverage {
+                episode_id: episode,
+                part: 0,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    let kept = denkeeper_db::library::delete_episodes_without_files(&mut connection, &[episode])
+        .await
+        .unwrap();
+    assert!(kept.is_empty(), "held by the version's file");
+    drop(connection);
+    let files = denkeeper_db::library::episode_version_files(&pool, show.series, None)
+        .await
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].episode_ids, [episode]);
+    assert!(
+        !episode_has_file(&app, show.series, 1, 3).await,
+        "the main version still misses it"
+    );
+
+    std::fs::remove_file(&versioned).unwrap();
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(scanned.removed, 1);
+    assert!(
+        denkeeper_db::library::episode_version_files(&pool, show.series, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let linked: Vec<(String, String)> = sqlx::query_as(
+        "SELECT h.event_type::text, h.data ->> 'reason' FROM history h
+         JOIN history_series_versions v ON v.history_id = h.id WHERE v.version_id = $1",
+    )
+    .bind(version)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        linked,
+        [(
+            "episodeFileDeleted".to_owned(),
+            "MissingFromDisk".to_owned()
+        )]
+    );
+    assert!(
+        denkeeper_db::library::delete_series_version(&pool, show.series, version)
+            .await
+            .unwrap()
+    );
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM history WHERE series_id = $1")
+        .bind(show.series)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "the version's history went with it");
+}

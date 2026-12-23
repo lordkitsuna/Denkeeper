@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO history_series_versions (history_id, version_id)\n         SELECT id, $2 FROM unnest($1::int4[]) AS ids(id)\n         ON CONFLICT (history_id) DO UPDATE SET version_id = EXCLUDED.version_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f77b036b56a17857ec93518e322bb35f8a65392a71a9d5cebe7ea795241d8a67"
+}
