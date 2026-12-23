@@ -14,6 +14,7 @@ workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 fancy-regex = "0.21.0"
 serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
 tracing = "0.1.44"
 unicode-normalization = "0.1.26"
 

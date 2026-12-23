@@ -2,6 +2,7 @@
 //! (GPLv3, Copyright Team Sonarr). Pure functions over strings; nothing here
 //! touches the database or the network (docs/DECISIONS.md D20).
 
+pub mod cue_sheet;
 pub mod language;
 pub mod language_parser;
 pub mod movie_language;

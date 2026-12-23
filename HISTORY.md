@@ -3556,3 +3556,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `NamingArtist.sort_name` (the release naming inputs, adds and moves); `{Artist SortName}`; the artist folder rule takes it.
 - Test: `artist_folders_by_sort_name`.
+
+## 2026-12-23: Cue sheets read (21e1, D191)
+
+- `denkeeper-parser::cue_sheet`: `parse_cue_sheet` (album and track titles and performers, `REM GENRE`/`DATE`/`DISCNUMBER`, each audio track's `INDEX 01` in CD frames, data tracks left out, errors by line), `decode_cue_text` (UTF-8, else Windows-1252).
+- Tests: five unit tests (a sheet, times, broken sheets, a file per track, encodings).

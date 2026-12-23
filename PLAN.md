@@ -1361,3 +1361,6 @@ In the owner's order, each its own commit:
   - 21d19: album primary and secondary type naming tokens.
   - 21d20: artist folders by sort name.
 - 21e: single-file albums with a cue sheet, split into per-track FLAC.
+  - 21e1: the cue sheet parser (`denkeeper-parser::cue_sheet`).
+  - 21e2: cutting an image into FLAC tracks, tagged from the sheet.
+  - 21e3: the download import and DownloadedAlbumsScan cut images.
