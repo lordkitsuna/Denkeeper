@@ -5824,3 +5824,18 @@ by performance, after D179 and D180. What it found and what changed:
   the README; the developer documents stay as they are. They say only
   what the code does now: a behaviour change updates them in the same
   commit.
+
+## D182. The by-library audit's fixes (2026-12-22)
+
+One more read after D181, split by library: the shows, the movies, the
+music and what they share, each by correctness, data loss, security and
+performance. What it found and what changed:
+
+- **A torrent file is read without recursion and within a size.** The
+  bencode walker that finds a torrent's info hash and file names called
+  itself once per nested list or dictionary. A torrent is remote input,
+  and one nested some tens of thousands deep would overflow a runtime
+  thread's stack, which aborts the whole process, again at each RSS sync
+  that approved it. It walks in a loop with a count of what is open now,
+  and a torrent download over 64 MiB is refused (real ones are far
+  smaller: a piece is 20 bytes of hash).

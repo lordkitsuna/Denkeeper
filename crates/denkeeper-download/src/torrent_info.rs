@@ -200,26 +200,36 @@ fn read_string(data: &[u8], position: usize) -> Result<(&[u8], usize), TorrentIn
     Ok((&data[start..end], end))
 }
 
-/// Where the value starting at `position` ends.
+/// Where the value starting at `position` ends. A loop with a count of
+/// the lists and dictionaries open, not recursion: a torrent is remote
+/// input, and one nested deeply enough would overflow the stack.
 fn skip_value(data: &[u8], position: usize) -> Result<usize, TorrentInfoError> {
-    match data.get(position) {
-        Some(b'i') => data[position..]
-            .iter()
-            .position(|byte| *byte == b'e')
-            .map(|offset| position + offset + 1)
-            .ok_or(TorrentInfoError::Bencode("an integer has no end")),
-        Some(b'l' | b'd') => {
-            let mut next = position + 1;
-            while data.get(next) != Some(&b'e') {
-                if data.get(next).is_none() {
-                    return Err(TorrentInfoError::Bencode("a list or dictionary has no end"));
-                }
-                next = skip_value(data, next)?;
+    let mut next = position;
+    let mut open = 0usize;
+    loop {
+        next = match data.get(next) {
+            Some(b'i') => data[next..]
+                .iter()
+                .position(|byte| *byte == b'e')
+                .map(|offset| next + offset + 1)
+                .ok_or(TorrentInfoError::Bencode("an integer has no end"))?,
+            Some(b'l' | b'd') => {
+                open += 1;
+                next + 1
             }
-            Ok(next + 1)
+            Some(b'e') if open > 0 => {
+                open -= 1;
+                next + 1
+            }
+            Some(b'0'..=b'9') => read_string(data, next).map(|(_, end)| end)?,
+            None if open > 0 => {
+                return Err(TorrentInfoError::Bencode("a list or dictionary has no end"));
+            }
+            _ => return Err(TorrentInfoError::Bencode("unexpected byte")),
+        };
+        if open == 0 {
+            return Ok(next);
         }
-        Some(b'0'..=b'9') => read_string(data, position).map(|(_, end)| end),
-        _ => Err(TorrentInfoError::Bencode("unexpected byte")),
     }
 }
 
@@ -285,5 +295,21 @@ mod tests {
         );
         assert!(info_hash_from_torrent(b"<html>").is_err(), "not bencode");
         assert!(info_hash_from_torrent(b"d4:info").is_err(), "truncated");
+    }
+
+    #[test]
+    fn deep_nesting_is_an_error_not_a_crash() {
+        // A remote torrent nested a million levels deep: recursion
+        // would have overflowed the stack and aborted the process.
+        let mut torrent = b"d4:info".to_vec();
+        torrent.extend(std::iter::repeat_n(b'l', 1_000_000));
+        assert_eq!(
+            info_hash_from_torrent(&torrent),
+            Err(TorrentInfoError::Bencode("a list or dictionary has no end"))
+        );
+        let mut closed = b"d4:info".to_vec();
+        closed.extend(std::iter::repeat_n(b'l', 1_000_000));
+        closed.extend(std::iter::repeat_n(b'e', 1_000_001));
+        assert!(info_hash_from_torrent(&closed).is_ok(), "deep but whole");
     }
 }

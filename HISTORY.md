@@ -3294,3 +3294,7 @@ D180. The findings D179 left, fixed one commit each.
 - `cleanup::all_clients`, outcomes by link group; `download_files.track_file_id` (migration 103); `library_file_paths` with movie and track files.
 - `music_pages::save_tags` (`POST /settings/music/tags`) and the section in `settings_music.html`.
 - `docs/install.md` and `docs/usage.md`, linked from the README; the AGENTS map notes `DISK_ACCESS`, `SetAside`, `move_refused` and the links left out of downloads.
+
+## 2026-12-22: The by-library audit's fixes
+
+- `torrent_info::skip_value` as a loop, `deep_nesting_is_an_error_not_a_crash`; `torrent_fetch::MAX_TORRENT_BYTES`.

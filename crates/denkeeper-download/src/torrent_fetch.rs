@@ -8,6 +8,11 @@ use crate::DownloadSource;
 /// How many redirects a torrent download may follow.
 const MAX_REDIRECTS: usize = 5;
 
+/// The largest torrent file kept (64 MiB): far over any real one, whose
+/// piece hashes are 20 bytes a piece, and a bound on what an indexer can
+/// make Denkeeper hold in memory.
+const MAX_TORRENT_BYTES: usize = 64 * 1024 * 1024;
+
 /// The client torrent downloads share, built once (D181): the proxy is
 /// chosen per request, so a settings change still applies.
 fn http_client() -> Result<reqwest::Client, String> {
@@ -67,11 +72,19 @@ pub async fn fetch_torrent(url: &str) -> Result<DownloadSource, String> {
                 status.as_u16()
             ));
         }
-        let bytes = response
-            .bytes()
+        let mut response = response;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|error| error.without_url().to_string())?;
-        return Ok(DownloadSource::TorrentFile(bytes.to_vec()));
+            .map_err(|error| error.without_url().to_string())?
+        {
+            if bytes.len() + chunk.len() > MAX_TORRENT_BYTES {
+                return Err("Downloading torrent failed: the file is too large".to_owned());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        return Ok(DownloadSource::TorrentFile(bytes));
     }
     Err("Downloading torrent failed: too many redirects".to_owned())
 }
