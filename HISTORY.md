@@ -3489,3 +3489,9 @@ D180. The findings D179 left, fixed one commit each.
 
 - `interactive_search_page::blocklist` and `blocklist_movie`: a cached result written to the series' or movie's blocklist; `POST /series/{slug}/search/blocklist`, `/movies/{slug}/search/blocklist`; a Blocklist button beside Grab.
 - Tests: `interactive_search_lists_judges_and_grabs` and the movie page test blocklist a result and see it rejected on the next search.
+
+## 2026-12-23: Mass rename previews (21d8, D191)
+
+- `series_select_pages::rename_previews`: the planned renames of the checked items, shown on both lists' Rename Files confirmation.
+- The Movies list's select mode: Rename Files, queuing `RenameMovie` with `movieIds`.
+- Tests: the movie page test previews a misnamed file and queues the rename; the series select test sees "nothing to rename".

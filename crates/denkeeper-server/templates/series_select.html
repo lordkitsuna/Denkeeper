@@ -53,6 +53,14 @@
       </div>
       {% else if action == "rename" %}
       <p>Rename the files of these series by the naming settings? Files already named so stay as they are.</p>
+      {% if renames.is_empty() %}<p class="muted">Every file is already named by the naming settings: nothing to rename.</p>{% else %}
+      <div class="table-scroll">
+      <table class="list">
+        <thead><tr><th>Series</th><th>Now</th><th>After</th></tr></thead>
+        <tbody>{% for rename in renames %}<tr><td>{{ rename.title }}</td><td>{{ rename.existing }}</td><td>{{ rename.new }}</td></tr>{% endfor %}</tbody>
+      </table>
+      </div>
+      {% endif %}
       {% else if action == "delete" %}
       <label class="checkbox"><input type="checkbox" name="deleteFiles"> Delete the series' folders and files</label>
       <label class="checkbox"><input type="checkbox" name="addImportListExclusion"> Add to the import list exclusions</label>

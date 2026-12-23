@@ -1325,6 +1325,16 @@ async fn select_mode_edits_tags_monitors_renames_and_deletes(pool: PgPool) {
         false
     );
 
+    let preview = post(
+        "/series/select",
+        format!("action=rename&ids={zebra}&ids={alpha}"),
+    )
+    .await;
+    assert!(
+        preview.body.contains("nothing to rename"),
+        "no files yet (D191): {}",
+        preview.body
+    );
     let reply = post(
         "/series/select/apply",
         format!("action=rename&ids={zebra}&ids={alpha}"),
@@ -6750,6 +6760,74 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert_eq!(movie[0]["minimumAvailability"], "inCinemas");
     let reloaded = signed_in(&app, "GET", "/movies/select/apply", &cookie, None).await;
     assert_eq!(reloaded.location.as_deref(), Some("/movies?select=1"));
+
+    // Rename Files previews each file's new name first (D191).
+    let movie_id: i32 = id.as_i64().unwrap().try_into().unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::movies::NewMovieFile {
+        movie_id,
+        relative_path: "odd name.mkv".to_owned(),
+        size: 4096,
+        scene_name: None,
+        release_group: None,
+        edition: None,
+        original_file_path: None,
+        indexer_flags: 0,
+        indexer: None,
+        quality_id: 7,
+        revision_version: 1,
+        revision_real: 0,
+        revision_is_repack: false,
+        languages: vec![1],
+    }
+    .insert(&mut connection)
+    .await
+    .unwrap();
+    drop(connection);
+    let mut naming = api_json(&app, "/api/v3/config/naming").await;
+    naming["renameMovies"] = json!(true);
+    let request = Request::put("/api/v3/config/naming/1")
+        .header("X-Api-Key", "k".repeat(32))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(naming.to_string()))
+        .unwrap();
+    let saved = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(saved.status(), StatusCode::ACCEPTED);
+    let preview = signed_in(
+        &app,
+        "POST",
+        "/movies/select",
+        &cookie,
+        Some(&format!("action=rename&ids={id}")),
+    )
+    .await;
+    assert!(
+        preview.body.contains("Rename Files")
+            && preview.body.contains("<td>odd name.mkv</td>")
+            && preview.body.contains("Possible Heist (2021)"),
+        "{}",
+        preview.body
+    );
+    let renamed = signed_in(
+        &app,
+        "POST",
+        "/movies/select/apply",
+        &cookie,
+        Some(&format!("action=rename&ids={id}")),
+    )
+    .await;
+    assert_eq!(
+        renamed.location.as_deref(),
+        Some("/movies?select=1&notice=renaming")
+    );
+    let commands = api_json(&app, "/api/v3/command").await;
+    let rename = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|command| command["name"] == "RenameMovie")
+        .expect("RenameMovie queued");
+    assert_eq!(rename["body"]["movieIds"], json!([id]));
 
     // Delete.
     let confirm = signed_in(

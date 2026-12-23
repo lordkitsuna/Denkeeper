@@ -93,7 +93,45 @@ struct SelectPage {
     profiles: Vec<(i32, String)>,
     root_folders: Vec<String>,
     monitor_choices: &'static [(&'static str, &'static str)],
+    /// Rename's preview (D191): what each file becomes.
+    renames: Vec<RenameRow>,
     errors: Vec<String>,
+}
+
+/// One file a rename would move: its item, its name now and after.
+pub(crate) struct RenameRow {
+    pub title: String,
+    pub existing: String,
+    pub new: String,
+}
+
+/// Rename's preview for the chosen items (D191; Radarr #5566): each
+/// one's planned renames from `{api}?{key}={id}` (`/api/v5/rename` with
+/// `seriesId`, `/api/v3/rename` with `movieId`), in the items' order.
+///
+/// # Errors
+/// A preview the API refuses.
+pub(crate) async fn rename_previews(
+    ui: &UiState,
+    api: &str,
+    key: &str,
+    items: &[(i32, String)],
+) -> Result<Vec<RenameRow>, crate::ui::api_client::ApiCallError> {
+    let mut rows = Vec::new();
+    for (id, title) in items {
+        let planned: Vec<serde_json::Value> = ui.api().get(&format!("{api}?{key}={id}")).await?;
+        rows.extend(planned.into_iter().map(|rename| {
+            RenameRow {
+                title: title.clone(),
+                existing: rename["existingPath"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                new: rename["newPath"].as_str().unwrap_or_default().to_owned(),
+            }
+        }));
+    }
+    Ok(rows)
 }
 
 /// The checked ids, in the order posted, without repeats.
@@ -119,7 +157,7 @@ async fn options_page(
     errors: Vec<String>,
 ) -> Response {
     let wanted: HashSet<i32> = ids.iter().copied().collect();
-    let series = match crate::api::series_resources(&ui.pool, None).await {
+    let series: Vec<(i32, String)> = match crate::api::series_resources(&ui.pool, None).await {
         Ok(all) => all
             .into_iter()
             .filter(|series| wanted.contains(&series.id))
@@ -138,6 +176,14 @@ async fn options_page(
         Ok(folders) => folders.into_iter().map(|folder| folder.path).collect(),
         Err(error) => return page_frame::server_error(&error),
     };
+    let renames = if action == Action::Rename {
+        match rename_previews(ui, "/api/v5/rename", "seriesId", &series).await {
+            Ok(renames) => renames,
+            Err(error) => return page_frame::server_error(&error.summary()),
+        }
+    } else {
+        Vec::new()
+    };
     let page = SelectPage {
         frame: PageFrame::new(ui, viewer, action.title(), "/series"),
         back: format!("{}/series?select=1", ui.url_base),
@@ -147,6 +193,7 @@ async fn options_page(
         profiles,
         root_folders,
         monitor_choices: &MONITOR_CHOICES,
+        renames,
         errors: errors.clone(),
     };
     let status = if errors.is_empty() {

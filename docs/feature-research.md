@@ -44,7 +44,7 @@ them; I did not re-check every link.
 - Skip movies on the user's streaming services (TMDB watch providers): #3333 (24). Medium.
 - Fix a wrong TMDB match without re-adding: #355 (10). Medium.
 - Blocklist a release straight from search results: #5911 (13). Small. Done (D191), series and movies.
-- Preview a mass rename before it runs: #5566 (12). Small (the API preview exists).
+- Preview a mass rename before it runs: #5566 (12). Small (the API preview exists). Done (D191).
 - Library Import of nested folders: #1170 (12). Medium; Denkeeper has no movie Library Import page.
 - Download trailers: #494 (32, won't fix upstream). Medium.
 

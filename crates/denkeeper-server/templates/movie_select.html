@@ -37,6 +37,16 @@
         <label for="applyTags">Apply</label>
         <select id="applyTags" name="applyTags"><option value="add">Add</option><option value="remove">Remove</option><option value="replace">Replace</option></select>
       </div>
+      {% else if action == "rename" %}
+      <p>Rename the files of these movies by the naming settings? Files already named so stay as they are.</p>
+      {% if renames.is_empty() %}<p class="muted">Every file is already named by the naming settings: nothing to rename.</p>{% else %}
+      <div class="table-scroll">
+      <table class="list">
+        <thead><tr><th>Movie</th><th>Now</th><th>After</th></tr></thead>
+        <tbody>{% for rename in renames %}<tr><td>{{ rename.title }}</td><td>{{ rename.existing }}</td><td>{{ rename.new }}</td></tr>{% endfor %}</tbody>
+      </table>
+      </div>
+      {% endif %}
       {% else if action == "delete" %}
       <label class="checkbox"><input type="checkbox" name="deleteFiles"> Delete the movies' folders and files</label>
       <label class="checkbox"><input type="checkbox" name="addImportExclusion"> Add to the import list exclusions</label>
@@ -46,7 +56,7 @@
     </div>
     <div class="form-actions form-page">
       <a class="button" href="{{ back }}">Cancel</a>
-      <button class="button {% if action == "delete" %}danger{% else %}primary{% endif %}" type="submit">{% if action == "delete" %}Delete{% else %}Apply{% endif %}</button>
+      <button class="button {% if action == "delete" %}danger{% else %}primary{% endif %}" type="submit">{% if action == "delete" %}Delete{% else if action == "rename" %}Rename{% else %}Apply{% endif %}</button>
     </div>
   </form>
 </div>

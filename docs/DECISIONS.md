@@ -6374,3 +6374,11 @@ one commit each, recorded here as they land.
   the ones a failed download writes. Extra versions' and albums'
   searches don't offer it; the blocklist is the item's, shared by its
   versions.
+- **Mass rename previewed** (21d8; Radarr #5566). The Movies list's
+  select mode gains Rename Files (it had none), queuing `RenameMovie`
+  for the checked movies; on it and on the Series list's Rename Files,
+  the confirmation now lists every file that would change, its name
+  now and after, from the rename preview API (`/api/v3/rename`,
+  `/api/v5/rename`), or says there is nothing to rename. One preview
+  request per item, as the API takes one id at a time; selections are
+  a page's worth.

@@ -322,6 +322,7 @@ fn index_notice(key: Option<&str>) -> Option<&'static str> {
         "tagged" => Some("Tags saved."),
         "deleted" => Some("Movies deleted."),
         "searching" => Some("Search queued."),
+        "renaming" => Some("Renaming queued."),
         "noneSelected" => Some("No movies were selected."),
         _ => None,
     }

@@ -20,6 +20,7 @@ use crate::ui::api_client::ApiCallError;
 use crate::ui::delay_profile_pages::{field, posted, tag_ids_for};
 use crate::ui::movie_pages::{AVAILABILITY, movie_profiles};
 use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::series_select_pages::{RenameRow, rename_previews};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -29,6 +30,7 @@ enum Action {
     Edit,
     Search,
     Tags,
+    Rename,
     Delete,
 }
 
@@ -38,6 +40,7 @@ impl Action {
             "edit" => Self::Edit,
             "search" => Self::Search,
             "tags" => Self::Tags,
+            "rename" => Self::Rename,
             "delete" => Self::Delete,
             _ => return None,
         })
@@ -48,6 +51,7 @@ impl Action {
             Self::Edit => "edit",
             Self::Search => "search",
             Self::Tags => "tags",
+            Self::Rename => "rename",
             Self::Delete => "delete",
         }
     }
@@ -57,6 +61,7 @@ impl Action {
             Self::Edit => "Edit Selected Movies",
             Self::Search => "Search Selected Movies",
             Self::Tags => "Set Tags",
+            Self::Rename => "Rename Files",
             Self::Delete => "Delete Selected Movies",
         }
     }
@@ -74,6 +79,8 @@ struct SelectPage {
     profiles: Vec<(i32, String)>,
     availability: &'static [(&'static str, &'static str)],
     root_folders: Vec<String>,
+    /// Rename's preview (D191).
+    renames: Vec<RenameRow>,
     errors: Vec<String>,
 }
 
@@ -111,7 +118,7 @@ async fn options_page(
     errors: Vec<String>,
 ) -> Response {
     let wanted: HashSet<i32> = ids.iter().copied().collect();
-    let movies = match ui.api().get::<Vec<MovieTitle>>("/api/v3/movie").await {
+    let movies: Vec<(i32, String)> = match ui.api().get::<Vec<MovieTitle>>("/api/v3/movie").await {
         Ok(all) => all
             .into_iter()
             .filter(|movie| wanted.contains(&movie.id))
@@ -130,6 +137,14 @@ async fn options_page(
         Ok(folders) => folders.into_iter().map(|folder| folder.path).collect(),
         Err(error) => return page_frame::server_error(&error),
     };
+    let renames = if action == Action::Rename {
+        match rename_previews(ui, "/api/v3/rename", "movieId", &movies).await {
+            Ok(renames) => renames,
+            Err(error) => return page_frame::server_error(&error.summary()),
+        }
+    } else {
+        Vec::new()
+    };
     let page = SelectPage {
         frame: PageFrame::new(ui, viewer, action.title(), "/movies"),
         back: format!("{}/movies?select=1", ui.url_base),
@@ -139,6 +154,7 @@ async fn options_page(
         profiles,
         availability: AVAILABILITY,
         root_folders,
+        renames,
         errors: errors.clone(),
     };
     let status = if errors.is_empty() {
@@ -233,8 +249,15 @@ pub async fn apply(
     if ids.is_empty() {
         return back_to_index(&ui, "noneSelected");
     }
-    let (method, request, notice) = match action {
-        Action::Edit | Action::Search => (Method::PUT, edit_body(&ids, &posted), "edited"),
+    let editor = "/api/v3/movie/editor";
+    let (method, path, request, notice) = match action {
+        Action::Edit | Action::Search => (Method::PUT, editor, edit_body(&ids, &posted), "edited"),
+        Action::Rename => (
+            Method::POST,
+            "/api/v3/command",
+            json!({"name": "RenameMovie", "movieIds": ids}),
+            "renaming",
+        ),
         Action::Tags => {
             let mode = field(&posted, "applyTags")
                 .filter(|mode| matches!(*mode, "add" | "remove" | "replace"))
@@ -265,12 +288,14 @@ pub async fn apply(
             };
             (
                 Method::PUT,
+                editor,
                 json!({"movieIds": ids, "tags": tags, "applyTags": mode}),
                 "tagged",
             )
         }
         Action::Delete => (
             Method::DELETE,
+            editor,
             json!({
                 "movieIds": ids,
                 "deleteFiles": field(&posted, "deleteFiles") == Some("on"),
@@ -281,12 +306,7 @@ pub async fn apply(
     };
     match ui
         .api()
-        .send(
-            method,
-            "/api/v3/movie/editor",
-            Some(&request),
-            Some(&client),
-        )
+        .send(method, path, Some(&request), Some(&client))
         .await
     {
         Ok(_) => back_to_index(&ui, notice),
