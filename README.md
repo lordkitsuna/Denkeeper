@@ -82,6 +82,17 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
   Torrents that Transmission holds stopped or checking never count. You no
   longer need Decluttarr, Cleanuparr or Swaparr for this
   ([Sonarr#958](https://github.com/Sonarr/Sonarr/issues/958)).
+- **No more "already imported" downloads stuck in the queue.** Sonarr
+  keeps re-importing a finished download until every episode its title
+  promised has been imported. A pack missing an episode never gets there,
+  so on the next poll it rejects its own files as "already imported" and
+  the item stays blocked until you remove it. Denkeeper records each
+  file's outcome (imported, skipped as a sample, extra or non-upgrade, or
+  rejected) and lets the download leave the queue as soon as no file is
+  left that needs you. Episodes the release didn't hold stay missing and
+  are searched for as usual. Only a real problem, such as an unknown
+  series, a file it can't parse or a permissions error, keeps a download
+  in the queue. Movies and music work the same way.
 - **Deleting a series, movie or artist removes its downloads from the
   client.** If you keep the files, downloads hardlinked to them are left
   seeding ([Radarr#3918](https://github.com/Radarr/Radarr/issues/3918)).

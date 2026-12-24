@@ -3585,3 +3585,7 @@ D180. The findings D179 left, fixed one commit each.
 ## 2026-12-24: The README's orderings section
 
 - `README.md`: "Shows whose numbering doesn't agree": orderings kept side by side (D14), releases read in each (D21), no guessing at import, multi-part anime seasons, absolute numbers, declared contents kept to the import.
+
+## 2026-12-24: The README's stuck-download entry
+
+- `README.md`: "No more 'already imported' downloads stuck in the queue" (D8, D28): each file's outcome kept, a download done once no file needs the user.
