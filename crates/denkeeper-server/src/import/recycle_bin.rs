@@ -212,8 +212,9 @@ pub fn bin_files(bin: &Path) -> io::Result<Vec<BinFile>> {
     Ok(files)
 }
 
-/// The bin file at `relative`: plain names only (no `..`, no root), and
-/// a regular file, not a link or folder.
+/// The bin file at `relative`: plain names only (no `..`, no root), each
+/// folder on the way a real folder (a link to one could lead out of the
+/// bin, D192), and a regular file, not a link or folder.
 fn bin_file(bin: &Path, relative: &str) -> io::Result<PathBuf> {
     let path = Path::new(relative);
     if relative.is_empty()
@@ -226,12 +227,22 @@ fn bin_file(bin: &Path, relative: &str) -> io::Result<PathBuf> {
             "not a path in the recycle bin",
         ));
     }
-    let file = bin.join(path);
-    if !fs::symlink_metadata(&file)?.file_type().is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a file in the recycle bin",
-        ));
+    let mut file = bin.to_path_buf();
+    let mut parts = path.components().peekable();
+    while let Some(part) = parts.next() {
+        file.push(part);
+        let kind = fs::symlink_metadata(&file)?.file_type();
+        let expected = if parts.peek().is_some() {
+            kind.is_dir()
+        } else {
+            kind.is_file()
+        };
+        if !expected {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a file in the recycle bin",
+            ));
+        }
     }
     Ok(file)
 }
@@ -464,6 +475,31 @@ mod tests {
             bin.is_dir() && !bin.join("Show").exists(),
             "emptied folders go, the bin stays"
         );
+    }
+
+    /// D192: a linked folder inside the bin never leads a restore or a
+    /// delete to a file outside it.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_in_the_bin_leads_nowhere() {
+        let root = tempfile::tempdir().expect("temp");
+        let bin = root.path().join("bin");
+        let outside = root.path().join("library/Show");
+        fs::create_dir_all(&bin).expect("bin");
+        fs::create_dir_all(&outside).expect("outside");
+        fs::write(outside.join("e01.mkv"), b"keep").expect("file");
+        std::os::unix::fs::symlink(&outside, bin.join("Show")).expect("linked");
+        assert!(delete(&bin, "Show/e01.mkv").is_err(), "through the link");
+        let target = root.path().join("elsewhere/e01.mkv");
+        assert!(
+            restore(&bin, "Show/e01.mkv", &target).is_err(),
+            "through the link"
+        );
+        assert_eq!(
+            fs::read(outside.join("e01.mkv")).expect("still there"),
+            b"keep"
+        );
+        assert!(!target.exists(), "nothing moved");
     }
 
     #[test]

@@ -118,7 +118,14 @@ pub async fn page(
         here: format!("{}/system/recyclebin", ui.url_base),
         bin,
         notice,
-        error: query.error.or(read_error),
+        // A key for one of the fixed texts: a link can't put its own
+        // words on the page (D192).
+        error: query
+            .error
+            .as_deref()
+            .and_then(BinError::from_key)
+            .map(|error| error.message().to_owned())
+            .or(read_error),
         rows,
         total,
         total_size,
@@ -134,13 +141,14 @@ pub struct FileForm {
 /// `POST /system/recyclebin/restore`: the file back into its item's
 /// folder, under its path there, then that item rescanned. Refused when
 /// no single item's folder has the bin folder's name or a file is
-/// already there.
+/// already there; and, as a delete is, without a bin or with one that
+/// holds a library folder (D192).
 pub async fn restore(
     State(ui): State<UiState>,
     Extension(client): Extension<ClientInfo>,
     Form(form): Form<FileForm>,
 ) -> Response {
-    let bin = match configured_bin(&ui).await {
+    let bin = match checked_bin(&ui).await {
         Ok(bin) => bin,
         Err(response) => return *response,
     };
@@ -149,10 +157,7 @@ pub async fn restore(
         Err(response) => return *response,
     };
     let Some((item, target)) = restore_target(&folders, &form.path) else {
-        return back(
-            &ui,
-            Err("No series, movie or artist folder has this file's folder name"),
-        );
+        return back(&ui, Err(BinError::NoItemFolder));
     };
     let planned = crate::dry_run::Planned {
         library: None,
@@ -162,7 +167,7 @@ pub async fn restore(
         target: &target.to_string_lossy(),
     };
     if crate::dry_run::instead(&ui.pool, &planned).await {
-        return back(&ui, Err(crate::dry_run::NOT_DONE));
+        return back(&ui, Err(BinError::DryRun));
     }
     let moved = {
         // Not beside a rescan, rename or import of that folder (D181).
@@ -175,7 +180,12 @@ pub async fn restore(
     };
     if let Err(error) = moved {
         tracing::warn!(file = %form.path, to = %target.display(), %error, "not restored from the recycle bin");
-        return back(&ui, Err(&format!("Not restored: {error}")));
+        let reason = match error.kind() {
+            std::io::ErrorKind::AlreadyExists => BinError::Taken,
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::NotFound => BinError::NotInBin,
+            _ => BinError::NotRestored,
+        };
+        return back(&ui, Err(reason));
     }
     tracing::info!(file = %form.path, to = %target.display(), "restored from the recycle bin");
     let (path, body) = match item.library {
@@ -216,7 +226,7 @@ pub async fn delete(State(ui): State<UiState>, Form(form): Form<FileForm>) -> Re
         target: "",
     };
     if crate::dry_run::instead(&ui.pool, &planned).await {
-        return back(&ui, Err(crate::dry_run::NOT_DONE));
+        return back(&ui, Err(BinError::DryRun));
     }
     let relative = form.path.clone();
     let deleted =
@@ -225,7 +235,16 @@ pub async fn delete(State(ui): State<UiState>, Form(form): Form<FileForm>) -> Re
             .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())));
     match deleted {
         Ok(()) => back(&ui, Ok("deleted")),
-        Err(error) => back(&ui, Err(&format!("Not deleted: {error}"))),
+        Err(error) => {
+            tracing::warn!(file = %form.path, %error, "not deleted from the recycle bin");
+            let reason = match error.kind() {
+                std::io::ErrorKind::InvalidInput | std::io::ErrorKind::NotFound => {
+                    BinError::NotInBin
+                }
+                _ => BinError::NotDeleted,
+            };
+            back(&ui, Err(reason))
+        }
     }
 }
 
@@ -244,7 +263,7 @@ pub async fn empty(State(ui): State<UiState>) -> Response {
         target: "",
     };
     if crate::dry_run::instead(&ui.pool, &planned).await {
-        return back(&ui, Err(crate::dry_run::NOT_DONE));
+        return back(&ui, Err(BinError::DryRun));
     }
     let emptied = tokio::task::spawn_blocking(move || {
         recycle_bin::clean_up(Path::new(&bin), 0, SystemTime::now())
@@ -257,17 +276,81 @@ pub async fn empty(State(ui): State<UiState>) -> Response {
             ui.url_base
         ))
         .into_response(),
-        Err(error) => back(&ui, Err(&format!("Not emptied: {error}"))),
+        Err(error) => {
+            tracing::warn!(%error, "recycle bin not emptied");
+            back(&ui, Err(BinError::NotEmptied))
+        }
     }
 }
 
-fn back(ui: &UiState, outcome: Result<&str, &str>) -> Response {
+/// Why an action wasn't done, as the page's `?error=` key: each a fixed
+/// text, so a link can't put its own words on the page (D192). The
+/// details go to the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BinError {
+    NoBin,
+    BinHoldsLibrary,
+    NoItemFolder,
+    NotInBin,
+    Taken,
+    DryRun,
+    NotRestored,
+    NotDeleted,
+    NotEmptied,
+}
+
+impl BinError {
+    const ALL: [Self; 9] = [
+        Self::NoBin,
+        Self::BinHoldsLibrary,
+        Self::NoItemFolder,
+        Self::NotInBin,
+        Self::Taken,
+        Self::DryRun,
+        Self::NotRestored,
+        Self::NotDeleted,
+        Self::NotEmptied,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::NoBin => "no-bin",
+            Self::BinHoldsLibrary => "bin-holds-library",
+            Self::NoItemFolder => "no-item-folder",
+            Self::NotInBin => "not-in-bin",
+            Self::Taken => "taken",
+            Self::DryRun => "dry-run",
+            Self::NotRestored => "not-restored",
+            Self::NotDeleted => "not-deleted",
+            Self::NotEmptied => "not-emptied",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|error| error.key() == key)
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::NoBin => "No recycle bin is set",
+            Self::BinHoldsLibrary => {
+                "The recycle bin holds a library folder: choose another recycle bin"
+            }
+            Self::NoItemFolder => "No series, movie or artist folder has this file's folder name",
+            Self::NotInBin => "Not a file in the recycle bin",
+            Self::Taken => "Not restored: a file is already there",
+            Self::DryRun => crate::dry_run::NOT_DONE,
+            Self::NotRestored => "Not restored; the log says why",
+            Self::NotDeleted => "Not deleted; the log says why",
+            Self::NotEmptied => "Not emptied; the log says why",
+        }
+    }
+}
+
+fn back(ui: &UiState, outcome: Result<&str, BinError>) -> Response {
     let query = match outcome {
         Ok(done) => format!("done={done}"),
-        Err(error) => format!(
-            "error={}",
-            form_urlencoded::byte_serialize(error.as_bytes()).collect::<String>()
-        ),
+        Err(error) => format!("error={}", error.key()),
     };
     Redirect::to(&format!("{}/system/recyclebin?{query}", ui.url_base)).into_response()
 }
@@ -280,21 +363,20 @@ async fn configured_bin(ui: &UiState) -> Result<String, Box<Response>> {
         .map_err(|error| Box::new(page_frame::server_error(&error)))
 }
 
-/// [`configured_bin`] for deleting: refused without a bin or when the bin
+/// [`configured_bin`] for deleting and restoring: refused without a bin
+/// (never one relative to the working folder, D192) or when the bin
 /// holds a library folder, as the daily cleanup refuses (D181).
 async fn checked_bin(ui: &UiState) -> Result<String, Box<Response>> {
     let bin = configured_bin(ui).await?;
     if bin.is_empty() {
-        return Err(Box::new(back(ui, Err("No recycle bin is set"))));
+        return Err(Box::new(back(ui, Err(BinError::NoBin))));
     }
     match recycle_bin::library_folder_in(&ui.pool, &bin).await {
         Ok(None) => Ok(bin),
-        Ok(Some(folder)) => Err(Box::new(back(
-            ui,
-            Err(&format!(
-                "The recycle bin holds the library folder {folder}: choose another recycle bin"
-            )),
-        ))),
+        Ok(Some(folder)) => {
+            tracing::warn!(%bin, %folder, "the recycle bin holds a library folder");
+            Err(Box::new(back(ui, Err(BinError::BinHoldsLibrary))))
+        }
         Err(error) => Err(Box::new(page_frame::server_error(&error))),
     }
 }
@@ -413,5 +495,15 @@ mod tests {
             "never outside the item's folder"
         );
         assert!(restore_target(&folders, "/Possible Agents/x.mkv").is_none());
+    }
+
+    #[test]
+    fn error_keys_name_fixed_texts_only() {
+        for error in BinError::ALL {
+            assert_eq!(BinError::from_key(error.key()), Some(error), "{error:?}");
+            assert!(!error.message().is_empty(), "{error:?}");
+        }
+        assert_eq!(BinError::from_key("Click here: evil.example"), None);
+        assert_eq!(BinError::from_key(""), None);
     }
 }
