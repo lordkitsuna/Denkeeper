@@ -433,3 +433,161 @@ async fn one_search_sends_an_identical_query_once() {
     indexer.search(&criteria).await.expect("search");
     assert!(searches(&fake) > before, "without a memo it asks again");
 }
+
+/// A Newznab feed of `guids`, the first published `first_hour` hours ago
+/// and each next one an hour before.
+fn dated_feed(guids: &[&str], first_hour: i64) -> String {
+    let mut items = String::new();
+    for (offset, guid) in (0_i64..).zip(guids) {
+        let published = Utc::now() - chrono::Duration::hours(first_hour + offset);
+        items.push_str(&format!(
+            r#"<item><title>Series.Title.S01E01.720p.HDTV.x264-{guid}</title><guid>{guid}</guid>
+<pubDate>{}</pubDate>
+<enclosure url="http://indexer.example/{guid}.nzb" length="1000" type="application/x-nzb"/></item>"#,
+            published.to_rfc2822()
+        ));
+    }
+    format!(
+        r#"<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>{items}</channel></rss>"#
+    )
+}
+
+/// A fake paging two releases at a time: g1 to g6, newest first, then
+/// nothing.
+async fn paging_fake() -> FakeIndexer {
+    let fake = FakeIndexer::start().await;
+    fake.with(|state| {
+        state.caps = support::DEFAULT_CAPS.replace(
+            r#"<limits max="100" default="100"/>"#,
+            r#"<limits max="2" default="2"/>"#,
+        );
+        state.feeds_for = vec![
+            ("offset=0&".to_owned(), dated_feed(&["g1", "g2"], 1)),
+            ("offset=2&".to_owned(), dated_feed(&["g3", "g4"], 3)),
+            ("offset=4&".to_owned(), dated_feed(&["g5", "g6"], 5)),
+        ];
+        state.feed = "<rss><channel></channel></rss>".to_owned();
+    });
+    fake
+}
+
+fn feed_requests(fake: &FakeIndexer) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|query| !query.contains("t=caps"))
+        .count()
+}
+
+#[tokio::test]
+async fn rss_pages_only_back_to_the_last_sync() {
+    let fake = paging_fake().await;
+    let indexer = Indexer::new("Newznab", &settings(&fake, json!({"apiKey": "rss-mark"})))
+        .expect("indexer")
+        .without_rate_limit();
+
+    // No mark yet: one page, as upstream's first sync (D192).
+    let first = indexer
+        .fetch_rss(denkeeper_profiles::Library::Series, None)
+        .await
+        .expect("feed");
+    let guids = |found: &denkeeper_indexers::RecentReleases| -> Vec<String> {
+        found
+            .releases
+            .iter()
+            .map(|release| release.guid.clone())
+            .collect()
+    };
+    assert_eq!(guids(&first), ["g1", "g2"], "one page");
+    assert_eq!(feed_requests(&fake), 1, "{:?}", fake.requests());
+    assert!(first.covered, "nothing to cover without a mark");
+    let newest = first.newest.expect("a mark");
+    assert_eq!(newest.guid, "g1");
+
+    // Marked at g3: pages until a page holds it.
+    let g3 = denkeeper_indexers::RssMark {
+        publish_date: Utc::now() - chrono::Duration::hours(3),
+        guid: "g3".to_owned(),
+    };
+    let marked = indexer
+        .fetch_rss(denkeeper_profiles::Library::Series, Some(&g3))
+        .await
+        .expect("feed");
+    assert_eq!(guids(&marked), ["g1", "g2", "g3", "g4"]);
+    assert_eq!(feed_requests(&fake), 3, "two more pages");
+    assert!(marked.covered, "the mark was reached");
+    assert_eq!(marked.newest.map(|mark| mark.guid).as_deref(), Some("g1"));
+
+    // A mark older than the whole feed: paged to its end, not covered.
+    let gone = denkeeper_indexers::RssMark {
+        publish_date: Utc::now() - chrono::Duration::hours(100),
+        guid: "gone".to_owned(),
+    };
+    let uncovered = indexer
+        .fetch_rss(denkeeper_profiles::Library::Series, Some(&gone))
+        .await
+        .expect("feed");
+    assert_eq!(uncovered.releases.len(), 6, "every page");
+    assert_eq!(feed_requests(&fake), 7, "four more pages, the last empty");
+    assert!(!uncovered.covered, "the gap is reported");
+
+    // A look at the feed: its first page.
+    let look = indexer.fetch_recent().await.expect("feed");
+    assert_eq!(look.len(), 2, "one page");
+    assert_eq!(feed_requests(&fake), 8, "one more request");
+}
+
+#[tokio::test]
+async fn a_search_run_asks_a_failing_indexer_once() {
+    let fake = FakeIndexer::start().await;
+    fake.with(|state| state.status = Some(503));
+    let indexer = Indexer::new("Torznab", &settings(&fake, json!({"apiKey": "failing"})))
+        .expect("indexer")
+        .without_rate_limit();
+    let criteria = denkeeper_indexers::SearchCriteria {
+        series: denkeeper_indexers::SeriesIds {
+            tvdb_id: 5,
+            ..denkeeper_indexers::SeriesIds::default()
+        },
+        is_anime: false,
+        scene_titles: vec!["Series Title".to_owned()],
+        season_scene_titles: Vec::new(),
+        kind: denkeeper_indexers::SearchKind::Season { season: 5 },
+    };
+    let memo = denkeeper_indexers::SearchMemo::default();
+    let error = indexer
+        .search_memoized(&criteria, Some(&memo))
+        .await
+        .expect_err("down");
+    assert!(matches!(error, IndexerError::Unavailable(_)), "{error:?}");
+    let asked = fake.requests().len();
+    assert!(asked >= 1, "the first search asks");
+    let again = indexer
+        .search_memoized(&criteria, Some(&memo))
+        .await
+        .expect_err("still down");
+    assert_eq!(
+        again,
+        IndexerError::Remembered(Box::new(error.clone())),
+        "the first failure, remembered"
+    );
+    assert_eq!(fake.requests().len(), asked, "not asked again (D192)");
+    indexer.search(&criteria).await.expect_err("down");
+    assert!(fake.requests().len() > asked, "without a memo it asks again");
+}
+
+#[tokio::test]
+async fn errors_hold_no_key_or_tracker_url() {
+    let fake = FakeIndexer::start().await;
+    fake.with(|state| {
+        state.feed = r#"<?xml version="1.0" encoding="UTF-8"?><error code="900" description="failed https://tracker.example/rss?passkey=0f1e2d with key sekret-key-1"/>"#.to_owned();
+    });
+    let indexer = Indexer::new("Torznab", &settings(&fake, json!({"apiKey": "sekret-key-1"})))
+        .expect("indexer")
+        .without_rate_limit();
+    let error = indexer.fetch_recent().await.expect_err("an error element");
+    assert_eq!(
+        error.to_string(),
+        "Torznab error detected: failed https://tracker.example/(removed) with key (removed)",
+        "D192"
+    );
+}

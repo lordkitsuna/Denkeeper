@@ -144,10 +144,15 @@ pub struct IndexerState {
 
 impl IndexerState {
     /// Its name, with why it rests when that is known (D191; Sonarr
-    /// #6836): `Jackett (HTTP 503: down)`.
+    /// #6836): `Jackett (HTTP 503: down)`. The reason's own parentheses
+    /// become brackets, so [`dismissal_message`] can leave it out.
     fn named_with_reason(&self) -> String {
         match &self.last_failure {
-            Some(reason) => format!("{} ({reason})", self.name),
+            Some(reason) => format!(
+                "{} ({})",
+                self.name,
+                reason.replace('(', "[").replace(')', "]")
+            ),
             None => self.name.clone(),
         }
     }
@@ -827,17 +832,57 @@ pub async fn visible_health(
 ) -> Result<Vec<HealthIssue>, denkeeper_db::sqlx::Error> {
     let issues = health_report(pool, api_key_length, library).await?;
     let dismissed = denkeeper_db::health_dismissals::health_dismissals(pool).await?;
-    let key = library_key(library);
     Ok(issues
         .into_iter()
-        .filter(|issue| {
-            !dismissed.iter().any(|dismissal| {
-                dismissal.library == key
-                    && dismissal.source == issue.source
-                    && dismissal.message == issue.message
-            })
-        })
+        .filter(|issue| !is_dismissed(&dismissed, library, issue))
         .collect())
+}
+
+/// What a dismissal of an issue is kept by and matched on (D192): its
+/// message, without the indexer status check's failure reasons, which
+/// change while the issue lasts (D191), so dismissing "Indexers
+/// unavailable due to failures: Jackett (HTTP 503)" holds while Jackett
+/// keeps failing for other reasons. Applied to both sides, so an indexer
+/// whose name has parentheses only matches more broadly.
+#[must_use]
+pub fn dismissal_message(source: &str, message: &str) -> String {
+    if source != "IndexerStatusCheck" {
+        return message.to_owned();
+    }
+    let mut kept = String::with_capacity(message.len());
+    let mut depth = 0_usize;
+    for c in message.chars() {
+        match c {
+            '(' => {
+                if depth == 0 {
+                    kept.truncate(kept.trim_end().len());
+                }
+                depth += 1;
+            }
+            ')' if depth > 0 => depth -= 1,
+            _ if depth == 0 => kept.push(c),
+            _ => {}
+        }
+    }
+    kept
+}
+
+/// `issue` of `library`'s report is one the user dismissed or snoozed:
+/// a dismissal of the same library and check with the same
+/// [`dismissal_message`].
+#[must_use]
+pub fn is_dismissed(
+    dismissals: &[denkeeper_db::health_dismissals::HealthDismissal],
+    library: Library,
+    issue: &HealthIssue,
+) -> bool {
+    let key = library_key(library);
+    let message = dismissal_message(issue.source, &issue.message);
+    dismissals.iter().any(|dismissal| {
+        dismissal.library == key
+            && dismissal.source == issue.source
+            && dismissal_message(&dismissal.source, &dismissal.message) == message
+    })
 }
 
 /// Two libraries' issues as one list, for the announcements (which are
@@ -1092,6 +1137,60 @@ mod tests {
         assert_eq!(
             reasons(&input),
             ["indexerRssNoIndexersEnabled", "indexerSearchNoInteractive"]
+        );
+    }
+
+    #[test]
+    fn dismissals_hold_while_only_the_reasons_change() {
+        let now = Utc::now();
+        let mut input = healthy();
+        input.indexers[0].disabled_till = Some(now + Duration::minutes(5));
+        input.indexers[0].initial_failure = Some(now - Duration::hours(1));
+        input.indexers[0].last_failure = Some("HTTP 503: down (try later)".to_owned());
+        let issue = run_checks(&input)
+            .into_iter()
+            .find(|issue| issue.source == "IndexerStatusCheck")
+            .unwrap();
+        assert_eq!(
+            issue.message,
+            "Indexers unavailable due to failures: Jackett (HTTP 503: down [try later])",
+            "the reason's parentheses become brackets"
+        );
+        assert_eq!(
+            dismissal_message(issue.source, &issue.message),
+            "Indexers unavailable due to failures: Jackett"
+        );
+        assert_eq!(
+            dismissal_message("RootFolderCheck", "Missing root folder: /tv (old)"),
+            "Missing root folder: /tv (old)",
+            "other checks keep their message"
+        );
+        let dismissal = denkeeper_db::health_dismissals::HealthDismissal {
+            id: 1,
+            library: "series".to_owned(),
+            source: "IndexerStatusCheck".to_owned(),
+            message: "Indexers unavailable due to failures: Jackett (The request timed out)"
+                .to_owned(),
+            until: None,
+        };
+        let dismissals = [dismissal];
+        assert!(
+            is_dismissed(&dismissals, Library::Series, &issue),
+            "another reason, the same issue (D192)"
+        );
+        assert!(
+            !is_dismissed(&dismissals, Library::Movies, &issue),
+            "another library's"
+        );
+        input.indexers[1].disabled_till = Some(now + Duration::minutes(5));
+        input.indexers[1].initial_failure = Some(now - Duration::minutes(5));
+        let both = run_checks(&input)
+            .into_iter()
+            .find(|issue| issue.source == "IndexerStatusCheck")
+            .unwrap();
+        assert!(
+            !is_dismissed(&dismissals, Library::Series, &both),
+            "another indexer failing is a new issue"
         );
     }
 

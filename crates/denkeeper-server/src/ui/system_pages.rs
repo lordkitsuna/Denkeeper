@@ -217,11 +217,13 @@ pub async fn dismiss_health(State(ui): State<UiState>, Form(form): Form<DismissF
         "week" => Some(Utc::now() + chrono::Duration::weeks(1)),
         _ => return StatusCode::BAD_REQUEST.into_response(),
     };
+    // Kept without what changes while the issue lasts (D192).
+    let message = crate::health::health_checks::dismissal_message(&form.source, &form.message);
     match denkeeper_db::health_dismissals::dismiss_health_issue(
         &ui.pool,
         &form.library,
         &form.source,
-        &form.message,
+        &message,
         until,
     )
     .await

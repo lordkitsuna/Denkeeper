@@ -199,6 +199,51 @@ pub async fn record_indexer_success(pool: &PgPool, indexer_id: i32) -> Result<()
     Ok(())
 }
 
+/// The newest release an indexer copy's RSS feed gave at its last sync
+/// (upstream's `LastRssSyncReleaseInfo`; D192), where the next sync
+/// stops paging.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RssSyncRelease {
+    pub publish_date: DateTime<Utc>,
+    pub guid: String,
+}
+
+/// The indexer's [`RssSyncRelease`]; `None` before its first sync.
+pub async fn last_rss_release(
+    pool: &PgPool,
+    indexer_id: i32,
+) -> Result<Option<RssSyncRelease>, sqlx::Error> {
+    sqlx::query_as!(
+        RssSyncRelease,
+        "SELECT publish_date, guid FROM indexer_rss_marks WHERE indexer_id = $1",
+        indexer_id
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Keeps `release` as the indexer's [`RssSyncRelease`], replacing the
+/// last; nothing for an indexer that no longer exists.
+pub async fn record_rss_release(
+    pool: &PgPool,
+    indexer_id: i32,
+    release: &RssSyncRelease,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO indexer_rss_marks (indexer_id, publish_date, guid)
+         SELECT $1::integer, $2::timestamptz, $3::text
+         WHERE EXISTS (SELECT 1 FROM indexers WHERE id = $1)
+         ON CONFLICT (indexer_id) DO UPDATE
+         SET publish_date = EXCLUDED.publish_date, guid = EXCLUDED.guid, updated_at = now()",
+        indexer_id,
+        release.publish_date,
+        release.guid,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

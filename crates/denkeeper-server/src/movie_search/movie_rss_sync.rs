@@ -1,6 +1,7 @@
 //! RSS sync for movies (Radarr's `RssSyncService` and
 //! `FetchAndParseRssService`; D140): every RSS-enabled movie indexer's
-//! feed and the movies' pending releases, judged and grabbed or held.
+//! feed and the movies' pending releases, judged and grabbed or held;
+//! the pending releases alone for `ProcessPendingReleases` (D192).
 
 use std::collections::HashMap;
 
@@ -21,6 +22,7 @@ use crate::movie_search::movie_release_search::{
 use crate::search::grab::ReleaseSource;
 use crate::search::pending::release_from_json;
 use crate::search::release_specs::Mode;
+use crate::search::rss_sync::{Feeds, RssFeed, fetch_rss_feed, keep_marks};
 
 /// The RSS-enabled movie indexers not backing off.
 async fn rss_indexers(pool: &PgPool) -> Result<Vec<IndexerRow>, sqlx::Error> {
@@ -33,18 +35,19 @@ async fn rss_indexers(pool: &PgPool) -> Result<Vec<IndexerRow>, sqlx::Error> {
 }
 
 /// Radarr's `FetchAndParseRssService.Fetch`: every RSS-enabled movie
-/// indexer's recent releases at once; one failing is logged and skipped.
+/// indexer's recent releases at once, each feed paged back to its last
+/// sync's mark (D192); one failing is logged and skipped. The marks are
+/// the caller's to keep.
 ///
 /// # Errors
 /// The database's.
-pub async fn fetch_movie_feeds(
-    pool: &PgPool,
-) -> Result<Vec<(MovieSource, ReleaseInfo)>, sqlx::Error> {
+pub async fn fetch_movie_feeds(pool: &PgPool) -> Result<Feeds<MovieSource>, sqlx::Error> {
     let mut tasks = JoinSet::new();
     for row in rss_indexers(pool).await? {
         let pool = pool.clone();
         tasks.spawn(async move {
             let definition = &row.definition;
+            let source = movie_source(&row);
             let indexer = match client_cache::movie_indexer(
                 row.id,
                 &definition.implementation,
@@ -53,32 +56,30 @@ pub async fn fetch_movie_feeds(
                 Ok(indexer) => indexer,
                 Err(error) => {
                     tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
-                    return Vec::new();
+                    return (source, RssFeed::default());
                 }
             };
-            let source = movie_source(&row);
-            let outcome = indexer.fetch_recent_movies().await;
-            crate::search::indexer_health::record(&pool, row.id, &definition.name, &outcome).await;
-            match outcome {
-                Ok(releases) => releases
-                    .into_iter()
-                    .map(|release| (source.clone(), release))
-                    .collect(),
+            match fetch_rss_feed(&pool, &indexer, Library::Movies, row.id, &definition.name).await
+            {
+                Ok(feed) => (source, feed),
                 Err(error) => {
                     tracing::warn!(indexer = %definition.name, %error, "RSS feed failed");
-                    Vec::new()
+                    (source, RssFeed::default())
                 }
             }
         });
     }
-    let mut releases = Vec::new();
+    let mut feeds = Feeds {
+        releases: Vec::new(),
+        marks: Vec::new(),
+    };
     while let Some(joined) = tasks.join_next().await {
         match joined {
-            Ok(found) => releases.extend(found),
+            Ok((source, feed)) => feeds.add(&source, feed),
             Err(error) => tracing::error!(%error, "RSS task failed"),
         }
     }
-    Ok(releases)
+    Ok(feeds)
 }
 
 /// Radarr's `GetPending`: the movies' held releases with their indexer as
@@ -149,8 +150,39 @@ pub struct MovieRssSynced {
 /// # Errors
 /// The database's.
 pub async fn movie_rss_sync(pool: &PgPool) -> Result<MovieRssSynced, sqlx::Error> {
-    let mut releases = fetch_movie_feeds(pool).await?;
+    let feeds = fetch_movie_feeds(pool).await?;
+    let mut releases = feeds.releases;
     releases.extend(pending_sources(pool).await?);
+    let synced = judge_and_process(pool, releases).await?;
+    keep_marks(pool, &feeds.marks).await;
+    tracing::info!(
+        found = synced.found,
+        grabbed = synced.processed.grabbed,
+        pending = synced.processed.pending,
+        "movie RSS sync finished"
+    );
+    Ok(synced)
+}
+
+/// The movies' part of `ProcessPendingReleases` (D192): their held
+/// releases judged as RSS and processed, no feed fetched.
+///
+/// # Errors
+/// The database's.
+pub async fn process_movie_pending(pool: &PgPool) -> Result<MovieRssSynced, sqlx::Error> {
+    let releases = pending_sources(pool).await?;
+    if releases.is_empty() {
+        return Ok(MovieRssSynced::default());
+    }
+    judge_and_process(pool, releases).await
+}
+
+/// Judges `releases` as RSS and processes the decisions, the movies'
+/// monitored versions too (D186).
+async fn judge_and_process(
+    pool: &PgPool,
+    releases: Vec<(MovieSource, ReleaseInfo)>,
+) -> Result<MovieRssSynced, sqlx::Error> {
     let found = releases.len();
     let (decisions, judges) = rss_decisions(pool, releases).await?;
     let for_versions = decisions.clone();
@@ -177,22 +209,16 @@ pub async fn movie_rss_sync(pool: &PgPool) -> Result<MovieRssSynced, sqlx::Error
     )
     .await?;
     processed.grabbed_guids = grabbed_guids;
-    tracing::info!(
-        found,
-        grabbed = processed.grabbed,
-        pending = processed.pending,
-        "movie RSS sync finished"
-    );
     Ok(MovieRssSynced { found, processed })
 }
 
 /// Radarr's `GetRss` for `GET /api/v3/release` without a movie: the feeds
-/// judged as RSS, nothing grabbed or held.
+/// judged as RSS, nothing grabbed or held, no mark moved (D192).
 ///
 /// # Errors
 /// The database's.
 pub async fn movie_rss_releases(pool: &PgPool) -> Result<Vec<MovieDecision>, sqlx::Error> {
-    let releases = fetch_movie_feeds(pool).await?;
-    let (decisions, _) = rss_decisions(pool, releases).await?;
+    let feeds = fetch_movie_feeds(pool).await?;
+    let (decisions, _) = rss_decisions(pool, feeds.releases).await?;
     Ok(decisions)
 }

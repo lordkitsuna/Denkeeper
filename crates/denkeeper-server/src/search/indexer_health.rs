@@ -53,12 +53,13 @@ pub async fn available(pool: &PgPool, rows: Vec<IndexerRow>) -> Vec<IndexerRow> 
 }
 
 /// How a failed request counts: request limits rest an hour at least;
-/// a settings problem isn't the indexer's failure.
+/// a settings problem isn't the indexer's failure, and a failure a search
+/// run remembered was counted when it happened (D192).
 fn failure_of(error: &IndexerError, now: DateTime<Utc>) -> Option<Failure> {
     let limited = matches!(error, IndexerError::RequestLimit(_))
         || matches!(error, IndexerError::Http { status: 429, .. });
     match error {
-        IndexerError::Settings(_) => None,
+        IndexerError::Settings(_) | IndexerError::Remembered(_) => None,
         _ => Some(Failure {
             minimum_back_off: if limited {
                 Duration::hours(1)
@@ -69,6 +70,15 @@ fn failure_of(error: &IndexerError, now: DateTime<Utc>) -> Option<Failure> {
             startup_grace: in_startup_grace(now),
         }),
     }
+}
+
+/// What is kept of a failure for the health check, its API and its
+/// notifications: the error without URLs past their host, keys, passkeys
+/// and alike (D192). The indexer's own key is already gone
+/// (`Indexer` cleanses its errors); this catches what reaches here
+/// otherwise.
+fn stored_reason(error: &IndexerError) -> String {
+    denkeeper_indexers::cleanse_message(&error.to_string(), &[])
 }
 
 /// Records a request's outcome; database errors are logged, never fatal.
@@ -82,7 +92,8 @@ pub async fn record<T>(
         Ok(_) => indexers::record_indexer_success(pool, indexer_id).await,
         Err(error) => match failure_of(error, Utc::now()) {
             Some(failure) => {
-                indexers::record_indexer_failure(pool, indexer_id, failure, &error.to_string())
+                let reason = stored_reason(error);
+                indexers::record_indexer_failure(pool, indexer_id, failure, &reason)
                     .await
                     .map(|status| {
                         if let Some(till) = status.and_then(|status| status.disabled_till) {
@@ -121,5 +132,30 @@ mod tests {
             failure_of(&IndexerError::Unavailable("timeout".to_owned()), now).expect("counts");
         assert_eq!(down.minimum_back_off, Duration::zero());
         assert!(failure_of(&IndexerError::Settings("bad".to_owned()), now).is_none());
+        let remembered = IndexerError::Remembered(Box::new(IndexerError::Unavailable(
+            "The request timed out".to_owned(),
+        )));
+        assert!(
+            failure_of(&remembered, now).is_none(),
+            "counted once, when it happened (D192)"
+        );
+    }
+
+    #[test]
+    fn stored_reasons_hold_no_secrets() {
+        let reason = stored_reason(&IndexerError::Feed(
+            "Torznab error detected: https://tracker.example/announce/0f1e2d3c refused, passkey=0f1e2d3c"
+                .to_owned(),
+        ));
+        assert_eq!(
+            reason,
+            "Torznab error detected: https://tracker.example/(removed) refused, passkey=(removed)"
+        );
+        assert!(!reason.contains("0f1e2d3c"), "{reason}");
+        let http = stored_reason(&IndexerError::Http {
+            status: 403,
+            message: "Forbidden".to_owned(),
+        });
+        assert_eq!(http, "HTTP 403: Forbidden", "nothing to remove");
     }
 }
