@@ -241,6 +241,8 @@ pub async fn rename_movie_files(
         let mut notice_file = notice_builder::movie_notice_file(
             &loaded.row.path,
             &MovieFileRow {
+                // A version's file id is no Radarr movie file's (D192).
+                id: if version.is_none() { file.id } else { 0 },
                 relative_path: new_path.clone(),
                 ..file.clone()
             },
@@ -329,6 +331,93 @@ async fn record(
     transaction.commit().await
 }
 
+/// A version's file renamed for the version's new name (D192): the
+/// ` - {old}` ending of its name, before the extension, becomes
+/// ` - {new}`, with `movieFileRenamed` history linked to the version.
+/// Left with the old ending, the file would read as a version of that
+/// name: one added later would take it, or its import would find the
+/// name taken. Nothing to do when the version has no file or its name
+/// doesn't end with the old one; planned in dry run mode (D178).
+/// `Ok(Err(reason))` when the file couldn't be renamed.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn rename_version_file(
+    pool: &PgPool,
+    movie_id: i32,
+    version_id: i32,
+    old_name: &str,
+    new_name: &str,
+) -> Result<Result<(), String>, sqlx::Error> {
+    // Not beside a move, rename or import of the same files (D181).
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+    let Some(movie) = movies::movie(pool, movie_id).await? else {
+        return Ok(Ok(()));
+    };
+    let Some(found) = movies::movie_version_files(pool, &[movie_id])
+        .await?
+        .into_iter()
+        .find(|found| found.version_id == version_id)
+    else {
+        return Ok(Ok(()));
+    };
+    let file = found.file;
+    let Some(new_path) = renamed_version_path(&file.relative_path, old_name, new_name)
+        .filter(|path| *path != file.relative_path)
+    else {
+        return Ok(Ok(()));
+    };
+    let root = PathBuf::from(&movie.path);
+    let (from, to) = (root.join(&file.relative_path), root.join(&new_path));
+    if crate::dry_run::active() {
+        crate::dry_run::plan_paths(
+            pool,
+            denkeeper_profiles::Library::Movies,
+            crate::dry_run::PlannedKind::Rename,
+            &movie.title,
+            &from,
+            &to,
+        )
+        .await;
+        return Ok(Ok(()));
+    }
+    let moved = {
+        let (from, to) = (from.clone(), to.clone());
+        tokio::task::spawn_blocking(move || move_file(&from, &to))
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    };
+    if let Err(error) = moved {
+        tracing::warn!(from = %from.display(), to = %to.display(), %error, "version file not renamed");
+        return Ok(Err(format!("{} not renamed: {error}", file.relative_path)));
+    }
+    if let Err(error) = record(pool, &root, &file, &new_path, Some(version_id)).await {
+        // The row still names the old path: put the file back.
+        if let Err(back) = std::fs::rename(&to, &from) {
+            tracing::error!(from = %to.display(), to = %from.display(), %back, "renamed file not moved back");
+        }
+        return Err(error);
+    }
+    tracing::info!(movie_id, from = %file.relative_path, to = %new_path, "version file renamed");
+    Ok(Ok(()))
+}
+
+/// `path` (a version file's, in the movie folder) with the ` - {old}`
+/// ending of its name, before the extension, made ` - {new}`, ignoring
+/// case; `None` when its name doesn't end so.
+fn renamed_version_path(path: &str, old: &str, new: &str) -> Option<String> {
+    let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
+    let stem_end = path[name_start..]
+        .rfind('.')
+        .map_or(path.len(), |dot| name_start + dot);
+    let ending = format!(" - {old}");
+    let cut = stem_end.checked_sub(ending.len())?;
+    let ends_so = cut >= name_start
+        && path.is_char_boundary(cut)
+        && path[cut..stem_end].eq_ignore_ascii_case(&ending);
+    ends_so.then(|| format!("{} - {new}{}", &path[..cut], &path[stem_end..]))
+}
+
 /// `path` (a file's path in the movie folder) with ` - {version}` before
 /// its extension.
 pub(crate) fn versioned_path(path: &str, version: &str) -> String {
@@ -359,5 +448,29 @@ mod tests {
             versioned_path("Extras.v2/Possible Heist", "Cut"),
             "Extras.v2/Possible Heist - Cut"
         );
+    }
+
+    #[test]
+    fn a_renamed_versions_file_takes_its_new_ending() {
+        assert_eq!(
+            renamed_version_path("Possible Heist (2021) - 4k.mkv", "4K", "2160p HDR").as_deref(),
+            Some("Possible Heist (2021) - 2160p HDR.mkv"),
+            "the old ending in any case"
+        );
+        assert_eq!(
+            renamed_version_path("Sub.dir/Possible Heist - x265.10bit.mkv", "x265.10bit", "Cut")
+                .as_deref(),
+            Some("Sub.dir/Possible Heist - Cut.mkv")
+        );
+        assert_eq!(
+            renamed_version_path("Possible Heist - Remux.mkv", "4K", "Cut"),
+            None,
+            "not the old name's"
+        );
+        assert_eq!(
+            renamed_version_path(" - 4K.mkv", "4K", "Cut").as_deref(),
+            Some(" - Cut.mkv")
+        );
+        assert_eq!(renamed_version_path("Dir - 4K/movie.mkv", "4K", "Cut"), None);
     }
 }

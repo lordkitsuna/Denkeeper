@@ -441,6 +441,25 @@ fn subtitle_info(relative: &str, movie_file_stem: &str) -> (i32, Vec<String>, Op
     (info.language.id, tags, info.title, info.copy)
 }
 
+/// Whether an extra file (relative to the movie's folder) goes with one
+/// of the movie's extra versions' files (D192): its name starts with a
+/// version file's name before that file's extension (`version_stems`),
+/// or a part of it up to a dot ends with a version's ` - {name}`
+/// (`Movie - 4K.en.srt`), ignoring case.
+fn is_version_extra(relative: &str, version_stems: &[String], names: &[&str]) -> bool {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    let lower = name.to_lowercase();
+    if version_stems
+        .iter()
+        .any(|stem| lower.starts_with(&format!("{}.", stem.to_lowercase())))
+    {
+        return true;
+    }
+    name.match_indices('.').any(|(dot, _)| {
+        denkeeper_organizer::versions::version_in_stem(&name[..dot], names).is_some()
+    })
+}
+
 /// What a look at the movie's folder changed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ExistingMovieExtras {
@@ -476,9 +495,28 @@ pub async fn import_existing_movie_extras(
             return Ok(result);
         }
     };
+    // The extras of the movie's extra versions' files aren't the main
+    // file's (D186): renamed or recycled with it, they'd go with the
+    // wrong file (D192). A version's file has none of its own, so they
+    // stay unrecorded, and any recorded before are forgotten.
+    let versions = movies::movie_versions(pool, Some(&[movie_id])).await?;
+    let version_stems: Vec<String> = if versions.is_empty() {
+        Vec::new()
+    } else {
+        movies::movie_version_files(pool, &[movie_id])
+            .await?
+            .iter()
+            .map(|found| stem_of(Path::new(&found.file.relative_path)))
+            .collect()
+    };
+    let version_names: Vec<&str> = versions
+        .iter()
+        .map(|version| version.name.as_str())
+        .collect();
+    let of_version = |relative: &str| is_version_extra(relative, &version_stems, &version_names);
     let gone: Vec<i32> = stored
         .iter()
-        .filter(|extra| !on_disk.contains(&extra.relative_path))
+        .filter(|extra| !on_disk.contains(&extra.relative_path) || of_version(&extra.relative_path))
         .map(|extra| extra.id)
         .collect();
     if !gone.is_empty() {
@@ -531,7 +569,7 @@ pub async fn import_existing_movie_extras(
     {
         let path = movie_path.join(relative);
         let extension = extension_of(&path);
-        if extension.is_empty() {
+        if extension.is_empty() || of_version(relative) {
             continue;
         }
         let subtitle = is_subtitle(&extension);
@@ -729,5 +767,28 @@ mod tests {
         );
         assert_eq!(language, MovieLanguage::ENGLISH.id);
         assert_eq!(tags, ["forced"]);
+    }
+
+    #[test]
+    fn a_versions_extras_arent_the_main_files() {
+        let stems = ["Possible Heist (2021) Bluray-2160p - 4K".to_owned()];
+        let names = ["4K", "Remux"];
+        for of_version in [
+            "Possible Heist (2021) Bluray-2160p - 4K.en.srt",
+            "Subs/possible heist (2021) bluray-2160p - 4k.forced.srt",
+            "Possible Heist (2021) - Remux.en.srt",
+            "Possible Heist (2021) - REMUX.nfo",
+        ] {
+            assert!(is_version_extra(of_version, &stems, &names), "{of_version}");
+        }
+        for main in [
+            "Possible Heist (2021) Bluray-1080p.en.srt",
+            "Possible.Heist.2021.1080p.BluRay.x264-GRP.srt",
+            "Possible Heist (2021) - 4K Fans.en.srt",
+            "movie.nfo",
+        ] {
+            assert!(!is_version_extra(main, &stems, &names), "{main}");
+        }
+        assert!(!is_version_extra("Possible Heist - 4K.en.srt", &[], &[]));
     }
 }

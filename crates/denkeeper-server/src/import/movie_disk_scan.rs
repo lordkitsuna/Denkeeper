@@ -15,7 +15,7 @@ use crate::import::movie_import_decision::{
     MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
 };
 use crate::import::movie_import_download::{movie_quality_titles, naming_movie_of};
-use crate::movie_search::movie_release_search::{load_movie, load_movie_version};
+use crate::movie_search::movie_release_search::{MovieShared, load_movie, load_versions_in};
 
 /// What a scan changed.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -154,7 +154,13 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
     // A version's file (D186), recorded or named so, is never the main
     // one: it is left out of what the main file may be chosen from.
     let versions = movies::movie_versions(pool, Some(&[movie_id])).await?;
-    let version_files = movies::movie_version_files(pool, &[movie_id]).await?;
+    // A movie without versions has no version files (D192: one query
+    // less per movie of a rescan of every movie).
+    let version_files = if versions.is_empty() {
+        Vec::new()
+    } else {
+        movies::movie_version_files(pool, &[movie_id]).await?
+    };
     let all_found = found.clone();
     // A version's file gone from disk loses its record, as the main's.
     for known in &version_files {
@@ -270,7 +276,15 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
     // A file named for a version becomes the version's when it has none
     // still on disk, or when the found one is better (D186).
     if !versions.is_empty() {
-        result.added += adopt_version_files(pool, &loaded.row, &versions, &all_found).await?;
+        result.added += adopt_version_files(
+            pool,
+            &loaded.row,
+            versions,
+            &all_found,
+            &stored,
+            &version_files,
+        )
+        .await?;
     }
 
     // Radarr's `MovieScannedEvent`: the extras already in the folder.
@@ -298,7 +312,7 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
 
 /// Whether a found file is one of the movie's versions': recorded as
 /// one, or named with a version's ending.
-fn belongs_to_version(
+pub(crate) fn belongs_to_version(
     file: &FoundFile,
     versions: &[movies::MovieVersionRow],
     version_files: &[movies::MovieVersionFile],
@@ -322,27 +336,23 @@ fn belongs_to_version(
 
 /// The scan's step for extra versions: each version's unrecorded files
 /// (named with its ending) judged by the version's judge, the best
-/// recorded as the version's file. Returns how many were recorded.
+/// recorded as the version's file. `main` and `recorded` are the main
+/// file's and the versions' records as the scan found them. Returns how
+/// many were recorded.
 async fn adopt_version_files(
     pool: &PgPool,
     movie: &movies::MovieRow,
-    versions: &[movies::MovieVersionRow],
+    versions: Vec<movies::MovieVersionRow>,
     found: &[FoundFile],
+    main: &[movies::MovieFileRow],
+    recorded: &[movies::MovieVersionFile],
 ) -> Result<usize, sqlx::Error> {
-    let main = movies::movie_files(pool, Some(&[movie.id]), None).await?;
-    let recorded = movies::movie_version_files(pool, &[movie.id]).await?;
     let names: Vec<&str> = versions
         .iter()
         .map(|version| version.name.as_str())
         .collect();
-    let media = crate::media_settings::media_management(pool).await?;
-    let naming = movies::movie_naming_config(pool).await?;
-    let naming_movie = naming_movie_of(pool, movie).await?;
-    let quality_titles = movie_quality_titles(pool).await?;
-    let siblings: Vec<PathBuf> = found.iter().map(|file| file.path.clone()).collect();
-    let folder = PathBuf::from(&movie.path);
-    let mut added = 0;
-    for version in versions {
+    let mut wanted: Vec<(i32, Vec<FoundFile>)> = Vec::new();
+    for version in &versions {
         let candidates: Vec<FoundFile> = found
             .iter()
             .filter(|file| {
@@ -363,12 +373,36 @@ async fn adopt_version_files(
             })
             .cloned()
             .collect();
-        if candidates.is_empty() {
-            continue;
+        if !candidates.is_empty() {
+            wanted.push((version.id, candidates));
         }
-        let Some(loaded) = load_movie_version(pool, movie.id, version.id).await? else {
+    }
+    if wanted.is_empty() {
+        return Ok(0);
+    }
+    let media = crate::media_settings::media_management(pool).await?;
+    let naming = movies::movie_naming_config(pool).await?;
+    let naming_movie = naming_movie_of(pool, movie).await?;
+    let quality_titles = movie_quality_titles(pool).await?;
+    let siblings: Vec<PathBuf> = found.iter().map(|file| file.path.clone()).collect();
+    let folder = PathBuf::from(&movie.path);
+    // The judges of the versions with files to judge, from one read of
+    // the shared parts and of the movie (D192).
+    let judged: Vec<movies::MovieVersionRow> = versions
+        .into_iter()
+        .filter(|version| wanted.iter().any(|(id, _)| *id == version.id))
+        .collect();
+    let shared = MovieShared::load(pool).await?;
+    let judges = load_versions_in(pool, movie.id, judged, &shared).await?;
+    let mut added = 0;
+    for loaded in judges {
+        let Some(version) = &loaded.version else {
             continue;
         };
+        let Some(at) = wanted.iter().position(|(id, _)| *id == version.id) else {
+            continue;
+        };
+        let (_, candidates) = wanted.swap_remove(at);
         let context = MovieImportContext {
             judge: &loaded.judge,
             movie_path: &folder,

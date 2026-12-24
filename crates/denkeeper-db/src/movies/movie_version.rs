@@ -135,17 +135,30 @@ pub async fn update_movie_version(
     Ok(())
 }
 
+/// What [`delete_movie_version`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovieVersionDeletion {
+    Deleted,
+    /// The movie has no such version.
+    NotFound,
+    /// A download of the version is still in the queue: nothing deleted
+    /// (D186), since the download would lose where it goes.
+    InQueue,
+}
+
 /// Deletes a version of `movie_id` with its file's record and its
-/// history, which would otherwise read as the main version's; false when
-/// there was none. Its tracked downloads stay, unlinked: deleted, the
-/// next poll would find a finished one in the client again as a new
-/// download to import, and the finished ones nothing judges or imports
-/// again. (Ones still in the queue are refused by the caller.)
+/// history, which would otherwise read as the main version's. Its
+/// tracked downloads stay, unlinked: deleted, the next poll would find a
+/// finished one in the client again as a new download to import, and the
+/// finished ones nothing judges or imports again. One still in the queue
+/// refuses the deletion; they are counted once the version's row is
+/// locked, so a grab can't link one to it in the meantime (D192: a grab
+/// linking it waits for the lock, then finds the version gone).
 pub async fn delete_movie_version(
     pool: &PgPool,
     movie_id: i32,
     id: i32,
-) -> Result<bool, sqlx::Error> {
+) -> Result<MovieVersionDeletion, sqlx::Error> {
     let mut transaction = pool.begin().await?;
     let found = sqlx::query_scalar!(
         "SELECT id FROM movie_versions WHERE id = $2 AND movie_id = $1 FOR UPDATE",
@@ -155,7 +168,10 @@ pub async fn delete_movie_version(
     .fetch_optional(&mut *transaction)
     .await?;
     if found.is_none() {
-        return Ok(false);
+        return Ok(MovieVersionDeletion::NotFound);
+    }
+    if version_downloads_in_queue(&mut *transaction, id).await? > 0 {
+        return Ok(MovieVersionDeletion::InQueue);
     }
     sqlx::query!(
         "DELETE FROM movie_history
@@ -168,7 +184,7 @@ pub async fn delete_movie_version(
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await?;
-    Ok(true)
+    Ok(MovieVersionDeletion::Deleted)
 }
 
 /// The version files of `movie_ids`, ordered by id.
@@ -310,6 +326,76 @@ pub async fn version_downloads_in_queue(
     )
     .fetch_one(executor)
     .await
+}
+
+/// A download of a movie the clients still list (not gone), with the
+/// version it is for: what a grab for one version checks against the
+/// others' (D192).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackedMovieDownload {
+    pub download_client_id: i32,
+    pub download_id: String,
+    /// The client's title.
+    pub title: String,
+    /// The release title it was grabbed as.
+    pub matched_title: Option<String>,
+    /// `None` for the main version's.
+    pub version_id: Option<i32>,
+}
+
+/// `movie_id`'s downloads the clients still list, in any state.
+pub async fn movie_tracked_downloads(
+    executor: impl PgExecutor<'_>,
+    movie_id: i32,
+) -> Result<Vec<TrackedMovieDownload>, sqlx::Error> {
+    sqlx::query_as!(
+        TrackedMovieDownload,
+        r#"
+        SELECT d.download_client_id, d.download_id, d.title, d.matched_title,
+               v.version_id AS "version_id?"
+        FROM tracked_downloads d
+        LEFT JOIN tracked_download_versions v ON v.tracked_download_id = d.id
+        WHERE d.movie_id = $1 AND d.gone_at IS NULL
+        ORDER BY d.id
+        "#,
+        movie_id,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+/// Which version a tracked download is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadOwner {
+    Main,
+    Version(i32),
+}
+
+/// Whose `movie_id`'s download `download_id` of the client is, when the
+/// client still lists it; its row locked until the transaction ends, so
+/// a grab recording the same download for another version waits (D192).
+pub async fn tracked_download_owner(
+    connection: &mut PgConnection,
+    movie_id: i32,
+    download_client_id: i32,
+    download_id: &str,
+) -> Result<Option<DownloadOwner>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"
+        SELECT v.version_id AS "version_id?"
+        FROM tracked_downloads d
+        LEFT JOIN tracked_download_versions v ON v.tracked_download_id = d.id
+        WHERE d.download_client_id = $1 AND d.download_id = $2 AND d.movie_id = $3
+          AND d.gone_at IS NULL
+        FOR UPDATE OF d
+        "#,
+        download_client_id,
+        download_id,
+        movie_id,
+    )
+    .fetch_optional(connection)
+    .await?;
+    Ok(row.map(|row| row.version_id.map_or(DownloadOwner::Main, DownloadOwner::Version)))
 }
 
 /// A version's history, newest first: the version's rows of

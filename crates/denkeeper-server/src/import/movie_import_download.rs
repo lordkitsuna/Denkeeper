@@ -726,7 +726,11 @@ impl Placement<'_> {
             }
         };
         let mut data = Map::new();
-        data.insert("fileId".to_owned(), json!(file_id.to_string()));
+        // A version's file id is no Radarr movie file's (D192): a client
+        // reading the history would take it for another movie's file.
+        if version.is_none() {
+            data.insert("fileId".to_owned(), json!(file_id.to_string()));
+        }
         data.insert(
             "droppedPath".to_owned(),
             json!(decision.file.path.to_string_lossy()),
@@ -792,10 +796,15 @@ impl Placement<'_> {
         }
         let mut notice =
             notice_builder::movie_notice(&mut transaction, Event::Download, movie.id).await?;
+        // The connections see a version's file without an id (D192): a
+        // version file's id is no Radarr movie file's, and a consumer
+        // acting on it would act on another movie's file. Its path still
+        // tells a media server what to scan.
+        let notice_id = |id: i32| if version.is_none() { id } else { 0 };
         let mut file = notice_builder::movie_notice_file(
             &movie.path,
             &MovieFileRow {
-                id: file_id,
+                id: notice_id(file_id),
                 movie_id: movie.id,
                 relative_path: relative_path.to_owned(),
                 size: decision.file.size,
@@ -824,7 +833,11 @@ impl Placement<'_> {
         notice.file = Some(file);
         notice.replaced_files = replaced
             .iter()
-            .map(|old| notice_builder::movie_notice_file(&movie.path, old))
+            .map(|old| {
+                let mut shown = notice_builder::movie_notice_file(&movie.path, old);
+                shown.id = notice_id(old.id);
+                shown
+            })
             .collect();
         if let Some(tracked) = self.tracked {
             notice.release = Some(NoticeRelease {

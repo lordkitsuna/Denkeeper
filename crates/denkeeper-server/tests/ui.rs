@@ -6636,6 +6636,30 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         "{}",
         page.body
     );
+    // A new name renames the version's file with it (D192), and back.
+    for (name, form) in [("4K DV", "4K+DV"), ("4K HDR", "4K+HDR")] {
+        let renamed = signed_in(
+            &app,
+            "POST",
+            &format!("/movies/{slug}/versions/{version}"),
+            &cookie,
+            Some(&format!("name={form}&qualityProfileId={profile}")),
+        )
+        .await;
+        assert_eq!(
+            renamed.location.as_deref(),
+            Some(format!("/movies/{slug}?notice=versionSaved").as_str()),
+            "{}",
+            renamed.body
+        );
+        let relative = format!("Possible Heist (2021) - {name}.mkv");
+        assert!(movie_folder.join(&relative).exists(), "{relative}");
+        let recorded = denkeeper_db::movies::movie_version_files(&pool, &[movie_id])
+            .await
+            .unwrap();
+        assert_eq!(recorded[0].file.relative_path, relative);
+    }
+    assert!(!movie_folder.join("Possible Heist (2021) - 4K DV.mkv").exists());
     let deleted = signed_in(
         &app,
         "POST",
