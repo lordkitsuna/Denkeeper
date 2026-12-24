@@ -290,6 +290,7 @@ pub async fn process_path(
         mode,
         artist_id,
         tracked,
+        &[],
     )
     .await?;
     Ok(ProcessedPath {
@@ -338,7 +339,17 @@ async fn process_folder(
     let results = if files.is_empty() {
         Ok(Vec::new())
     } else {
-        decide_and_import(pool, files, folder_info, mode, artist_id, tracked).await
+        let cut_tracks = cut.tracks();
+        decide_and_import(
+            pool,
+            files,
+            folder_info,
+            mode,
+            artist_id,
+            tracked,
+            &cut_tracks,
+        )
+        .await
     };
     cut.clean_up().await;
     let results = results?;
@@ -366,7 +377,8 @@ async fn process_folder(
     })
 }
 
-/// The files decided with the artist overridden, then imported.
+/// The files decided with the artist overridden, then imported;
+/// `cut_tracks` are those cut from cue sheet images (always moved).
 async fn decide_and_import(
     pool: &PgPool,
     files: Vec<PathBuf>,
@@ -374,6 +386,7 @@ async fn decide_and_import(
     mode: ImportMode,
     artist_id: i32,
     tracked: Option<&TrackedDownload>,
+    cut_tracks: &[PathBuf],
 ) -> Result<Vec<MusicImportResult>, sqlx::Error> {
     let request = MusicImportRequest {
         download: tracked.map(|tracked| DownloadSource {
@@ -417,6 +430,7 @@ async fn decide_and_import(
             .transfer(tracked, media.copy_using_hardlinks)
             .strict(crate::media_settings::hardlinks_only(pool).await?),
         folder: folder.as_ref(),
+        cut_tracks,
     };
     import_approved_tracks(pool, decisions, &options).await
 }

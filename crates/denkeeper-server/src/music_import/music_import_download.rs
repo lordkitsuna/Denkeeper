@@ -187,6 +187,7 @@ pub async fn import_music_download(
         let client = downloads::download_client(pool, tracked.download_client_id)
             .await?
             .map(|client| (client.definition.name, client.definition.implementation));
+        let cut_tracks = cut.tracks();
         let options = ImportOptions {
             replace_existing: true,
             download: Some(ImportedDownload {
@@ -198,6 +199,7 @@ pub async fn import_music_download(
             mode: download_mode(tracked, media.copy_using_hardlinks)
                 .strict(crate::media_settings::hardlinks_only(pool).await?),
             folder: folder.as_ref(),
+            cut_tracks: &cut_tracks,
         };
         import_approved_tracks(pool, decisions, &options).await
     }
