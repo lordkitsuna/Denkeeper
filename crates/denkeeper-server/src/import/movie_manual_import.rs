@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::import::import_decision::Outcome;
 use crate::import::import_download::{download_mode, free_space};
 use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::movie_disk_scan::belongs_to_version;
 use crate::import::movie_import_decision::{
     ChosenMovieFile, MovieFileDecision, MovieImportContext, decide_chosen_movie_file,
     decide_movie_file,
@@ -36,7 +37,7 @@ use crate::import::movie_import_download::{Placement, movie_quality_titles, nami
 use crate::import::source_folder;
 use crate::import::transfer::Mode;
 use crate::movie_search::movie_decision::file_formats;
-use crate::movie_search::movie_release_search::{LoadedMovie, load_movie};
+use crate::movie_search::movie_release_search::{LoadedMovie, load_movie, load_movie_version};
 
 /// Radarr's limit: a folder holding more videos than this, for no known
 /// movie, is listed without judging them.
@@ -129,10 +130,12 @@ impl MovieManualItem {
     }
 }
 
-/// A movie and what its decisions read, loaded once per request.
+/// A movie, or one of its extra versions (D186), and what its decisions
+/// read, loaded once per request.
 struct MovieState {
     loaded: LoadedMovie,
     naming_movie: NamingMovie,
+    /// The movie's file, or the version's.
     stored: Option<MovieFileRow>,
     free_space: Option<i64>,
 }
@@ -143,6 +146,30 @@ struct DownloadFacts<'a> {
     /// Its title, parsed (`DownloadClientMovieInfo`).
     parsed: Option<ParsedMovieInfo>,
     grabs: Vec<MovieHistoryRow>,
+    /// The extra version it was grabbed for (D186).
+    version: Option<i32>,
+}
+
+impl DownloadFacts<'_> {
+    /// The version `movie_id`'s files from the download go to: the
+    /// download's own when it is the download's movie, else the main one
+    /// (D192).
+    fn version_for(&self, movie_id: i32) -> Option<i32> {
+        self.version
+            .filter(|_| self.tracked.movie_id == Some(movie_id))
+    }
+}
+
+/// The extra version a tracked download was grabbed for (D186); `None`
+/// for the main one's.
+async fn download_version(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+) -> Result<Option<i32>, sqlx::Error> {
+    Ok(movies::download_versions(pool, &[tracked.id])
+        .await?
+        .first()
+        .map(|(_, version)| *version))
 }
 
 /// One listing, reprocessing or import: the library's titles, the
@@ -157,7 +184,8 @@ pub struct MovieManualImport<'a> {
     hardlinks_only: bool,
     naming: MovieNamingConfig,
     quality_titles: HashMap<i32, String>,
-    movies: HashMap<i32, MovieState>,
+    /// By movie and version (`None`: the main one).
+    movies: HashMap<(i32, Option<i32>), MovieState>,
 }
 
 impl<'a> MovieManualImport<'a> {
@@ -185,23 +213,41 @@ impl<'a> MovieManualImport<'a> {
         })
     }
 
-    async fn movie_state(&mut self, movie_id: i32) -> Result<Option<&MovieState>, sqlx::Error> {
-        if !self.movies.contains_key(&movie_id) {
-            let Some(loaded) = load_movie(self.pool, movie_id).await? else {
+    /// The movie's state, or its extra version's (D186): judged by the
+    /// version's judge, against the version's file.
+    async fn movie_state(
+        &mut self,
+        movie_id: i32,
+        version: Option<i32>,
+    ) -> Result<Option<&MovieState>, sqlx::Error> {
+        let key = (movie_id, version);
+        if !self.movies.contains_key(&key) {
+            let loaded = match version {
+                None => load_movie(self.pool, movie_id).await?,
+                Some(version) => load_movie_version(self.pool, movie_id, version).await?,
+            };
+            let Some(loaded) = loaded else {
                 return Ok(None);
             };
             let naming_movie = naming_movie_of(self.pool, &loaded.row).await?;
-            let stored = movies::movie_files(self.pool, Some(&[movie_id]), None)
-                .await?
-                .into_iter()
-                .next();
+            let stored = match version {
+                None => movies::movie_files(self.pool, Some(&[movie_id]), None)
+                    .await?
+                    .into_iter()
+                    .next(),
+                Some(version) => movies::movie_version_files(self.pool, &[movie_id])
+                    .await?
+                    .into_iter()
+                    .find(|found| found.version_id == version)
+                    .map(|found| found.file),
+            };
             let path = loaded.row.path.clone();
             let free_space = tokio::task::spawn_blocking(move || free_space(&path))
                 .await
                 .ok()
                 .flatten();
             self.movies.insert(
-                movie_id,
+                key,
                 MovieState {
                     loaded,
                     naming_movie,
@@ -210,7 +256,7 @@ impl<'a> MovieManualImport<'a> {
                 },
             );
         }
-        Ok(self.movies.get(&movie_id))
+        Ok(self.movies.get(&key))
     }
 
     /// Radarr's `ParsingService.GetMovie` over the library; several fitting
@@ -241,9 +287,11 @@ impl<'a> MovieManualImport<'a> {
         }
     }
 
+    /// `version`: the extra version the download was grabbed for.
     async fn download_facts<'t>(
         &self,
         tracked: &'t TrackedDownload,
+        version: Option<i32>,
     ) -> Result<DownloadFacts<'t>, sqlx::Error> {
         let title = tracked
             .matched_title
@@ -256,11 +304,14 @@ impl<'a> MovieManualImport<'a> {
                 .await?
                 .into_iter()
                 .collect(),
+            version,
         })
     }
 
     /// Radarr's `GetMediaFiles(movieId)`: the movie's file and the other
-    /// videos in its folder. `None` for a movie that doesn't exist.
+    /// videos in its folder, but for its extra versions' files, recorded
+    /// or named so (the API shows the main version only; D186, D192).
+    /// `None` for a movie that doesn't exist.
     ///
     /// # Errors
     /// The database's.
@@ -268,7 +319,13 @@ impl<'a> MovieManualImport<'a> {
         &mut self,
         movie_id: i32,
     ) -> Result<Option<Vec<MovieManualItem>>, sqlx::Error> {
-        let Some(state) = self.movie_state(movie_id).await? else {
+        let versions = movies::movie_versions(self.pool, Some(&[movie_id])).await?;
+        let version_files = if versions.is_empty() {
+            Vec::new()
+        } else {
+            movies::movie_version_files(self.pool, &[movie_id]).await?
+        };
+        let Some(state) = self.movie_state(movie_id, None).await? else {
             return Ok(None);
         };
         let movie_path = PathBuf::from(&state.loaded.row.path);
@@ -320,7 +377,9 @@ impl<'a> MovieManualImport<'a> {
                 .unwrap_or_default()
         };
         for file in listed {
-            if stored.as_deref() == Some(file.relative_path.as_str()) {
+            if stored.as_deref() == Some(file.relative_path.as_str())
+                || belongs_to_version(&file, &versions, &version_files)
+            {
                 continue;
             }
             items.push(MovieManualItem {
@@ -346,7 +405,10 @@ impl<'a> MovieManualImport<'a> {
         filter_existing: bool,
     ) -> Result<Vec<MovieManualItem>, sqlx::Error> {
         let facts = match download {
-            Some(tracked) => Some(self.download_facts(tracked).await?),
+            Some(tracked) => {
+                let version = download_version(self.pool, tracked).await?;
+                Some(self.download_facts(tracked, version).await?)
+            }
             None => None,
         };
         let root = path.to_path_buf();
@@ -535,7 +597,8 @@ impl<'a> MovieManualImport<'a> {
     }
 
     /// Radarr's `GetImportDecisions` for files of one movie; with
-    /// `filter_existing` its own file is left out.
+    /// `filter_existing` its own file is left out. A download's files for
+    /// its movie are judged for the version it was grabbed for (D192).
     async fn judge_files(
         &mut self,
         movie_id: i32,
@@ -544,13 +607,14 @@ impl<'a> MovieManualImport<'a> {
         download: Option<&DownloadFacts<'_>>,
         filter_existing: bool,
     ) -> Result<Vec<MovieManualItem>, sqlx::Error> {
-        if self.movie_state(movie_id).await?.is_none() {
+        let version = download.and_then(|facts| facts.version_for(movie_id));
+        if self.movie_state(movie_id, version).await?.is_none() {
             return Ok(files
                 .iter()
                 .map(|file| MovieManualItem::unknown_movie(file, file.relative_path.clone()))
                 .collect());
         }
-        let state = &self.movies[&movie_id];
+        let state = &self.movies[&(movie_id, version)];
         let movie_path = PathBuf::from(&state.loaded.row.path);
         let stored = state
             .stored
@@ -602,13 +666,19 @@ impl<'a> MovieManualImport<'a> {
             None => None,
         };
         let facts = match &tracked {
-            Some(tracked) => Some(self.download_facts(tracked).await?),
+            Some(tracked) => {
+                let version = download_version(self.pool, tracked).await?;
+                Some(self.download_facts(tracked, version).await?)
+            }
             None => None,
         };
-        if self.movie_state(request.movie_id).await?.is_none() {
+        let version = facts
+            .as_ref()
+            .and_then(|facts| facts.version_for(request.movie_id));
+        if self.movie_state(request.movie_id, version).await?.is_none() {
             return Ok(None);
         }
-        let state = &self.movies[&request.movie_id];
+        let state = &self.movies[&(request.movie_id, version)];
         let path = PathBuf::from(&request.path);
         let size = {
             let path = path.clone();
@@ -777,13 +847,17 @@ fn import_mode(text: Option<&str>) -> Option<Mode> {
 
 impl MovieManualImport<'_> {
     /// Imports one picked file (Radarr's `ManualImportService.Execute` for
-    /// one file, then `ImportApprovedMovie`). `Ok(Err(reason))` when it
-    /// couldn't be.
+    /// one file, then `ImportApprovedMovie`). `version` is the extra
+    /// version a download of the movie was grabbed for: the file becomes
+    /// that version's, as the download's import would make it (D186,
+    /// D192). A file of one of the movie's versions, already in its
+    /// folder, isn't taken. `Ok(Err(reason))` when it couldn't be.
     async fn import_one(
         &mut self,
         file: &ImportFile,
         mode: Option<Mode>,
         tracked: Option<&TrackedDownload>,
+        version: Option<i32>,
     ) -> Result<Result<i32, String>, sqlx::Error> {
         let path = PathBuf::from(&file.path);
         let size = {
@@ -797,19 +871,41 @@ impl MovieManualImport<'_> {
             return Ok(Err(format!("File not found: {}", file.path)));
         };
         let facts = match tracked {
-            Some(tracked) => Some(self.download_facts(tracked).await?),
+            Some(tracked) => Some(self.download_facts(tracked, version).await?),
             None => None,
         };
         // Fresh: an earlier file of the command may have changed it.
-        self.movies.remove(&file.movie_id);
-        if self.movie_state(file.movie_id).await?.is_none() {
+        let key = (file.movie_id, version);
+        self.movies.remove(&key);
+        if self.movie_state(file.movie_id, version).await?.is_none() {
             return Ok(Err(format!("Movie {} not found", file.movie_id)));
         }
-        let state = &self.movies[&file.movie_id];
+        let state = &self.movies[&key];
         let movie_path = PathBuf::from(&state.loaded.row.path);
         let existing_file = !state.loaded.row.path.is_empty()
             && path != movie_path
             && path.starts_with(&movie_path);
+        // A version's file stays the version's (D192): made the main file
+        // it would be in both, and the next import of either would recycle
+        // the other's.
+        if existing_file {
+            let versions = movies::movie_versions(self.pool, Some(&[file.movie_id])).await?;
+            if !versions.is_empty() {
+                let version_files = movies::movie_version_files(self.pool, &[file.movie_id]).await?;
+                let in_folder = FoundFile {
+                    relative_path: path
+                        .strip_prefix(&movie_path)
+                        .map(|relative| relative.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    path: path.clone(),
+                    size,
+                    modified: None,
+                };
+                if belongs_to_version(&in_folder, &versions, &version_files) {
+                    return Ok(Err("File is an extra version's file of the movie".to_owned()));
+                }
+            }
+        }
         let folder_name = file
             .folder_name
             .as_deref()
@@ -990,19 +1086,17 @@ pub async fn run_movie_manual_import(pool: &PgPool, command: &Command) -> Handle
 
 /// Imports each file; see [`run_movie_manual_import`]. One file per movie,
 /// as Radarr's `ImportApprovedMovie` imports one: a later file for a movie
-/// already imported in the command is skipped.
+/// already imported in the command is skipped. A download grabbed for an
+/// extra version imports into the version (D192), one file per version.
 async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -> HandlerResult {
     let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let mut manual = MovieManualImport::load(pool).await.map_err(database)?;
     let mut imported = 0;
     let mut failures = Vec::new();
-    let mut done_movies = Vec::new();
+    // (movie, version) imported.
+    let mut done_movies: Vec<(i32, Option<i32>)> = Vec::new();
     let mut by_download: Vec<DownloadImports> = Vec::new();
     for file in files {
-        if done_movies.contains(&file.movie_id) {
-            failures.push(format!("{}: Movie has already been imported", file.path));
-            continue;
-        }
         let tracked = match file
             .download_id
             .as_deref()
@@ -1017,14 +1111,24 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
             .map_err(database)?,
             None => None,
         };
+        let version = match &tracked {
+            Some(tracked) if tracked.movie_id == Some(file.movie_id) => {
+                download_version(pool, tracked).await.map_err(database)?
+            }
+            _ => None,
+        };
+        if done_movies.contains(&(file.movie_id, version)) {
+            failures.push(format!("{}: Movie has already been imported", file.path));
+            continue;
+        }
         match manual
-            .import_one(file, mode, tracked.as_ref())
+            .import_one(file, mode, tracked.as_ref(), version)
             .await
             .map_err(database)?
         {
             Ok(file_id) => {
                 imported += 1;
-                done_movies.push(file.movie_id);
+                done_movies.push((file.movie_id, version));
                 tracing::info!(path = %file.path, file_id, "movie manually imported");
                 if let Some(tracked) = tracked {
                     match by_download

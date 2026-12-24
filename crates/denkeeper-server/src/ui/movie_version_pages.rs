@@ -8,10 +8,13 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use denkeeper_db::movies::{self, MovieVersionFile, MovieVersionRow, SaveMovieVersionError};
+use denkeeper_db::movies::{
+    self, MovieVersionDeletion, MovieVersionFile, MovieVersionRow, SaveMovieVersionError,
+};
 
 use crate::api::api_error::ApiError;
 use crate::client_info::ClientInfo;
+use crate::import::movie_rename::rename_version_file;
 use crate::ui::delay_profile_pages::{field, posted};
 use crate::ui::movie_pages::movie_by_slug;
 use crate::ui::page_frame;
@@ -132,7 +135,8 @@ pub async fn add(State(ui): State<UiState>, Path(slug): Path<String>, body: Byte
     }
 }
 
-/// `POST /movies/{slug}/versions/{id}`: changes a version.
+/// `POST /movies/{slug}/versions/{id}`: changes a version. A new name
+/// renames its file's ending with it (D192).
 pub async fn update(
     State(ui): State<UiState>,
     Path((slug, version)): Path<(String, i32)>,
@@ -149,10 +153,30 @@ pub async fn update(
         )
             .into_response();
     };
-    match movies::update_movie_version(&ui.pool, id, version, &name, profile, monitored).await {
-        Ok(()) => back(&ui, &slug, "versionSaved"),
-        Err(error) => refused(&error),
+    let old_name = match movies::movie_version(&ui.pool, id, version).await {
+        Ok(Some(old)) => old.name,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    if let Err(error) =
+        movies::update_movie_version(&ui.pool, id, version, &name, profile, monitored).await
+    {
+        return refused(&error);
     }
+    if old_name != name {
+        match rename_version_file(&ui.pool, id, version, &old_name, &name).await {
+            Ok(Ok(())) => {}
+            Ok(Err(problem)) => {
+                return (
+                    StatusCode::CONFLICT,
+                    format!("The version was saved, but its file wasn't renamed: {problem}"),
+                )
+                    .into_response();
+            }
+            Err(error) => return page_frame::server_error(&error),
+        }
+    }
+    back(&ui, &slug, "versionSaved")
 }
 
 /// `POST /movies/{slug}/versions/{id}/delete`: removes a version.
@@ -178,28 +202,46 @@ pub async fn delete(
     }
     // Its file goes to the recycle bin first: left behind, a file named
     // for a version that's gone could be taken as the main one.
-    if let Err(response) = delete_version_file(&ui, id, version).await {
-        return response;
+    let had_file = match delete_version_file(&ui, id, version).await {
+        Ok(had_file) => had_file,
+        Err(response) => return response,
+    };
+    // Dry run (D178): the file's deletion is only planned, so the version
+    // stays with it (D192).
+    if had_file && crate::dry_run::active() {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Dry run mode: the version's file is only planned to go, so the version stays.",
+        )
+            .into_response();
     }
+    // Counted again with the version locked: a grab may have linked a
+    // download since the check above (D192).
     match movies::delete_movie_version(&ui.pool, id, version).await {
-        Ok(true) => back(&ui, &slug, "versionDeleted"),
-        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Ok(MovieVersionDeletion::Deleted) => back(&ui, &slug, "versionDeleted"),
+        Ok(MovieVersionDeletion::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Ok(MovieVersionDeletion::InQueue) => (
+            StatusCode::BAD_REQUEST,
+            "The version has downloads in the queue; remove them first.",
+        )
+            .into_response(),
         Err(error) => page_frame::server_error(&error),
     }
 }
 
-/// Deletes the version's file, if it has one, to the recycle bin.
-async fn delete_version_file(ui: &UiState, movie_id: i32, version: i32) -> Result<(), Response> {
+/// Deletes the version's file, if it has one, to the recycle bin (only
+/// planned in dry run mode); true when it had one.
+async fn delete_version_file(ui: &UiState, movie_id: i32, version: i32) -> Result<bool, Response> {
     let files = movies::movie_version_files(&ui.pool, &[movie_id])
         .await
         .map_err(|error| page_frame::server_error(&error))?;
     let Some(found) = files.into_iter().find(|found| found.version_id == version) else {
-        return Ok(());
+        return Ok(false);
     };
     match crate::api::movie_file_routes::delete_files_of(&ui.pool, &[found.file], Some(version))
         .await
     {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(true),
         Err(ApiError::Conflict(message)) => Err((StatusCode::BAD_REQUEST, message).into_response()),
         Err(error) => Err(page_frame::server_error(&format!("{error:?}"))),
     }
@@ -221,7 +263,7 @@ pub async fn delete_file(
         Err(error) => return page_frame::server_error(&error),
     }
     match delete_version_file(&ui, id, version).await {
-        Ok(()) => back(&ui, &slug, "fileDeleted"),
+        Ok(_) => back(&ui, &slug, "fileDeleted"),
         Err(response) => response,
     }
 }

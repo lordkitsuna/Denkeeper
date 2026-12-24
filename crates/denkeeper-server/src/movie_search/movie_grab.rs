@@ -7,7 +7,7 @@
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::downloads::{self, DownloadClientRow, MovieGrab};
 use denkeeper_db::indexers;
-use denkeeper_db::movies::NewMovieHistory;
+use denkeeper_db::movies::{DownloadOwner, NewMovieHistory, TrackedMovieDownload};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{AddRequest, SeedGoal};
 use denkeeper_indexers::DownloadProtocol;
@@ -41,6 +41,34 @@ pub struct MovieGrabRequest {
     pub source: ReleaseSource,
 }
 
+/// Why a grab of a release another version of the movie has in a client
+/// is refused (D192).
+const ANOTHER_VERSIONS: &str = "Release is already in the queue for another version of the movie";
+
+/// Whether the release (its title and, for a torrent, its hash) is one of
+/// `tracked`, the movie's downloads, for another version than `version`
+/// (`None`: the main one).
+fn queued_for_another_version(
+    title: &str,
+    info_hash: Option<&str>,
+    version: Option<i32>,
+    tracked: &[TrackedMovieDownload],
+) -> bool {
+    tracked
+        .iter()
+        .filter(|download| download.version_id != version)
+        .any(|download| {
+            download.title.eq_ignore_ascii_case(title)
+                || download
+                    .matched_title
+                    .as_deref()
+                    .is_some_and(|matched| matched.eq_ignore_ascii_case(title))
+                || info_hash.is_some_and(|hash| {
+                    !hash.is_empty() && download.download_id.eq_ignore_ascii_case(hash)
+                })
+        })
+}
+
 /// Radarr's `IsRecentMovie`: released physically or digitally in the last
 /// 21 days, or in cinemas in the last 120.
 #[must_use]
@@ -64,6 +92,19 @@ pub fn is_recent_movie(
 /// the database's.
 pub async fn grab_movie(pool: &PgPool, request: &MovieGrabRequest) -> Result<String, GrabError> {
     let release = &request.decision.release;
+    // Each version's judge sees only its own downloads (D186): the same
+    // release queued for another version of the movie isn't sent again,
+    // where the client would hand back the download already there and
+    // the grab would take it from that version (D192).
+    let tracked = denkeeper_db::movies::movie_tracked_downloads(pool, request.movie_id).await?;
+    if queued_for_another_version(
+        &release.title,
+        release.info_hash.as_deref(),
+        request.version_id,
+        &tracked,
+    ) {
+        return Err(GrabError::Release(ANOTHER_VERSIONS.to_owned()));
+    }
     let protocol = release.protocol.as_str();
     let clients = choose_clients(
         pool,
@@ -138,6 +179,27 @@ async fn record(
     let mut transaction = pool.begin().await?;
     let tracked = !download_id.is_empty();
     if tracked {
+        // The client gave back a download it already had for another
+        // version of the movie (a release whose title or hash the check
+        // before sending didn't know): it stays that version's (D192).
+        let owner = denkeeper_db::movies::tracked_download_owner(
+            &mut transaction,
+            request.movie_id,
+            client.id,
+            download_id,
+        )
+        .await?;
+        let wanted = request
+            .version_id
+            .map_or(DownloadOwner::Main, DownloadOwner::Version);
+        if owner.is_some_and(|owner| owner != wanted) {
+            tracing::warn!(
+                title = %release.title,
+                download_id,
+                "the client's download is another version's; grab not recorded"
+            );
+            return Err(GrabError::Release(ANOTHER_VERSIONS.to_owned()));
+        }
         let tracked_id = downloads::record_movie_grab(
             &mut transaction,
             &MovieGrab {
@@ -334,5 +396,48 @@ mod tests {
         assert!(is_recent_movie(days(100), None, None, now));
         assert!(!is_recent_movie(days(121), None, None, now));
         assert!(!is_recent_movie(None, None, None, now));
+    }
+
+    #[test]
+    fn a_release_queued_for_another_version_is_told() {
+        let download = |id: &str, title: &str, version: Option<i32>| TrackedMovieDownload {
+            download_client_id: 1,
+            download_id: id.to_owned(),
+            title: title.to_owned(),
+            matched_title: Some(title.to_owned()),
+            version_id: version,
+        };
+        let tracked = [
+            download("ABCDEF", "Possible.Heist.2021.1080p.BluRay.x264-GRP", None),
+            download("nzo_1", "Possible.Heist.2021.2160p.UHD.x265-UHD", Some(4)),
+        ];
+        let main = "Possible.Heist.2021.1080p.BluRay.x264-GRP";
+        assert!(
+            queued_for_another_version(main, None, Some(4), &tracked),
+            "the main's release, for the version"
+        );
+        assert!(
+            !queued_for_another_version(main, None, None, &tracked),
+            "the main's own: its judge decides"
+        );
+        assert!(
+            queued_for_another_version("Other.Name", Some("abcdef"), Some(4), &tracked),
+            "the same torrent by its hash"
+        );
+        assert!(
+            queued_for_another_version(
+                "possible.heist.2021.2160p.uhd.x265-uhd",
+                None,
+                None,
+                &tracked
+            ),
+            "the version's release, for the main"
+        );
+        assert!(!queued_for_another_version(
+            "Possible.Heist.2021.720p.WEB-DL-NEW",
+            Some(""),
+            Some(4),
+            &tracked
+        ));
     }
 }

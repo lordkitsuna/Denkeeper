@@ -6,7 +6,6 @@ use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
 use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
-use denkeeper_db::downloads;
 use denkeeper_db::movies::{self, MovieRow};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_profiles::movie_profiles::as_quality_model;
@@ -16,7 +15,7 @@ use serde::Deserialize;
 use crate::movie_search::movie_decision::stored_quality;
 use crate::movie_search::movie_process::process_movie_decisions;
 use crate::movie_search::movie_release_search::{
-    MovieBulk, load_movie_in, movie_facts, movie_profile, search_movie_in,
+    MovieBulk, MovieQueue, load_movie_in, movie_facts, movie_profile, search_movie_in,
 };
 use crate::movie_search::movie_version_search::{
     movies_with_wanted_versions, process_versions, search_context,
@@ -61,14 +60,13 @@ pub async fn movies_search(pool: &PgPool, command: &Command) -> HandlerResult {
     )))
 }
 
-/// The movies with a download in the queue.
+/// The movies with a download of their main version in the queue: one
+/// for an extra version doesn't stop the main version's search (D192).
 async fn queued_movies(pool: &PgPool) -> Result<Vec<i32>, CommandError> {
-    Ok(downloads::movie_queue_downloads(pool)
+    Ok(MovieQueue::load(pool)
         .await
         .map_err(database)?
-        .into_iter()
-        .filter_map(|row| row.movie_id)
-        .collect())
+        .main_movies())
 }
 
 /// `MissingMoviesSearchCommand`: monitored movies of a known year without
@@ -236,8 +234,15 @@ async fn search_movies(
     let mut grabbed = 0;
     // Profiles, formats, settings and the library's identities once for
     // all the movies, not per movie.
-    let bulk = MovieBulk::load(pool).await.map_err(database)?;
+    let mut bulk = MovieBulk::load(pool).await.map_err(database)?;
+    let mut first = true;
     for row in movies {
+        // The queue as it is now, once per movie for its judge and its
+        // versions' (D192): this search, and others, grab meanwhile.
+        if !first {
+            bulk.shared.reload_queue(pool).await.map_err(database)?;
+        }
+        first = false;
         let (movie_id, title) = (row.id, row.title);
         let Some(movie) = load_movie_in(pool, row.id, &bulk.shared)
             .await

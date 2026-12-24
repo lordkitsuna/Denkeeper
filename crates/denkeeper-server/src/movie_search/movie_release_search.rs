@@ -9,9 +9,11 @@ use std::sync::Arc;
 use chrono::Utc;
 use denkeeper_api::MediaManagementSettingsResource;
 use denkeeper_db::client_settings::{self, IndexerSettings};
+use denkeeper_db::downloads::TrackedDownload;
 use denkeeper_db::indexers::{self, IndexerRow};
 use denkeeper_db::movies::{
-    self, MovieHistoryRow, MovieQualityDefinitionRow, MovieQualityProfileRow, MovieRow,
+    self, MovieFileRow, MovieHistoryRow, MovieQualityDefinitionRow, MovieQualityProfileRow,
+    MovieRow,
 };
 use denkeeper_db::profiles;
 use denkeeper_db::sqlx::{self, PgPool};
@@ -65,27 +67,13 @@ pub struct LoadedMovie {
 
 /// The movie's file, or the version's, as the upgrade specifications read
 /// it; `None` when it has none.
-async fn movie_file_facts(
-    pool: &PgPool,
+fn movie_file_facts(
     row: &MovieRow,
-    version: Option<&movies::MovieVersionRow>,
+    file: Option<MovieFileRow>,
     profile: &QualityProfile,
     formats: &[CustomFormat],
-) -> Result<Option<MovieFileFacts>, sqlx::Error> {
-    let file = match version {
-        None => movies::movie_files(pool, Some(&[row.id]), None)
-            .await?
-            .into_iter()
-            .next(),
-        Some(version) => movies::movie_version_files(pool, &[row.id])
-            .await?
-            .into_iter()
-            .find(|found| found.version_id == version.id)
-            .map(|found| found.file),
-    };
-    let Some(file) = file else {
-        return Ok(None);
-    };
+) -> Option<MovieFileFacts> {
+    let file = file?;
     let (found, format_score) = file_formats(profile, formats, &movie_facts(row), &file);
     let quality = stored_quality(
         file.quality_id,
@@ -93,13 +81,13 @@ async fn movie_file_facts(
         file.revision_real,
         file.revision_is_repack,
     );
-    Ok(Some(MovieFileFacts {
+    Some(MovieFileFacts {
         quality: as_quality_model(&quality),
         format_names: found.into_iter().map(|(_, name)| name).collect(),
         format_score,
         release_group: file.release_group,
         date_added: file.date_added,
-    }))
+    })
 }
 
 /// Loads `movie_id`'s judge; `None` when there is no such movie.
@@ -108,6 +96,58 @@ async fn movie_file_facts(
 /// The database's; a movie whose profile is gone is `RowNotFound`.
 pub async fn load_movie(pool: &PgPool, movie_id: i32) -> Result<Option<LoadedMovie>, sqlx::Error> {
     load_movie_in(pool, movie_id, &MovieShared::load(pool).await?).await
+}
+
+/// The movies' queue (Radarr's `QueueService`) with the extra version
+/// each download is for (D186), read once for the judges of a command
+/// rather than once per judge (D192).
+pub struct MovieQueue {
+    downloads: Vec<TrackedDownload>,
+    /// Tracked download id to version id, for the versions' downloads.
+    versions: HashMap<i32, i32>,
+}
+
+impl MovieQueue {
+    /// # Errors
+    /// The database's.
+    pub async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
+        let downloads = denkeeper_db::downloads::movie_queue_downloads(pool).await?;
+        let ids: Vec<i32> = downloads.iter().map(|row| row.id).collect();
+        let versions: HashMap<i32, i32> = movies::download_versions(pool, &ids)
+            .await?
+            .into_iter()
+            .collect();
+        Ok(Self {
+            downloads,
+            versions,
+        })
+    }
+
+    /// The version a queued download is for; `None` for the main one.
+    #[must_use]
+    pub fn version_of(&self, tracked_download_id: i32) -> Option<i32> {
+        self.versions.get(&tracked_download_id).copied()
+    }
+
+    /// `movie_id`'s queued downloads for `version` (`None`: the main
+    /// version's).
+    #[must_use]
+    pub fn of(&self, movie_id: i32, version: Option<i32>) -> Vec<&TrackedDownload> {
+        self.downloads
+            .iter()
+            .filter(|row| row.movie_id == Some(movie_id) && self.version_of(row.id) == version)
+            .collect()
+    }
+
+    /// The movies with a download of their main version in the queue.
+    #[must_use]
+    pub fn main_movies(&self) -> Vec<i32> {
+        self.downloads
+            .iter()
+            .filter(|row| self.version_of(row.id).is_none())
+            .filter_map(|row| row.movie_id)
+            .collect()
+    }
 }
 
 /// What every movie's judge reads alike: loaded once by a command that
@@ -119,6 +159,7 @@ pub struct MovieShared {
     delay_profiles: Vec<profiles::DelayProfile>,
     release_profiles: Vec<ReleaseProfile>,
     media: MediaManagementSettingsResource,
+    queue: MovieQueue,
 }
 
 impl MovieShared {
@@ -150,7 +191,18 @@ impl MovieShared {
             delay_profiles: movies::movie_delay_profiles(pool).await?,
             release_profiles,
             media: crate::media_settings::media_management(pool).await?,
+            queue: MovieQueue::load(pool).await?,
         })
+    }
+
+    /// Reads the queue again: for a command that judges movies one after
+    /// another while it, and others, grab.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn reload_queue(&mut self, pool: &PgPool) -> Result<(), sqlx::Error> {
+        self.queue = MovieQueue::load(pool).await?;
+        Ok(())
     }
 }
 
@@ -202,15 +254,125 @@ pub async fn load_version_in(
     load_judge_in(pool, version.movie_id, Some(version), shared).await
 }
 
+/// The judges of several extra versions of `movie_id` (those of
+/// `versions` that are its), in their order: the movie, its free space,
+/// blocklist and version files read once for them all (D192). Empty
+/// when there is no such movie.
+///
+/// # Errors
+/// The database's; `RowNotFound` for a version without its profile.
+pub async fn load_versions_in(
+    pool: &PgPool,
+    movie_id: i32,
+    versions: Vec<movies::MovieVersionRow>,
+    shared: &MovieShared,
+) -> Result<Vec<LoadedMovie>, sqlx::Error> {
+    let versions: Vec<movies::MovieVersionRow> = versions
+        .into_iter()
+        .filter(|version| version.movie_id == movie_id)
+        .collect();
+    if versions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(base) = MovieBase::load(pool, movie_id, shared).await? else {
+        return Ok(Vec::new());
+    };
+    let mut files = movies::movie_version_files(pool, &[movie_id]).await?;
+    let mut loaded = Vec::with_capacity(versions.len());
+    for version in versions {
+        let file = files
+            .iter()
+            .position(|found| found.version_id == version.id)
+            .map(|at| files.swap_remove(at).file);
+        loaded.push(judge_of(pool, &base, Some(version), file, shared).await?);
+    }
+    Ok(loaded)
+}
+
+/// What every judge of one movie, its own and its versions', reads
+/// alike.
+struct MovieBase {
+    row: MovieRow,
+    /// The delay profile for the movie's tags.
+    delay: profiles::DelayProfile,
+    free_space: Option<FreeSpace>,
+    blocklist: Vec<movies::MovieBlocklistRow>,
+}
+
+impl MovieBase {
+    /// `None` when there is no such movie.
+    async fn load(
+        pool: &PgPool,
+        movie_id: i32,
+        shared: &MovieShared,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let Some(row) = movies::movie(pool, movie_id).await? else {
+            return Ok(None);
+        };
+        // Profile 1 always applies when no other does.
+        let delay = profiles::DelayProfile::best_for(&shared.delay_profiles, &row.tags)
+            .cloned()
+            .ok_or(sqlx::Error::RowNotFound)?;
+        let media = &shared.media;
+        let free_space = if media.skip_free_space_check_when_grabbing || row.path.is_empty() {
+            None
+        } else {
+            let path = row.path.clone();
+            let available = tokio::task::spawn_blocking(move || {
+                crate::import::import_download::free_space(&path)
+            })
+            .await
+            .ok()
+            .flatten();
+            available.map(|available| FreeSpace {
+                available,
+                minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
+            })
+        };
+        let blocklist = movies::movie_blocklist_of(pool, movie_id).await?;
+        Ok(Some(Self {
+            row,
+            delay,
+            free_space,
+            blocklist,
+        }))
+    }
+}
+
 async fn load_judge_in(
     pool: &PgPool,
     movie_id: i32,
     version: Option<movies::MovieVersionRow>,
     shared: &MovieShared,
 ) -> Result<Option<LoadedMovie>, sqlx::Error> {
-    let Some(row) = movies::movie(pool, movie_id).await? else {
+    let Some(base) = MovieBase::load(pool, movie_id, shared).await? else {
         return Ok(None);
     };
+    let file = match &version {
+        None => movies::movie_files(pool, Some(&[movie_id]), None)
+            .await?
+            .into_iter()
+            .next(),
+        Some(version) => movies::movie_version_files(pool, &[movie_id])
+            .await?
+            .into_iter()
+            .find(|found| found.version_id == version.id)
+            .map(|found| found.file),
+    };
+    judge_of(pool, &base, version, file, shared).await.map(Some)
+}
+
+/// The judge over `base`: the main version's, or `version`'s with its
+/// profile, its `file`, history and downloads (D186).
+async fn judge_of(
+    pool: &PgPool,
+    base: &MovieBase,
+    version: Option<movies::MovieVersionRow>,
+    file: Option<MovieFileRow>,
+    shared: &MovieShared,
+) -> Result<LoadedMovie, sqlx::Error> {
+    let row = &base.row;
+    let movie_id = row.id;
     let profile_id = version
         .as_ref()
         .map_or(row.quality_profile_id, |version| version.quality_profile_id);
@@ -223,33 +385,13 @@ async fn load_judge_in(
     let formats = shared.formats.clone();
     let wanted_languages =
         wanted_languages(&profile_row.format_items, &formats, profile_row.language);
-    // Profile 1 always applies when no other does.
-    let delay = profiles::DelayProfile::best_for(&shared.delay_profiles, &row.tags)
-        .cloned()
-        .ok_or(sqlx::Error::RowNotFound)?;
-    let release_profiles = shared.release_profiles.clone();
-    let media = &shared.media;
-    let free_space = if media.skip_free_space_check_when_grabbing || row.path.is_empty() {
-        None
-    } else {
-        let path = row.path.clone();
-        let available =
-            tokio::task::spawn_blocking(move || crate::import::import_download::free_space(&path))
-                .await
-                .ok()
-                .flatten();
-        available.map(|available| FreeSpace {
-            available,
-            minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
-        })
-    };
-    let blocklist = movies::movie_blocklist_of(pool, movie_id).await?;
+    let delay = base.delay.clone();
     let history = match &version {
         None => movies::movie_history_of(pool, movie_id, None).await?,
         Some(version) => movies::movie_version_history(pool, version.id).await?,
     };
-    let file = movie_file_facts(pool, &row, version.as_ref(), &profile, &formats).await?;
-    let mut facts = movie_facts(&row);
+    let file = movie_file_facts(row, file, &profile, &formats);
+    let mut facts = movie_facts(row);
     if let Some(version) = &version {
         facts.monitored = row.monitored && version.monitored;
     }
@@ -266,9 +408,9 @@ async fn load_judge_in(
         } else {
             DownloadProtocol::Usenet
         },
-        release_profiles,
-        free_space,
-        blocklist,
+        release_profiles: shared.release_profiles.clone(),
+        free_space: base.free_space,
+        blocklist: base.blocklist.clone(),
         last_event: None,
         delay,
         // Held releases are the main version's until versions are
@@ -282,33 +424,21 @@ async fn load_judge_in(
         queued: Vec::new(),
     };
     judge.last_event = history.first().map(|event| last_event(&judge, event));
-    let in_clients: Vec<_> = denkeeper_db::downloads::movie_queue_downloads(pool)
-        .await?
-        .into_iter()
-        .filter(|row| row.movie_id == Some(movie_id))
-        .collect();
     // Each version judges its own downloads only (D186).
-    let ids: Vec<i32> = in_clients.iter().map(|row| row.id).collect();
-    let linked = movies::download_versions(pool, &ids).await?;
     let wanted_version = version.as_ref().map(|version| version.id);
-    judge.queued = in_clients
-        .iter()
-        .filter(|row| {
-            linked
-                .iter()
-                .find(|(tracked, _)| *tracked == row.id)
-                .map(|(_, version)| *version)
-                == wanted_version
-        })
+    judge.queued = shared
+        .queue
+        .of(movie_id, wanted_version)
+        .into_iter()
         .filter_map(|row| queued_movie(&judge, &history, row))
         .collect();
-    Ok(Some(LoadedMovie {
-        row,
+    Ok(LoadedMovie {
+        row: row.clone(),
         judge,
         wanted_languages,
         history,
         version,
-    }))
+    })
 }
 
 /// A movie profile in the shared shape, with its definitions' sizes.

@@ -7,7 +7,7 @@
 //! for a version, as the movie's pending releases are: the next search
 //! or sync judges it again.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::Utc;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
@@ -20,7 +20,7 @@ use crate::movie_search::movie_decision::{
 };
 use crate::movie_search::movie_grab::{MovieGrabRequest, grab_movie, is_recent_movie};
 use crate::movie_search::movie_release_search::{
-    LoadedMovie, MovieBulk, MovieShared, load_version_in, search_movie_in,
+    LoadedMovie, MovieBulk, MovieShared, load_version_in, load_versions_in, search_movie_in,
 };
 use crate::search::grab::{GrabError, ReleaseSource};
 use crate::search::release_specs::Mode;
@@ -100,37 +100,36 @@ pub async fn process_versions(
     if movie_ids.is_empty() {
         return Ok(0);
     }
-    let versions: Vec<MovieVersionRow> = movies::movie_versions(pool, Some(&movie_ids))
-        .await?
-        .into_iter()
-        .filter(|version| version.monitored)
-        .filter(|version| only.is_none_or(|ids| ids.contains(&version.id)))
-        .collect();
+    // By movie, each movie's versions judged from one read of it (D192).
+    let mut by_movie: BTreeMap<i32, Vec<MovieVersionRow>> = BTreeMap::new();
+    for version in movies::movie_versions(pool, Some(&movie_ids)).await? {
+        if version.monitored && only.is_none_or(|ids| ids.contains(&version.id)) {
+            by_movie.entry(version.movie_id).or_default().push(version);
+        }
+    }
     let mut grabs = 0;
-    for version in versions {
-        let movie_id = version.movie_id;
-        let Some(loaded) = load_version_in(pool, version, shared).await? else {
-            continue;
-        };
-        let judged: Vec<MovieDecision> = decisions
-            .iter()
-            .filter(|decision| decision.movie_id == Some(movie_id))
-            .filter_map(|decision| {
-                decide_movie(
-                    decision.release.clone(),
-                    decision.source.clone(),
-                    decision.parsed.clone(),
-                    Some(&loaded.judge),
-                    context,
-                )
-                .map(|mut judged| {
-                    judged.match_type = decision.match_type;
-                    judged
+    for (movie_id, versions) in by_movie {
+        for loaded in load_versions_in(pool, movie_id, versions, shared).await? {
+            let judged: Vec<MovieDecision> = decisions
+                .iter()
+                .filter(|decision| decision.movie_id == Some(movie_id))
+                .filter_map(|decision| {
+                    decide_movie(
+                        decision.release.clone(),
+                        decision.source.clone(),
+                        decision.parsed.clone(),
+                        Some(&loaded.judge),
+                        context,
+                    )
+                    .map(|mut judged| {
+                        judged.match_type = decision.match_type;
+                        judged
+                    })
                 })
-            })
-            .collect();
-        if grab_best(pool, &loaded, judged, grabbed, source).await? {
-            grabs += 1;
+                .collect();
+            if grab_best(pool, &loaded, judged, grabbed, source).await? {
+                grabs += 1;
+            }
         }
     }
     Ok(grabs)

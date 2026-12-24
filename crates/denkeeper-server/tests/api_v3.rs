@@ -3752,14 +3752,15 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         main_kept,
         "not the main's"
     );
-    assert!(
+    assert_eq!(
         denkeeper_db::movies::delete_movie_version(
             &pool,
             i32::try_from(movie_id).unwrap(),
             version
         )
         .await
-        .unwrap()
+        .unwrap(),
+        denkeeper_db::movies::MovieVersionDeletion::Deleted
     );
     assert_eq!(
         rescan(json!({"movieId": movie_id})).await.as_deref(),
@@ -3994,14 +3995,15 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
             .iter()
             .all(|row| row.source_title != "Possible.Heist.2021.1080p.BluRay.x264-BAD")
     );
-    assert!(
+    assert_eq!(
         denkeeper_db::movies::delete_movie_version(
             &pool,
             i32::try_from(movie_id).unwrap(),
             version
         )
         .await
-        .unwrap()
+        .unwrap(),
+        denkeeper_db::movies::MovieVersionDeletion::Deleted
     );
 
     // A download no movie matches needs the user.
@@ -6050,6 +6052,161 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
             .await
             .is_err()
     );
+
+    // D192: manual import and a movie's extra versions. A file named for
+    // a version isn't listed as one of the movie's own, nor recorded as
+    // its main file.
+    let movie = i32::try_from(movie_id).unwrap();
+    let any_profile: i32 =
+        sqlx::query_scalar("SELECT id FROM movie_quality_profiles ORDER BY id LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    denkeeper_db::movies::add_movie_version(&pool, movie, "4K", any_profile, true)
+        .await
+        .unwrap();
+    let four_k = movie_folder.join("Possible Heist - 4K.mkv");
+    std::fs::write(&four_k, vec![4_u8; 2048]).unwrap();
+    let own = send(
+        &app,
+        "GET",
+        &format!("/api/v3/manualimport?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    assert!(
+        own.body
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["relativePath"] != "Possible Heist - 4K.mkv"),
+        "{}",
+        own.body
+    );
+    let main_file = denkeeper_db::movies::movie_files(&pool, Some(&[movie]), None)
+        .await
+        .unwrap();
+    assert_eq!(main_file.len(), 1);
+    assert!(
+        run(
+            "ManualImport",
+            json!({"files": [{"path": four_k.display().to_string(), "movieId": movie_id,
+                              "quality": {"quality": {"id": 7}}}]}),
+        )
+        .await
+        .is_err(),
+        "a version's file isn't the main one"
+    );
+    assert_eq!(
+        denkeeper_db::movies::movie_files(&pool, Some(&[movie]), None)
+            .await
+            .unwrap(),
+        main_file
+    );
+
+    // A download grabbed for a version goes to the version's own file,
+    // judged by the version and named with its ending, when a client's
+    // script asks for it (DownloadedMoviesScan with its id) as when the
+    // queue imports it; the main file stays.
+    let remux = denkeeper_db::movies::add_movie_version(&pool, movie, "Remux", any_profile, true)
+        .await
+        .unwrap();
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": downloads.path().display().to_string()});
+    let client_id = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Film drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: false,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let versioned = "Possible.Heist.2021.1080p.BluRay.x264-VER";
+    let version_folder = downloads.path().join(versioned);
+    std::fs::create_dir_all(&version_folder).unwrap();
+    std::fs::write(
+        version_folder.join(format!("{versioned}.mkv")),
+        vec![5_u8; 4096],
+    )
+    .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let tracked = denkeeper_db::downloads::record_movie_grab(
+        &mut connection,
+        &denkeeper_db::downloads::MovieGrab {
+            download_client_id: client_id,
+            download_id: "remux-dl".to_owned(),
+            protocol: "usenet".to_owned(),
+            title: versioned.to_owned(),
+            indexer: "Usenet films".to_owned(),
+            movie_id: movie,
+        },
+    )
+    .await
+    .unwrap();
+    denkeeper_db::movies::link_download_version(&mut connection, tracked, Some(remux))
+        .await
+        .unwrap();
+    drop(connection);
+    let message = run(
+        "DownloadedMoviesScan",
+        json!({"path": version_folder.display().to_string(), "downloadClientId": "remux-dl",
+               "importMode": "copy"}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|message| message.starts_with("Manually imported 1 files")),
+        "{message:?}"
+    );
+    let version_files = denkeeper_db::movies::movie_version_files(&pool, &[movie])
+        .await
+        .unwrap();
+    assert_eq!(version_files.len(), 1, "{version_files:?}");
+    assert_eq!(version_files[0].version_id, remux);
+    assert_eq!(
+        version_files[0].file.relative_path,
+        "Possible Heist - Remux.mkv"
+    );
+    assert!(movie_folder.join("Possible Heist - Remux.mkv").exists());
+    assert_eq!(
+        denkeeper_db::movies::movie_files(&pool, Some(&[movie]), None)
+            .await
+            .unwrap(),
+        main_file,
+        "the main file as it was"
+    );
+    assert_eq!(
+        denkeeper_db::movies::movie_version_history(&pool, remux)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|row| row.event_type == "downloadFolderImported")
+            .count(),
+        1,
+        "the version's history"
+    );
+    // One path is one version's file: the main's can't take the
+    // version's (migration 125).
+    let doubled = sqlx::query("UPDATE movie_files SET relative_path = $1 WHERE movie_id = $2")
+        .bind("Possible Heist - Remux.mkv")
+        .bind(movie)
+        .execute(&pool)
+        .await;
+    assert!(doubled.is_err(), "{doubled:?}");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -6345,12 +6502,60 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
                 .unwrap(),
             1
         );
-        // Removing the version takes its history along, so nothing of it
-        // reads as the main's afterwards; its downloads stay, unlinked.
-        assert!(
+        // D192: the version's grabs and the main's don't take each
+        // other's downloads: the movie's tracked downloads say whose each
+        // is, and a grab recording one checks it.
+        let tracked = denkeeper_db::movies::movie_tracked_downloads(&pool, id)
+            .await
+            .unwrap();
+        assert_eq!(
+            tracked
+                .iter()
+                .map(|row| (row.download_id.as_str(), row.version_id))
+                .collect::<Vec<_>>(),
+            [("main-dl", None), ("version-dl", Some(version))]
+        );
+        let mut connection = pool.acquire().await.unwrap();
+        assert_eq!(
+            denkeeper_db::movies::tracked_download_owner(&mut connection, id, client, "version-dl")
+                .await
+                .unwrap(),
+            Some(denkeeper_db::movies::DownloadOwner::Version(version))
+        );
+        assert_eq!(
+            denkeeper_db::movies::tracked_download_owner(&mut connection, id, client, "main-dl")
+                .await
+                .unwrap(),
+            Some(denkeeper_db::movies::DownloadOwner::Main)
+        );
+        assert_eq!(
+            denkeeper_db::movies::tracked_download_owner(&mut connection, id, client, "none")
+                .await
+                .unwrap(),
+            None
+        );
+        drop(connection);
+        // The queue keeps the version: refused, counted under the
+        // version's lock (D192), until its download is done.
+        assert_eq!(
             denkeeper_db::movies::delete_movie_version(&pool, id, version)
                 .await
-                .unwrap()
+                .unwrap(),
+            denkeeper_db::movies::MovieVersionDeletion::InQueue
+        );
+        sqlx::query(
+            "UPDATE tracked_downloads SET state = 'imported' WHERE download_id = 'version-dl'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // Removing the version takes its history along, so nothing of it
+        // reads as the main's afterwards; its downloads stay, unlinked.
+        assert_eq!(
+            denkeeper_db::movies::delete_movie_version(&pool, id, version)
+                .await
+                .unwrap(),
+            denkeeper_db::movies::MovieVersionDeletion::Deleted
         );
         let left: Vec<String> = sqlx::query_scalar(
             "SELECT download_id FROM tracked_downloads WHERE download_id LIKE '%-dl'",
