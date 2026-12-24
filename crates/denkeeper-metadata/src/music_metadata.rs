@@ -466,10 +466,21 @@ fn note_credits(release: &MbRelease, artist_id: &str, credited: &mut Vec<MusicAr
 /// release group link (D191; Lidarr #5689), or search text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtistTerm {
-    Id(String),
+    Id { id: String, kind: IdKind },
     /// A prefix with no valid id after it: no results, as upstream.
     BadId,
     Text(String),
+}
+
+/// What an id names: a pasted link says (D192), a prefix doesn't.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdKind {
+    /// After `lidarr:`, `lidarrid:` or `mbid:`: what the search is for.
+    Any,
+    /// From a MusicBrainz artist link.
+    Artist,
+    /// From a MusicBrainz release group link.
+    ReleaseGroup,
 }
 
 #[must_use]
@@ -479,10 +490,17 @@ pub fn parse_artist_term(term: &str) -> ArtistTerm {
         // `artist/<id>` or `release-group/<id>`, maybe with more after
         // it; any other page (a release's, a recording's) is no id here.
         let mut parts = path.split(['/', '?', '#']);
-        let kind = parts.next().unwrap_or_default();
+        let kind = match parts.next().unwrap_or_default() {
+            "artist" => IdKind::Artist,
+            "release-group" => IdKind::ReleaseGroup,
+            _ => return ArtistTerm::BadId,
+        };
         let id = parts.next().unwrap_or_default();
-        return if matches!(kind, "artist" | "release-group") && is_mbid(id) {
-            ArtistTerm::Id(id.to_owned())
+        return if is_mbid(id) {
+            ArtistTerm::Id {
+                id: id.to_owned(),
+                kind,
+            }
         } else {
             ArtistTerm::BadId
         };
@@ -491,7 +509,10 @@ pub fn parse_artist_term(term: &str) -> ArtistTerm {
         if let Some(rest) = lower.strip_prefix(prefix) {
             let id = rest.trim();
             return if is_mbid(id) {
-                ArtistTerm::Id(id.to_owned())
+                ArtistTerm::Id {
+                    id: id.to_owned(),
+                    kind: IdKind::Any,
+                }
             } else {
                 ArtistTerm::BadId
             };
@@ -523,7 +544,8 @@ fn escape_query(text: &str) -> String {
 }
 
 /// Lidarr's `SearchForNewArtist`: an id term looks the artist up, text
-/// searches MusicBrainz (best first).
+/// searches MusicBrainz (best first). A release group's link finds the
+/// artist it credits first (D192).
 ///
 /// # Errors
 /// The request's failure; an unknown id is no results.
@@ -533,11 +555,21 @@ pub async fn search_artists(
 ) -> Result<Vec<MusicArtist>, MusicBrainzError> {
     match parse_artist_term(term) {
         ArtistTerm::BadId => Ok(Vec::new()),
-        ArtistTerm::Id(id) => match client.artist(&id).await {
-            Ok(artist) => Ok(vec![map_artist(&artist)]),
-            Err(MusicBrainzError::NotFound(_)) => Ok(Vec::new()),
-            Err(error) => Err(error),
-        },
+        ArtistTerm::Id {
+            id,
+            kind: IdKind::ReleaseGroup,
+        } => {
+            let credited = match client.release_group(&id).await {
+                Ok(group) => album_hit(&group).artist,
+                Err(MusicBrainzError::NotFound(_)) => None,
+                Err(error) => return Err(error),
+            };
+            match credited {
+                Some(artist) => artist_by_id(client, &artist.foreign_artist_id).await,
+                None => Ok(Vec::new()),
+            }
+        }
+        ArtistTerm::Id { id, .. } => artist_by_id(client, &id).await,
         ArtistTerm::Text(text) if text.is_empty() => Ok(Vec::new()),
         ArtistTerm::Text(text) => Ok(client
             .search_artists(&escape_query(&text))
@@ -546,6 +578,19 @@ pub async fn search_artists(
             .iter()
             .map(map_artist)
             .collect()),
+    }
+}
+
+/// The artist with MusicBrainz id `id`, or none when MusicBrainz has no
+/// such artist.
+async fn artist_by_id(
+    client: &MusicBrainzClient,
+    id: &str,
+) -> Result<Vec<MusicArtist>, MusicBrainzError> {
+    match client.artist(id).await {
+        Ok(artist) => Ok(vec![map_artist(&artist)]),
+        Err(MusicBrainzError::NotFound(_)) => Ok(Vec::new()),
+        Err(error) => Err(error),
     }
 }
 
@@ -569,7 +614,8 @@ fn album_hit(group: &MbReleaseGroup) -> AlbumHit {
 }
 
 /// Lidarr's `SearchForNewAlbum`: an id term looks the release group
-/// up, text searches MusicBrainz's release groups (best first).
+/// up, text searches MusicBrainz's release groups (best first). An
+/// artist's link is no album: no results, without a request (D192).
 ///
 /// # Errors
 /// The request's failure; an unknown id is no results.
@@ -578,8 +624,12 @@ pub async fn search_albums(
     term: &str,
 ) -> Result<Vec<AlbumHit>, MusicBrainzError> {
     match parse_artist_term(term) {
-        ArtistTerm::BadId => Ok(Vec::new()),
-        ArtistTerm::Id(id) => match client.release_group(&id).await {
+        ArtistTerm::BadId
+        | ArtistTerm::Id {
+            kind: IdKind::Artist,
+            ..
+        } => Ok(Vec::new()),
+        ArtistTerm::Id { id, .. } => match client.release_group(&id).await {
             Ok(group) => Ok(vec![album_hit(&group)]),
             Err(MusicBrainzError::NotFound(_)) => Ok(Vec::new()),
             Err(error) => Err(error),
@@ -663,9 +713,9 @@ pub enum SearchHit {
 }
 
 /// Lidarr's `SearchForNewEntity`: an id is an artist's, else an
-/// album's; text searches artists and albums, merged by MusicBrainz's
-/// score (an artist first on a tie), where Lidarr's metadata server
-/// answers one mixed search.
+/// album's (a pasted link's kind says which, D192); text searches
+/// artists and albums, merged by MusicBrainz's score (an artist first
+/// on a tie), where Lidarr's metadata server answers one mixed search.
 ///
 /// # Errors
 /// A request's failure; an unknown id is no results.
@@ -675,7 +725,23 @@ pub async fn search_all(
 ) -> Result<Vec<SearchHit>, MusicBrainzError> {
     match parse_artist_term(term) {
         ArtistTerm::BadId => Ok(Vec::new()),
-        ArtistTerm::Id(id) => match client.artist(&id).await {
+        ArtistTerm::Id {
+            id,
+            kind: IdKind::Artist,
+        } => Ok(artist_by_id(client, &id)
+            .await?
+            .into_iter()
+            .map(SearchHit::Artist)
+            .collect()),
+        ArtistTerm::Id {
+            kind: IdKind::ReleaseGroup,
+            ..
+        } => Ok(search_albums(client, term)
+            .await?
+            .into_iter()
+            .map(SearchHit::Album)
+            .collect()),
+        ArtistTerm::Id { id, .. } => match client.artist(&id).await {
             Ok(artist) => Ok(vec![SearchHit::Artist(map_artist(&artist))]),
             Err(MusicBrainzError::NotFound(_)) => Ok(search_albums(client, &format!("mbid:{id}"))
                 .await?
@@ -875,20 +941,36 @@ mod tests {
 
     #[test]
     fn terms_are_ids_or_text() {
+        let id = |kind| ArtistTerm::Id {
+            id: "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d".to_owned(),
+            kind,
+        };
         assert_eq!(
             parse_artist_term("lidarr:B10BBBFC-CF9E-42E0-BE17-E2C3E1D2600D"),
-            ArtistTerm::Id("b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d".to_owned())
+            id(IdKind::Any)
         );
         assert_eq!(parse_artist_term("mbid: nope"), ArtistTerm::BadId);
-        // Links pasted from MusicBrainz (D191).
-        let id = ArtistTerm::Id("b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d".to_owned());
-        for link in [
-            "https://musicbrainz.org/artist/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
-            " https://beta.musicbrainz.org/artist/B10BBBFC-CF9E-42E0-BE17-E2C3E1D2600D/releases ",
-            "musicbrainz.org/release-group/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d?tab=1",
-            "http://www.musicbrainz.org/release-group/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d#x",
+        // Links pasted from MusicBrainz (D191), with what they name
+        // (D192).
+        for (link, kind) in [
+            (
+                "https://musicbrainz.org/artist/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+                IdKind::Artist,
+            ),
+            (
+                " https://beta.musicbrainz.org/artist/B10BBBFC-CF9E-42E0-BE17-E2C3E1D2600D/releases ",
+                IdKind::Artist,
+            ),
+            (
+                "musicbrainz.org/release-group/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d?tab=1",
+                IdKind::ReleaseGroup,
+            ),
+            (
+                "http://www.musicbrainz.org/release-group/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d#x",
+                IdKind::ReleaseGroup,
+            ),
         ] {
-            assert_eq!(parse_artist_term(link), id, "{link}");
+            assert_eq!(parse_artist_term(link), id(kind), "{link}");
         }
         for link in [
             "https://musicbrainz.org/release/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",

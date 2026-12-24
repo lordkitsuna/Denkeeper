@@ -702,6 +702,28 @@ async fn profiles_and_definitions_are_edited_as_lidarrs(pool: PgPool) {
     );
     assert_eq!(edited.body["name"], "Lossless Only");
     assert_eq!(edited.body["upgradeAllowed"], true);
+    // A Lidarr client lists its 38 qualities, not DSD: added, not
+    // allowed, ranked highest as the defaults rank it (D192).
+    let mut lidarrs = schema.body.clone();
+    lidarrs["name"] = json!("From Lidarr");
+    lidarrs["cutoff"] = json!(allow(&mut lidarrs, "FLAC"));
+    lidarrs["items"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|item| item["quality"]["name"] != "DSD");
+    let from_lidarr = send(&app, "POST", "/api/v1/qualityprofile", Some(lidarrs)).await;
+    assert_eq!(
+        from_lidarr.status,
+        StatusCode::CREATED,
+        "{}",
+        from_lidarr.body
+    );
+    let items = from_lidarr.body["items"].as_array().unwrap();
+    let last = items.last().unwrap();
+    assert_eq!(
+        (&last["quality"]["name"], &last["allowed"]),
+        (&json!("DSD"), &json!(false))
+    );
 
     // Metadata profiles.
     let schema = send(&app, "GET", "/api/v1/metadataprofile/schema", None).await;
@@ -5180,6 +5202,33 @@ async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
         body["destinationPath"],
         json!(second.path().join("Made.Up.Band").to_str().unwrap())
     );
+    // `{Artist SortName}` is MusicBrainz's sort name, not the search
+    // name the artists' rows sort by (D192).
+    denkeeper_server::import::series_folder::move_artist(&pool, &command("MoveArtist", body))
+        .await
+        .unwrap();
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["artistFolderFormat"] = json!("{Artist SortName}");
+    let saved = send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let sorted = send(
+        &app,
+        "PUT",
+        "/api/v1/artist/editor",
+        Some(json!({"artistIds": [id], "rootFolderPath": first.path(), "moveFiles": true})),
+    )
+    .await;
+    assert_eq!(sorted.status, StatusCode::ACCEPTED, "{}", sorted.body);
+    let body: Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'MoveArtist' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        body["destinationPath"],
+        json!(first.path().join("Band, Made Up").to_str().unwrap())
+    );
 
     let deleted = send(
         &app,
@@ -5193,6 +5242,61 @@ async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
     assert_eq!(
         send(&app, "GET", "/api/v1/artist", None).await.body,
         json!([])
+    );
+}
+
+/// The artist-folder-as-root-folder rule checks the folder the format
+/// gives; one by MusicBrainz's sort name isn't known before the artist
+/// is fetched, so it isn't guessed from the name (D192).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_artist_folder_by_sort_name_is_not_guessed_from_the_name(pool: PgPool) {
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let app = app_with(pool.clone(), Some(client));
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("Made Up Band");
+    std::fs::create_dir_all(&root).unwrap();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    let made = send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(json!({"name": "Named", "path": root,
+                    "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality})),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let add = json!({
+        "artistName": "Made Up Band", "foreignArtistId": ARTIST, "sortName": "made up band",
+        "rootFolderPath": root, "qualityProfileId": quality,
+        "metadataProfileId": metadata, "addOptions": {"monitor": "none"},
+    });
+    // By name: the root folder is the artist's folder.
+    let refused = send(&app, "POST", "/api/v1/artist", Some(add.clone())).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(
+        refused.body[0]["errorCode"],
+        "ArtistFolderAsRootFolderValidator",
+        "{}",
+        refused.body
+    );
+    // By sort name: `Band, Made Up`, inside it.
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["artistFolderFormat"] = json!("{Artist SortName}");
+    let saved = send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let added = send(&app, "POST", "/api/v1/artist", Some(add)).await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    assert_eq!(
+        added.body["path"],
+        json!(root.join("Band, Made Up").to_str().unwrap())
     );
 }
 
@@ -8544,6 +8648,32 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         rename["renamedTrackFiles"][0]["previousPath"].is_string(),
         "{rename}"
     );
+
+    // Deleting the artist removes its downloads from the client (D188):
+    // the command commits with the delete, so it finds the artist gone
+    // and the download no longer in use (D192).
+    let (_, waiting_folder) = finish(
+        "Made Up Band - Second (2005) [FLAC]",
+        &[("Second", "One", 1)],
+    )
+    .await;
+    let deleted = send(&app, "DELETE", &format!("/api/v1/artist/{artist}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    let body: Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'RemoveDeletedDownloads' AND status = 'queued'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let message = denkeeper_server::downloads::cleanup::remove_deleted_downloads(
+        &pool,
+        &command("RemoveDeletedDownloads", body),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(message.starts_with("Removed "), "{message}");
+    assert!(!waiting_folder.exists(), "{message}");
 }
 
 /// D181: a music import's leftover folder check (no audio left) never

@@ -16,10 +16,9 @@ use denkeeper_db::music::{
 use denkeeper_db::profiles::{self, SaveFormatError};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_db::{library, profiles::DelayProfile};
-use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::CustomFormat;
-use denkeeper_profiles::music_profiles::{MusicProfileItem, validate_music_profile};
+use denkeeper_profiles::music_profiles::{add_missing_qualities, validate_music_profile};
 
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, Registry};
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
@@ -471,34 +470,6 @@ async fn save_format(
     })
 }
 
-/// Every profile lists every quality (Lidarr's `QualityItemsValidator`).
-/// A profile from an older Lidarr may lack ones added since: they're
-/// added as not allowed, ranked lowest. Returns how many.
-fn add_missing_music_qualities(items: &mut Vec<MusicProfileItem>) -> usize {
-    let listed: std::collections::HashSet<i32> = items
-        .iter()
-        .flat_map(|item| {
-            item.quality
-                .into_iter()
-                .chain(item.items.iter().filter_map(|inner| inner.quality))
-        })
-        .collect();
-    let missing: Vec<MusicProfileItem> = MusicQuality::ALL
-        .iter()
-        .filter(|quality| !listed.contains(&quality.id))
-        .map(|quality| MusicProfileItem {
-            id: 0,
-            name: None,
-            quality: Some(quality.id),
-            items: Vec::new(),
-            allowed: false,
-        })
-        .collect();
-    let count = missing.len();
-    items.splice(0..0, missing);
-    count
-}
-
 async fn save_profile(
     pool: &PgPool,
     profile: &LidarrQualityProfile,
@@ -507,7 +478,9 @@ async fn save_profile(
     log: &mut ImportLog,
 ) -> Result<i32, String> {
     let mut items = profile.items.clone()?;
-    let added = add_missing_music_qualities(&mut items);
+    // Each where the defaults rank it: DSD last, not below Unknown
+    // (D192).
+    let added = add_missing_qualities(&mut items);
     if added > 0 {
         log.done(format!(
             "Music quality profile {}: {added} qualities it didn't list added, not allowed",

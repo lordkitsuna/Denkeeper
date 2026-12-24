@@ -531,6 +531,50 @@ pub fn validate_music_profile(
     crate::movie_profiles::validate_profile_items(items, cutoff, &all)
 }
 
+/// Adds every quality `items` doesn't list, not allowed, each where the
+/// defaults rank it: before the item holding the next quality in the
+/// defaults' order, or last when none follows (DSD, as migration 114
+/// placed it). For profiles from Lidarr and from clients that know only
+/// Lidarr's 38 qualities, before [`validate_music_profile`] (D192); the
+/// rank is the position, so DSD added first would rank below Unknown.
+/// Returns how many were added.
+pub fn add_missing_qualities(items: &mut Vec<MusicProfileItem>) -> usize {
+    fn holds(item: &MusicProfileItem, quality: i32) -> bool {
+        item.quality == Some(quality) || item.items.iter().any(|inner| holds(inner, quality))
+    }
+    let order: Vec<i32> = music_default_profile("", Q::UNKNOWN, &[])
+        .items
+        .iter()
+        .flat_map(|item| {
+            item.quality
+                .into_iter()
+                .chain(item.items.iter().filter_map(|inner| inner.quality))
+        })
+        .collect();
+    let mut added = 0;
+    for (position, quality) in order.iter().enumerate() {
+        if items.iter().any(|item| holds(item, *quality)) {
+            continue;
+        }
+        let at = order[position + 1..]
+            .iter()
+            .find_map(|later| items.iter().position(|item| holds(item, *later)))
+            .unwrap_or(items.len());
+        items.insert(
+            at,
+            MusicProfileItem {
+                id: 0,
+                name: None,
+                quality: Some(*quality),
+                items: Vec::new(),
+                allowed: false,
+            },
+        );
+        added += 1;
+    }
+    added
+}
+
 /// One of Lidarr's primary album types, secondary album types or
 /// release statuses: an id and its MusicBrainz name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -713,6 +757,46 @@ mod tests {
             validate_music_profile(&missing, default.cutoff)
                 .contains(&("Items", "Must contain all qualities"))
         );
+    }
+
+    /// Missing qualities go where the defaults rank them, not allowed
+    /// (D192): Lidarr's 38 get DSD last, above WAV.
+    #[test]
+    fn missing_qualities_are_added_where_the_defaults_rank_them() {
+        let full = music_default_profile("", Q::FLAC, &[Q::FLAC]);
+        let mut lidarrs: Vec<MusicProfileItem> = full
+            .items
+            .iter()
+            .filter(|item| item.quality != Some(Q::DSD.id))
+            .cloned()
+            .collect();
+        assert_eq!(add_missing_qualities(&mut lidarrs), 1);
+        assert_eq!(lidarrs, full.items, "as the defaults have it");
+        assert!(validate_music_profile(&lidarrs, full.cutoff).is_empty());
+
+        // Unknown and WAV dropped: Unknown back first, WAV before DSD.
+        let mut partial: Vec<MusicProfileItem> = full
+            .items
+            .iter()
+            .filter(|item| ![Some(Q::UNKNOWN.id), Some(Q::WAV.id)].contains(&item.quality))
+            .cloned()
+            .collect();
+        assert_eq!(add_missing_qualities(&mut partial), 2);
+        assert_eq!(partial, full.items);
+
+        // A reordered profile keeps its order; DSD goes last.
+        let mut reordered: Vec<MusicProfileItem> = lidarrs[..lidarrs.len() - 1].to_vec();
+        reordered.swap(0, 1);
+        let before = reordered.clone();
+        assert_eq!(add_missing_qualities(&mut reordered), 1);
+        assert_eq!(reordered[..before.len()], before[..]);
+        assert_eq!(
+            reordered.last().and_then(|item| item.quality),
+            Some(Q::DSD.id)
+        );
+        let mut again = reordered.clone();
+        assert_eq!(add_missing_qualities(&mut again), 0, "nothing missing");
+        assert_eq!(again, reordered);
     }
 
     /// Unknown follows Official; MusicBrainz's other statuses come

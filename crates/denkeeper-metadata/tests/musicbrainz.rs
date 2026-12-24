@@ -9,7 +9,7 @@ mod fake;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
+use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 use denkeeper_metadata::{
     AlbumFilter, SeriesAlbum, artist_details, search_albums_by, search_artists, series_albums,
 };
@@ -226,4 +226,88 @@ async fn series_and_album_searches_for_the_music_lists() {
             .await
             .is_err()
     );
+}
+
+/// A pasted link's kind is kept (D192): a release group's link in an
+/// artist search finds the artist it credits; an artist's link in an
+/// album search asks nothing.
+#[tokio::test]
+async fn a_links_kind_says_what_it_names() {
+    const GROUP: &str = "22222222-3333-4444-5555-666666666666";
+    let fake = FakeMusicBrainz::start().await;
+    fake.serve(
+        &format!("/release-group/{GROUP}?inc=artist-credits"),
+        json!({"id": GROUP, "title": "First", "primary-type": "Album",
+               "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}),
+    );
+    fake.serve(
+        &format!("/artist/{ARTIST}?inc=aliases+genres+ratings+url-rels"),
+        json!({"id": ARTIST, "name": "Made Up Band", "sort-name": "Band, Made Up"}),
+    );
+    let client = client(&fake);
+    let found = search_artists(
+        &client,
+        &format!("https://musicbrainz.org/release-group/{GROUP}"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].foreign_artist_id, ARTIST);
+    assert_eq!(found[0].sort_name, "Band, Made Up", "the artist itself");
+    let asked = fake.seen().len();
+    let albums = denkeeper_metadata::search_albums(
+        &client,
+        &format!("https://musicbrainz.org/artist/{ARTIST}"),
+    )
+    .await
+    .unwrap();
+    assert!(albums.is_empty());
+    assert_eq!(fake.seen().len(), asked, "no request for an artist's link");
+}
+
+/// A mirror's 404 is a removal only in MusicBrainz's own words; any
+/// other is a failed request, so a refresh marks nothing deleted (D192).
+#[tokio::test]
+async fn a_mirrors_bare_404_is_no_removal() {
+    let fake = FakeMusicBrainz::start().await;
+    let client = client(&fake);
+    let unknown = client.artist(ARTIST).await;
+    assert!(
+        matches!(unknown, Err(MusicBrainzError::NotFound(_))),
+        "{unknown:?}"
+    );
+    fake.fail_next(&[StatusCode::NOT_FOUND]);
+    let bare = client.artist(ARTIST).await;
+    assert!(
+        matches!(bare, Err(MusicBrainzError::Status { status: 404, .. })),
+        "{bare:?}"
+    );
+}
+
+/// A mirror follows no redirect to another host: an unpaced client must
+/// never end up asking musicbrainz.org (D192).
+#[tokio::test]
+async fn a_mirror_follows_no_redirect_elsewhere() {
+    let fake = FakeMusicBrainz::start().await;
+    fake.serve(
+        &format!("/artist/{ARTIST}?inc=aliases+genres+ratings+url-rels"),
+        json!({"id": ARTIST, "name": "Made Up Band"}),
+    );
+    // The same fake under another name: a different host.
+    let elsewhere = fake.root_url().replace("127.0.0.1", "localhost");
+    let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+        let path = uri.path_and_query().map_or("/", |path| path.as_str());
+        let target = format!("{elsewhere}{path}");
+        async move { axum::response::Redirect::temporary(&target) }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/ws/2", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mirror = MusicBrainzClient::with_base_url(base_url, Duration::ZERO).unwrap();
+    let refused = mirror.artist(ARTIST).await;
+    assert!(
+        matches!(&refused, Err(MusicBrainzError::Request { source, .. }) if source.is_redirect()),
+        "{refused:?}"
+    );
+    assert!(fake.seen().is_empty(), "the other host was never asked");
 }

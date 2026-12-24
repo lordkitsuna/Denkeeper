@@ -74,6 +74,11 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
         .map(|item| item.items.len().max(1))
         .sum::<usize>();
     assert_eq!(listed, 39, "every quality listed, those it lacked added");
+    // Each where the defaults rank it (D192): Unknown, which Lidarr's
+    // profile lists first, stays lowest, and DSD ranks highest.
+    assert_eq!(lossless.items[0].quality, Some(0));
+    let last = lossless.items.last().unwrap();
+    assert_eq!((last.quality, last.allowed), (Some(38), false));
     assert!(
         report
             .text()

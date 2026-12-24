@@ -220,7 +220,7 @@ pub async fn update(
                     &naming,
                     &NamingArtist {
                         name: artist.name.clone(),
-                        sort_name: artist.sort_name.clone(),
+                        sort_name: artist.metadata_sort_name.clone(),
                         disambiguation: Some(artist.disambiguation.clone()),
                         genres: artist.genres.clone(),
                         foreign_artist_id: artist.foreign_artist_id.clone(),
