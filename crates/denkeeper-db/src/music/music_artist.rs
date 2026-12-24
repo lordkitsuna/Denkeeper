@@ -668,7 +668,12 @@ pub struct ArtistView {
     pub rating: Option<f32>,
     pub rating_votes: i32,
     pub clean_name: String,
+    /// The search name (`normalize_artist_title`: `beatles`), what Lidarr's
+    /// API calls `sortName` and lists sort by.
     pub sort_name: String,
+    /// MusicBrainz's sort name (`Beatles, The`), what `{Artist SortName}`
+    /// names folders by (D192).
+    pub metadata_sort_name: String,
     pub path: String,
     pub monitored: bool,
     pub monitor_new_items: String,
@@ -715,7 +720,8 @@ async fn artist_views_where(
         r#"
         SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, m.disambiguation,
                m.artist_type, m.status, m.genres, m.links, m.images, m.rating, m.rating_votes,
-               a.clean_name, a.sort_name, a.path, a.monitored, a.monitor_new_items,
+               a.clean_name, a.sort_name, m.sort_name AS metadata_sort_name, a.path,
+               a.monitored, a.monitor_new_items,
                a.quality_profile_id, a.metadata_profile_id, a.added, a.last_info_sync,
                a.add_options,
                array(SELECT tag_id FROM artist_tags t WHERE t.artist_id = a.id ORDER BY 1)
@@ -880,9 +886,13 @@ pub async fn update_artist(
 
 /// Removes an artist and its albums (with their releases and tracks);
 /// its metadata stays, as other artists' tracks may credit it. The
-/// removed artist's path, or `None` when there was no such artist.
-pub async fn delete_artist(pool: &PgPool, artist_id: i32) -> Result<Option<String>, sqlx::Error> {
-    let mut transaction = pool.begin().await?;
+/// removed artist's path, or `None` when there was no such artist. In
+/// the caller's transaction, so what goes with the delete (its notice,
+/// its downloads' removal; D192) commits with it.
+pub async fn delete_artist(
+    transaction: &mut PgConnection,
+    artist_id: i32,
+) -> Result<Option<String>, sqlx::Error> {
     let Some(row) = sqlx::query!(
         "DELETE FROM artists WHERE id = $1 RETURNING path, artist_metadata_id",
         artist_id
@@ -898,7 +908,6 @@ pub async fn delete_artist(pool: &PgPool, artist_id: i32) -> Result<Option<Strin
     )
     .execute(&mut *transaction)
     .await?;
-    transaction.commit().await?;
     Ok(Some(row.path))
 }
 

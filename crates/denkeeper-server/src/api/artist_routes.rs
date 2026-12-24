@@ -596,6 +596,11 @@ pub async fn create(
     check_profiles(&api, &request, "", &mut failures).await?;
     let path = request.path.as_deref();
     let root = request.root_folder_path.as_deref();
+    let naming = music::music_naming_config(&api.pool).await?;
+    // A folder by MusicBrainz's sort name isn't known before the artist
+    // is fetched (Lidarr's `sortName` in the request is the search name,
+    // `beatles`), so the root folder isn't checked against it (D192).
+    let folder_known = !track_file_name_builder::artist_folder_uses_sort_name(&naming);
     if !blank(path) {
         if let Some((code, message)) =
             artist_path_failure(path.unwrap_or_default(), &roots, &artists, None)
@@ -629,9 +634,10 @@ pub async fn create(
             .artist_name
             .as_deref()
             .filter(|n| !n.trim().is_empty())
+            && folder_known
         {
             let folder = track_file_name_builder::artist_folder(
-                &music::music_naming_config(&api.pool).await?,
+                &naming,
                 &NamingArtist {
                     name: name.to_owned(),
                     foreign_artist_id: request.foreign_artist_id.clone().unwrap_or_default(),
@@ -816,27 +822,29 @@ pub(crate) async fn remove_artist(
     if exclude && let Some(artist) = music::artist_views(&api.pool, Some(id)).await?.pop() {
         music::exclude_music(&api.pool, &artist.foreign_artist_id, &artist.name).await?;
     }
-    // Lidarr's `ArtistsDeletedEvent` notice, queued while the artist (and
-    // the tags connections match) is still there.
-    {
-        let mut transaction = api.pool.begin().await?;
-        let mut notice = crate::notifications::notice_builder::artist_notice(
-            &mut transaction,
-            denkeeper_notifications::Event::ArtistDelete,
-            id,
-            &[],
-        )
-        .await?;
-        if notice.artist.is_some() {
-            notice.deleted_files = delete_files;
-            crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
-        }
-        // Its downloads, removed from the client after (D188); only once
-        // the artist is gone, should the delete below fail.
-        crate::downloads::cleanup::queue_deleted_downloads(&mut transaction, "music", id).await?;
-        transaction.commit().await?;
+    // Lidarr's `ArtistsDeletedEvent` notice, taken while the artist (and
+    // the tags connections match) is still there, and queued with the
+    // delete in one transaction, as the series' and movies' are.
+    let mut transaction = api.pool.begin().await?;
+    let mut notice = crate::notifications::notice_builder::artist_notice(
+        &mut transaction,
+        denkeeper_notifications::Event::ArtistDelete,
+        id,
+        &[],
+    )
+    .await?;
+    // Its downloads, removed from the client after (D188): read before
+    // the delete clears their links, and committed with it, so the
+    // worker never sees the command while the artist is still there
+    // (D192).
+    crate::downloads::cleanup::queue_deleted_downloads(&mut transaction, "music", id).await?;
+    let deleted = music::delete_artist(&mut transaction, id).await?;
+    if deleted.is_some() && notice.artist.is_some() {
+        notice.deleted_files = delete_files;
+        crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
     }
-    if let Some(path) = music::delete_artist(&api.pool, id).await? {
+    transaction.commit().await?;
+    if let Some(path) = deleted {
         tracing::info!(artist_id = id, delete_files, "artist deleted");
         if delete_files {
             let pool = api.pool.clone();

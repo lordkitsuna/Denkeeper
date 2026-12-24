@@ -597,4 +597,20 @@ fn an_alias_maps_to_the_searched_artist() {
     let other = parse_album_title("Someone Else - First Light (2020) FLAC").unwrap();
     let mapped = map_release(&other, &[], Some(criteria), |_| albums.clone()).unwrap();
     assert!(mapped.artist.is_none());
+    // Another library artist named what the searched one is also called
+    // keeps its releases (D192): the alias is only the fallback.
+    let namesake = MusicArtistIdentity::new(
+        2,
+        "Posible Banda".to_owned(),
+        clean_artist_name("Posible Banda"),
+        Vec::new(),
+        true,
+    );
+    let library = [searched.clone(), namesake];
+    let mapped = map_release(&parsed, &library, Some(criteria), |_| Vec::new()).unwrap();
+    assert_eq!(mapped.artist.map(|artist| artist.id), Some(2));
+    // The searched artist's own name still wins first.
+    let own = parse_album_title("Possible Band - First Light (2020) FLAC").unwrap();
+    let mapped = map_release(&own, &library, Some(criteria), |_| albums.clone()).unwrap();
+    assert_eq!(mapped.artist.map(|artist| artist.id), Some(1));
 }

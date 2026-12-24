@@ -491,11 +491,37 @@ pub async fn search_music(
     search_music_in(pool, artist, target, mode, &bulk).await
 }
 
+/// How many of the artist's MusicBrainz aliases a search asks the
+/// indexers for, in its last tier when the name found nothing (D191):
+/// each one is another request per indexer (D192).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AliasSearch {
+    /// Up to the indexers' limit: an interactive search, or one album's
+    /// or artist's.
+    Full,
+    /// Only the first that reads differently from the name: one album of
+    /// a search of many (missing, cutoff unmet, several albums), which
+    /// would otherwise multiply the requests by every album.
+    One,
+}
+
+/// The aliases a search of `kind` passes the indexers, from `criteria`'s
+/// (the artist's).
+fn searched_aliases(criteria: &MusicSearchCriteria, kind: AliasSearch) -> Vec<String> {
+    match kind {
+        AliasSearch::Full => criteria.aliases.clone(),
+        AliasSearch::One => criteria.alias_queries(true).into_iter().take(1).collect(),
+    }
+}
+
 /// What a search of many albums reads once: the judges' shared parts
 /// (the identities with them) and the decision settings.
 pub struct MusicBulk {
     pub shared: MusicShared,
     settings: MusicDecisionSettings,
+    /// [`AliasSearch::Full`] as loaded; a search of many albums sets
+    /// [`AliasSearch::One`].
+    pub aliases: AliasSearch,
 }
 
 impl MusicBulk {
@@ -505,6 +531,7 @@ impl MusicBulk {
         Ok(Self {
             shared: MusicShared::load(pool).await?,
             settings: music_decision_settings(pool).await?,
+            aliases: AliasSearch::Full,
         })
     }
 }
@@ -534,7 +561,7 @@ pub async fn search_music_in(
             .filter(|album| album.identity.monitored)
             .collect(),
     };
-    let criteria = MusicSearchCriteria {
+    let mut criteria = MusicSearchCriteria {
         artist_name: artist.row.name.clone(),
         aliases: artist.identity.aliases.clone(),
         album: match (target, searched_albums.first()) {
@@ -549,6 +576,7 @@ pub async fn search_music_in(
             _ => None,
         },
     };
+    criteria.aliases = searched_aliases(&criteria, bulk.aliases);
     tracing::info!(artist = %artist.row.name, indexers = indexers.len(), "searching indexers");
     let memos = memos_for(&indexers);
     let releases = dispatch(pool, &indexers, &criteria, &memos).await;
@@ -1062,5 +1090,38 @@ pub(crate) fn queued_release_of(
         forced: grab
             .and_then(|grab| grab.data["downloadForced"].as_str())
             .is_some_and(|forced| forced.trim().eq_ignore_ascii_case("true")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A search of many albums tries one alias, not every one (D192).
+    #[test]
+    fn bulk_searches_try_one_alias() {
+        let criteria = MusicSearchCriteria {
+            artist_name: "Made Up Band".to_owned(),
+            aliases: vec![
+                "made up band".to_owned(),
+                "Invented Group".to_owned(),
+                "Fictional Ensemble".to_owned(),
+            ],
+            album: None,
+        };
+        assert_eq!(
+            searched_aliases(&criteria, AliasSearch::Full),
+            criteria.aliases
+        );
+        assert_eq!(
+            searched_aliases(&criteria, AliasSearch::One),
+            ["Invented Group"],
+            "the first that reads differently from the name"
+        );
+        let unaliased = MusicSearchCriteria {
+            aliases: Vec::new(),
+            ..criteria
+        };
+        assert!(searched_aliases(&unaliased, AliasSearch::One).is_empty());
     }
 }

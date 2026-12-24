@@ -1078,6 +1078,7 @@ mod tests {
             rating_votes: 0,
             clean_name: String::new(),
             sort_name: String::new(),
+            metadata_sort_name: String::new(),
             path: String::new(),
             monitored: true,
             monitor_new_items: "all".to_owned(),

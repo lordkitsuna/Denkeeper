@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::music_search::music_process::process_music_decisions;
 use crate::music_search::music_release_search::{
-    MusicBulk, MusicTarget, load_artist, load_artist_in, music_profile, search_music,
+    AliasSearch, MusicBulk, MusicTarget, load_artist, load_artist_in, music_profile,
     search_music_in,
 };
 use crate::search::grab::ReleaseSource;
@@ -65,19 +65,23 @@ fn search_mode(command: &Command) -> (Mode, ReleaseSource) {
     )
 }
 
-/// One search of `target` for `artist_id` and its grabs.
+/// One search of `target` for `artist_id` and its grabs, trying
+/// `aliases` of the artist's aliases.
 async fn search_and_grab(
     pool: &PgPool,
     artist_id: i32,
     target: MusicTarget,
     command: &Command,
+    aliases: AliasSearch,
 ) -> Result<usize, CommandError> {
     let artist = load_artist(pool, artist_id)
         .await
         .map_err(database)?
         .ok_or_else(|| CommandError::new(format!("Artist with ID {artist_id} does not exist")))?;
     let (mode, source) = search_mode(command);
-    let decisions = search_music(pool, artist, target, mode)
+    let mut bulk = MusicBulk::load(pool).await.map_err(database)?;
+    bulk.aliases = aliases;
+    let decisions = search_music_in(pool, artist, target, mode, &bulk)
         .await
         .map_err(database)?;
     let processed = process_music_decisions(pool, decisions, source, None)
@@ -96,14 +100,20 @@ pub async fn album_search(pool: &PgPool, command: &Command) -> HandlerResult {
         denkeeper_api::case_insensitive::from_value(command.body.clone()).map_err(|error| {
             CommandError::new(format!("Invalid AlbumSearch arguments: {error}"))
         })?;
+    // Several albums: one alias each, not every one (D192).
+    let aliases = if arguments.album_ids.len() > 1 {
+        AliasSearch::One
+    } else {
+        AliasSearch::Full
+    };
     let mut message = None;
     for album_id in arguments.album_ids {
         let artist_id = music::album_artist(pool, album_id)
             .await
             .map_err(database)?
             .ok_or_else(|| CommandError::new(format!("Album with ID {album_id} does not exist")))?;
-        let grabbed =
-            search_and_grab(pool, artist_id, MusicTarget::Album(album_id), command).await?;
+        let target = MusicTarget::Album(album_id);
+        let grabbed = search_and_grab(pool, artist_id, target, command, aliases).await?;
         message = Some(format!(
             "Album search completed. {grabbed} reports downloaded."
         ));
@@ -121,7 +131,14 @@ pub async fn artist_search(pool: &PgPool, command: &Command) -> HandlerResult {
             CommandError::new(format!("Invalid ArtistSearch arguments: {error}"))
         })?;
     let artist_id = arguments.artist_id;
-    let grabbed = search_and_grab(pool, artist_id, MusicTarget::Artist(artist_id), command).await?;
+    let grabbed = search_and_grab(
+        pool,
+        artist_id,
+        MusicTarget::Artist(artist_id),
+        command,
+        AliasSearch::Full,
+    )
+    .await?;
     Ok(Some(format!(
         "Artist search completed. {grabbed} reports downloaded."
     )))
@@ -231,7 +248,10 @@ async fn search_bulk(pool: &PgPool, albums: Vec<MissingAlbum>, command: &Command
     let mut downloaded = 0;
     // Profiles, formats, settings and the artists' identities once for all
     // the albums; each artist's own state is still read per album.
-    let bulk = MusicBulk::load(pool).await.map_err(database)?;
+    let mut bulk = MusicBulk::load(pool).await.map_err(database)?;
+    // One alias per album, not every one: each is a request per indexer
+    // (D192).
+    bulk.aliases = AliasSearch::One;
     for album in &missing {
         let loaded = load_artist_in(pool, album.artist_id, &bulk.shared)
             .await

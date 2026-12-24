@@ -27,10 +27,17 @@ static TRACK: LazyLock<UpstreamRegex> =
     LazyLock::new(|| UpstreamRegex::fixed(r"(?<track>\{track(?:\:0+)?})", Options::IGNORE_CASE));
 static MEDIUM: LazyLock<UpstreamRegex> =
     LazyLock::new(|| UpstreamRegex::fixed(r"(?<medium>\{medium(?:\:0+)?})", Options::IGNORE_CASE));
-// Lidarr's, with `SortName` beside `CleanName` (D191).
+// Lidarr's, with `SortName` beside it (D191); `SortName` has no `The`
+// form, as there is no such token (D192).
 static ARTIST_NAME: LazyLock<UpstreamRegex> = LazyLock::new(|| {
     UpstreamRegex::fixed(
-        r"(?<token>\{(?:Artist)(?<separator>[- ._])(Clean|Sort)?Name(The)?(?::(?<customFormat>[0-9-]+))?\})",
+        r"(?<token>\{(?:Artist)(?<separator>[- ._])(?:(Clean)?Name(The)?|SortName)(?::(?<customFormat>[0-9-]+))?\})",
+        Options::IGNORE_CASE,
+    )
+});
+static SORT_NAME_TOKEN: LazyLock<UpstreamRegex> = LazyLock::new(|| {
+    UpstreamRegex::fixed(
+        r"\{Artist[- ._]SortName(?::[0-9-]+)?\}",
         Options::IGNORE_CASE,
     )
 });
@@ -755,6 +762,14 @@ pub fn is_valid_artist_folder_format(format: &str) -> bool {
     ARTIST_NAME.is_match(format)
 }
 
+/// Whether the artist folder format reads MusicBrainz's sort name
+/// (`{Artist SortName}`, any separator or case): a folder that can't be
+/// built from the artist's name alone (D192).
+#[must_use]
+pub fn artist_folder_uses_sort_name(config: &MusicNamingConfig) -> bool {
+    SORT_NAME_TOKEN.is_match(&config.artist_folder_format)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -814,6 +829,15 @@ mod tests {
             ..renaming()
         };
         assert!(is_valid_artist_folder_format(&config.artist_folder_format));
+        assert!(is_valid_artist_folder_format("{Artist.SortName}"));
+        assert!(is_valid_artist_folder_format("{Artist NameThe}"));
+        assert!(
+            !is_valid_artist_folder_format("{Artist SortNameThe}"),
+            "no such token: it would name no folder (D192)"
+        );
+        assert!(!is_valid_artist_folder_format("{Artist CleanSortName}"));
+        assert!(artist_folder_uses_sort_name(&config));
+        assert!(!artist_folder_uses_sort_name(&renaming()));
         assert_eq!(artist_folder_sample(&config), "Artist Name, The");
         let unsorted = NamingArtist {
             name: "Solo".to_owned(),

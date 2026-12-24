@@ -16,8 +16,9 @@ use denkeeper_db::music::{
 use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::music_profiles::{
-    AUDIOBOOK, AlbumKind, MetadataItem, NONE_PROFILE_NAME, PRIMARY_ALBUM_TYPES, RELEASE_STATUSES,
-    SECONDARY_ALBUM_TYPES, music_default_profile, validate_music_profile, with_every_status,
+    AUDIOBOOK, AlbumKind, MetadataItem, MusicProfileItem, NONE_PROFILE_NAME, PRIMARY_ALBUM_TYPES,
+    RELEASE_STATUSES, SECONDARY_ALBUM_TYPES, add_missing_qualities, music_default_profile,
+    validate_music_profile, with_every_status,
 };
 use serde_json::{Value, json};
 
@@ -115,16 +116,23 @@ fn read_profile(
         .flatten()
         .map(|item| (int(item, "format", 0), int(item, "score", 0)))
         .collect();
+    let mut items: Vec<MusicProfileItem> = value["items"]
+        .as_array()
+        .map(|items| items.iter().map(read_item).collect())
+        .unwrap_or_default();
+    // Lidarr's clients know its 38 qualities, not DSD (D191): any the
+    // profile doesn't list is added, not allowed, where the defaults rank
+    // it (D192). An empty list stays empty, for its own message.
+    if !items.is_empty() {
+        add_missing_qualities(&mut items);
+    }
     let profile = MusicQualityProfileInput {
         name: value["name"].as_str().unwrap_or_default().trim().to_owned(),
         upgrade_allowed: value["upgradeAllowed"].as_bool().unwrap_or(false),
         cutoff: int(value, "cutoff", 0),
         min_format_score: int(value, "minFormatScore", 0),
         cutoff_format_score: int(value, "cutoffFormatScore", 0),
-        items: value["items"]
-            .as_array()
-            .map(|items| items.iter().map(read_item).collect())
-            .unwrap_or_default(),
+        items,
         format_items: format_items.clone(),
     };
     let mut failures = Vec::new();
