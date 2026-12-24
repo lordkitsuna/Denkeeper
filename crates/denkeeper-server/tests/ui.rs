@@ -205,6 +205,8 @@ struct Call<'a> {
     cookie: Option<&'a str>,
     origin: Option<&'a str>,
     form: Option<&'a str>,
+    /// Other headers (`Sec-Fetch-Site`, `Referer`).
+    headers: &'a [(&'static str, &'a str)],
 }
 
 impl<'a> Call<'a> {
@@ -217,6 +219,7 @@ impl<'a> Call<'a> {
             cookie: None,
             origin: None,
             form: None,
+            headers: &[],
         }
     }
 
@@ -229,6 +232,7 @@ impl<'a> Call<'a> {
             cookie: None,
             origin: Some("http://sonarr.test"),
             form: Some(form),
+            headers: &[],
         }
     }
 }
@@ -243,6 +247,9 @@ async fn send(app: &Router, call: Call<'_>) -> Reply {
     }
     if let Some(origin) = call.origin {
         request = request.header(header::ORIGIN, origin);
+    }
+    for (name, value) in call.headers {
+        request = request.header(*name, *value);
     }
     let body = match call.form {
         Some(form) => {
@@ -2030,6 +2037,50 @@ async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
         "{}",
         page.body
     );
+
+    // D192: the Movies list's forms can't delete or retype a series
+    // filter.
+    let reply = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/filters/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let form = format!("id={id}&label=Taken&key_0=title&type_0=contains&value_0=x&action=save");
+    let reply = signed_in(&app, "POST", "/movies/filters/save", &cookie, Some(&form)).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let saved = api_json(&app, "/api/v5/customfilter").await;
+    assert_eq!(saved[0]["type"], "series", "untouched: {saved}");
+    assert_eq!(saved[0]["label"], "Either");
+
+    // At most 100 rows, in the form and through the API.
+    let mut form = "id=0&label=Long&action=save".to_owned();
+    for at in 0..=100 {
+        form.push_str(&format!("&key_{at}=title&type_{at}=contains&value_{at}=x"));
+    }
+    let page = signed_in(&app, "POST", "/series/filters/save", &cookie, Some(&form)).await;
+    assert_eq!(page.status, StatusCode::BAD_REQUEST);
+    assert!(page.body.contains("at most 100 rows"), "{}", page.body);
+    let rows = vec![json!({"key": "title", "value": ["x"], "type": "contains"}); 101];
+    let (status, _) = api_post(
+        &app,
+        "/api/v5/customfilter",
+        &json!({"type": "series", "label": "Long", "filters": rows}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        api_json(&app, "/api/v5/customfilter")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "neither was saved"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -2398,6 +2449,36 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         "says where to add one: {}",
         unsearched.body
     );
+    // D192: the search runs the indexers, so another site can't open it;
+    // a link from Denkeeper's own pages can.
+    let search_uri = format!("/series/possible-agents/search?episode={first}");
+    for (headers, expected) in [
+        (&[("sec-fetch-site", "cross-site")][..], StatusCode::FORBIDDEN),
+        (&[("referer", "https://evil.example/")][..], StatusCode::FORBIDDEN),
+        (
+            &[
+                ("sec-fetch-site", "same-origin"),
+                ("referer", "http://sonarr.test/series/possible-agents"),
+            ][..],
+            StatusCode::OK,
+        ),
+    ] {
+        let mut call = Call::get(&search_uri);
+        call.cookie = Some(&cookie);
+        call.headers = headers;
+        let reply = send(&app, call).await;
+        assert_eq!(reply.status, expected, "{headers:?}: {}", reply.body);
+    }
+    for uri in [
+        "/movies/some-film/search".to_owned(),
+        "/series/possible-agents/versions/1/search?season=1".to_owned(),
+        "/music/album/00000000-0000-0000-0000-000000000000/search".to_owned(),
+    ] {
+        let mut call = Call::get(&uri);
+        call.cookie = Some(&cookie);
+        call.headers = &[("sec-fetch-site", "cross-site")];
+        assert_eq!(send(&app, call).await.status, StatusCode::FORBIDDEN, "{uri}");
+    }
     let indexer = indexer_support::FakeIndexer::start().await;
     let item = |guid: &str, title: &str| {
         format!(

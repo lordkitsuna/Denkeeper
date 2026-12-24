@@ -1,6 +1,8 @@
 //! The web UI's routes (D29): sign-in and static files open, every page
 //! behind [`ui_access::require_viewer`], every POST behind
-//! [`ui_access::same_origin`].
+//! [`ui_access::same_origin`], and the interactive search pages, whose
+//! GETs run indexer searches, behind
+//! [`ui_access::same_origin_navigation`] (D192).
 
 use axum::Router;
 use axum::middleware;
@@ -143,7 +145,8 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/series/{slug}/versions/{id}/search",
             routing::get(interactive_search_page::show_series_version)
-                .post(series_version_pages::search),
+                .post(series_version_pages::search)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/series/{slug}/versions/{id}/search/grab",
@@ -168,7 +171,8 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/movies/{slug}/versions/{id}/search",
             routing::get(interactive_search_page::show_movie_version)
-                .post(movie_version_pages::search),
+                .post(movie_version_pages::search)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/movies/{slug}/versions/{id}/search/grab",
@@ -252,7 +256,9 @@ pub fn router(ui: UiState) -> Router {
         )
         .route(
             "/music/album/{mbid}/search",
-            routing::get(interactive_search_page::show_album).post(music_pages::search_album),
+            routing::get(interactive_search_page::show_album)
+                .post(music_pages::search_album)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/music/album/{mbid}/search/grab",
@@ -374,7 +380,8 @@ pub fn router(ui: UiState) -> Router {
         .route("/movies/{slug}", routing::get(movie_pages::details))
         .route(
             "/movies/{slug}/search",
-            routing::get(interactive_search_page::show_movie),
+            routing::get(interactive_search_page::show_movie)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/movies/{slug}/search/grab",
@@ -448,7 +455,8 @@ pub fn router(ui: UiState) -> Router {
         .route("/series/{slug}", routing::get(series_details_page::show))
         .route(
             "/series/{slug}/search",
-            routing::get(interactive_search_page::show),
+            routing::get(interactive_search_page::show)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/series/{slug}/search/grab",

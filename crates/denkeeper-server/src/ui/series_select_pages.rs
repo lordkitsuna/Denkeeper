@@ -5,6 +5,7 @@
 //! for Edit, Set Tags and Delete, `/seasonpass` for Update Monitoring, the
 //! `RenameSeries` command for Rename Files).
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 use askama::Template;
@@ -95,6 +96,8 @@ struct SelectPage {
     monitor_choices: &'static [(&'static str, &'static str)],
     /// Rename's preview (D191): what each file becomes.
     renames: Vec<RenameRow>,
+    /// The preview's rows past [`MAX_RENAME_ROWS`], counted (D192).
+    renames_more: usize,
     errors: Vec<String>,
 }
 
@@ -105,33 +108,107 @@ pub(crate) struct RenameRow {
     pub new: String,
 }
 
-/// Rename's preview for the chosen items (D191; Radarr #5566): each
-/// one's planned renames from `{api}?{key}={id}` (`/api/v5/rename` with
-/// `seriesId`, `/api/v3/rename` with `movieId`), in the items' order.
+/// The most rename rows a preview shows (D192); the rest are counted.
+pub(crate) const MAX_RENAME_ROWS: usize = 200;
+
+/// Whose files a rename preview lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RenameLibrary {
+    Series,
+    Movies,
+}
+
+impl RenameLibrary {
+    /// The preview of several items in one call, the ids to follow
+    /// comma-separated: `/api/v5/rename/bulk?seriesIds=` and Radarr's
+    /// `/api/v3/rename?movieId=`, both leaving out ids that don't exist.
+    fn path(self) -> &'static str {
+        match self {
+            Self::Series => "/api/v5/rename/bulk?seriesIds=",
+            Self::Movies => "/api/v3/rename?movieId=",
+        }
+    }
+
+    /// The item's id in each planned rename.
+    fn id_field(self) -> &'static str {
+        match self {
+            Self::Series => "seriesId",
+            Self::Movies => "movieId",
+        }
+    }
+}
+
+/// Rename's preview: its first [`MAX_RENAME_ROWS`] rows and how many
+/// more there are.
+pub(crate) struct RenamePreviews {
+    pub rows: Vec<RenameRow>,
+    pub more: usize,
+}
+
+/// Rename's preview for the chosen items (D191; Radarr #5566): their
+/// planned renames from one API call (D192), in the items' order, an
+/// item deleted meanwhile left out.
 ///
 /// # Errors
 /// A preview the API refuses.
 pub(crate) async fn rename_previews(
     ui: &UiState,
-    api: &str,
-    key: &str,
+    library: RenameLibrary,
     items: &[(i32, String)],
-) -> Result<Vec<RenameRow>, crate::ui::api_client::ApiCallError> {
-    let mut rows = Vec::new();
-    for (id, title) in items {
-        let planned: Vec<serde_json::Value> = ui.api().get(&format!("{api}?{key}={id}")).await?;
-        rows.extend(planned.into_iter().map(|rename| {
+) -> Result<RenamePreviews, crate::ui::api_client::ApiCallError> {
+    if items.is_empty() {
+        return Ok(RenamePreviews {
+            rows: Vec::new(),
+            more: 0,
+        });
+    }
+    let ids: Vec<String> = items.iter().map(|(id, _)| id.to_string()).collect();
+    let planned: Vec<Value> = ui
+        .api()
+        .get(&format!("{}{}", library.path(), ids.join(",")))
+        .await?;
+    Ok(preview_rows(library, items, &planned))
+}
+
+/// The API's planned renames as rows in the items' order (a stable
+/// sort, so each item's own order stays), cut to [`MAX_RENAME_ROWS`].
+fn preview_rows(
+    library: RenameLibrary,
+    items: &[(i32, String)],
+    planned: &[Value],
+) -> RenamePreviews {
+    let place: HashMap<i64, (usize, &str)> = items
+        .iter()
+        .enumerate()
+        .map(|(at, (id, title))| (i64::from(*id), (at, title.as_str())))
+        .collect();
+    let mut rows: Vec<(usize, RenameRow)> = Vec::new();
+    for rename in planned {
+        let Some((at, title)) = rename[library.id_field()]
+            .as_i64()
+            .and_then(|id| place.get(&id))
+        else {
+            continue;
+        };
+        rows.push((
+            *at,
             RenameRow {
-                title: title.clone(),
+                title: (*title).to_owned(),
                 existing: rename["existingPath"]
                     .as_str()
                     .unwrap_or_default()
                     .to_owned(),
                 new: rename["newPath"].as_str().unwrap_or_default().to_owned(),
-            }
-        }));
+            },
+        ));
     }
-    Ok(rows)
+    rows.sort_by_key(|(at, _)| *at);
+    let more = rows.len().saturating_sub(MAX_RENAME_ROWS);
+    rows.truncate(MAX_RENAME_ROWS);
+    RenamePreviews {
+        rows: rows.into_iter().map(|(_, row)| row).collect(),
+        more,
+    }
 }
 
 /// The checked ids, in the order posted, without repeats.
@@ -177,12 +254,15 @@ async fn options_page(
         Err(error) => return page_frame::server_error(&error),
     };
     let renames = if action == Action::Rename {
-        match rename_previews(ui, "/api/v5/rename", "seriesId", &series).await {
+        match rename_previews(ui, RenameLibrary::Series, &series).await {
             Ok(renames) => renames,
             Err(error) => return page_frame::server_error(&error.summary()),
         }
     } else {
-        Vec::new()
+        RenamePreviews {
+            rows: Vec::new(),
+            more: 0,
+        }
     };
     let page = SelectPage {
         frame: PageFrame::new(ui, viewer, action.title(), "/series"),
@@ -193,7 +273,8 @@ async fn options_page(
         profiles,
         root_folders,
         monitor_choices: &MONITOR_CHOICES,
-        renames,
+        renames: renames.rows,
+        renames_more: renames.more,
         errors: errors.clone(),
     };
     let status = if errors.is_empty() {
@@ -365,6 +446,34 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn rename_previews_keep_the_items_order_and_are_capped() {
+        let items = [(7, "Second".to_owned()), (2, "First".to_owned())];
+        let planned = [
+            json!({"seriesId": 2, "existingPath": "a.mkv", "newPath": "A.mkv"}),
+            json!({"seriesId": 9, "existingPath": "gone.mkv", "newPath": "Gone.mkv"}),
+            json!({"seriesId": 7, "existingPath": "b.mkv", "newPath": "B.mkv"}),
+            json!({"seriesId": 2, "existingPath": "c.mkv", "newPath": "C.mkv"}),
+        ];
+        let previews = preview_rows(RenameLibrary::Series, &items, &planned);
+        let shown: Vec<(&str, &str)> = previews
+            .rows
+            .iter()
+            .map(|row| (row.title.as_str(), row.existing.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [("Second", "b.mkv"), ("First", "a.mkv"), ("First", "c.mkv")]
+        );
+        assert_eq!(previews.more, 0);
+        let many: Vec<Value> = (0..MAX_RENAME_ROWS + 5)
+            .map(|at| json!({"movieId": 1, "existingPath": format!("{at}.mkv"), "newPath": "x"}))
+            .collect();
+        let previews = preview_rows(RenameLibrary::Movies, &[(1, "Film".to_owned())], &many);
+        assert_eq!(previews.rows.len(), MAX_RENAME_ROWS);
+        assert_eq!(previews.more, 5);
     }
 
     #[test]

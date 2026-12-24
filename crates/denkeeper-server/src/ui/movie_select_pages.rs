@@ -20,7 +20,7 @@ use crate::ui::api_client::ApiCallError;
 use crate::ui::delay_profile_pages::{field, posted, tag_ids_for};
 use crate::ui::movie_pages::{AVAILABILITY, movie_profiles};
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_select_pages::{RenameRow, rename_previews};
+use crate::ui::series_select_pages::{RenameLibrary, RenamePreviews, RenameRow, rename_previews};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -81,6 +81,8 @@ struct SelectPage {
     root_folders: Vec<String>,
     /// Rename's preview (D191).
     renames: Vec<RenameRow>,
+    /// The preview's rows past the ones shown, counted (D192).
+    renames_more: usize,
     errors: Vec<String>,
 }
 
@@ -138,12 +140,15 @@ async fn options_page(
         Err(error) => return page_frame::server_error(&error),
     };
     let renames = if action == Action::Rename {
-        match rename_previews(ui, "/api/v3/rename", "movieId", &movies).await {
+        match rename_previews(ui, RenameLibrary::Movies, &movies).await {
             Ok(renames) => renames,
             Err(error) => return page_frame::server_error(&error.summary()),
         }
     } else {
-        Vec::new()
+        RenamePreviews {
+            rows: Vec::new(),
+            more: 0,
+        }
     };
     let page = SelectPage {
         frame: PageFrame::new(ui, viewer, action.title(), "/movies"),
@@ -154,7 +159,8 @@ async fn options_page(
         profiles,
         availability: AVAILABILITY,
         root_folders,
-        renames,
+        renames: renames.rows,
+        renames_more: renames.more,
         errors: errors.clone(),
     };
     let status = if errors.is_empty() {

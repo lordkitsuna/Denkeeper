@@ -357,6 +357,8 @@ pub async fn index(
     let custom_rules = custom
         .and_then(|filter| filter.filters.as_array())
         .map_or(&[][..], Vec::as_slice);
+    // Bucketed once for the whole list (D192).
+    let custom_groups = series_custom_filter::Groups::new(custom_rules);
     let now = chrono::Utc::now();
     let search = query.q.clone().unwrap_or_default().trim().to_owned();
     let needle = search.to_lowercase();
@@ -368,12 +370,7 @@ pub async fn index(
         .into_iter()
         .filter(|movie| {
             custom.is_none()
-                || series_custom_filter::keeps_as(
-                    series_custom_filter::Subject::Movie,
-                    custom_rules,
-                    movie,
-                    now,
-                )
+                || custom_groups.keeps(series_custom_filter::Subject::Movie, movie, now)
         })
         .filter_map(|movie| serde_json::from_value::<MovieSummary>(movie).ok())
         .filter(|movie| needle.is_empty() || movie.title.to_lowercase().contains(&needle))

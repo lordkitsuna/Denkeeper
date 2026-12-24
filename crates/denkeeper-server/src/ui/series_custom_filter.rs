@@ -8,6 +8,8 @@
 //! string never match), the ordering types compare numbers as numbers and
 //! two strings as strings, and a key the series doesn't have rejects it.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Duration, Local, Months, NaiveDate, TimeZone, Utc};
 use serde_json::Value;
 
@@ -19,6 +21,12 @@ pub const SERIES_TYPE: &str = "series";
 /// Radarr's custom filter type for the movie index (its `movieIndex`
 /// section; D189).
 pub const MOVIE_TYPE: &str = "movieIndex";
+
+/// The most rows a custom filter takes, in the builder and through
+/// `/customfilter` (D192). The list pages test every row against every
+/// item, so an unbounded list would make one slow page; upstream has no
+/// limit, but its builder adds a row at a time.
+pub const MAX_FILTER_ROWS: usize = 100;
 
 /// What a custom filter is applied to: each has its own special keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,18 +49,39 @@ pub fn keeps(filters: &[Value], series: &Value, now: DateTime<Utc>) -> bool {
 
 /// [`keeps`] for an item of `subject` (a movie resource for movies).
 pub fn keeps_as(subject: Subject, filters: &[Value], item: &Value, now: DateTime<Utc>) -> bool {
-    let mut groups: Vec<u64> = filters.iter().map(group_of).collect();
-    groups.sort_unstable();
-    groups.dedup();
-    if groups.is_empty() {
-        return true;
+    Groups::new(filters).keeps(subject, item, now)
+}
+
+/// A custom filter's rows bucketed by OR group (D189), built once per
+/// list rather than per item, so an item costs one pass over the rows
+/// (D192).
+#[derive(Debug)]
+pub struct Groups<'a> {
+    /// Each group's rows in their stored order, the groups by number.
+    groups: Vec<Vec<&'a Value>>,
+}
+
+impl<'a> Groups<'a> {
+    pub fn new(filters: &'a [Value]) -> Self {
+        let mut buckets: BTreeMap<u64, Vec<&'a Value>> = BTreeMap::new();
+        for filter in filters {
+            buckets.entry(group_of(filter)).or_default().push(filter);
+        }
+        Self {
+            groups: buckets.into_values().collect(),
+        }
     }
-    groups.into_iter().any(|group| {
-        filters
-            .iter()
-            .filter(|filter| group_of(filter) == group)
-            .all(|filter| passes(subject, filter, item, now))
-    })
+
+    /// Whether `item` passes every row of any one group; a filter
+    /// without rows keeps everything.
+    pub fn keeps(&self, subject: Subject, item: &Value, now: DateTime<Utc>) -> bool {
+        self.groups.is_empty()
+            || self.groups.iter().any(|group| {
+                group
+                    .iter()
+                    .all(|filter| passes(subject, filter, item, now))
+            })
+    }
 }
 
 /// A filter's OR group (D189); 0 without one.
@@ -585,6 +614,33 @@ mod tests {
             row("monitored", json!([false]), Some(2)),
         ];
         assert!(!keeps(&neither, &show, now));
+    }
+
+    #[test]
+    fn groups_are_bucketed_once_whatever_their_order() {
+        let now = now();
+        let show = series();
+        // Group 1's rows split by group 0's: still one group of two.
+        let rows = [
+            json!({"key": "network", "value": ["ITV"], "group": 1}),
+            json!({"key": "network", "value": ["ITV"]}),
+            json!({"key": "monitored", "value": [true], "group": 1}),
+        ];
+        let groups = Groups::new(&rows);
+        assert_eq!(groups.groups.len(), 2, "{groups:?}");
+        assert_eq!(groups.groups[1].len(), 2, "{groups:?}");
+        assert!(!groups.keeps(Subject::Series, &show, now));
+        let rows = [
+            json!({"key": "network", "value": ["ITV"]}),
+            json!({"key": "network", "value": ["BBC"], "group": 3}),
+            json!({"key": "monitored", "value": [true], "group": 3}),
+        ];
+        let groups = Groups::new(&rows);
+        assert!(groups.keeps(Subject::Series, &show, now), "group 3 passes");
+        assert!(
+            Groups::new(&[]).keeps(Subject::Series, &show, now),
+            "no rows: all"
+        );
     }
 
     fn series() -> Value {

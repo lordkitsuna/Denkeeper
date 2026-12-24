@@ -8,6 +8,8 @@
 //! lists comma-separated, sizes with upstream's units (`10G`), dates as
 //! `2024-05-01` or `7 days`, profiles and tags by name.
 
+use std::collections::HashMap;
+
 use askama::Template;
 use axum::Extension;
 use axum::body::Bytes;
@@ -18,10 +20,10 @@ use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
-use crate::ui::delay_profile_pages::{field, number, posted};
+use crate::ui::delay_profile_pages::posted;
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_custom_filter::{self, SERIES_TYPE};
+use crate::ui::series_custom_filter::{self, MAX_FILTER_ROWS, SERIES_TYPE};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -717,10 +719,51 @@ async fn edit_filter(ui: &UiState, viewer: &Viewer, scope: &Scope, id: i32) -> R
     form(ui, viewer, scope, draft, &names, Vec::new())
 }
 
+/// The posted form's fields by name, the first of a repeated name
+/// winning as `delay_profile_pages::field`'s does. One map, so each row
+/// costs a lookup rather than a scan of the whole form (D192).
+fn form_fields(posted: &[(String, String)]) -> HashMap<&str, &str> {
+    let mut fields = HashMap::with_capacity(posted.len());
+    for (name, value) in posted {
+        fields.entry(name.as_str()).or_insert(value.as_str());
+    }
+    fields
+}
+
+/// The posted rows `key_N`, `type_N`, `value_N` and `join_N` in order,
+/// rows without a field dropped; reading stops after one row more than
+/// [`MAX_FILTER_ROWS`], so a longer form shows as too long without being
+/// read whole (D192).
+fn posted_rows(sent: &HashMap<&str, &str>) -> Vec<RowView> {
+    let mut rows = Vec::new();
+    let mut index = 0_usize;
+    while rows.len() <= MAX_FILTER_ROWS {
+        let Some(key) = sent.get(format!("key_{index}").as_str()).copied() else {
+            break;
+        };
+        let at = |name: &str| sent.get(format!("{name}_{index}").as_str()).copied();
+        if !key.is_empty() {
+            rows.push(RowView {
+                key: key.to_owned(),
+                kind: at("type").unwrap_or("equal").to_owned(),
+                value: at("value").unwrap_or_default().to_owned(),
+                or: !rows.is_empty() && at("join") == Some("or"),
+            });
+        }
+        index += 1;
+    }
+    rows
+}
+
+fn too_many_rows() -> String {
+    format!("A filter takes at most {MAX_FILTER_ROWS} rows.")
+}
+
 /// Saves the posted filter: rows `key_N`, `type_N`, `value_N` and
 /// `join_N` (`and` or `or` before the row, D189); rows without a field
-/// are dropped. `add` keeps the form open with another row; saving goes
-/// to the list with the filter chosen.
+/// are dropped, and at most [`MAX_FILTER_ROWS`] are taken (D192). `add`
+/// keeps the form open with another row; saving goes to the list with
+/// the filter chosen. A posted `id` must be one of this list's filters.
 async fn save_filter(
     ui: &UiState,
     viewer: &Viewer,
@@ -729,35 +772,32 @@ async fn save_filter(
     body: &Bytes,
 ) -> Response {
     let posted = posted(body);
-    let names = match Names::load(ui, scope).await {
-        Ok(names) => names,
+    let sent = form_fields(&posted);
+    let (saved, names) = match load(ui, scope).await {
+        Ok(loaded) => loaded,
         Err(error) => return page_frame::server_error(&error),
     };
-    let id = i32::try_from(number(&posted, "id")).unwrap_or_default();
-    let label = field(&posted, "label")
+    let id = sent
+        .get("id")
+        .and_then(|text| text.trim().parse::<i32>().ok())
+        .unwrap_or_default();
+    // Only this list's filters: a movies form can't retype a series one
+    // (D192).
+    if id > 0 && !saved.iter().any(|filter| filter.id == id) {
+        return other_pages::not_found_page(ui, viewer, scope.index);
+    }
+    let label = sent
+        .get("label")
+        .copied()
         .unwrap_or_default()
         .trim()
         .to_owned();
-    let mut rows = Vec::new();
-    for index in 0.. {
-        let Some(key) = field(&posted, &format!("key_{index}")) else {
-            break;
-        };
-        if key.is_empty() {
-            continue;
-        }
-        rows.push(RowView {
-            key: key.to_owned(),
-            kind: field(&posted, &format!("type_{index}"))
-                .unwrap_or("equal")
-                .to_owned(),
-            value: field(&posted, &format!("value_{index}"))
-                .unwrap_or_default()
-                .to_owned(),
-            or: !rows.is_empty() && field(&posted, &format!("join_{index}")) == Some("or"),
-        });
-    }
+    let mut rows = posted_rows(&sent);
     let mut errors = Vec::new();
+    if rows.len() > MAX_FILTER_ROWS {
+        rows.truncate(MAX_FILTER_ROWS);
+        errors.push(too_many_rows());
+    }
     let mut filters = Vec::new();
     let mut group = 0_u64;
     for row in &rows {
@@ -774,9 +814,15 @@ async fn save_filter(
             Err(error) => errors.push(error),
         }
     }
-    if field(&posted, "action") == Some("add") {
+    if sent.get("action").copied() == Some("add") {
+        // The rows' own errors wait for the save; the cap doesn't.
+        let errors = if rows.len() >= MAX_FILTER_ROWS {
+            vec![too_many_rows()]
+        } else {
+            Vec::new()
+        };
         let draft = Draft { id, label, rows };
-        return form(ui, viewer, scope, draft, &names, Vec::new());
+        return form(ui, viewer, scope, draft, &names, errors);
     }
     if label.is_empty() {
         errors.insert(0, "Give the filter a label.".to_owned());
@@ -811,7 +857,25 @@ async fn save_filter(
     }
 }
 
-async fn delete_filter(ui: &UiState, client: &ClientInfo, scope: &Scope, id: i32) -> Response {
+/// Deletes one of this list's filters; another list's id is not found
+/// (D192).
+async fn delete_filter(
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    scope: &Scope,
+    id: i32,
+) -> Response {
+    let saved = match denkeeper_db::custom_filter::custom_filters(&ui.pool).await {
+        Ok(saved) => saved,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    if !saved
+        .iter()
+        .any(|filter| filter.id == id && filter.kind == scope.kind)
+    {
+        return other_pages::not_found_page(ui, viewer, scope.index);
+    }
     let path = format!("{}/{id}", scope.api);
     if let Err(error) = ui
         .api()
@@ -863,10 +927,11 @@ macro_rules! filter_routes {
         #[doc = concat!("`POST ", $path, "/{id}/delete`.")]
         pub async fn $delete(
             State(ui): State<UiState>,
+            Extension(viewer): Extension<Viewer>,
             Extension(client): Extension<ClientInfo>,
             Path(id): Path<i32>,
         ) -> Response {
-            delete_filter(&ui, &client, &$scope, id).await
+            delete_filter(&ui, &viewer, &client, &$scope, id).await
         }
     };
 }
@@ -966,6 +1031,53 @@ mod tests {
         assert_eq!(
             row_summary(&SERIES_SCOPE, &view),
             "Added in the last 30 days"
+        );
+    }
+
+    #[test]
+    fn posted_rows_are_read_once_and_capped() {
+        let posted: Vec<(String, String)> = [
+            ("label", "Mine"),
+            ("key_0", "title"),
+            ("type_0", "contains"),
+            ("value_0", "a"),
+            ("key_1", ""),
+            ("key_2", "title"),
+            ("value_2", "b"),
+            ("join_2", "or"),
+            ("key_0", "later"),
+        ]
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+        let sent = form_fields(&posted);
+        assert_eq!(sent.get("key_0").copied(), Some("title"), "the first wins");
+        let rows = posted_rows(&sent);
+        let read: Vec<(&str, &str, &str, bool)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.key.as_str(),
+                    row.kind.as_str(),
+                    row.value.as_str(),
+                    row.or,
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("title", "contains", "a", false),
+                ("title", "equal", "b", true)
+            ]
+        );
+        let many: Vec<(String, String)> = (0..MAX_FILTER_ROWS + 50)
+            .map(|at| (format!("key_{at}"), "title".to_owned()))
+            .collect();
+        assert_eq!(
+            posted_rows(&form_fields(&many)).len(),
+            MAX_FILTER_ROWS + 1,
+            "one past the cap shows the form is too long"
         );
     }
 

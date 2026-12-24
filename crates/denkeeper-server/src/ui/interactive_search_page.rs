@@ -45,6 +45,19 @@ pub struct SearchQuery {
     q: Option<String>,
 }
 
+/// The most characters of the user's own words a search sends (D192;
+/// the form's `maxlength`): a pasted page of text makes indexers answer
+/// 414 or 400, which rests them.
+const MAX_QUERY_CHARS: usize = 200;
+
+/// The user's own words, trimmed and cut to [`MAX_QUERY_CHARS`]; `None`
+/// without any.
+fn search_words(q: Option<&str>) -> Option<String> {
+    let words = q.map(str::trim).filter(|words| !words.is_empty())?;
+    let cut: String = words.chars().take(MAX_QUERY_CHARS).collect();
+    Some(cut.trim_end().to_owned())
+}
+
 #[derive(Template)]
 #[template(path = "interactive_search.html")]
 struct SearchPage {
@@ -599,12 +612,7 @@ pub async fn show(
         Err(error) => return page_frame::server_error(&error),
     };
     let api = ui.api();
-    let words = query
-        .q
-        .as_deref()
-        .map(str::trim)
-        .filter(|words| !words.is_empty())
-        .map(str::to_owned);
+    let words = search_words(query.q.as_deref());
     let (path, subject) = match (query.episode, query.season) {
         (Some(episode), _) => {
             let found: Value = match api.get(&format!("/api/v5/episode/{episode}")).await {
@@ -1007,11 +1015,34 @@ pub async fn blocklist(
         )
             .into_response();
     };
+    // A words search (D191) can find another series' releases: their
+    // episodes aren't this series', so then only the searched episode,
+    // when it is this series' (D192), as `grab_series_version` does.
+    let episode_ids = if decision.series_id == Some(series.id) {
+        decision.episode_ids.clone()
+    } else {
+        let searched: Option<i32> = field(&posted, "episode").and_then(|id| id.parse().ok());
+        match searched {
+            Some(episode) => {
+                let filter = denkeeper_db::library::EpisodeFilter {
+                    series_ids: Some(vec![series.id]),
+                    episode_ids: Some(vec![episode]),
+                    ..denkeeper_db::library::EpisodeFilter::default()
+                };
+                match denkeeper_db::library::episode_views(&ui.pool, &filter).await {
+                    Ok(views) if views.len() == 1 => vec![episode],
+                    Ok(_) => Vec::new(),
+                    Err(error) => return page_frame::server_error(&error),
+                }
+            }
+            None => Vec::new(),
+        }
+    };
     let release = &decision.release;
     let parsed = decision.parsed.as_ref();
     let row = denkeeper_db::blocklist::NewBlocklist {
         series_id: series.id,
-        episode_ids: decision.episode_ids.clone(),
+        episode_ids,
         source_title: release.title.clone(),
         quality: parsed.map_or_else(|| json!({}), |parsed| json!(parsed.quality)),
         languages: if decision.languages.is_empty() {
@@ -1108,6 +1139,25 @@ pub async fn blocklist_movie(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_words_are_trimmed_and_capped() {
+        assert_eq!(search_words(None), None);
+        assert_eq!(search_words(Some("   ")), None);
+        assert_eq!(
+            search_words(Some("  Possible Agents ")).as_deref(),
+            Some("Possible Agents")
+        );
+        let long = "é".repeat(MAX_QUERY_CHARS + 50);
+        let cut = search_words(Some(&long)).unwrap();
+        assert_eq!(cut.chars().count(), MAX_QUERY_CHARS, "by characters");
+        let spaced = format!("{} tail", "a".repeat(MAX_QUERY_CHARS - 1));
+        assert_eq!(
+            search_words(Some(&spaced)).unwrap(),
+            "a".repeat(MAX_QUERY_CHARS - 1),
+            "no trailing space after the cut"
+        );
+    }
 
     /// Seasons step into each other; specials only among themselves.
     #[test]

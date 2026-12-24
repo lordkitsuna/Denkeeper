@@ -249,6 +249,50 @@ pub async fn same_origin(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
+/// Middleware for the GET pages that act (D192): an interactive search
+/// runs the indexers with the user's accounts and the words the URL
+/// gives, so another site mustn't be able to open one in the user's
+/// browser (the session cookie is `SameSite=Lax`, sent on top-level
+/// navigations, and a local address may need no cookie at all).
+///
+/// Refused when the browser's `Sec-Fetch-Site` says another site
+/// (`cross-site` or `same-site`), or when a sent `Origin` or `Referer`
+/// isn't this host. Links from Denkeeper's own pages are `same-origin`;
+/// a typed address or bookmark (`none`, or no header at all) goes
+/// through.
+pub async fn same_origin_navigation(request: Request, next: Next) -> Response {
+    let host = request
+        .extensions()
+        .get::<ClientInfo>()
+        .and_then(|client| client.host.as_deref());
+    if !navigation_allowed(request.headers(), host) {
+        return (StatusCode::FORBIDDEN, "Cross-site request refused").into_response();
+    }
+    next.run(request).await
+}
+
+/// [`same_origin_navigation`]'s rule over the request's headers and the
+/// host it named.
+fn navigation_allowed(headers: &HeaderMap, host: Option<&str>) -> bool {
+    let fetch_site = headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok());
+    if fetch_site.is_some_and(|site| {
+        site.eq_ignore_ascii_case("cross-site") || site.eq_ignore_ascii_case("same-site")
+    }) {
+        return false;
+    }
+    let source = headers
+        .get(header::ORIGIN)
+        .or_else(|| headers.get(header::REFERER))
+        .and_then(|value| value.to_str().ok());
+    match (source, host) {
+        (None, _) => true,
+        (Some(source), Some(host)) => same_authority(source, host),
+        (Some(_), None) => false,
+    }
+}
+
 /// Whether the `Origin` or `Referer` URL `source` names `host`: the same
 /// name, and the same port when `host` says which. Behind nginx `$host`
 /// drops the port, so then names alone are compared; a `Host` (or
@@ -511,5 +555,55 @@ mod tests {
             "sonarr.example:8989"
         ));
         assert_eq!(percent_encode("/series?a=b c"), "/series%3Fa%3Db%20c");
+    }
+
+    #[test]
+    fn search_pages_open_only_from_here() {
+        let headers = |pairs: &[(&'static str, &'static str)]| {
+            let mut headers = HeaderMap::new();
+            for (name, value) in pairs {
+                headers.insert(*name, value.parse().unwrap());
+            }
+            headers
+        };
+        let host = Some("denkeeper.lan:8989");
+        assert!(
+            navigation_allowed(&headers(&[]), host),
+            "a typed address or old browser"
+        );
+        assert!(navigation_allowed(
+            &headers(&[("sec-fetch-site", "none")]),
+            host
+        ));
+        assert!(navigation_allowed(
+            &headers(&[
+                ("sec-fetch-site", "same-origin"),
+                ("referer", "http://denkeeper.lan:8989/series/show")
+            ]),
+            host
+        ));
+        assert!(!navigation_allowed(
+            &headers(&[("sec-fetch-site", "cross-site")]),
+            host
+        ));
+        assert!(!navigation_allowed(
+            &headers(&[("sec-fetch-site", "same-site")]),
+            host
+        ));
+        assert!(
+            !navigation_allowed(
+                &headers(&[("referer", "http://evil.example/page")]),
+                host
+            ),
+            "an old browser's Referer from elsewhere"
+        );
+        assert!(!navigation_allowed(
+            &headers(&[("origin", "http://evil.example")]),
+            host
+        ));
+        assert!(!navigation_allowed(
+            &headers(&[("referer", "http://denkeeper.lan:8989/")]),
+            None
+        ));
     }
 }

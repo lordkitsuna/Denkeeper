@@ -6,13 +6,29 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use denkeeper_api::{CustomFilterRequest, CustomFilterResource};
+use denkeeper_api::{CustomFilterRequest, CustomFilterResource, ValidationFailure};
 use denkeeper_db::custom_filter::{self, CustomFilterRow};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::series_edit::read_body;
+use crate::ui::series_custom_filter::MAX_FILTER_ROWS;
+
+/// A validation failure when the request has more than
+/// [`MAX_FILTER_ROWS`] rows.
+fn check_rows(request: &CustomFilterRequest) -> Result<(), ApiError> {
+    let rows = request.filters.as_ref().map_or(0, Vec::len);
+    if rows > MAX_FILTER_ROWS {
+        return Err(ApiError::Validation(vec![ValidationFailure::rule(
+            "Filters",
+            "",
+            format!("A custom filter takes at most {MAX_FILTER_ROWS} rows."),
+            json!(rows),
+        )]));
+    }
+    Ok(())
+}
 
 fn resource(row: CustomFilterRow) -> CustomFilterResource {
     let filters = match row.filters {
@@ -95,6 +111,7 @@ async fn create_at(
     version: &str,
 ) -> Result<Response, ApiError> {
     let request: CustomFilterRequest = read_body(headers, body, "custom filter")?;
+    check_rows(&request)?;
     let new = row(0, request);
     let id =
         custom_filter::insert_custom_filter(&api.pool, &new.kind, &new.label, &new.filters).await?;
@@ -116,6 +133,7 @@ pub async fn update(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let request: CustomFilterRequest = read_body(&headers, &body, "custom filter")?;
+    check_rows(&request)?;
     let changed = row(id, request);
     if !custom_filter::update_custom_filter(&api.pool, &changed).await? {
         return Err(ApiError::NotFound);
@@ -130,4 +148,24 @@ pub async fn delete(
 ) -> Result<StatusCode, ApiError> {
     custom_filter::delete_custom_filter(&api.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_capped() {
+        let with = |rows: usize| CustomFilterRequest {
+            filters: Some(vec![json!({"key": "monitored", "value": [true]}); rows]),
+            ..CustomFilterRequest::default()
+        };
+        assert!(check_rows(&CustomFilterRequest::default()).is_ok());
+        assert!(check_rows(&with(MAX_FILTER_ROWS)).is_ok());
+        let refused = check_rows(&with(MAX_FILTER_ROWS + 1));
+        assert!(
+            matches!(&refused, Err(ApiError::Validation(failures)) if failures.len() == 1),
+            "{refused:?}"
+        );
+    }
 }

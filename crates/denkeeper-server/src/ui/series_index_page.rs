@@ -209,6 +209,8 @@ pub async fn show(
     let custom_rules = custom
         .and_then(|filter| filter.filters.as_array())
         .map_or(&[][..], Vec::as_slice);
+    // Bucketed once for the whole list (D192).
+    let custom_groups = series_custom_filter::Groups::new(custom_rules);
     let now = Utc::now();
     let search = query.q.unwrap_or_default().trim().to_owned();
     let needle = search.to_lowercase();
@@ -218,8 +220,9 @@ pub async fn show(
         .filter(|series| options.filter.keeps(series))
         .filter(|series| {
             custom.is_none()
-                || serde_json::to_value(series)
-                    .is_ok_and(|json| series_custom_filter::keeps(custom_rules, &json, now))
+                || serde_json::to_value(series).is_ok_and(|json| {
+                    custom_groups.keeps(series_custom_filter::Subject::Series, &json, now)
+                })
         })
         .filter(|series| needle.is_empty() || series.title.to_lowercase().contains(&needle))
         .collect();

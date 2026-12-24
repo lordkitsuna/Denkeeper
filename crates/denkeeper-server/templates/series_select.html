@@ -60,6 +60,7 @@
         <tbody>{% for rename in renames %}<tr><td>{{ rename.title }}</td><td>{{ rename.existing }}</td><td>{{ rename.new }}</td></tr>{% endfor %}</tbody>
       </table>
       </div>
+      {% if renames_more > 0 %}<p class="muted">And {{ renames_more }} more files.</p>{% endif %}
       {% endif %}
       {% else if action == "delete" %}
       <label class="checkbox"><input type="checkbox" name="deleteFiles"> Delete the series' folders and files</label>
