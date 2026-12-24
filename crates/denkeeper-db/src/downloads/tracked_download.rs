@@ -76,6 +76,10 @@ pub struct TrackedUpdate {
     pub status_messages: Vec<StatusMessage>,
     /// A new match replacing the stored one; `None` keeps it.
     pub matched: Option<MatchUpdate>,
+    /// The client holds it on purpose (`DownloadClientItem::on_hold`): the
+    /// stalled check skips it, and letting it go restarts the clock
+    /// (D192).
+    pub on_hold: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -539,9 +543,9 @@ pub async fn apply_poll(
                 total_size, remaining_size, remaining_ms, seed_ratio, client_status,
                 client_message, can_be_removed, can_move_files, has_post_import_category,
                 state, status, status_messages, series_id, matched_title, match_ambiguous,
-                movie_id, artist_id)
+                movie_id, artist_id, client_on_hold)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                    $18, $20, $21, coalesce($22, false), $23, $24)
+                    $18, $20, $21, coalesce($22, false), $23, $24, $25)
             ON CONFLICT (download_client_id, download_id) DO UPDATE SET
                 title = excluded.title, category = excluded.category,
                 output_path = excluded.output_path, total_size = excluded.total_size,
@@ -551,6 +555,7 @@ pub async fn apply_poll(
                 can_be_removed = excluded.can_be_removed,
                 can_move_files = excluded.can_move_files,
                 has_post_import_category = excluded.has_post_import_category,
+                client_on_hold = excluded.client_on_hold,
                 state = excluded.state, status = excluded.status,
                 status_messages = excluded.status_messages,
                 series_id = CASE WHEN $19 THEN excluded.series_id
@@ -573,14 +578,15 @@ pub async fn apply_poll(
                    tracked_downloads.client_message, tracked_downloads.can_be_removed,
                    tracked_downloads.can_move_files,
                    tracked_downloads.has_post_import_category, tracked_downloads.state,
-                   tracked_downloads.status, tracked_downloads.status_messages)
+                   tracked_downloads.status, tracked_downloads.status_messages,
+                   tracked_downloads.client_on_hold)
                   IS DISTINCT FROM
                   (excluded.title, excluded.category, excluded.output_path,
                    excluded.total_size, excluded.remaining_size, excluded.remaining_ms,
                    excluded.seed_ratio, excluded.client_status, excluded.client_message,
                    excluded.can_be_removed, excluded.can_move_files,
                    excluded.has_post_import_category, excluded.state, excluded.status,
-                   excluded.status_messages)
+                   excluded.status_messages, excluded.client_on_hold)
             RETURNING id
             "#,
             download_client_id,
@@ -607,6 +613,7 @@ pub async fn apply_poll(
             matched.map(|matched| matched.ambiguous),
             matched.and_then(|matched| matched.movie_id),
             matched.and_then(|matched| matched.artist_id),
+            update.on_hold,
         )
         .fetch_optional(&mut *transaction)
         .await?;
@@ -717,7 +724,8 @@ pub struct Grab {
 
 /// Records a grab in the caller's transaction. A row the monitor already
 /// made for the same download takes the grab's match; a gone one comes
-/// back, downloading. Returns the row id.
+/// back, downloading, its stall clock restarted (the
+/// `tracked_download_progress` trigger, D192). Returns the row id.
 pub async fn record_grab(
     connection: &mut sqlx::PgConnection,
     grab: &Grab,

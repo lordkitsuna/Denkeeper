@@ -32,6 +32,10 @@ pub struct DownloadClientItem {
     /// The client can move it to a post-import category (upstream's
     /// `DownloadClientInfo.HasPostImportCategory`).
     pub has_post_import_category: bool,
+    /// The client keeps it from moving on purpose, with data left: stopped
+    /// or checking its data. Transmission reports these as downloading,
+    /// as upstream does; the stalled check leaves them alone (D192).
+    pub on_hold: bool,
 }
 
 /// Upstream's `DownloadItemStatus`; also the queue's `status` values.

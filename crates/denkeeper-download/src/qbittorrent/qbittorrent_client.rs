@@ -133,6 +133,7 @@ impl QBittorrent {
             can_be_removed: false,
             can_move_files: false,
             has_post_import_category: self.settings.imported_category().is_some(),
+            on_hold: false,
         }
     }
 

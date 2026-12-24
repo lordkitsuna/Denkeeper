@@ -204,7 +204,12 @@ async fn remove_failed(pool: &PgPool, tracked: &TrackedDownload) {
         return;
     }
     let client = match downloads::download_client(pool, tracked.download_client_id).await {
-        Ok(Some(client)) if client.definition.remove_failed_downloads => client,
+        // A disabled client is left alone (D192).
+        Ok(Some(client))
+            if client.definition.enable && client.definition.remove_failed_downloads =>
+        {
+            client
+        }
         Ok(_) => return,
         Err(error) => {
             tracing::warn!(%error, "can't read the download's client");
