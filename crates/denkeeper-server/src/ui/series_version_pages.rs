@@ -8,7 +8,10 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use denkeeper_db::library::{self, EpisodeVersionFile, SaveSeriesVersionError, SeriesVersionRow};
+use denkeeper_db::library::{
+    self, EpisodeVersionFile, SaveSeriesVersionError, SeriesVersionDeletion, SeriesVersionRow,
+};
+use denkeeper_parser::quality::Quality;
 
 use crate::api::api_error::ApiError;
 use crate::client_info::ClientInfo;
@@ -125,10 +128,33 @@ pub async fn add(State(ui): State<UiState>, Path(slug): Path<String>, body: Byte
     let Some((name, profile, monitored)) = read_form(&body) else {
         return unnamed();
     };
+    match quality_named(&ui, &name).await {
+        Ok(false) => {}
+        Ok(true) => return quality_refused(),
+        Err(error) => return page_frame::server_error(&error),
+    }
     match library::add_series_version(&ui.pool, id, &name, profile, monitored).await {
         Ok(_) => back(&ui, &slug, "versionAdded"),
         Err(error) => refused(&error),
     }
+}
+
+/// The name is a quality's title or name, ignoring case: a main file
+/// named by a format ending in ` - {Quality Title}` would end with it
+/// and be taken for the version's (D192).
+async fn quality_named(ui: &UiState, name: &str) -> Result<bool, denkeeper_db::sqlx::Error> {
+    let titles = crate::naming_inputs::quality_titles(&ui.pool).await?;
+    let mut endings: Vec<&str> = titles.values().map(String::as_str).collect();
+    endings.extend(Quality::ALL.iter().map(|quality| quality.name));
+    Ok(denkeeper_organizer::versions::clashes_with(name, &endings))
+}
+
+fn quality_refused() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        "A version can't be named as a quality: main files ending in one would read as its.",
+    )
+        .into_response()
 }
 
 /// `POST /series/{slug}/versions/{id}`: changes a version.
@@ -144,10 +170,39 @@ pub async fn update(
     let Some((name, profile, monitored)) = read_form(&body) else {
         return unnamed();
     };
-    match library::update_series_version(&ui.pool, id, version, &name, profile, monitored).await {
-        Ok(()) => back(&ui, &slug, "versionSaved"),
-        Err(error) => refused(&error),
+    let before = match library::series_version(&ui.pool, id, version).await {
+        Ok(Some(before)) => before,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let renamed = before.name != name;
+    if !before.name.eq_ignore_ascii_case(&name) {
+        match quality_named(&ui, &name).await {
+            Ok(false) => {}
+            Ok(true) => return quality_refused(),
+            Err(error) => return page_frame::server_error(&error),
+        }
     }
+    if let Err(error) =
+        library::update_series_version(&ui.pool, id, version, &name, profile, monitored).await
+    {
+        return refused(&error);
+    }
+    // Its files take the new ending: left with the old one, no version
+    // would end them (D192).
+    if renamed {
+        let files = crate::import::episode_version_files::rename_version_files(
+            &ui.pool,
+            id,
+            version,
+            &before.name,
+            &name,
+        );
+        if let Err(error) = files.await {
+            return page_frame::server_error(&error);
+        }
+    }
+    back(&ui, &slug, "versionSaved")
 }
 
 /// `POST /series/{slug}/versions/{id}/delete`: removes a version, its
@@ -166,15 +221,10 @@ pub async fn delete(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
     }
+    // Checked again under the delete's lock; this spares the files.
     match library::series_version_downloads_in_queue(&ui.pool, version).await {
         Ok(0) => {}
-        Ok(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                "The version has downloads in the queue; remove them first.",
-            )
-                .into_response();
-        }
+        Ok(_) => return in_queue(),
         Err(error) => return page_frame::server_error(&error),
     }
     let files = match library::episode_version_files(&ui.pool, id, Some(version)).await {
@@ -190,11 +240,28 @@ pub async fn delete(
         }
         Err(error) => return page_frame::server_error(&format!("{error:?}")),
     }
+    // Dry run (D178): the files' deletes were planned and their records
+    // stay, so the version stays too; without it, its files would read
+    // as the main version's at the next scan (D192).
+    if crate::dry_run::active() {
+        return (StatusCode::CONFLICT, crate::dry_run::NOT_DONE).into_response();
+    }
     match library::delete_series_version(&ui.pool, id, version).await {
-        Ok(true) => back(&ui, &slug, "versionDeleted"),
-        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Ok(SeriesVersionDeletion::Deleted) => back(&ui, &slug, "versionDeleted"),
+        Ok(SeriesVersionDeletion::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Ok(SeriesVersionDeletion::DownloadsInQueue) => in_queue(),
         Err(error) => page_frame::server_error(&error),
     }
+}
+
+/// A version with downloads in the queue isn't removed: deleting its
+/// link would make them the main version's.
+fn in_queue() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        "The version has downloads in the queue; remove them first.",
+    )
+        .into_response()
 }
 
 /// `POST /series/{slug}/versions/{id}/search`: the version's automatic

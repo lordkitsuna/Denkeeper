@@ -329,20 +329,11 @@ async fn record(
     transaction.commit().await
 }
 
-/// `path` (a file's path in the movie folder) with ` - {version}` before
-/// its extension.
+/// `path` (a file's path in the movie or series folder) with
+/// ` - {version}` before its extension, its file name kept within 255
+/// bytes (D192).
 pub(crate) fn versioned_path(path: &str, version: &str) -> String {
-    let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
-    match path[name_start..].rfind('.') {
-        Some(dot) => {
-            let (stem, extension) = path.split_at(name_start + dot);
-            format!(
-                "{}{extension}",
-                denkeeper_organizer::versions::versioned_stem(stem, version)
-            )
-        }
-        None => denkeeper_organizer::versions::versioned_stem(path, version),
-    }
+    denkeeper_organizer::versions::versioned_path(path, version)
 }
 
 #[cfg(test)]

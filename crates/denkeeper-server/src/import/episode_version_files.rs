@@ -138,6 +138,117 @@ pub async fn forget_version_file(
     transaction.commit().await
 }
 
+/// Renames a version's recorded files after the version was renamed
+/// from `old_name` to `new_name`: each name's ` - {old_name}` ending
+/// becomes ` - {new_name}`, the file moved and its record following,
+/// with `episodeFileRenamed` history linked to the version. Left with
+/// the old ending, no version would end the names (D192). Dry run plans
+/// the moves; a file that can't be moved keeps its name and record (it
+/// is still the version's by its record). Returns how many were renamed.
+///
+/// # Errors
+/// The database's.
+pub async fn rename_version_files(
+    pool: &PgPool,
+    series_id: i32,
+    version_id: i32,
+    old_name: &str,
+    new_name: &str,
+) -> Result<usize, denkeeper_db::sqlx::Error> {
+    let Some(view) = library::series_views(pool, Some(&[series_id]))
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(0);
+    };
+    let root = Path::new(&view.path).to_path_buf();
+    let mut renamed = 0;
+    for file in library::episode_version_files(pool, series_id, Some(version_id)).await? {
+        let Some(new_path) = denkeeper_organizer::versions::renamed_version_path(
+            &file.relative_path,
+            old_name,
+            new_name,
+        ) else {
+            continue;
+        };
+        if new_path == file.relative_path {
+            continue;
+        }
+        let (from, to) = (root.join(&file.relative_path), root.join(&new_path));
+        if crate::dry_run::active() {
+            crate::dry_run::plan_paths(
+                pool,
+                denkeeper_profiles::Library::Series,
+                crate::dry_run::PlannedKind::Rename,
+                &view.title,
+                &from,
+                &to,
+            )
+            .await;
+            continue;
+        }
+        let moved = {
+            let (from, to) = (from.clone(), to.clone());
+            tokio::task::spawn_blocking(move || crate::import::rename::move_file(&from, &to))
+                .await
+                .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+        };
+        if let Err(error) = moved {
+            tracing::warn!(from = %from.display(), to = %to.display(), %error, "version file not renamed");
+            continue;
+        }
+        if let Err(error) = record_renamed(pool, &root, &file, &new_path).await {
+            // The record still names the old path: put the file back.
+            if let Err(back) = std::fs::rename(&to, &from) {
+                tracing::error!(from = %to.display(), to = %from.display(), %back, "renamed file not moved back");
+            }
+            return Err(error);
+        }
+        renamed += 1;
+    }
+    Ok(renamed)
+}
+
+/// A renamed version file's new path and its linked
+/// `episodeFileRenamed` history, in one transaction.
+async fn record_renamed(
+    pool: &PgPool,
+    root: &Path,
+    file: &EpisodeVersionFile,
+    new_path: &str,
+) -> Result<(), denkeeper_db::sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    library::set_episode_version_file_path(&mut *transaction, file.id, new_path).await?;
+    let source_path = root
+        .join(&file.relative_path)
+        .to_string_lossy()
+        .into_owned();
+    let mut data = Map::new();
+    data.insert("sourcePath".to_owned(), json!(source_path));
+    data.insert("sourceRelativePath".to_owned(), json!(file.relative_path));
+    data.insert(
+        "path".to_owned(),
+        json!(root.join(new_path).to_string_lossy()),
+    );
+    data.insert("relativePath".to_owned(), json!(new_path));
+    let ids = NewHistory {
+        series_id: file.series_id,
+        episode_ids: file.episode_ids.clone(),
+        source_title: source_path,
+        quality: file.quality.clone(),
+        languages: file.languages.clone(),
+        event_type: "episodeFileRenamed",
+        download_id: None,
+        data: Value::Object(data),
+    }
+    .insert_ids(&mut transaction)
+    .await?;
+    library::link_series_history_version(&mut *transaction, &ids, file.version_id).await?;
+    transaction.commit().await
+}
+
 /// The version a found file (relative to the series folder) is: the one
 /// that recorded it, else the one whose name its file name ends with.
 #[must_use]

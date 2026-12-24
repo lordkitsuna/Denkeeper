@@ -1121,3 +1121,148 @@ async fn archived_history_reads_as_before(pool: PgPool) {
     .unwrap();
     assert_eq!(counted, actual, "totals follow a series delete");
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_deleted_versions_history_goes_with_it_archived_too(pool: PgPool) {
+    use denkeeper_db::history;
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(&mut connection, &new_series("Possible Agents"))
+        .await
+        .unwrap();
+    let pilot = episode(&mut connection, series, "Pilot").await;
+    let version = library::add_series_version(&pool, series, "2160p", 1, true)
+        .await
+        .unwrap();
+    // Old events of both versions, the version's the latest, and a recent
+    // one of the version's.
+    let old: Vec<i32> = sqlx::query_scalar(
+        "INSERT INTO history (series_id, episode_id, source_title, quality_id, date, event_type)
+         SELECT $1, $2, t, 0, timestamptz '2025-03-01 12:00:00+00' + n * interval '1 day',
+                'grabbed'
+         FROM unnest(ARRAY['Main.1', 'Version.1', 'Main.2', 'Version.2'])
+              WITH ORDINALITY AS r(t, n)
+         ORDER BY n
+         RETURNING id",
+    )
+    .bind(series)
+    .bind(pilot)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let recent: i32 = sqlx::query_scalar(
+        "INSERT INTO history (series_id, episode_id, source_title, quality_id, event_type)
+         VALUES ($1, $2, 'Version.recent', 0, 'grabbed') RETURNING id",
+    )
+    .bind(series)
+    .bind(pilot)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    library::link_series_history_version(&pool, &[old[1], old[3], recent], version)
+        .await
+        .unwrap();
+    let moved = history::archive_history(&pool, "2026-01-01T00:00:00Z".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(moved, 4, "the old events are archived");
+    let latest_titles = |pool: PgPool, version: Option<i32>| async move {
+        history::latest_events_for(&pool, series, version)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|event| event.source_title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(latest_titles(pool.clone(), None).await, ["Main.2"]);
+    assert_eq!(
+        latest_titles(pool.clone(), Some(version)).await,
+        ["Version.recent"]
+    );
+
+    // A download of the version in the queue refuses the delete, counted
+    // under the delete's lock (D192).
+    sqlx::query(
+        "INSERT INTO download_clients (name, implementation, config_contract, protocol, library)
+         VALUES ('Transmission', 'Transmission', 'TransmissionSettings', 'torrent', 'series')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (client, tracked): (i32, i32) = sqlx::query_as(
+        "INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title,
+                                        output_path, total_size, remaining_size, client_status,
+                                        state, series_id)
+         SELECT id, 'abc', 'torrent', 'Possible.Agents.S01E01', '/downloads/x', 1, 1,
+                'downloading', 'downloading', $1
+         FROM download_clients
+         RETURNING download_client_id, id",
+    )
+    .bind(series)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    library::link_series_download_version(&mut connection, tracked, Some(version))
+        .await
+        .unwrap();
+    assert_eq!(
+        library::recorded_series_download(&mut connection, client, "abc")
+            .await
+            .unwrap(),
+        Some(library::RecordedSeriesDownload {
+            tracked_download_id: tracked,
+            present: true,
+            version_id: Some(version),
+        }),
+        "a grab of the same release finds it the version's"
+    );
+    assert_eq!(
+        library::delete_series_version(&pool, series, version)
+            .await
+            .unwrap(),
+        library::SeriesVersionDeletion::DownloadsInQueue
+    );
+    sqlx::query("UPDATE tracked_downloads SET gone_at = now() WHERE id = $1")
+        .bind(tracked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        library::recorded_series_download(&mut connection, client, "abc")
+            .await
+            .unwrap()
+            .map(|recorded| recorded.present),
+        Some(false)
+    );
+    assert_eq!(
+        library::delete_series_version(&pool, series, version)
+            .await
+            .unwrap(),
+        library::SeriesVersionDeletion::Deleted
+    );
+    assert_eq!(
+        library::delete_series_version(&pool, series, version)
+            .await
+            .unwrap(),
+        library::SeriesVersionDeletion::NotFound
+    );
+
+    // Its archived events went too: none reads as the main version's.
+    assert_eq!(latest_titles(pool.clone(), None).await, ["Main.2"]);
+    let archived: Vec<String> = sqlx::query_scalar(
+        "SELECT r.source_title FROM history_archive a,
+                LATERAL history_archive_entries(a.series_id, a.rows) r
+         ORDER BY r.id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(archived, ["Main.1", "Main.2"]);
+    let (counted, actual): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT sum(count) FROM history_counts)::int8,
+                (SELECT count(*) FROM history) + (SELECT coalesce(sum(row_count), 0) FROM history_archive)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((counted, actual), (2, 2), "totals follow the deletion");
+}

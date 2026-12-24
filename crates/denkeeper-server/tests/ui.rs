@@ -2846,6 +2846,21 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
         "{}",
         taken.body
     );
+    // D192: a quality's title could end a main file's name.
+    let quality_named = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/versions",
+        &cookie,
+        Some("name=webdl-1080p&qualityProfileId=1"),
+    )
+    .await;
+    assert_eq!(quality_named.status, StatusCode::BAD_REQUEST);
+    assert!(
+        quality_named.body.contains("named as a quality"),
+        "{}",
+        quality_named.body
+    );
     let series_id: i32 = sqlx::query_scalar("SELECT id FROM series LIMIT 1")
         .fetch_one(&pool)
         .await

@@ -95,6 +95,65 @@ pub(crate) fn is_kodi_nfo(path: &Path) -> bool {
         && std::fs::read_to_string(path).is_ok_and(|text| kodi::holds_kodi_tags(&text))
 }
 
+/// What tells the side files of a series' extra versions (D186) from the
+/// main files': the recorded version files' names without their
+/// extension, and each version's ` - {name}` ending, lowercase.
+#[derive(Debug, Default)]
+struct VersionNames {
+    stems: Vec<String>,
+    endings: Vec<String>,
+}
+
+impl VersionNames {
+    async fn load(pool: &PgPool, series_id: i32) -> Result<Self, sqlx::Error> {
+        let versions = library::series_versions(pool, Some(&[series_id])).await?;
+        if versions.is_empty() {
+            return Ok(Self::default());
+        }
+        let stems = library::episode_version_files(pool, series_id, None)
+            .await?
+            .iter()
+            .filter_map(|file| {
+                let stem = Path::new(&file.relative_path).file_stem()?;
+                Some(stem.to_string_lossy().into_owned())
+            })
+            .collect();
+        let endings = versions
+            .iter()
+            .map(|version| format!(" - {}", version.name.to_lowercase()))
+            .collect();
+        Ok(Self { stems, endings })
+    }
+
+    /// The file (relative to the series folder) is a version's side file:
+    /// its name is a recorded version file's followed by `.` or `-`
+    /// (`.en.srt`, `.nfo`, `-thumb.jpg`), or carries a version's ending
+    /// before a `.` or `-thumb`.
+    fn holds(&self, relative: &str) -> bool {
+        let Some(name) = Path::new(relative)
+            .file_name()
+            .map(|name| name.to_string_lossy())
+        else {
+            return false;
+        };
+        let beside = |rest: &str| rest.starts_with('.') || rest.starts_with('-');
+        if self
+            .stems
+            .iter()
+            .any(|stem| name.strip_prefix(stem.as_str()).is_some_and(beside))
+        {
+            return true;
+        }
+        let lower = name.to_lowercase();
+        self.endings.iter().any(|ending| {
+            lower.match_indices(ending.as_str()).any(|(at, _)| {
+                let rest = &lower[at + ending.len()..];
+                rest.starts_with('.') || rest.starts_with("-thumb")
+            })
+        })
+    }
+}
+
 /// Upstream's `ImportExtraFiles` after a scan: forgets rows whose file is
 /// gone, then adds rows for Kodi's files, subtitles and other files whose
 /// name points at episodes that share one episode file.
@@ -128,15 +187,26 @@ pub async fn import_existing_extras(
     };
 
     let on_disk: BTreeSet<String> = on_disk.into_iter().collect();
+    // Files beside a version's file are its, not the main file's: matched
+    // by episode they'd follow the main file's upgrades and renames, so
+    // they get no row and a row an earlier scan gave one is forgotten
+    // (the file stays; D192).
+    let versions = VersionNames::load(pool, series_id).await?;
     let gone: Vec<i32> = stored
         .iter()
-        .filter(|extra| !on_disk.contains(&extra.relative_path))
+        .filter(|extra| {
+            !on_disk.contains(&extra.relative_path) || versions.holds(&extra.relative_path)
+        })
         .map(|extra| extra.id)
         .collect();
     if !gone.is_empty() {
         library::delete_extra_files(pool, &gone).await?;
         result.forgotten = gone.len();
     }
+    let candidates: Vec<(String, Candidate)> = candidates
+        .into_iter()
+        .filter(|(relative, _)| !versions.holds(relative))
+        .collect();
     if candidates.is_empty() {
         return Ok(result);
     }
@@ -230,4 +300,41 @@ pub async fn import_existing_extras(
         "existing extra files scanned"
     );
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_versions_side_files_are_told_from_the_main_files() {
+        let versions = VersionNames {
+            stems: vec!["Show - S01E01 - Pilot - 4K".to_owned()],
+            endings: vec![" - 4k".to_owned(), " - dub".to_owned()],
+        };
+        for side in [
+            "Season 1/Show - S01E01 - Pilot - 4K.en.srt",
+            "Season 1/Show - S01E01 - Pilot - 4K.nfo",
+            "Season 1/Show - S01E01 - Pilot - 4K-thumb.jpg",
+            "Season 1/metadata/Show - S01E01 - Pilot - 4K.jpg",
+            "Season 1/Show - S01E02 - Next - Dub.de.forced.srt",
+            "Season 1/Show - S01E02 - Next - 4K-thumb.png",
+        ] {
+            assert!(versions.holds(side), "{side} is a version's");
+        }
+        for main in [
+            "Season 1/Show - S01E01 - Pilot.en.srt",
+            "Season 1/Show - S01E01 - Pilot.nfo",
+            "Season 1/Show - S01E01 - Pilot-thumb.jpg",
+            "Season 1/Show - S01E02 - Dubbed Story.en.srt",
+            "Season 1/Show - S01E03 - 4K Remaster Notes.txt",
+            "folder.jpg",
+        ] {
+            assert!(!versions.holds(main), "{main} is the main file's");
+        }
+        assert!(
+            !VersionNames::default().holds("Season 1/Show - S01E01 - Pilot - 4K.en.srt"),
+            "a series without versions"
+        );
+    }
 }
