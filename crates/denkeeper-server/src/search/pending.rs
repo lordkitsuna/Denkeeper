@@ -1,6 +1,7 @@
 //! Pending releases (upstream's `PendingReleaseService` and
 //! `DelaySpecification`; D38): releases a delay profile holds back, or
-//! that no client took, kept and judged again at each RSS sync.
+//! that no client took, kept and judged again at each RSS sync and by
+//! `ProcessPendingReleases` every 15 minutes (D192).
 
 use chrono::{DateTime, Utc};
 use denkeeper_db::downloads::{self, NewPendingRelease, PendingRelease};

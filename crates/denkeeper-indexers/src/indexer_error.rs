@@ -26,4 +26,29 @@ pub enum IndexerError {
     /// The stored settings don't fit the implementation.
     #[error("invalid settings: {0}")]
     Settings(String),
+    /// An earlier request of the same search run failed with this, so the
+    /// indexer wasn't asked again (D192); its back-off already counted
+    /// the failure.
+    #[error("{0}")]
+    Remembered(Box<IndexerError>),
+}
+
+impl IndexerError {
+    /// The same error with each of its texts passed through `change`.
+    #[must_use]
+    pub(crate) fn map_messages(self, change: &impl Fn(&str) -> String) -> Self {
+        match self {
+            Self::Unavailable(message) => Self::Unavailable(change(&message)),
+            Self::Http { status, message } => Self::Http {
+                status,
+                message: change(&message),
+            },
+            Self::ApiKey(message) => Self::ApiKey(change(&message)),
+            Self::RequestLimit(message) => Self::RequestLimit(change(&message)),
+            Self::Feed(message) => Self::Feed(change(&message)),
+            Self::Xml(message) => Self::Xml(change(&message)),
+            Self::Settings(message) => Self::Settings(change(&message)),
+            Self::Remembered(error) => Self::Remembered(Box::new(error.map_messages(change))),
+        }
+    }
 }

@@ -290,6 +290,13 @@ pub fn registry(
         let pool = rss_pool.clone();
         async move { rss_sync::rss_sync(&pool).await }
     });
+    // Denkeeper's: the held releases on their own schedule, whatever the
+    // RSS interval (D192).
+    let pending_pool = pool.clone();
+    registry.register("ProcessPendingReleases", CommandFlags::default(), move |_| {
+        let pool = pending_pool.clone();
+        async move { rss_sync::process_pending_releases(&pool).await }
+    });
     let episode_pool = pool.clone();
     registry.register("EpisodeSearch", CommandFlags::default(), move |command| {
         let pool = episode_pool.clone();
@@ -539,18 +546,31 @@ pub fn register_health_check(registry: &mut Registry, pool: PgPool, api_key_leng
             )
             .await
             .map_err(database)?;
+            // Quiet: the checks with a current issue the user dismissed or
+            // snoozed; a dismissal for good whose issue is gone is deleted,
+            // so the issue's return is a new one (D192).
+            let dismissals = denkeeper_db::health_dismissals::health_dismissals(&pool)
+                .await
+                .map_err(database)?;
+            let quiet = crate::notifications::health_announce::quiet_sources(
+                &dismissals,
+                &[
+                    (denkeeper_profiles::Library::Series, shows.as_slice()),
+                    (denkeeper_profiles::Library::Movies, movies.as_slice()),
+                    (denkeeper_profiles::Library::Music, music.as_slice()),
+                ],
+            );
+            let stale = &quiet.stale_dismissals;
+            denkeeper_db::health_dismissals::prune_health_dismissals(&pool, stale)
+                .await
+                .map_err(database)?;
+            let quiet = quiet.sources;
             let issues = crate::health::health_checks::merged(
                 crate::health::health_checks::merged(shows, movies),
                 music,
             );
             let in_grace = chrono::Utc::now() - crate::api::system_routes::started()
                 < chrono::Duration::minutes(crate::notifications::health_announce::GRACE_MINUTES);
-            let quiet = denkeeper_db::health_dismissals::health_dismissals(&pool)
-                .await
-                .map_err(database)?
-                .into_iter()
-                .map(|dismissal| dismissal.source)
-                .collect();
             let (started, ended) =
                 crate::notifications::health_announce::announce(&pool, &issues, in_grace, &quiet)
                     .await

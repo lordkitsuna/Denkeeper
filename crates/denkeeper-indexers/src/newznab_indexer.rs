@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
 
+use chrono::Utc;
 use denkeeper_parser::language::Language;
 use denkeeper_parser::title_parser::has_multiple_languages;
 use denkeeper_profiles::Library;
@@ -23,9 +24,12 @@ use crate::IndexerError;
 use crate::MovieSearchCriteria;
 use crate::MusicSearchCriteria;
 use crate::NewznabSettings;
+use crate::RecentReleases;
 use crate::ReleaseInfo;
 use crate::RequestChain;
+use crate::RssMark;
 use crate::SearchCriteria;
+use crate::cleanse_message;
 use crate::movie_recent_requests;
 use crate::movie_search_requests;
 use crate::music_recent_requests;
@@ -58,12 +62,16 @@ fn next_slots() -> &'static Mutex<HashMap<String, Instant>> {
     SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// One search's memory of the pages it fetched, by URL, so an identical
-/// query to an indexer is sent once (D10), and the count of requests sent.
+/// One search run's memory of an indexer: the pages it fetched, by URL, so
+/// an identical query is sent once (D10), the count of requests sent, and
+/// the first failure, after which the run doesn't ask the indexer again
+/// (D192: each of a series' versions would otherwise wait out the same
+/// timeout). A memo is one indexer's.
 #[derive(Debug, Default)]
 pub struct SearchMemo {
     pages: std::sync::Mutex<HashMap<String, Vec<ReleaseInfo>>>,
     requests: std::sync::atomic::AtomicUsize,
+    failure: std::sync::Mutex<Option<IndexerError>>,
 }
 
 impl SearchMemo {
@@ -84,6 +92,37 @@ impl SearchMemo {
             pages.insert(url.to_owned(), page.to_vec());
         }
     }
+
+    /// The failure an earlier search of the run met, if any.
+    fn failure(&self) -> Option<IndexerError> {
+        self.failure.lock().ok()?.clone()
+    }
+
+    /// Keeps the run's first failure.
+    fn fail(&self, error: &IndexerError) {
+        if let Ok(mut failure) = self.failure.lock()
+            && failure.is_none()
+        {
+            *failure = Some(error.clone());
+        }
+    }
+}
+
+/// How [`Indexer::fetch`] pages.
+#[derive(Debug, Clone, Copy)]
+enum Paging<'a> {
+    /// A search: each query until a short page or a thousand results.
+    Search,
+    /// The RSS feed (upstream's `isRecent`): each query until a page
+    /// reaches the last sync's mark, one page when there is none.
+    Recent(Option<&'a RssMark>),
+}
+
+/// What [`Indexer::fetch`] found.
+struct Fetched {
+    releases: Vec<ReleaseInfo>,
+    /// [`Paging::Recent`]: a page reached the mark (or there was none).
+    reached_mark: bool,
 }
 
 /// Upstream's provider page size: the indexer's default, at least
@@ -181,8 +220,8 @@ impl Indexer {
         if let Some(key) = self.api_key() {
             url.push_str(&format!("&apikey={key}"));
         }
-        let body = self.get(&url).await?;
-        let capabilities = match parse_capabilities(&body) {
+        let body = self.get(&url).await.map_err(|error| self.cleansed(error))?;
+        let capabilities = match parse_capabilities(&body).map_err(|error| self.cleansed(error)) {
             Ok(capabilities) => capabilities,
             Err(error @ (IndexerError::Xml(_) | IndexerError::ApiKey(_))) => return Err(error),
             Err(error) => {
@@ -197,18 +236,45 @@ impl Indexer {
         Ok(capabilities)
     }
 
-    /// The RSS feed.
+    /// The RSS feed's first page (upstream's RSS fetch without a mark),
+    /// for a look at the feed that moves no mark.
     pub async fn fetch_recent(&self) -> Result<Vec<ReleaseInfo>, IndexerError> {
-        let capabilities = self.capabilities().await?;
-        let chain = recent_requests(&self.settings, &capabilities, page_size(&capabilities));
-        self.fetch(&chain, None).await
+        Ok(self.fetch_rss(Library::Series, None).await?.releases)
     }
 
-    /// Radarr's RSS feed over the movie categories.
+    /// Radarr's RSS feed over the movie categories, its first page.
     pub async fn fetch_recent_movies(&self) -> Result<Vec<ReleaseInfo>, IndexerError> {
+        Ok(self.fetch_rss(Library::Movies, None).await?.releases)
+    }
+
+    /// Lidarr's RSS feed over the music categories (D177), its first page.
+    pub async fn fetch_recent_music(&self) -> Result<Vec<ReleaseInfo>, IndexerError> {
+        Ok(self.fetch_rss(Library::Music, None).await?.releases)
+    }
+
+    /// Upstream's `FetchReleases(isRecent)`: `library`'s RSS feed, paged
+    /// until a page reaches `mark` (the last sync's newest release), one
+    /// page without one (D192), so a sync asks for what is new rather
+    /// than a thousand results. The caller keeps the returned newest
+    /// release as the next mark.
+    pub async fn fetch_rss(
+        &self,
+        library: Library,
+        mark: Option<&RssMark>,
+    ) -> Result<RecentReleases, IndexerError> {
         let capabilities = self.capabilities().await?;
-        let chain = movie_recent_requests(&self.settings, &capabilities, page_size(&capabilities));
-        self.fetch(&chain, None).await
+        let size = page_size(&capabilities);
+        let chain = match library {
+            Library::Series => recent_requests(&self.settings, &capabilities, size),
+            Library::Movies => movie_recent_requests(&self.settings, &capabilities, size),
+            Library::Music => music_recent_requests(&self.settings, &capabilities, size),
+        };
+        let fetched = self.fetch(&chain, None, Paging::Recent(mark)).await?;
+        Ok(RecentReleases {
+            newest: RssMark::newest(&fetched.releases),
+            covered: mark.is_none() || fetched.reached_mark,
+            releases: fetched.releases,
+        })
     }
 
     /// Radarr's movie search, answering pages `memo` already holds.
@@ -217,21 +283,10 @@ impl Indexer {
         criteria: &MovieSearchCriteria,
         memo: Option<&SearchMemo>,
     ) -> Result<Vec<ReleaseInfo>, IndexerError> {
-        let capabilities = self.capabilities().await?;
-        let chain = movie_search_requests(
-            &self.settings,
-            &capabilities,
-            page_size(&capabilities),
-            criteria,
-        );
-        self.fetch(&chain, memo).await
-    }
-
-    /// Lidarr's RSS feed over the music categories (D177).
-    pub async fn fetch_recent_music(&self) -> Result<Vec<ReleaseInfo>, IndexerError> {
-        let capabilities = self.capabilities().await?;
-        let chain = music_recent_requests(&self.settings, &capabilities, page_size(&capabilities));
-        self.fetch(&chain, None).await
+        self.search_with(memo, |capabilities, size| {
+            movie_search_requests(&self.settings, capabilities, size, criteria)
+        })
+        .await
     }
 
     /// Lidarr's album or artist search, answering pages `memo` already
@@ -241,14 +296,10 @@ impl Indexer {
         criteria: &MusicSearchCriteria,
         memo: Option<&SearchMemo>,
     ) -> Result<Vec<ReleaseInfo>, IndexerError> {
-        let capabilities = self.capabilities().await?;
-        let chain = music_search_requests(
-            &self.settings,
-            &capabilities,
-            page_size(&capabilities),
-            criteria,
-        );
-        self.fetch(&chain, memo).await
+        self.search_with(memo, |capabilities, size| {
+            music_search_requests(&self.settings, capabilities, size, criteria)
+        })
+        .await
     }
 
     pub async fn search(
@@ -264,24 +315,51 @@ impl Indexer {
         criteria: &SearchCriteria,
         memo: Option<&SearchMemo>,
     ) -> Result<Vec<ReleaseInfo>, IndexerError> {
-        let capabilities = self.capabilities().await?;
-        let chain = search_requests(
-            &self.settings,
-            &capabilities,
-            page_size(&capabilities),
-            criteria,
-        );
-        self.fetch(&chain, memo).await
+        self.search_with(memo, |capabilities, size| {
+            search_requests(&self.settings, capabilities, size, criteria)
+        })
+        .await
+    }
+
+    /// A search with the requests `requests` builds from the capabilities
+    /// and page size. With a memo that holds a failure the indexer isn't
+    /// asked: the failure comes back [`IndexerError::Remembered`]; a new
+    /// failure is kept in it (D192).
+    async fn search_with(
+        &self,
+        memo: Option<&SearchMemo>,
+        requests: impl FnOnce(&Capabilities, i32) -> RequestChain,
+    ) -> Result<Vec<ReleaseInfo>, IndexerError> {
+        if let Some(error) = memo.and_then(SearchMemo::failure) {
+            return Err(IndexerError::Remembered(Box::new(error)));
+        }
+        let outcome = match self.capabilities().await {
+            Ok(capabilities) => {
+                let chain = requests(&capabilities, page_size(&capabilities));
+                self.fetch(&chain, memo, Paging::Search)
+                    .await
+                    .map(|fetched| fetched.releases)
+            }
+            Err(error) => Err(error),
+        };
+        if let (Some(memo), Err(error)) = (memo, &outcome) {
+            memo.fail(error);
+        }
+        outcome
     }
 
     /// Upstream's `FetchReleases`: tier by tier until one finds something;
-    /// each paged query until a short page or a thousand results.
+    /// each paged query until a short page or a thousand results, or as
+    /// `paging` says for the RSS feed.
     async fn fetch(
         &self,
         chain: &RequestChain,
         memo: Option<&SearchMemo>,
-    ) -> Result<Vec<ReleaseInfo>, IndexerError> {
+        paging: Paging<'_>,
+    ) -> Result<Fetched, IndexerError> {
         let mut releases: Vec<ReleaseInfo> = Vec::new();
+        let mut reached_mark = false;
+        let day_ago = Utc::now() - chrono::Duration::hours(24);
         for tier in &chain.tiers {
             for request in tier {
                 let mut paged = Vec::new();
@@ -298,8 +376,34 @@ impl Indexer {
                     };
                     let full = request.page_size() != 0
                         && page.len() >= usize::try_from(request.page_size()).unwrap_or(usize::MAX);
+                    let oldest = page.iter().map(|release| release.publish_date).min();
+                    let reaches = match paging {
+                        Paging::Recent(Some(mark)) => mark.reached_by(&page),
+                        Paging::Recent(None) | Paging::Search => false,
+                    };
                     paged.extend(page);
-                    if paged.len() >= MAX_RESULTS_PER_QUERY || !full {
+                    match (paging, oldest) {
+                        (Paging::Recent(None), Some(_)) => {
+                            reached_mark = true;
+                            break;
+                        }
+                        (Paging::Recent(Some(_)), Some(oldest)) => {
+                            if reaches {
+                                reached_mark = true;
+                                break;
+                            }
+                            if paged.len() >= MAX_RESULTS_PER_QUERY && oldest < day_ago {
+                                reached_mark = false;
+                                break;
+                            }
+                        }
+                        _ => {
+                            if paged.len() >= MAX_RESULTS_PER_QUERY {
+                                break;
+                            }
+                        }
+                    }
+                    if !full {
                         break;
                     }
                 }
@@ -309,7 +413,10 @@ impl Indexer {
                 break;
             }
         }
-        Ok(self.cleanup(releases))
+        Ok(Fetched {
+            releases: self.cleanup(releases),
+            reached_mark,
+        })
     }
 
     /// Upstream's `CleanupReleases`: one release per guid; the indexer's
@@ -337,8 +444,18 @@ impl Indexer {
     }
 
     async fn fetch_page(&self, url: &str) -> Result<Vec<ReleaseInfo>, IndexerError> {
-        let body = self.get(url).await?;
-        parse_feed(&body, self.flavor, url)
+        let page = match self.get(url).await {
+            Ok(body) => parse_feed(&body, self.flavor, url),
+            Err(error) => Err(error),
+        };
+        page.map_err(|error| self.cleansed(error))
+    }
+
+    /// `error` without the API key, URLs past their host and other
+    /// secrets the indexer's own text may hold (D192).
+    fn cleansed(&self, error: IndexerError) -> IndexerError {
+        let key = self.api_key();
+        error.map_messages(&|message: &str| cleanse_message(message, key.as_slice()))
     }
 
     /// A GET under the rate limit, with upstream's status handling.

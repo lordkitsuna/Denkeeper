@@ -6581,6 +6581,56 @@ async fn health_lists_failing_checks(pool: PgPool) {
             .unwrap()
     );
 
+    // A long message can be dismissed, once (D192: keyed on its hash);
+    // pruning drops a dismissal for good, never a snooze.
+    // Noise, which doesn't compress under the btree row limit.
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let noise: String = (0..1500)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            format!("{state:016x}")
+        })
+        .collect();
+    let long = format!("Missing root folder: /{noise}");
+    for _ in 0..2 {
+        dismissals::dismiss_health_issue(&pool, "series", "RootFolderCheck", &long, None)
+            .await
+            .unwrap();
+    }
+    let kept = dismissals::health_dismissals(&pool).await.unwrap();
+    assert_eq!(kept.len(), 1, "one row per issue");
+    dismissals::dismiss_health_issue(
+        &pool,
+        "series",
+        "RootFolderCheck",
+        "Missing root folder: /tv",
+        Some(chrono::Utc::now() + chrono::Duration::days(1)),
+    )
+    .await
+    .unwrap();
+    let ids: Vec<i32> = dismissals::health_dismissals(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|dismissal| dismissal.id)
+        .collect();
+    assert_eq!(
+        dismissals::prune_health_dismissals(&pool, &ids)
+            .await
+            .unwrap(),
+        1,
+        "the snooze stays"
+    );
+    let snoozed = dismissals::health_dismissals(&pool).await.unwrap();
+    assert_eq!(snoozed.len(), 1);
+    assert!(
+        dismissals::restore_health_issue(&pool, snoozed[0].id)
+            .await
+            .unwrap()
+    );
+
     // A quiet source's start and end aren't announced.
     use denkeeper_server::notifications::health_announce;
     let issue = denkeeper_server::health::health_checks::HealthIssue {
@@ -7653,6 +7703,55 @@ async fn a_delay_holds_new_releases_until_they_are_old_enough(pool: PgPool) {
     denkeeper_server::search::rss_sync::rss_sync(&pool)
         .await
         .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+    assert!(pending_rows(&pool).await.is_empty());
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn held_releases_go_when_due_without_an_rss_sync(pool: PgPool) {
+    // D192: an RSS sync keeps its feed's newest release as the indexer's
+    // mark, and `ProcessPendingReleases` judges the held releases alone.
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let mut delayed = delay_profile(&[], 0);
+    delayed["torrentDelay"] = json!(60);
+    let saved = send(&app, "PUT", "/api/v5/delayprofile/1", Some(delayed)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let title = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            fresh_magnet_item("web", title, 1, 5),
+            fresh_magnet_item("older", "Unknown.Show.S01E03.720p.HDTV-GRP", 2, 30),
+        ]);
+    });
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let marks: Vec<(String,)> = sqlx::query_as("SELECT guid FROM indexer_rss_marks")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        marks,
+        [("web".to_owned(),)],
+        "the newest release marks the feed"
+    );
+    assert_eq!(pending_rows(&pool).await.len(), 1, "held for the delay");
+
+    // Old enough: the next run of the pending task grabs it, no feed asked.
+    sqlx::query("UPDATE pending_releases SET publish_date = publish_date - interval '2 hours',
+                 release = jsonb_set(release, '{publishDate}', to_jsonb(publish_date - interval '2 hours'))")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let asked = fake.requests().len();
+    let message = denkeeper_server::search::rss_sync::process_pending_releases(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("Pending releases: 1, grabbed: 1, still pending: 0")
+    );
+    assert_eq!(fake.requests().len(), asked, "no feed fetched");
     assert_eq!(transmission.calls("torrent-add").len(), 1);
     assert!(pending_rows(&pool).await.is_empty());
 }

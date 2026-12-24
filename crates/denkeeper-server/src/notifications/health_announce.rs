@@ -3,11 +3,15 @@
 //! Health is computed on request (D36); what was last announced is stored
 //! (migration 29) so a change can be seen.
 
+use std::collections::HashSet;
+
 use denkeeper_db::connections::{self, AnnouncedIssue};
+use denkeeper_db::health_dismissals::HealthDismissal;
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_notifications::{Event, Notice, NoticeHealth};
+use denkeeper_profiles::Library;
 
-use crate::health::health_checks::{HealthIssue, IssueKind};
+use crate::health::health_checks::{self, HealthIssue, IssueKind};
 use crate::notifications::notice_builder;
 
 /// Upstream's startup grace: issues found in the first 15 minutes are
@@ -60,11 +64,51 @@ fn notice(event: Event, issue: AnnouncedIssue) -> Notice {
     notice
 }
 
+/// What the dismissals mean for one health run (D192).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct QuietSources {
+    /// The checks with a current issue the user dismissed or snoozed, in
+    /// any library's report: their starts and ends aren't announced.
+    pub sources: HashSet<String>,
+    /// Dismissals for good that match no current issue: the issue is
+    /// gone, so they are to be deleted (snoozes run out on their own).
+    pub stale_dismissals: Vec<i32>,
+}
+
+/// [`QuietSources`] of `dismissals` against each library's current
+/// issues. A dismissal quiets its check only while the issue it hides is
+/// reported (same library, check and
+/// [`health_checks::dismissal_message`]), not for good.
+#[must_use]
+pub fn quiet_sources(
+    dismissals: &[HealthDismissal],
+    reports: &[(Library, &[HealthIssue])],
+) -> QuietSources {
+    let mut quiet = QuietSources::default();
+    let mut matched: HashSet<i32> = HashSet::new();
+    for (library, issues) in reports {
+        for issue in *issues {
+            for dismissal in dismissals {
+                if health_checks::is_dismissed(std::slice::from_ref(dismissal), *library, issue) {
+                    quiet.sources.insert(issue.source.to_owned());
+                    matched.insert(dismissal.id);
+                }
+            }
+        }
+    }
+    quiet.stale_dismissals = dismissals
+        .iter()
+        .filter(|dismissal| dismissal.until.is_none() && !matched.contains(&dismissal.id))
+        .map(|dismissal| dismissal.id)
+        .collect();
+    quiet
+}
+
 /// Records `issues` as the current ones and, outside the grace period,
 /// queues a notice for each that started or ended, except those of
-/// `quiet` sources (a check with an issue the user dismissed or snoozed,
-/// D190: dismissing isn't announced as resolved, nor its return as a new
-/// issue). Returns how many started and ended.
+/// `quiet` sources ([`QuietSources::sources`]: a check whose current
+/// issue the user dismissed or snoozed, D190, D192). Returns how many
+/// started and ended.
 pub async fn announce(
     pool: &PgPool,
     issues: &[HealthIssue],
@@ -124,5 +168,69 @@ mod tests {
         let (started, ended) = changes(&previous, &current);
         assert_eq!(started, [current[1].clone()]);
         assert_eq!(ended, [previous[1].clone()]);
+    }
+
+    #[test]
+    fn only_current_dismissed_issues_are_quiet() {
+        let current = |source: &'static str, message: &str| HealthIssue {
+            source,
+            kind: IssueKind::Warning,
+            reason: "indexerStatusUnavailable",
+            message: message.to_owned(),
+            wiki_fragment: "",
+            wiki_app: "sonarr",
+        };
+        let dismissal = |id, library: &str, source: &str, message: &str, snoozed: bool| {
+            let until = snoozed.then(|| chrono::Utc::now() + chrono::Duration::days(1));
+            HealthDismissal {
+                id,
+                library: library.to_owned(),
+                source: source.to_owned(),
+                message: message.to_owned(),
+                until,
+            }
+        };
+        let dismissals = [
+            dismissal(
+                1,
+                "series",
+                "IndexerStatusCheck",
+                "Indexers unavailable due to failures: Jackett",
+                false,
+            ),
+            dismissal(2, "series", "RootFolderCheck", "Missing root folder: /tv", false),
+            dismissal(3, "movies", "RootFolderCheck", "Missing root folder: /movies", true),
+            dismissal(
+                4,
+                "music",
+                "IndexerStatusCheck",
+                "Indexers unavailable due to failures: Jackett",
+                false,
+            ),
+        ];
+        let shows = [current(
+            "IndexerStatusCheck",
+            "Indexers unavailable due to failures: Jackett (HTTP 503: Service Unavailable)",
+        )];
+        let movies = [current("RootFolderCheck", "Missing root folder: /films")];
+        let music: Vec<HealthIssue> = Vec::new();
+        let quiet = quiet_sources(
+            &dismissals,
+            &[
+                (Library::Series, shows.as_slice()),
+                (Library::Movies, movies.as_slice()),
+                (Library::Music, music.as_slice()),
+            ],
+        );
+        assert_eq!(
+            quiet.sources,
+            HashSet::from(["IndexerStatusCheck".to_owned()]),
+            "dismissed with another reason; the movies' root folder issue isn't the one snoozed"
+        );
+        assert_eq!(
+            quiet.stale_dismissals,
+            [2, 4],
+            "for good and gone; the snooze stays"
+        );
     }
 }

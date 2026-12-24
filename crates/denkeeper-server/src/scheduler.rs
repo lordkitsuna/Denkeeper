@@ -20,6 +20,9 @@ const TASKS: &[(&str, i32, Priority)] = &[
     ("RefreshMonitoredDownloads", 1, Priority::High),
     ("MessagingCleanup", 5, Priority::Low),
     ("RssSync", 15, Priority::Low),
+    // Delayed and held releases judged again when due, not only at an
+    // RSS sync, whose interval may be a day (D192).
+    ("ProcessPendingReleases", 15, Priority::Low),
     // D33: hourly is plenty; it only acts once a day passes the retention.
     ("ArchiveLogFiles", 60, Priority::Low),
     // D34: daily; moves history past `history.archive_after_days`.
