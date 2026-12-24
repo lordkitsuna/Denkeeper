@@ -465,3 +465,89 @@ async fn a_staged_restore_waits_for_dry_run_to_end(pool: PgPool) {
         .unwrap();
     assert!(!restore_waits(&pool).await, "an older schema: off");
 }
+
+/// D192: removing a series version plans its files' deletes and keeps
+/// the version with its records; removed alone, its files would read as
+/// the main version's at the next scan.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_versions_removal_is_planned_and_it_stays(pool: PgPool) {
+    dry_run();
+    denkeeper_db::auth::set_auth_settings(
+        &pool,
+        &denkeeper_db::auth::AuthSettings {
+            method: "external".to_owned(),
+            required: "enabled".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    let disk = tempfile::tempdir().unwrap();
+    let (series, _) = show_in(&pool, disk.path()).await;
+    let versioned = disk.path().join("Possible Agents/Season 1/s01e01 - 2160p.mkv");
+    std::fs::write(&versioned, b"video").unwrap();
+    let version = library::add_series_version(&pool, series, "2160p", 1, true)
+        .await
+        .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let first = library::episodes_by_external_id(&mut connection, series, "tmdb")
+        .await
+        .unwrap()["1101"];
+    library::replace_episode_version_files(
+        &mut connection,
+        version,
+        &[],
+        &library::ImportedFile {
+            series_id: series,
+            relative_path: "Season 1/s01e01 - 2160p.mkv".to_owned(),
+            size: 5,
+            scene_name: None,
+            release_group: None,
+            original_file_path: None,
+            release_type: "singleEpisode".to_owned(),
+            indexer_flags: 0,
+            indexer: None,
+            quality: json!({}),
+            languages: json!([]),
+            coverage: vec![Coverage {
+                episode_id: first,
+                part: 0,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    drop(connection);
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(format!("/series/possible-agents/versions/{version}/delete"))
+        .header(header::HOST, "denkeeper.test")
+        .header(header::ORIGIN, "http://denkeeper.test")
+        .body(Body::empty())
+        .unwrap();
+    request.extensions_mut().insert(ConnectInfo(Peer::Unix));
+    let removed = app(&pool).oneshot(request).await.unwrap();
+    assert_eq!(removed.status(), StatusCode::CONFLICT);
+    assert!(versioned.is_file(), "the file stays");
+    assert_eq!(
+        library::series_versions(&pool, Some(&[series]))
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "and the version"
+    );
+    assert_eq!(
+        library::episode_version_files(&pool, series, Some(version))
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "with its file's record"
+    );
+    let actions: Vec<String> = planned(&pool)
+        .await
+        .into_iter()
+        .map(|(action, ..)| action)
+        .collect();
+    assert_eq!(actions, ["Delete file"]);
+}

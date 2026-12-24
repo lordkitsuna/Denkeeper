@@ -528,6 +528,16 @@ async fn record(
     // folder shows the result (upstream records the grab only; D82).
     let tracked = !download_id.is_empty();
     if tracked {
+        // A client answers a second add of a release it holds with the
+        // same download (Transmission's duplicate): one still there stays
+        // whose it was, never moved between versions (D192).
+        let recorded =
+            library::recorded_series_download(&mut transaction, client.id, download_id).await?;
+        if held_for_another_version(recorded, request.version_id) {
+            return Err(GrabError::Client(
+                "The download client already holds this release for another version".to_owned(),
+            ));
+        }
         let tracked_id = downloads::record_grab(
             &mut transaction,
             &Grab {
@@ -542,10 +552,10 @@ async fn record(
             },
         )
         .await?;
-        if request.version_id.is_some() {
-            library::link_series_download_version(&mut transaction, tracked_id, request.version_id)
-                .await?;
-        }
+        // A main grab clears a link a gone download had, as a version's
+        // sets it (D192).
+        library::link_series_download_version(&mut transaction, tracked_id, request.version_id)
+            .await?;
     }
     let parsed = decision.parsed.as_ref();
     let quality = parsed.map_or_else(|| json!({}), |parsed| json!(parsed.quality));
@@ -573,6 +583,16 @@ async fn record(
     notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;
     Ok(())
+}
+
+/// The client's download a grab got back is still there and another
+/// version's (or the main one's, for a version's grab): recording the
+/// grab would move it (D192). A gone one starts again for the grab.
+fn held_for_another_version(
+    recorded: Option<library::RecordedSeriesDownload>,
+    version_id: Option<i32>,
+) -> bool {
+    recorded.is_some_and(|recorded| recorded.present && recorded.version_id != version_id)
 }
 
 /// What connections are told about the grab (upstream's `GrabMessage`).
@@ -769,6 +789,42 @@ mod tests {
                 ratio: Some(2.0),
                 idle_minutes: Some(600)
             }
+        );
+    }
+
+    #[test]
+    fn a_held_download_stays_whose_it_was() {
+        let recorded = |present: bool, version_id: Option<i32>| {
+            Some(library::RecordedSeriesDownload {
+                tracked_download_id: 1,
+                present,
+                version_id,
+            })
+        };
+        assert!(!held_for_another_version(None, Some(3)), "a new download");
+        assert!(
+            !held_for_another_version(recorded(true, Some(3)), Some(3)),
+            "the same version's again"
+        );
+        assert!(
+            !held_for_another_version(recorded(true, None), None),
+            "the main version's again"
+        );
+        assert!(
+            held_for_another_version(recorded(true, None), Some(3)),
+            "the main's, refused to a version"
+        );
+        assert!(
+            held_for_another_version(recorded(true, Some(3)), None),
+            "a version's, refused to the main one"
+        );
+        assert!(
+            held_for_another_version(recorded(true, Some(3)), Some(4)),
+            "another version's"
+        );
+        assert!(
+            !held_for_another_version(recorded(false, Some(3)), None),
+            "a gone one starts again for the grab"
         );
     }
 }

@@ -12673,6 +12673,41 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     .unwrap();
     assert!(!main.is_queued(episode), "not the main's download");
     assert!(extra.is_queued(episode), "the version's");
+    // D192: the release is taken for the main judge, and grabbing it
+    // again for the main version (the client answers with the download
+    // it has) leaves the download the version's.
+    assert!(main.queued_elsewhere(&approved.release));
+    assert!(!extra.queued_elsewhere(&approved.release));
+    let again = denkeeper_server::search::grab::grab(
+        &pool,
+        &denkeeper_server::search::grab::GrabRequest {
+            decision: approved.clone(),
+            series_id: show.series,
+            episode_ids: vec![episode],
+            declared: false,
+            download_client_id: None,
+            series_tags: Vec::new(),
+            recent: false,
+            source: denkeeper_server::search::grab::ReleaseSource::InteractiveSearch,
+            version_id: None,
+        },
+    )
+    .await;
+    assert!(
+        matches!(
+            again,
+            Err(denkeeper_server::search::grab::GrabError::Client(_))
+        ),
+        "{again:?}"
+    );
+    let still_linked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM tracked_download_series_versions WHERE version_id = $1",
+    )
+    .bind(version)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(still_linked, 1, "still the version's");
     assert!(
         denkeeper_db::history::latest_events(&pool, show.series)
             .await
@@ -12784,6 +12819,39 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(renamed_history, 1);
+    // D192: renaming the version renames its file to the new ending.
+    denkeeper_db::library::update_series_version(&pool, show.series, version, "UHD", 1, true)
+        .await
+        .unwrap();
+    let moved = denkeeper_server::import::episode_version_files::rename_version_files(
+        &pool,
+        show.series,
+        version,
+        "2160p",
+        "UHD",
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved, 1);
+    let renamed = denkeeper_db::library::episode_version_files(&pool, show.series, Some(version))
+        .await
+        .unwrap();
+    assert_eq!(
+        renamed[0].relative_path,
+        "Season 1/Possible Agents 1x03 - UHD.mkv"
+    );
+    assert!(
+        folders
+            .series
+            .join("Season 1/Possible Agents 1x03 - UHD.mkv")
+            .exists()
+    );
+    assert!(
+        !folders
+            .series
+            .join("Season 1/Possible Agents 1x03 - 2160p.mkv")
+            .exists()
+    );
 
     // A failed grab of the version fails as the version's, with no
     // search for the main one.
@@ -12926,10 +12994,28 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         .unwrap();
     assert_eq!(adds(), before + 2, "one each");
     assert_eq!(version_grabs().await, 4);
-    assert!(
+    // D192: refused while its grabs are in the queue, counted under the
+    // delete's lock; once they're gone it goes.
+    assert_eq!(
         denkeeper_db::library::delete_series_version(&pool, show.series, version)
             .await
-            .unwrap()
+            .unwrap(),
+        denkeeper_db::library::SeriesVersionDeletion::DownloadsInQueue
+    );
+    sqlx::query(
+        "UPDATE tracked_downloads SET gone_at = now()
+         WHERE id IN (SELECT tracked_download_id FROM tracked_download_series_versions
+                      WHERE version_id = $1)",
+    )
+    .bind(version)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        denkeeper_db::library::delete_series_version(&pool, show.series, version)
+            .await
+            .unwrap(),
+        denkeeper_db::library::SeriesVersionDeletion::Deleted
     );
     let left: Vec<String> =
         sqlx::query_scalar("SELECT source_title FROM history WHERE series_id = $1 ORDER BY id")

@@ -168,16 +168,28 @@ pub async fn update_series_version(
     Ok(())
 }
 
+/// What [`delete_series_version`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeriesVersionDeletion {
+    Deleted,
+    /// The series has no such version.
+    NotFound,
+    /// Refused: some of its downloads are still in the queue.
+    DownloadsInQueue,
+}
+
 /// Deletes a version of `series_id` with its files' records and its
-/// history (recent and archived alike would otherwise read as the main
-/// version's); false when there was none. Its tracked downloads stay,
-/// unlinked, as a movie version's do (ones in the queue are refused by
-/// the caller).
+/// history, recent and archived: either would otherwise read as the main
+/// version's (an archived row keeps its id but loses its link; D192).
+/// Its tracked downloads stay, unlinked, as a movie version's do. While
+/// one is still in the queue the delete is refused, counted after the
+/// version's row is locked: a grab linking a download holds a key share
+/// on it, so one in flight is waited for and then counted (D192).
 pub async fn delete_series_version(
     pool: &PgPool,
     series_id: i32,
     id: i32,
-) -> Result<bool, sqlx::Error> {
+) -> Result<SeriesVersionDeletion, sqlx::Error> {
     let mut transaction = pool.begin().await?;
     let found = sqlx::query_scalar!(
         "SELECT id FROM series_versions WHERE id = $2 AND series_id = $1 FOR UPDATE",
@@ -187,10 +199,24 @@ pub async fn delete_series_version(
     .fetch_optional(&mut *transaction)
     .await?;
     if found.is_none() {
-        return Ok(false);
+        return Ok(SeriesVersionDeletion::NotFound);
     }
-    // Archived rows stay packed; their links go with the version, and
-    // the reads that tell versions apart skip ids linked to none.
+    if series_version_downloads_in_queue(&mut *transaction, id).await? > 0 {
+        return Ok(SeriesVersionDeletion::DownloadsInQueue);
+    }
+    // Archived rows are taken out of their packed chunks (migration 128),
+    // recent ones deleted; the links then go with the version.
+    sqlx::query_scalar!(
+        r#"
+        SELECT history_archive_forget(
+                   $1, ARRAY(SELECT history_id FROM history_series_versions WHERE version_id = $2))
+               AS "forgotten!"
+        "#,
+        series_id,
+        id,
+    )
+    .fetch_one(&mut *transaction)
+    .await?;
     sqlx::query!(
         "DELETE FROM history
          WHERE id IN (SELECT history_id FROM history_series_versions WHERE version_id = $1)",
@@ -202,7 +228,7 @@ pub async fn delete_series_version(
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await?;
-    Ok(true)
+    Ok(SeriesVersionDeletion::Deleted)
 }
 
 /// The version files of `series_id` (of one version with `version_id`),
@@ -368,6 +394,46 @@ pub async fn link_series_history_version(
     .execute(executor)
     .await?;
     Ok(())
+}
+
+/// A tracked download already recorded for a client's download id, as a
+/// grab finds it when the client answers a second add of the same
+/// release with the download it already has (D192).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedSeriesDownload {
+    pub tracked_download_id: i32,
+    /// Still in the client (not gone): a grab of it doesn't restart it,
+    /// so it stays whose it was.
+    pub present: bool,
+    /// The extra version it is for; `None` for the main version.
+    pub version_id: Option<i32>,
+}
+
+/// The tracked download for `download_id` of a client, if any, locked
+/// for the caller's transaction (a grab recording over it).
+pub async fn recorded_series_download(
+    connection: &mut PgConnection,
+    download_client_id: i32,
+    download_id: &str,
+) -> Result<Option<RecordedSeriesDownload>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"
+        SELECT d.id, d.gone_at IS NULL AS "present!", v.version_id AS "version_id?"
+        FROM tracked_downloads d
+        LEFT JOIN tracked_download_series_versions v ON v.tracked_download_id = d.id
+        WHERE d.download_client_id = $1 AND d.download_id = $2
+        FOR UPDATE OF d
+        "#,
+        download_client_id,
+        download_id,
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    Ok(row.map(|row| RecordedSeriesDownload {
+        tracked_download_id: row.id,
+        present: row.present,
+        version_id: row.version_id,
+    }))
 }
 
 /// The versions of the tracked downloads among `tracked_download_ids`

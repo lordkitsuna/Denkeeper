@@ -29,7 +29,7 @@ use crate::import::import_decision::{
     FileDecision, ImportContext, Outcome, decide_chosen, decide_file,
 };
 use crate::import::import_download::{
-    Placement, download_mode, free_space, import_complete_notice, release_type_name,
+    Placement, download_mode, free_space, import_complete_notice, release_type_name, stored_files,
 };
 use crate::import::media_files::{FoundFile, list_video_files};
 use crate::import::source_folder;
@@ -822,12 +822,34 @@ impl ManualImport<'_> {
             return Ok(Err(format!("Series {} not found", file.series_id)));
         };
         let working_folders = self.working_folders.clone();
+        // A version's download, fixed here from the queue, goes to the
+        // version's files by its judge, as its own import would (D192);
+        // put in another series by the user, it is that series' main.
+        let version = match tracked {
+            Some(tracked) => version_of_download(pool, tracked, file.series_id).await?,
+            None => None,
+        };
+        let version_files = match &version {
+            Some(version) => {
+                let series_id = file.series_id;
+                let judge = SeriesJudge::load_for(pool, series_id, &[], Some(version.clone()));
+                let Some(judge) = judge.await? else {
+                    return Ok(Err(format!("Series {series_id} not found")));
+                };
+                let stored = stored_files(pool, series_id, Some(version)).await?;
+                Some((judge, stored))
+            }
+            None => None,
+        };
         // Fresh: an earlier file of the command may have changed them.
         self.series.remove(&file.series_id);
         let Some(state) = self.series_state(file.series_id).await? else {
             return Ok(Err(format!("Series {} not found", file.series_id)));
         };
-        let judge = &state.judge;
+        let (judge, stored_now) = match &version_files {
+            Some((judge, stored)) => (judge, stored.as_slice()),
+            None => (&state.judge, state.stored.as_slice()),
+        };
         let existing_file =
             Path::new(&state.series_path) != path.as_path() && path.starts_with(&state.series_path);
         let quality = file
@@ -861,7 +883,7 @@ impl ManualImport<'_> {
         let download_parsed = facts.as_ref().and_then(|facts| facts.parsed.clone());
         let context = ImportContext {
             judge,
-            files: &state.stored,
+            files: stored_now,
             grabbed_episode_ids: &[],
             download: download_parsed.as_ref(),
             single_file: true,
@@ -935,10 +957,27 @@ impl ManualImport<'_> {
                 .folder_name
                 .as_deref()
                 .is_some_and(|name| !name.trim().is_empty()),
-            version: None,
+            version: version.as_ref(),
         };
-        let stored = state.stored.clone();
+        let stored = stored_now.to_vec();
         placement.import(pool, &decision, &stored).await
+    }
+}
+
+/// The extra version of `series_id` a tracked download was grabbed for,
+/// if any (D186); `None` for the main version's, or a version of another
+/// series.
+async fn version_of_download(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    series_id: i32,
+) -> Result<Option<library::SeriesVersionRow>, sqlx::Error> {
+    match library::series_download_versions(pool, &[tracked.id])
+        .await?
+        .first()
+    {
+        Some((_, version_id)) => library::series_version(pool, series_id, *version_id).await,
+        None => Ok(None),
     }
 }
 
@@ -1195,7 +1234,14 @@ async fn finish_download(pool: &PgPool, entry: &DownloadImports) -> Result<(), s
     let Some((series_path, _)) = library::series_location(pool, series_id).await? else {
         return Ok(());
     };
-    let stored = library::series_files(pool, series_id).await?;
+    // A version's imports are version files, whose ids aren't
+    // `episode_files`' (D192): connections follow the main files only.
+    let version = version_of_download(pool, tracked, series_id).await?;
+    let stored = if version.is_some() {
+        Vec::new()
+    } else {
+        library::series_files(pool, series_id).await?
+    };
     let files: Vec<&StoredFile> = stored
         .iter()
         .filter(|file| entry.file_ids.contains(&file.id))

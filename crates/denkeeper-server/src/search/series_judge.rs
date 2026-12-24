@@ -1,7 +1,7 @@
 //! [`SeriesJudge`]: everything one series brings to deciding on releases,
 //! loaded once per search or RSS sync (D24, D25).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use denkeeper_db::blocklist::BlocklistEntry;
 use denkeeper_db::downloads::TrackedDownload;
@@ -35,6 +35,10 @@ pub struct SeriesJudge {
     season_pack_upgrade: crate::media_settings::SeasonPackUpgrade,
     file_release_groups: HashMap<i32, String>,
     queued: Vec<Queued>,
+    /// The download ids, lowercase, of the series' downloads in the queue
+    /// that are another version's (the main one's, for an extra
+    /// version's judge; D192).
+    queued_elsewhere: HashSet<String>,
     history: HashMap<i32, LatestEvent>,
     blocklist: Vec<BlocklistEntry>,
     /// Every custom format (D27).
@@ -188,6 +192,12 @@ impl SeriesJudge {
                 .collect()
         };
         let version_id = version.as_ref().map(|version| version.id);
+        let queued_elsewhere: HashSet<String> = queue
+            .iter()
+            .filter(|tracked| tracked.series_id == Some(series_id))
+            .filter(|tracked| linked.get(&tracked.id).copied() != version_id)
+            .map(|tracked| tracked.view.download_id.to_lowercase())
+            .collect();
         let queued = queue
             .iter()
             .filter(|tracked| {
@@ -287,6 +297,7 @@ impl SeriesJudge {
             file_qualities,
             file_release_groups,
             queued,
+            queued_elsewhere,
             history,
             version,
         }))
@@ -314,6 +325,17 @@ impl SeriesJudge {
         self.queued
             .iter()
             .any(|queued| !queued.failed_pending && queued.episode_ids.contains(&episode_id))
+    }
+
+    /// The release is a torrent already in the queue for another version
+    /// of the series (or the main one), by its info hash: the client
+    /// would answer its add with that download, which isn't this
+    /// version's to take (D192). Releases without a known hash (usenet,
+    /// torrent files not fetched yet) are told apart when the grab is
+    /// recorded.
+    #[must_use]
+    pub fn queued_elsewhere(&self, release: &denkeeper_indexers::ReleaseInfo) -> bool {
+        release_hash(release).is_some_and(|hash| self.queued_elsewhere.contains(&hash))
     }
 
     /// The file's quality is below the profile's cutoff, or there is no
@@ -496,5 +518,73 @@ impl SeriesJudge {
     #[must_use]
     pub fn file_score(&self, file_id: i32) -> i32 {
         self.file_scores.get(&file_id).copied().unwrap_or(0)
+    }
+}
+
+/// A torrent release's info hash, lowercase, as a client's download id
+/// would be: the feed's, else its magnet's.
+fn release_hash(release: &denkeeper_indexers::ReleaseInfo) -> Option<String> {
+    if let Some(hash) = release
+        .info_hash
+        .as_deref()
+        .map(str::trim)
+        .filter(|hash| !hash.is_empty())
+    {
+        return Some(hash.to_lowercase());
+    }
+    let from_url = release
+        .download_url
+        .as_deref()
+        .filter(|url| url.starts_with("magnet:"));
+    let magnet = release.magnet_url.as_deref().or(from_url)?;
+    denkeeper_download::info_hash_from_magnet(magnet)
+        .ok()
+        .map(|hash| hash.to_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use denkeeper_indexers::{DownloadProtocol, IndexerFlags, ReleaseInfo};
+
+    fn release(info_hash: Option<&str>, magnet_url: Option<&str>) -> ReleaseInfo {
+        ReleaseInfo {
+            guid: "guid".to_owned(),
+            title: "Possible.Agents.S01E01.1080p.WEB-DL-VER".to_owned(),
+            size: 1,
+            download_url: None,
+            info_url: None,
+            comment_url: None,
+            publish_date: chrono::Utc.with_ymd_and_hms(2026, 5, 1, 12, 0, 0).unwrap(),
+            languages: Vec::new(),
+            movie_languages: Vec::new(),
+            tvdb_id: 0,
+            tvrage_id: 0,
+            tmdb_id: 0,
+            imdb_id: None,
+            indexer_flags: IndexerFlags::default(),
+            protocol: DownloadProtocol::Torrent,
+            info_hash: info_hash.map(str::to_owned),
+            magnet_url: magnet_url.map(str::to_owned),
+            seeders: None,
+            peers: None,
+        }
+    }
+
+    #[test]
+    fn a_releases_hash_is_the_feeds_else_its_magnets() {
+        let hash = "00000000000000000000000000000000000000AB";
+        assert_eq!(
+            release_hash(&release(Some(hash), None)).as_deref(),
+            Some("00000000000000000000000000000000000000ab")
+        );
+        let magnet = format!("magnet:?xt=urn:btih:{hash}&dn=x");
+        assert_eq!(
+            release_hash(&release(None, Some(&magnet))).as_deref(),
+            Some("00000000000000000000000000000000000000ab")
+        );
+        assert_eq!(release_hash(&release(Some(" "), None)), None);
+        assert_eq!(release_hash(&release(None, None)), None);
     }
 }

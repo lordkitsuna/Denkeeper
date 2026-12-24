@@ -98,6 +98,10 @@ fn file_row(
     }
 }
 
+/// Why a download linked to a version of another series isn't imported
+/// (D192): the main judge would take it for the main version's.
+const FOREIGN_VERSION: &str = "Grabbed for an extra version of another series";
+
 pub(crate) async fn block(
     pool: &PgPool,
     tracked: &TrackedDownload,
@@ -193,12 +197,23 @@ pub async fn import_download(
         return Ok(false);
     };
     // A version's download goes to the version's files, judged by its
-    // judge (D186).
+    // judge (D186); a link to no version of the series is blocked, as a
+    // movie's is (D192).
     let version = match library::series_download_versions(pool, &[tracked.id])
         .await?
         .first()
     {
-        Some((_, version_id)) => library::series_version(pool, series_id, *version_id).await?,
+        Some((_, version_id)) => {
+            let found = library::series_version(pool, series_id, *version_id).await?;
+            if found.is_none() {
+                let messages = vec![StatusMessage {
+                    title: tracked.view.title.clone(),
+                    messages: vec![FOREIGN_VERSION.to_owned()],
+                }];
+                return block(pool, tracked, messages).await;
+            }
+            found
+        }
         None => None,
     };
     let Some(judge) = SeriesJudge::load_for(pool, series_id, &[], version.clone()).await? else {
@@ -518,7 +533,7 @@ pub(crate) fn download_mode(tracked: &TrackedDownload, copy_using_hardlinks: boo
 
 /// The files an import replaces or counts as present: the main
 /// version's, or an extra version's in the same shape (D186).
-async fn stored_files(
+pub(crate) async fn stored_files(
     pool: &PgPool,
     series_id: i32,
     version: Option<&library::SeriesVersionRow>,
@@ -1360,7 +1375,10 @@ impl Placement<'_> {
                 data.insert(key.to_owned(), Value::String(value));
             }
         };
-        put("fileId", Some(file_id.to_string()));
+        // A version's file isn't an `episode_files` row: its id would name
+        // another file in `/api/v5/history` (D192).
+        let main_file_id = self.version.is_none().then(|| file_id.to_string());
+        put("fileId", main_file_id);
         put(
             "droppedPath",
             Some(decision.file.path.to_string_lossy().into_owned()),

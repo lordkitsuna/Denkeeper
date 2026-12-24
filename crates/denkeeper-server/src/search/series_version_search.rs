@@ -8,8 +8,10 @@
 //! them again.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::{Duration, Utc};
+use denkeeper_db::client_settings::IndexerSettings;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
 use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::library::{self, EpisodeFilter, EpisodeView, SeriesVersionRow};
@@ -28,7 +30,9 @@ use crate::search::series_judge::SeriesJudge;
 
 /// Grabs the best approved of `decisions` (judged by a version's judge)
 /// for the version, one release per episode; `grabbed` holds the guids
-/// grabbed in this run and takes the new ones. Returns the grabs.
+/// grabbed in this run and takes the new ones. A torrent already in the
+/// queue for another version or the main one is left (D192). Returns
+/// the grabs.
 ///
 /// # Errors
 /// The database's.
@@ -49,6 +53,7 @@ pub async fn grab_for_version(
                 && decision.series_id == Some(judge.info.id)
                 && !decision.episode_ids.is_empty()
                 && !grabbed.contains(&decision.release.guid)
+                && !judge.queued_elsewhere(&decision.release)
         })
         .collect();
     prioritize(&mut decisions);
@@ -191,35 +196,97 @@ pub async fn rss_versions(
     if versions.is_empty() {
         return Ok(0);
     }
+    // Each release's series is found once, not once per version, off the
+    // runtime: parsing and matching are the costly part (D192).
+    let wanted: HashSet<i32> = versions.iter().map(|version| version.series_id).collect();
+    let shared_identities: Arc<[SeriesIdentity]> = Arc::from(identities);
+    let grouping = {
+        let identities = Arc::clone(&shared_identities);
+        let feed = releases.to_vec();
+        tokio::task::spawn_blocking(move || releases_by_series(&identities, feed, &wanted))
+    };
+    let by_series = match grouping.await {
+        Ok(grouped) => grouped,
+        Err(error) => {
+            tracing::warn!(%error, "RSS releases not matched for the versions");
+            return Ok(0);
+        }
+    };
     let indexer_settings = denkeeper_db::client_settings::indexer_settings(pool).await?;
     let mut grabs = 0;
     for version in versions {
         let series_id = version.series_id;
+        let Some(series_releases) = by_series.get(&series_id).cloned() else {
+            continue;
+        };
         let Some(judge) = SeriesJudge::load_for(pool, series_id, queue, Some(version)).await?
         else {
             continue;
         };
-        let judges = HashMap::from([(series_id, &judge)]);
-        let context = DecisionContext {
-            identities,
-            target: None,
-            judges: &judges,
-            search: None,
-            mode: Mode::Rss,
-            now: Utc::now(),
-            indexer_settings,
+        let identities = Arc::clone(&shared_identities);
+        let judged = tokio::task::spawn_blocking(move || {
+            let decisions = rss_decisions(&identities, &judge, series_releases, indexer_settings);
+            (judge, decisions)
+        })
+        .await;
+        let (judge, decisions) = match judged {
+            Ok(judged) => judged,
+            Err(error) => {
+                tracing::warn!(%error, series_id, "RSS releases not judged for a version");
+                continue;
+            }
         };
-        let decisions: Vec<ReleaseDecision> = releases
-            .iter()
-            .filter(|(_, release)| {
-                crate::search::release_search::release_series(identities, release)
-                    == Some(series_id)
-            })
-            .map(|(source, release)| decide(&context, source.clone(), release.clone()))
-            .collect();
         grabs += grab_for_version(pool, &judge, decisions, grabbed, ReleaseSource::Rss).await?;
     }
     Ok(grabs)
+}
+
+/// Blocking: `releases` of the `wanted` series, by series (the series a
+/// release names, as RSS finds it).
+fn releases_by_series(
+    identities: &[SeriesIdentity],
+    releases: Vec<(Source, ReleaseInfo)>,
+    wanted: &HashSet<i32>,
+) -> HashMap<i32, Vec<(Source, ReleaseInfo)>> {
+    let mut by_series: HashMap<i32, Vec<(Source, ReleaseInfo)>> = HashMap::new();
+    for (source, release) in releases {
+        let Some(series_id) = crate::search::release_search::release_series(identities, &release)
+        else {
+            continue;
+        };
+        if wanted.contains(&series_id) {
+            by_series
+                .entry(series_id)
+                .or_default()
+                .push((source, release));
+        }
+    }
+    by_series
+}
+
+/// Blocking: a series' `releases` decided by a version's `judge`, as the
+/// RSS sync decides them.
+fn rss_decisions(
+    identities: &[SeriesIdentity],
+    judge: &SeriesJudge,
+    releases: Vec<(Source, ReleaseInfo)>,
+    indexer_settings: IndexerSettings,
+) -> Vec<ReleaseDecision> {
+    let judges = HashMap::from([(judge.info.id, judge)]);
+    let context = DecisionContext {
+        identities,
+        target: None,
+        judges: &judges,
+        search: None,
+        mode: Mode::Rss,
+        now: Utc::now(),
+        indexer_settings,
+    };
+    let mut decisions = Vec::with_capacity(releases.len());
+    for (source, release) in releases {
+        decisions.push(decide(&context, source, release));
+    }
+    decisions
 }
 
 /// `SeriesVersionsSearch`'s arguments, in any letter case.
