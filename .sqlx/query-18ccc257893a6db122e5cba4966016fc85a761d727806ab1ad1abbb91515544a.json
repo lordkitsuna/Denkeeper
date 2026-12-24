@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT v.version_id AS \"version_id?\"\n        FROM tracked_downloads d\n        LEFT JOIN tracked_download_versions v ON v.tracked_download_id = d.id\n        WHERE d.download_client_id = $1 AND d.download_id = $2 AND d.movie_id = $3\n          AND d.gone_at IS NULL\n        FOR UPDATE OF d\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_download_versions",
+            "name": "version_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "18ccc257893a6db122e5cba4966016fc85a761d727806ab1ad1abbb91515544a"
+}

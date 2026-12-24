@@ -395,7 +395,10 @@ pub async fn tracked_download_owner(
     )
     .fetch_optional(connection)
     .await?;
-    Ok(row.map(|row| row.version_id.map_or(DownloadOwner::Main, DownloadOwner::Version)))
+    Ok(row.map(|row| {
+        row.version_id
+            .map_or(DownloadOwner::Main, DownloadOwner::Version)
+    }))
 }
 
 /// A version's history, newest first: the version's rows of

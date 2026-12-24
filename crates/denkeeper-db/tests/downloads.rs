@@ -892,9 +892,14 @@ async fn the_stall_clock_counts_only_what_could_move(pool: PgPool) {
     )
     .await
     .unwrap();
-    downloads::apply_poll(&pool, movie_client, "torrent", std::slice::from_ref(&let_go))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        movie_client,
+        "torrent",
+        std::slice::from_ref(&let_go),
+    )
+    .await
+    .unwrap();
     stand_still().await;
     assert!(
         downloads::mark_stalled_downloads(&pool, 60, "stalled", &[client])

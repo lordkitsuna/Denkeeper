@@ -6498,9 +6498,10 @@ one commit each, recorded here as they land.
   to the next one's, so pregaps go with the track before them; audio
   before the first track (a hidden track) is left out. Each file takes
   the sheet's title, performers, album, track and disc numbers, date
-  and genre as Vorbis comments. The tracks are cut into
-  `.denkeeper-split/<image>/` beside the image, on the download's disk,
-  and the listings skip that folder. Monkey's Audio, WavPack and TTA
+  and genre as Vorbis comments. The tracks are cut into a staging
+  folder on the download's disk (since D192 a fresh
+  `.denkeeper-split-<random>` in the download's folder), and the
+  listings skip it. Monkey's Audio, WavPack and TTA
   images, which symphonia can't decode, and lossy ones are left whole.
 - **Importing cue sheet images** (21e3). Before a music download's or a
   Downloaded Albums Scan folder's files are decided, each image a cue
@@ -6519,3 +6520,161 @@ one commit each, recorded here as they land.
   ("Cut cue sheet image") without making files. Manual Import's listing
   doesn't cut images yet: its rows are files on disk, and a cut track
   would be gone by the time the user picks it.
+
+## D192. The fourth audit's fixes (2026-12-23)
+
+A read-only audit after step 21, split into eight sections (downloads,
+movie versions, series versions, search and health, the UI, music, cue
+sheets and the database), looked for regressions in security and
+performance. The fixes were made in seven parallel branches, merged and
+tested once. What changed:
+
+- **Stalled downloads count only watched time.** The stalled check read
+  every client's rows, so a client that couldn't be reached, a disabled
+  one, a restart or a paused queue failed every active download, and a
+  disabled client's were removed with their data. Now it reads only the
+  clients the current poll read successfully, enabled ones, and a
+  client's stall clocks restart at its first good poll after an error,
+  its first poll, or a gap over twice the poll interval (at least 5
+  minutes). `tracked_downloads.client_on_hold` (migration 117) marks
+  downloads the client holds on purpose, Transmission's stopped and
+  checking torrents with data left: the queue still shows them as
+  downloading, as upstream does, but they never stall. The progress
+  trigger also restarts the clock when a hold ends and when a gone
+  download comes back. The grab must be in the client's own library's
+  history, as failed download handling requires, and a disabled client
+  never has a failed download removed.
+- **A deleted item's downloads** (`RemoveDeletedDownloads`, D188) are
+  named with their tracking client, and the item's file paths are read
+  in the deleting transaction. A download goes only when no library's
+  copy of a linked client still has an item for it; another client's
+  download with the same id is never touched; files the item kept still
+  protect downloads hardlinked to them. The command asks only the
+  clients involved, lists no leftovers and reads library inodes only
+  when a candidate exists. Old `downloadIds` bodies remove nothing. The
+  full cleanup list likewise lists a download only when every copy's
+  outcome lets it go. Deleting an artist queues its notice and the
+  command in the delete's transaction, as series and movies do.
+- **The recycle bin** refuses a linked folder anywhere along a file's
+  path; restoring needs a configured bin, as deleting does; the page's
+  `?error=` is a key for fixed texts.
+- **One download, one version.** A client answers a second add of a
+  release it holds with the download it has, so a grab for the main
+  version and one for a version could move a tracked download between
+  them. A grab now refuses a release another version (or the main) has
+  in a client: by title or info hash before sending, and by the locked
+  tracked row's owner when recording. A version's search leaves
+  releases queued for another version, and every series grab writes its
+  link, so a main grab of a gone download clears an old one.
+- **Versions in every import path.** A download grabbed for a version
+  imports into it through the queue's Manual Import, `ManualImport` and
+  `DownloadedMoviesScan`, judged by the version. A file recorded or named
+  for a version is never listed or recorded as the main file, and a
+  trigger (migration 125) keeps each movie path in at most one of
+  `movie_files` and `movie_version_files`. A download linked to a
+  version of another series is blocked, as movies already were.
+- **Version side files and names.** Subtitles, NFOs and thumbs named
+  after a version's file, or carrying its ` - {name}` ending, are never
+  the main file's extras. A series version can't be named as a quality
+  title (a format ending in ` - {Quality Title}` would make main files
+  read as the version's). Renaming a version renames its files' ending,
+  with linked history. Version file names stay within 255 bytes: the
+  main name is cut at a character boundary to make room for the ending
+  (`denkeeper_organizer::versions::versioned_path`, for both libraries).
+- **Removing a version** counts its queued downloads again under the
+  version's row lock in the delete's transaction. A series version's
+  archived history is taken out of the packed chunks too (migration
+  128, `history_archive_forget`), so none of it reads as the main
+  version's. In dry run mode the file deletes are planned and the
+  version stays with its records.
+- **Version ids** stay out of upstream-shaped data: a version's import
+  history has no `fileId`, and connections see a movie version's file
+  with id 0, since its id is no Radarr movie file's. Searches count only
+  main-version downloads as the movie being queued.
+- **Versions cost less.** RSS finds each release's series once per sync
+  for every series version, off the runtime. A movie's queue and its
+  version links are read once per command (`MovieQueue`), and one
+  movie's versions share one load.
+- **RSS marks.** RSS sync paged each feed up to 1,000 results on every
+  run. It keeps upstream's `LastRssSyncReleaseInfo` per indexer copy
+  (`indexer_rss_marks`, migration 120: publish date and guid; not the
+  download URL, which can hold the key): a sync pages only until a page
+  holds the mark or something older, fetches one page before its first
+  sync, and warns when the feed ends first. Marks are kept only after
+  the releases are processed, so a failed run fetches them again. A
+  look at the feeds (`GET /api/v3/release` and `/api/v1/release`
+  without an item) fetches one page and moves no mark.
+- **Remembered failures.** A search run's `SearchMemo` remembers an
+  indexer's first failure; later queries of the run, the monitored
+  versions' included, get `IndexerError::Remembered` without asking,
+  and it doesn't count again toward back-off.
+- **Cleansed indexer errors.** An indexer's error text can carry a
+  tracker URL with a passkey (Jackett, Prowlarr), and it reached the
+  health API, System > Status and HealthIssue notifications. Errors are
+  cleaned before they are stored or shown, after upstream's
+  `CleanseLogMessage`: the indexer's API key, URLs past their host, and
+  `apikey=`, `passkey=`, `token=`-style values.
+- **Pending releases** are judged by `ProcessPendingReleases` every 15
+  minutes, whatever the RSS interval (up to a day since D191); a lock
+  keeps it from running beside an RSS sync.
+- **Health dismissals** match on the message without the indexer status
+  check's failure reasons (a reason's own parentheses show as brackets),
+  so a dismissal holds while only the reason changes. It quiets its
+  check's notifications only while an issue of that library matches it.
+  Permanent dismissals whose issue is no longer reported are deleted at
+  `CheckHealth`, so a returning issue is new; snoozes run out. They are
+  unique on `md5(message)` (migration 121): a btree key on the message
+  fails for long ones.
+- **The UI.** Custom filters take at most 100 rows: the builder refuses
+  more and `POST`/`PUT /api/v{1,3,5}/customfilter` answer a validation
+  failure (upstream has no limit, but its builder adds a row at a
+  time); the index pages bucket a filter's rows by OR group once per
+  list, not per item. A custom filter is saved or deleted only from its
+  own list's pages. The interactive search GETs, which run indexer
+  searches with the user's accounts, are refused when `Sec-Fetch-Site`
+  is `cross-site` or `same-site` or a sent Origin or Referer names
+  another host (`ui_access::same_origin_navigation`); a typed address or
+  bookmark goes through. Search words are cut to 200 characters. Select
+  mode's rename preview is one bulk call, showing the first 200 rows
+  and counting the rest. Blocklisting a search result records its
+  episodes only when it matched the page's series.
+- **Music.** `{Artist SortName}` is MusicBrainz's sort name
+  (`artist_metadata.sort_name`) in the editor's moves too, not
+  `artists.sort_name`, the search name Lidarr's API calls `sortName`;
+  `{Artist SortNameThe}` is no token. The artist-folder-as-root-folder
+  check is skipped when the folder format reads the sort name. Missing
+  music qualities (Lidarr knows 38) are added, not allowed, where the
+  defaults rank them, so the Lidarr import no longer ranks DSD lowest
+  and Lidarr clients' profiles are accepted. Searches of many albums try
+  at most one alias each. A MusicBrainz mirror client follows no
+  redirect to another host, and its 404 means "removed" only with
+  MusicBrainz's own not-found body; `musicbrainz.org.` counts as
+  MusicBrainz. When mapping a release, an exact library name wins over
+  the searched artist's aliases. A pasted MusicBrainz link keeps its
+  kind: a release group link in an artist search finds the artist it
+  credits first.
+- **Cue sheet images are hostile input.** Tracks are cut into
+  `.denkeeper-split-<random>`, made with `create_dir` in the download's
+  (or scanned) folder; an entry already there, a download's own
+  `.denkeeper-split` or a link, is never followed, reused or removed
+  (a linked one made `remove_dir_all` delete outside the download).
+  Inside it each image's folder mirrors its folders under the download,
+  so a set's `CD1` and `CD2` stay side by side for the multi-disc
+  grouping, and a sheet without `REM DISCNUMBER` takes its disc
+  folder's number. An import removes only the staging folders it made,
+  and only the exact tracks it cut are always moved
+  (`ImportOptions::cut_tracks`). Sheets over 1 MiB, links, more than 99
+  audio tracks in a FILE, repeated track numbers and times past 9,999
+  minutes are refused; UTF-16 sheets with a byte order mark are read; a
+  FILE matches by its last path component only. Images flacenc can't
+  encode (over 96 kHz, over 8 channels, depths other than 8, 12, 16, 20
+  or 24 bits) are left whole, checked before any file is made. Tracks
+  are new files, fsynced with their folder before the import may
+  hardlink them; titles in file names lose control characters and are
+  cut to 200 bytes. The decode is verified: a FLAC image failing its
+  MD5, or a sample with bits below the image's depth, fails the cut.
+
+Left as they were: only Transmission reports a hold (the other
+clients' checking states stall as before); version files are not in the
+cleanup's hardlink set (true before D192); `RescanMovie` reads a
+movie's versions per movie.

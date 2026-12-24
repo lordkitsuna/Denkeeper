@@ -472,6 +472,10 @@ async fn a_staged_restore_waits_for_dry_run_to_end(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_versions_removal_is_planned_and_it_stays(pool: PgPool) {
     dry_run();
+    // Makes the settings row the sign-in settings are stored in.
+    denkeeper_db::host_settings::set_dry_run(&pool, true)
+        .await
+        .unwrap();
     denkeeper_db::auth::set_auth_settings(
         &pool,
         &denkeeper_db::auth::AuthSettings {
@@ -483,7 +487,9 @@ async fn a_versions_removal_is_planned_and_it_stays(pool: PgPool) {
     .unwrap();
     let disk = tempfile::tempdir().unwrap();
     let (series, _) = show_in(&pool, disk.path()).await;
-    let versioned = disk.path().join("Possible Agents/Season 1/s01e01 - 2160p.mkv");
+    let versioned = disk
+        .path()
+        .join("Possible Agents/Season 1/s01e01 - 2160p.mkv");
     std::fs::write(&versioned, b"video").unwrap();
     let version = library::add_series_version(&pool, series, "2160p", 1, true)
         .await

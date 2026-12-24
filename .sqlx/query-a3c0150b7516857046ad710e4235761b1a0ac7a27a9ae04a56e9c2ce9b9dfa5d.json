@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM health_dismissals WHERE id = ANY($1) AND until IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a3c0150b7516857046ad710e4235761b1a0ac7a27a9ae04a56e9c2ce9b9dfa5d"
+}

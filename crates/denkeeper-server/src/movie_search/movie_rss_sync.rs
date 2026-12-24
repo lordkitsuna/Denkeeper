@@ -59,8 +59,7 @@ pub async fn fetch_movie_feeds(pool: &PgPool) -> Result<Feeds<MovieSource>, sqlx
                     return (source, RssFeed::default());
                 }
             };
-            match fetch_rss_feed(&pool, &indexer, Library::Movies, row.id, &definition.name).await
-            {
+            match fetch_rss_feed(&pool, &indexer, Library::Movies, row.id, &definition.name).await {
                 Ok(feed) => (source, feed),
                 Err(error) => {
                     tracing::warn!(indexer = %definition.name, %error, "RSS feed failed");

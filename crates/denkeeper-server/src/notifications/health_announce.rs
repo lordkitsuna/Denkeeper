@@ -198,8 +198,20 @@ mod tests {
                 "Indexers unavailable due to failures: Jackett",
                 false,
             ),
-            dismissal(2, "series", "RootFolderCheck", "Missing root folder: /tv", false),
-            dismissal(3, "movies", "RootFolderCheck", "Missing root folder: /movies", true),
+            dismissal(
+                2,
+                "series",
+                "RootFolderCheck",
+                "Missing root folder: /tv",
+                false,
+            ),
+            dismissal(
+                3,
+                "movies",
+                "RootFolderCheck",
+                "Missing root folder: /movies",
+                true,
+            ),
             dismissal(
                 4,
                 "music",

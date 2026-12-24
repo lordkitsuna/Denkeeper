@@ -66,10 +66,7 @@ fn remove_urls(text: &str) -> String {
             .unwrap_or(after.len());
         let url = &after[..end];
         let authority_end = url.find(['/', '?', '#']).unwrap_or(url.len());
-        let host = url[..authority_end]
-            .rsplit('@')
-            .next()
-            .unwrap_or_default();
+        let host = url[..authority_end].rsplit('@').next().unwrap_or_default();
         out.push_str(before);
         out.push_str("://");
         out.push_str(host);

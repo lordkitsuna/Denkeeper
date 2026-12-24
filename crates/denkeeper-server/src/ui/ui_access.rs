@@ -591,10 +591,7 @@ mod tests {
             host
         ));
         assert!(
-            !navigation_allowed(
-                &headers(&[("referer", "http://evil.example/page")]),
-                host
-            ),
+            !navigation_allowed(&headers(&[("referer", "http://evil.example/page")]), host),
             "an old browser's Referer from elsewhere"
         );
         assert!(!navigation_allowed(

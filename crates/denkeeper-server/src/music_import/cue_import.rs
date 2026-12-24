@@ -213,9 +213,7 @@ pub async fn cut_images(
             let image = image.clone();
             tokio::task::spawn_blocking(move || cue_split::split_image(&image, &folder))
                 .await
-                .unwrap_or_else(|error| {
-                    Err(cue_split::SplitError::Io(io::Error::other(error)))
-                })
+                .unwrap_or_else(|error| Err(cue_split::SplitError::Io(io::Error::other(error))))
         };
         match split {
             Ok(tracks) => {

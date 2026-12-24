@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT d.download_client_id, d.download_id, d.title, d.matched_title,\n               v.version_id AS \"version_id?\"\n        FROM tracked_downloads d\n        LEFT JOIN tracked_download_versions v ON v.tracked_download_id = d.id\n        WHERE d.movie_id = $1 AND d.gone_at IS NULL\n        ORDER BY d.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "download_client_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "matched_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "matched_title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "version_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_download_versions",
+            "name": "version_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "3071a3cd94c63d58e784d3aafc9d9186506e2bca5b75e96bcf38f09387893fd1"
+}

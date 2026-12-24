@@ -84,7 +84,10 @@ pub fn create_staging_root(root: &Path) -> io::Result<PathBuf> {
             Err(error) => return Err(error),
         }
     }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free staging folder name"))
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free staging folder name",
+    ))
 }
 
 /// `relative` (an image's folder under the download, plain names only)
@@ -419,7 +422,9 @@ fn cut_tracks(
         }
         let decoded = decoder.decode(&packet)?;
         if decoded.spec().channels().count() != channels {
-            return Err(SplitError::Decode("the channels change within the image".to_owned()));
+            return Err(SplitError::Decode(
+                "the channels change within the image".to_owned(),
+            ));
         }
         samples.clear();
         decoded.copy_to_vec_interleaved(&mut samples);
@@ -768,7 +773,10 @@ FILE "An Album.wav" WAVE
         assert_eq!(images.len(), 1);
         let staging = create_staging_root(folder.path()).unwrap();
         let staged_name = staging.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(staged_name.starts_with(".denkeeper-split-"), "{staged_name}");
+        assert!(
+            staged_name.starts_with(".denkeeper-split-"),
+            "{staged_name}"
+        );
         let paths = split_image(&images[0], &staging).unwrap();
         let names: Vec<String> = paths
             .iter()

@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT publish_date, guid FROM indexer_rss_marks WHERE indexer_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "publish_date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "indexer_rss_marks",
+            "name": "publish_date"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "guid",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexer_rss_marks",
+            "name": "guid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "08436b79ebec773020f426a775cfd3c39a9064d5427283f2985e48d68899574b"
+}

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO health_dismissals (library, source, message, until)\n         VALUES ($1, $2, $3, $4)\n         ON CONFLICT (library, source, md5(message)) DO UPDATE SET until = EXCLUDED.until",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e378a4c84cb86dad8265073491d658c9514e605bd573793534956f3901fcd8aa"
+}

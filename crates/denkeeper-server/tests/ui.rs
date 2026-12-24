@@ -2453,8 +2453,14 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     // a link from Denkeeper's own pages can.
     let search_uri = format!("/series/possible-agents/search?episode={first}");
     for (headers, expected) in [
-        (&[("sec-fetch-site", "cross-site")][..], StatusCode::FORBIDDEN),
-        (&[("referer", "https://evil.example/")][..], StatusCode::FORBIDDEN),
+        (
+            &[("sec-fetch-site", "cross-site")][..],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            &[("referer", "https://evil.example/")][..],
+            StatusCode::FORBIDDEN,
+        ),
         (
             &[
                 ("sec-fetch-site", "same-origin"),
@@ -2477,7 +2483,11 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         let mut call = Call::get(&uri);
         call.cookie = Some(&cookie);
         call.headers = &[("sec-fetch-site", "cross-site")];
-        assert_eq!(send(&app, call).await.status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(
+            send(&app, call).await.status,
+            StatusCode::FORBIDDEN,
+            "{uri}"
+        );
     }
     let indexer = indexer_support::FakeIndexer::start().await;
     let item = |guid: &str, title: &str| {
@@ -6755,7 +6765,11 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
             .unwrap();
         assert_eq!(recorded[0].file.relative_path, relative);
     }
-    assert!(!movie_folder.join("Possible Heist (2021) - 4K DV.mkv").exists());
+    assert!(
+        !movie_folder
+            .join("Possible Heist (2021) - 4K DV.mkv")
+            .exists()
+    );
     let deleted = signed_in(
         &app,
         "POST",
@@ -9864,7 +9878,14 @@ async fn the_recycle_bin_page_restores_deletes_and_empties(pool: PgPool) {
         "{}",
         refused.body
     );
-    let page = signed_in(&app, "GET", "/system/recyclebin?error=no-bin", &cookie, None).await;
+    let page = signed_in(
+        &app,
+        "GET",
+        "/system/recyclebin?error=no-bin",
+        &cookie,
+        None,
+    )
+    .await;
     assert!(page.body.contains("No recycle bin is set"), "{}", page.body);
     let page = signed_in(
         &app,

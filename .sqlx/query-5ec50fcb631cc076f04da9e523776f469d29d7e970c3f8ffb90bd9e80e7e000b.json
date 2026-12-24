@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO indexer_rss_marks (indexer_id, publish_date, guid)\n         SELECT $1::integer, $2::timestamptz, $3::text\n         WHERE EXISTS (SELECT 1 FROM indexers WHERE id = $1)\n         ON CONFLICT (indexer_id) DO UPDATE\n         SET publish_date = EXCLUDED.publish_date, guid = EXCLUDED.guid, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5ec50fcb631cc076f04da9e523776f469d29d7e970c3f8ffb90bd9e80e7e000b"
+}

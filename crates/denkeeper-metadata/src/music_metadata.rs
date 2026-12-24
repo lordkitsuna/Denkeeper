@@ -466,7 +466,10 @@ fn note_credits(release: &MbRelease, artist_id: &str, credited: &mut Vec<MusicAr
 /// release group link (D191; Lidarr #5689), or search text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtistTerm {
-    Id { id: String, kind: IdKind },
+    Id {
+        id: String,
+        kind: IdKind,
+    },
     /// A prefix with no valid id after it: no results, as upstream.
     BadId,
     Text(String),

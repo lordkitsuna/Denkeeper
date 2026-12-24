@@ -215,7 +215,9 @@ async fn cleanup_list_for(
             continue;
         }
         if let Some(deleted) = &deleted_downloads
-            && !deleted.iter().any(|(link_id, _)| *link_id == client.link_id)
+            && !deleted
+                .iter()
+                .any(|(link_id, _)| *link_id == client.link_id)
         {
             continue;
         }

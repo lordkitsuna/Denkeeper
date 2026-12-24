@@ -5282,8 +5282,7 @@ async fn an_artist_folder_by_sort_name_is_not_guessed_from_the_name(pool: PgPool
     let refused = send(&app, "POST", "/api/v1/artist", Some(add.clone())).await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
     assert_eq!(
-        refused.body[0]["errorCode"],
-        "ArtistFolderAsRootFolderValidator",
+        refused.body[0]["errorCode"], "ArtistFolderAsRootFolderValidator",
         "{}",
         refused.body
     );
@@ -8897,7 +8896,11 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
         settled,
         [("Second.wav".to_owned(), "imported".to_owned(), true)]
     );
-    assert_eq!(staging_left(&downloaded), 0, "the cut files' folder is gone");
+    assert_eq!(
+        staging_left(&downloaded),
+        0,
+        "the cut files' folder is gone"
+    );
     assert!(downloaded.join("Second.wav").is_file(), "the image is left");
 }
 

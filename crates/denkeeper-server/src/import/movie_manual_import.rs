@@ -891,7 +891,8 @@ impl MovieManualImport<'_> {
         if existing_file {
             let versions = movies::movie_versions(self.pool, Some(&[file.movie_id])).await?;
             if !versions.is_empty() {
-                let version_files = movies::movie_version_files(self.pool, &[file.movie_id]).await?;
+                let version_files =
+                    movies::movie_version_files(self.pool, &[file.movie_id]).await?;
                 let in_folder = FoundFile {
                     relative_path: path
                         .strip_prefix(&movie_path)
@@ -902,7 +903,9 @@ impl MovieManualImport<'_> {
                     modified: None,
                 };
                 if belongs_to_version(&in_folder, &versions, &version_files) {
-                    return Ok(Err("File is an extra version's file of the movie".to_owned()));
+                    return Ok(Err(
+                        "File is an extra version's file of the movie".to_owned()
+                    ));
                 }
             }
         }

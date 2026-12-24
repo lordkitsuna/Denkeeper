@@ -99,7 +99,11 @@ pub async fn fetch_rss_feed(
     let found = outcome?;
     if !found.covered
         && let Some(mark) = &mark
-        && let Some(oldest) = found.releases.iter().map(|release| release.publish_date).min()
+        && let Some(oldest) = found
+            .releases
+            .iter()
+            .map(|release| release.publish_date)
+            .min()
     {
         tracing::warn!(
             indexer = %name,
@@ -143,9 +147,7 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
     let mut releases = feeds.releases;
     // Upstream: the held releases are judged again with the feeds (D38).
     releases.extend(series_pending(pool).await.map_err(database)?);
-    let (mut found, processed) = judge_and_process(pool, releases)
-        .await
-        .map_err(database)?;
+    let (mut found, processed) = judge_and_process(pool, releases).await.map_err(database)?;
     keep_marks(pool, &feeds.marks).await;
     tracing::info!(
         found,
@@ -175,15 +177,12 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
 /// `ProcessPendingReleases` (D192): every library's held releases judged
 /// again as at an RSS sync, without fetching any feed, so a delay ends
 /// when it is due rather than at the next RSS sync (which may be a day
-/// away). Skipped while an RSS sync is judging them.
+/// away). Waits for an RSS sync judging them; what that sync grabbed or
+/// dropped is then gone.
 pub async fn process_pending_releases(pool: &PgPool) -> HandlerResult {
-    let Ok(_judging) = pending_lock().try_lock() else {
-        return Ok(Some("RSS sync is processing pending releases".to_owned()));
-    };
+    let _judging = pending_lock().lock().await;
     let releases = series_pending(pool).await.map_err(database)?;
-    let (mut found, processed) = judge_and_process(pool, releases)
-        .await
-        .map_err(database)?;
+    let (mut found, processed) = judge_and_process(pool, releases).await.map_err(database)?;
     let movies = crate::movie_search::movie_rss_sync::process_movie_pending(pool)
         .await
         .map_err(database)?;
@@ -303,8 +302,14 @@ async fn fetch_feeds(pool: &PgPool) -> Result<Feeds<Source>, denkeeper_db::sqlx:
                     .then(|| indexer.settings().minimum_seeders),
                 ..source
             };
-            match fetch_rss_feed(&pool, &indexer, Library::Series, source.id, &definition.name)
-                .await
+            match fetch_rss_feed(
+                &pool,
+                &indexer,
+                Library::Series,
+                source.id,
+                &definition.name,
+            )
+            .await
             {
                 Ok(feed) => (source, feed),
                 Err(error) => {

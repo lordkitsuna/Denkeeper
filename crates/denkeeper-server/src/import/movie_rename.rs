@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use denkeeper_db::movies::{self, MovieFileRow, NewMovieHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_organizer::NamingFormat;
-use denkeeper_organizer::versions::renamed_version_path;
 use denkeeper_organizer::movie_file_name_builder::{
     MovieNamingConfig, NamingMovie, NamingMovieFile, build_movie_file_name,
 };
+use denkeeper_organizer::versions::renamed_version_path;
 use serde_json::{Map, Value, json};
 
 use crate::import::movie_import_download::{movie_quality_titles, naming_movie_of};
@@ -434,8 +434,12 @@ mod tests {
             "the old ending in any case"
         );
         assert_eq!(
-            renamed_version_path("Sub.dir/Possible Heist - x265.10bit.mkv", "x265.10bit", "Cut")
-                .as_deref(),
+            renamed_version_path(
+                "Sub.dir/Possible Heist - x265.10bit.mkv",
+                "x265.10bit",
+                "Cut"
+            )
+            .as_deref(),
             Some("Sub.dir/Possible Heist - Cut.mkv")
         );
         assert_eq!(
@@ -447,6 +451,9 @@ mod tests {
             renamed_version_path(" - 4K.mkv", "4K", "Cut").as_deref(),
             Some(" - Cut.mkv")
         );
-        assert_eq!(renamed_version_path("Dir - 4K/movie.mkv", "4K", "Cut"), None);
+        assert_eq!(
+            renamed_version_path("Dir - 4K/movie.mkv", "4K", "Cut"),
+            None
+        );
     }
 }

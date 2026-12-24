@@ -572,7 +572,10 @@ async fn a_search_run_asks_a_failing_indexer_once() {
     );
     assert_eq!(fake.requests().len(), asked, "not asked again (D192)");
     indexer.search(&criteria).await.expect_err("down");
-    assert!(fake.requests().len() > asked, "without a memo it asks again");
+    assert!(
+        fake.requests().len() > asked,
+        "without a memo it asks again"
+    );
 }
 
 #[tokio::test]
@@ -581,9 +584,12 @@ async fn errors_hold_no_key_or_tracker_url() {
     fake.with(|state| {
         state.feed = r#"<?xml version="1.0" encoding="UTF-8"?><error code="900" description="failed https://tracker.example/rss?passkey=0f1e2d with key sekret-key-1"/>"#.to_owned();
     });
-    let indexer = Indexer::new("Torznab", &settings(&fake, json!({"apiKey": "sekret-key-1"})))
-        .expect("indexer")
-        .without_rate_limit();
+    let indexer = Indexer::new(
+        "Torznab",
+        &settings(&fake, json!({"apiKey": "sekret-key-1"})),
+    )
+    .expect("indexer")
+    .without_rate_limit();
     let error = indexer.fetch_recent().await.expect_err("an error element");
     assert_eq!(
         error.to_string(),

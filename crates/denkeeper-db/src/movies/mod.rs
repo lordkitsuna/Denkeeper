@@ -104,6 +104,7 @@ pub use movie_version::{
     TrackedMovieDownload, add_movie_version, delete_movie_version, delete_movie_version_files,
     download_versions, history_versions, insert_movie_version_file, link_download_version,
     link_history_version, movie_tracked_downloads, movie_version, movie_version_files,
-    movie_version_history, movie_versions, set_movie_version_file_path, set_movie_version_file_size,
-    tracked_download_owner, update_movie_version, version_downloads_in_queue,
+    movie_version_history, movie_versions, set_movie_version_file_path,
+    set_movie_version_file_size, tracked_download_owner, update_movie_version,
+    version_downloads_in_queue,
 };

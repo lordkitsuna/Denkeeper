@@ -141,7 +141,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RenameMovie` (D143), `RenameArtist`, `RetagFiles` and `RetagArtist` (D177), `RescanMovie`
     (D144), `MoveMovie` (D145), `MoveArtist` (D177), `RefreshCollections` (D157),
     `MovieVersionsSearch` and `SeriesVersionsSearch` (D186),
-    `RemoveDeletedDownloads` (D188),
+    `RemoveDeletedDownloads` (D188), `ProcessPendingReleases` (D192),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
@@ -714,8 +714,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   (search and feed URLs), `src/rss_parser.rs` (feeds), `src/newznab_capabilities.rs`,
   `src/newznab_settings.rs` (fields, validators; Sonarr's and Radarr's,
   the settings linked copies share; D129), `src/newznab_indexer.rs`
-  (fetching, paging, test), `src/search_criteria.rs` (Lidarr's
-  `MusicSearchCriteria` too; D177); `tests/fixtures/` holds
+  (fetching, paging, test; RSS paged back to the last release seen,
+  failures remembered per run; D192), `src/rss_mark.rs` (that mark),
+  `src/cleanse_message.rs` (keys and tracker URLs out of errors; D192),
+  `src/search_criteria.rs` (Lidarr's `MusicSearchCriteria` too; D177); `tests/fixtures/` holds
   upstream's feed files, `tests/support/` the fake indexer.
 - `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;

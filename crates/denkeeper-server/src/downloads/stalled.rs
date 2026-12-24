@@ -138,7 +138,15 @@ mod tests {
     #[test]
     fn the_gap_follows_the_poll_interval() {
         assert_eq!(gap_for_interval(1), TimeDelta::minutes(5), "the minimum");
-        assert_eq!(gap_for_interval(0), TimeDelta::minutes(5), "never below a minute");
-        assert_eq!(gap_for_interval(15), TimeDelta::minutes(30), "twice the interval");
+        assert_eq!(
+            gap_for_interval(0),
+            TimeDelta::minutes(5),
+            "never below a minute"
+        );
+        assert_eq!(
+            gap_for_interval(15),
+            TimeDelta::minutes(30),
+            "twice the interval"
+        );
     }
 }

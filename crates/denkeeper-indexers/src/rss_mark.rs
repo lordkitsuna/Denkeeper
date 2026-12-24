@@ -33,9 +33,8 @@ impl RssMark {
     /// Upstream's stop: `page` holds this release, or one older.
     #[must_use]
     pub fn reached_by(&self, page: &[ReleaseInfo]) -> bool {
-        page.iter().any(|release| {
-            release.guid == self.guid || release.publish_date < self.publish_date
-        })
+        page.iter()
+            .any(|release| release.guid == self.guid || release.publish_date < self.publish_date)
     }
 }
 
@@ -95,7 +94,10 @@ mod tests {
         assert_eq!(mark.guid, "a", "the first of the newest");
         assert_eq!(RssMark::newest(&[]), None);
         assert!(mark.reached_by(&[release("x", 6), release("a", 5)]), "it");
-        assert!(mark.reached_by(&[release("x", 6), release("y", 4)]), "older");
+        assert!(
+            mark.reached_by(&[release("x", 6), release("y", 4)]),
+            "older"
+        );
         assert!(
             !mark.reached_by(&[release("x", 6), release("y", 5)]),
             "as new but another release: not yet"

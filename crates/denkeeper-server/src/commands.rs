@@ -293,10 +293,14 @@ pub fn registry(
     // Denkeeper's: the held releases on their own schedule, whatever the
     // RSS interval (D192).
     let pending_pool = pool.clone();
-    registry.register("ProcessPendingReleases", CommandFlags::default(), move |_| {
-        let pool = pending_pool.clone();
-        async move { rss_sync::process_pending_releases(&pool).await }
-    });
+    registry.register(
+        "ProcessPendingReleases",
+        CommandFlags::default(),
+        move |_| {
+            let pool = pending_pool.clone();
+            async move { rss_sync::process_pending_releases(&pool).await }
+        },
+    );
     let episode_pool = pool.clone();
     registry.register("EpisodeSearch", CommandFlags::default(), move |command| {
         let pool = episode_pool.clone();

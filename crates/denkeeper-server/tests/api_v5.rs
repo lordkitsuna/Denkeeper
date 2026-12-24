@@ -4617,19 +4617,16 @@ async fn only_watched_time_stalls_a_download(pool: PgPool) {
         sqlx::query("UPDATE tracked_downloads SET progress_at = now() - interval '2 hours'")
             .execute(&pool)
     };
-    let set_client = |assignment: &'static str| {
+    let set_client = |statement: &'static str| {
         let pool = pool.clone();
         async move {
-            sqlx::query(&format!("UPDATE download_clients SET {assignment}"))
-                .execute(&pool)
-                .await
-                .unwrap();
+            sqlx::query(statement).execute(&pool).await.unwrap();
         }
     };
 
     // The first good poll after an error starts the clock over.
     stand_still().await.unwrap();
-    set_client("poll_error = 'Unable to connect'").await;
+    set_client("UPDATE download_clients SET poll_error = 'Unable to connect'").await;
     poll().await.unwrap();
     assert_eq!(state_of(3).await, "downloading", "after a poll error");
     let restarted: bool = sqlx::query_scalar(
@@ -4644,18 +4641,18 @@ async fn only_watched_time_stalls_a_download(pool: PgPool) {
 
     // So does the first poll after hours without one.
     stand_still().await.unwrap();
-    set_client("polled_at = now() - interval '3 hours'").await;
+    set_client("UPDATE download_clients SET polled_at = now() - interval '3 hours'").await;
     poll().await.unwrap();
     assert_eq!(state_of(3).await, "downloading", "after a long pause");
 
     // A disabled client isn't read, so its downloads aren't judged.
     stand_still().await.unwrap();
-    set_client("enable = false").await;
+    set_client("UPDATE download_clients SET enable = false").await;
     poll().await.unwrap();
     assert_eq!(state_of(3).await, "downloading", "a disabled client");
 
     // Watched for two hours without moving: failed; the stopped one stays.
-    set_client("enable = true").await;
+    set_client("UPDATE download_clients SET enable = true").await;
     poll().await.unwrap();
     assert_eq!(state_of(3).await, "failed", "stalled while watched");
     assert_eq!(state_of(4).await, "downloading", "held by the client");

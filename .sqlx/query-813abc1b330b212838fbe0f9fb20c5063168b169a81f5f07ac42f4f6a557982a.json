@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, m.disambiguation,\n               m.artist_type, m.status, m.genres, m.links, m.images, m.rating, m.rating_votes,\n               a.clean_name, a.sort_name, a.path, a.monitored, a.monitor_new_items,\n               a.quality_profile_id, a.metadata_profile_id, a.added, a.last_info_sync,\n               a.add_options,\n               array(SELECT tag_id FROM artist_tags t WHERE t.artist_id = a.id ORDER BY 1)\n                 AS \"tags!\",\n               COALESCE(s.album_count, 0) AS \"album_count!\",\n               COALESCE(s.track_count, 0) AS \"track_count!\",\n               COALESCE(s.total_track_count, 0) AS \"total_track_count!\",\n               COALESCE(s.track_file_count, 0) AS \"track_file_count!\",\n               COALESCE((SELECT sum(f.size) FROM track_files f\n                         JOIN albums al ON al.id = f.album_id\n                         WHERE al.artist_metadata_id = a.artist_metadata_id\n                           AND EXISTS (SELECT 1 FROM album_releases r\n                                       JOIN tracks t ON t.album_release_id = r.id\n                                       WHERE r.album_id = al.id AND r.monitored)), 0)::int8\n                 AS \"size_on_disk!\",\n               (SELECT max(al.release_date) FROM albums al\n                WHERE al.artist_metadata_id = a.artist_metadata_id) AS newest_album\n        FROM artists a\n        JOIN artist_metadata m ON m.id = a.artist_metadata_id\n        LEFT JOIN LATERAL (\n            SELECT count(DISTINCT al.id) AS album_count,\n                   count(*) FILTER (WHERE (al.monitored AND al.release_date <= current_date)\n                                       OR t.track_file_id IS NOT NULL) AS track_count,\n                   count(*) AS total_track_count,\n                   count(t.track_file_id) AS track_file_count\n            FROM albums al\n            JOIN album_releases r ON r.album_id = al.id AND r.monitored\n            JOIN tracks t ON t.album_release_id = r.id\n            WHERE al.artist_metadata_id = a.artist_metadata_id\n        ) s ON true\n        WHERE $1::int4[] IS NULL OR a.id = ANY($1)\n        ORDER BY a.sort_name, a.id\n        ",
+  "query": "\n        SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, m.disambiguation,\n               m.artist_type, m.status, m.genres, m.links, m.images, m.rating, m.rating_votes,\n               a.clean_name, a.sort_name, m.sort_name AS metadata_sort_name, a.path,\n               a.monitored, a.monitor_new_items,\n               a.quality_profile_id, a.metadata_profile_id, a.added, a.last_info_sync,\n               a.add_options,\n               array(SELECT tag_id FROM artist_tags t WHERE t.artist_id = a.id ORDER BY 1)\n                 AS \"tags!\",\n               COALESCE(s.album_count, 0) AS \"album_count!\",\n               COALESCE(s.track_count, 0) AS \"track_count!\",\n               COALESCE(s.total_track_count, 0) AS \"total_track_count!\",\n               COALESCE(s.track_file_count, 0) AS \"track_file_count!\",\n               COALESCE((SELECT sum(f.size) FROM track_files f\n                         JOIN albums al ON al.id = f.album_id\n                         WHERE al.artist_metadata_id = a.artist_metadata_id\n                           AND EXISTS (SELECT 1 FROM album_releases r\n                                       JOIN tracks t ON t.album_release_id = r.id\n                                       WHERE r.album_id = al.id AND r.monitored)), 0)::int8\n                 AS \"size_on_disk!\",\n               (SELECT max(al.release_date) FROM albums al\n                WHERE al.artist_metadata_id = a.artist_metadata_id) AS newest_album\n        FROM artists a\n        JOIN artist_metadata m ON m.id = a.artist_metadata_id\n        LEFT JOIN LATERAL (\n            SELECT count(DISTINCT al.id) AS album_count,\n                   count(*) FILTER (WHERE (al.monitored AND al.release_date <= current_date)\n                                       OR t.track_file_id IS NOT NULL) AS track_count,\n                   count(*) AS total_track_count,\n                   count(t.track_file_id) AS track_file_count\n            FROM albums al\n            JOIN album_releases r ON r.album_id = al.id AND r.monitored\n            JOIN tracks t ON t.album_release_id = r.id\n            WHERE al.artist_metadata_id = a.artist_metadata_id\n        ) s ON true\n        WHERE $1::int4[] IS NULL OR a.id = ANY($1)\n        ORDER BY a.sort_name, a.id\n        ",
   "describe": {
     "columns": [
       {
@@ -159,6 +159,17 @@
       },
       {
         "ordinal": 14,
+        "name": "metadata_sort_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "sort_name"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "path",
         "type_info": "Text",
         "origin": {
@@ -169,7 +180,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "monitored",
         "type_info": "Bool",
         "origin": {
@@ -180,7 +191,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "monitor_new_items",
         "type_info": "Text",
         "origin": {
@@ -191,7 +202,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "quality_profile_id",
         "type_info": "Int4",
         "origin": {
@@ -202,7 +213,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "metadata_profile_id",
         "type_info": "Int4",
         "origin": {
@@ -213,7 +224,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "added",
         "type_info": "Timestamptz",
         "origin": {
@@ -224,7 +235,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "last_info_sync",
         "type_info": "Timestamptz",
         "origin": {
@@ -235,7 +246,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "add_options",
         "type_info": "Jsonb",
         "origin": {
@@ -246,43 +257,43 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "tags!",
         "type_info": "Int4Array",
         "origin": "Expression"
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "album_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "track_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "total_track_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 26,
+        "ordinal": 27,
         "name": "track_file_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 27,
+        "ordinal": 28,
         "name": "size_on_disk!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 28,
+        "ordinal": 29,
         "name": "newest_album",
         "type_info": "Date",
         "origin": "Expression"
@@ -314,6 +325,7 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       null,
@@ -325,5 +337,5 @@
       null
     ]
   },
-  "hash": "aa43cb571358505ef57f6707315abba15b456fc92032b917a00b8aba831ad7b2"
+  "hash": "813abc1b330b212838fbe0f9fb20c5063168b169a81f5f07ac42f4f6a557982a"
 }

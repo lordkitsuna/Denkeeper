@@ -107,7 +107,7 @@ fn decode_utf8_or_windows_1252(bytes: &[u8]) -> String {
 /// UTF-16 code units read from byte pairs by `unit`; an odd last byte
 /// is dropped.
 fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
-    let units = bytes.chunks_exact(2).map(|pair| unit([pair[0], pair[1]]));
+    let units = bytes.as_chunks::<2>().0.iter().map(|pair| unit(*pair));
     char::decode_utf16(units)
         .map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect()
@@ -378,7 +378,9 @@ FILE "The Artist - An Album.flac" WAVE
         );
         let mut many = String::from("FILE \"a.wav\" WAVE\n");
         for number in 1..=100u32 {
-            many.push_str(&format!("TRACK {number:02} AUDIO\nINDEX 01 {number:02}:00:00\n"));
+            many.push_str(&format!(
+                "TRACK {number:02} AUDIO\nINDEX 01 {number:02}:00:00\n"
+            ));
         }
         assert_eq!(parse_cue_sheet(&many), Err(CueError::TooManyTracks));
         let lines: Vec<&str> = many.lines().take(1 + 99 * 2).collect();
@@ -440,6 +442,9 @@ FILE "The Artist - An Album.flac" WAVE
         assert_eq!(decode_cue_text(&little), text);
         assert_eq!(decode_cue_text(&big), text);
         // A lone surrogate becomes U+FFFD.
-        assert_eq!(decode_cue_text(&[0xFF, 0xFE, 0x00, 0xD8, 0x41, 0x00]), "\u{fffd}A");
+        assert_eq!(
+            decode_cue_text(&[0xFF, 0xFE, 0x00, 0xD8, 0x41, 0x00]),
+            "\u{fffd}A"
+        );
     }
 }
