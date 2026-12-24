@@ -47,6 +47,34 @@ tools aren't confused. This is the most-wanted request in all three
 projects ([Sonarr#4551](https://github.com/Sonarr/Sonarr/issues/4551),
 [Radarr#1910](https://github.com/Radarr/Radarr/issues/1910)).
 
+### Shows whose numbering doesn't agree
+Sonarr gives each series one numbering and expects every release and file
+to follow it. That breaks on anime and on shows like Kim Possible, whose
+files may follow a DVD or production order rather than the order they
+aired. Denkeeper treats an episode as content and the numbers as labels:
+
+- **Every ordering of a series is kept side by side:** TMDB's aired order,
+  each of TMDB's episode groups (DVD, production, story or absolute
+  order) and XEM's scene numbering. You pick which one the pages show.
+  Changing it renames your files; it never re-matches them.
+- **Releases and files are read in every ordering.** When the orderings
+  disagree, an episode title in the name decides, then the ordering you
+  show, then the aired order. A file named `S02E05` in DVD order lands on
+  the right episode when its title says which one it is.
+- **It doesn't guess with your files.** If two orderings read a file
+  differently and nothing settles it, the import waits for you in Manual
+  Import instead of overwriting the wrong episode.
+- **Multi-part anime seasons** (`S01 Part 2`, `Cour 2`, `Vol 2`) map to that
+  part of the season: a TMDB episode group that names the part, or else
+  the season split at its breaks in air dates. Sonarr parses the part
+  number and then rejects the pack.
+- **Absolute numbers** come from TMDB's absolute order where it has one,
+  and otherwise count episodes in aired order across seasons, as most
+  anime is numbered.
+- **What you choose in interactive search is kept.** When you grab a
+  release and say which episodes it holds, that choice stays with the
+  download and is used when it imports. Sonarr uses it only for the grab.
+
 ### Downloads that look after themselves
 - **Stalled downloads are failed, blocklisted and searched again** after
   the minutes you choose. Time only counts while the client is reachable,

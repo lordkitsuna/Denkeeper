@@ -3581,3 +3581,7 @@ D180. The findings D179 left, fixed one commit each.
 
 - `README.md` rewritten for readers: why a rewrite, what Denkeeper does that Sonarr, Radarr and Lidarr don't (with the upstream requests it answers), how it works, what it doesn't do (no Sonarr v3, Linux and PostgreSQL 19 only, no TVDB, fewer integrations), getting started, contributor notes, credits.
 - Clean-up: an old run's log file (`log/sonarr-rs.2026-12-14.txt`, from a throwaway test database) taken out of the tree; `/log/` and `/denkeeper-restore/` (runtime folders) ignored.
+
+## 2026-12-24: The README's orderings section
+
+- `README.md`: "Shows whose numbering doesn't agree": orderings kept side by side (D14), releases read in each (D21), no guessing at import, multi-part anime seasons, absolute numbers, declared contents kept to the import.
