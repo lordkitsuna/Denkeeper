@@ -10,6 +10,15 @@
 /// CD frames a second: cue sheet times are `mm:ss:ff` in these.
 pub const FRAMES_PER_SECOND: u64 = 75;
 
+/// The most audio tracks a `FILE` may hold: the Red Book's 99 a disc.
+/// A sheet past it is refused (D192), so a hostile one can't make
+/// thousands of files and an identification that never ends.
+pub const MAX_TRACKS_PER_FILE: usize = 99;
+
+/// The most minutes a time may give, far past any image's length; more
+/// is refused, so the frame counts never overflow (D192).
+const MAX_MINUTES: u64 = 9_999;
+
 /// A cue sheet's album and its files.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CueSheet {
@@ -43,10 +52,13 @@ pub struct CueTrack {
 }
 
 impl CueTrack {
-    /// [`Self::start`] as a sample offset at `sample_rate`.
+    /// [`Self::start`] as a sample offset at `sample_rate`; `u64::MAX`
+    /// (past any image's end) if it doesn't fit.
     #[must_use]
     pub fn start_sample(&self, sample_rate: u32) -> u64 {
-        self.start * u64::from(sample_rate) / FRAMES_PER_SECOND
+        let sample =
+            u128::from(self.start) * u128::from(sample_rate) / u128::from(FRAMES_PER_SECOND);
+        u64::try_from(sample).unwrap_or(u64::MAX)
     }
 }
 
@@ -61,17 +73,44 @@ pub enum CueError {
     OutOfOrder(u32),
     #[error("no audio tracks")]
     NoTracks,
+    #[error("track {0} is listed twice in one FILE")]
+    Duplicate(u32),
+    #[error("a FILE with more than {} audio tracks", MAX_TRACKS_PER_FILE)]
+    TooManyTracks,
 }
 
-/// The cue sheet's text: UTF-8 (a byte order mark dropped), else read as
-/// Windows-1252, which most older rips' sheets are in.
+/// The cue sheet's text: UTF-16 after its byte order mark (little or
+/// big endian, as some rippers write it), UTF-8 (a byte order mark
+/// dropped), else read as Windows-1252, which most older rips' sheets
+/// are in. What isn't valid UTF-16 becomes U+FFFD.
 #[must_use]
 pub fn decode_cue_text(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    if let Some(utf8) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return decode_utf8_or_windows_1252(utf8);
+    }
+    if let Some(little) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return decode_utf16(little, u16::from_le_bytes);
+    }
+    if let Some(big) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return decode_utf16(big, u16::from_be_bytes);
+    }
+    decode_utf8_or_windows_1252(bytes)
+}
+
+fn decode_utf8_or_windows_1252(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) => text.to_owned(),
         Err(_) => bytes.iter().map(|&byte| windows_1252(byte)).collect(),
     }
+}
+
+/// UTF-16 code units read from byte pairs by `unit`; an odd last byte
+/// is dropped.
+fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
+    let units = bytes.chunks_exact(2).map(|pair| unit([pair[0], pair[1]]));
+    char::decode_utf16(units)
+        .map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
 }
 
 /// Windows-1252's character for `byte`; its five unused bytes as Latin-1.
@@ -90,8 +129,10 @@ fn windows_1252(byte: u8) -> char {
 /// Reads a cue sheet's text.
 ///
 /// # Errors
-/// A command without its arguments, a time that isn't `mm:ss:ff`, an
-/// audio track without `INDEX 01` or out of order, or no audio track.
+/// A command without its arguments, a time that isn't `mm:ss:ff` (or
+/// past 9,999 minutes), an audio track without `INDEX 01`, out of
+/// order or listed twice in its `FILE`, a `FILE` with more than
+/// [`MAX_TRACKS_PER_FILE`] audio tracks, or no audio track.
 pub fn parse_cue_sheet(text: &str) -> Result<CueSheet, CueError> {
     let mut sheet = CueSheet::default();
     // The current track, while its lines are read; `None` in a data
@@ -201,11 +242,18 @@ fn finish_track(sheet: &mut CueSheet, track: Option<(CueTrack, bool)>) -> Result
     {
         return Err(CueError::OutOfOrder(track.number));
     }
+    // Two tracks of one number would be cut to one file name (D192).
+    if file.tracks.iter().any(|known| known.number == track.number) {
+        return Err(CueError::Duplicate(track.number));
+    }
+    if file.tracks.len() >= MAX_TRACKS_PER_FILE {
+        return Err(CueError::TooManyTracks);
+    }
     file.tracks.push(track);
     Ok(())
 }
 
-/// `mm:ss:ff` in CD frames; minutes may pass 99.
+/// `mm:ss:ff` in CD frames; minutes may pass 99, up to [`MAX_MINUTES`].
 fn cue_time(time: &str) -> Option<u64> {
     let mut parts = time.split(':').map(|part| part.parse::<u64>().ok());
     let (Some(Some(minutes)), Some(Some(seconds)), Some(Some(frames)), None) =
@@ -213,8 +261,14 @@ fn cue_time(time: &str) -> Option<u64> {
     else {
         return None;
     };
-    (seconds < 60 && frames < FRAMES_PER_SECOND)
-        .then(|| (minutes * 60 + seconds) * FRAMES_PER_SECOND + frames)
+    if minutes > MAX_MINUTES || seconds >= 60 || frames >= FRAMES_PER_SECOND {
+        return None;
+    }
+    minutes
+        .checked_mul(60)?
+        .checked_add(seconds)?
+        .checked_mul(FRAMES_PER_SECOND)?
+        .checked_add(frames)
 }
 
 /// A line's words: spaces split them, double quotes keep spaces in one
@@ -295,6 +349,43 @@ FILE "The Artist - An Album.flac" WAVE
         assert_eq!(track.start_sample(44_100), 588);
     }
 
+    /// Hostile times are refused or saturate, never overflow (D192).
+    #[test]
+    fn huge_times_are_refused() {
+        assert_eq!(cue_time("9999:59:74"), Some((9999 * 60 + 59) * 75 + 74));
+        assert_eq!(cue_time("10000:00:00"), None);
+        assert_eq!(cue_time("18446744073709551615:00:00"), None);
+        assert!(matches!(
+            parse_cue_sheet("FILE \"a.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 99999999999:00:00\n"),
+            Err(CueError::Line { line: 3, .. })
+        ));
+        let track = CueTrack {
+            start: u64::MAX,
+            ..CueTrack::default()
+        };
+        assert_eq!(track.start_sample(u32::MAX), u64::MAX);
+    }
+
+    /// A number listed twice in a FILE, or more tracks than a CD holds,
+    /// refuses the sheet (D192).
+    #[test]
+    fn duplicate_and_too_many_tracks_are_refused() {
+        assert_eq!(
+            parse_cue_sheet(
+                "FILE \"a.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 01 AUDIO\nINDEX 01 00:30:00\n"
+            ),
+            Err(CueError::Duplicate(1))
+        );
+        let mut many = String::from("FILE \"a.wav\" WAVE\n");
+        for number in 1..=100u32 {
+            many.push_str(&format!("TRACK {number:02} AUDIO\nINDEX 01 {number:02}:00:00\n"));
+        }
+        assert_eq!(parse_cue_sheet(&many), Err(CueError::TooManyTracks));
+        let lines: Vec<&str> = many.lines().take(1 + 99 * 2).collect();
+        let sheet = parse_cue_sheet(&lines.join("\n")).unwrap();
+        assert_eq!(sheet.files[0].tracks.len(), 99);
+    }
+
     #[test]
     fn broken_sheets_say_why() {
         assert_eq!(parse_cue_sheet("TITLE \"x\"\n"), Err(CueError::NoTracks));
@@ -334,5 +425,21 @@ FILE "The Artist - An Album.flac" WAVE
             decode_cue_text("\u{feff}TITLE \"Ünï\"".as_bytes()),
             "TITLE \"Ünï\""
         );
+    }
+
+    /// UTF-16 sheets, either byte order, by their byte order mark (D192).
+    #[test]
+    fn utf16_sheets_are_decoded() {
+        let text = "TITLE \"日本 Ünï\"\r\nFILE \"a.wav\" WAVE";
+        let mut little = vec![0xFF, 0xFE];
+        let mut big = vec![0xFE, 0xFF];
+        for unit in text.encode_utf16() {
+            little.extend(unit.to_le_bytes());
+            big.extend(unit.to_be_bytes());
+        }
+        assert_eq!(decode_cue_text(&little), text);
+        assert_eq!(decode_cue_text(&big), text);
+        // A lone surrogate becomes U+FFFD.
+        assert_eq!(decode_cue_text(&[0xFF, 0xFE, 0x00, 0xD8, 0x41, 0x00]), "\u{fffd}A");
     }
 }

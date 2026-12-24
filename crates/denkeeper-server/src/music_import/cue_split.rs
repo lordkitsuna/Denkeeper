@@ -5,11 +5,11 @@
 //! each track a frame at a time straight to disk, lofty writes the tags.
 //! Blocking: callers use `spawn_blocking`.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use denkeeper_parser::cue_sheet::{CueSheet, CueTrack, decode_cue_text, parse_cue_sheet};
+use denkeeper_parser::cue_sheet::{CueError, CueSheet, CueTrack, decode_cue_text, parse_cue_sheet};
 use flacenc::bitsink::ByteSink;
 use flacenc::component::{BitRepr, Stream};
 use flacenc::config::Encoder;
@@ -28,9 +28,24 @@ use symphonia::core::meta::MetadataOptions;
 use crate::import::media_files::FoundFile;
 use crate::naming::clean_file_name;
 
-/// The folder, beside an image, its tracks are cut into while they are
-/// imported; a dot keeps the listings from finding them as downloads.
+/// The start of the folders tracks are cut into while they are imported:
+/// each import's is `.denkeeper-split-<random>` in the download's (or
+/// scanned) folder, on its disk, made new by [`create_staging_root`] so
+/// nothing a download holds is ever reused or removed (D192). The dot
+/// keeps the listings from finding them as downloads.
 pub const STAGING_FOLDER: &str = ".denkeeper-split";
+
+/// The largest cue sheet read; real ones are a few KiB (D192).
+pub const MAX_CUE_SHEET_BYTES: u64 = 1024 * 1024;
+
+/// The most bytes of a track's title in its file's name: with the
+/// number and extension, well under the 255 file systems allow (D192).
+const MAX_TITLE_BYTES: usize = 200;
+
+/// `flacenc`'s limits: rates to 96 kHz, up to 8 channels, depths a
+/// multiple of 4 bits; images past them are left whole (D192).
+const MAX_SAMPLE_RATE: u32 = 96_000;
+const MAX_CHANNELS: usize = 8;
 
 /// The image formats cut: lossless ones symphonia decodes. Monkey's
 /// Audio, WavPack and TTA images, and lossy ones, are left whole.
@@ -47,18 +62,64 @@ pub struct CueImage {
     pub tracks: Vec<CueTrack>,
 }
 
-impl CueImage {
-    /// Where its tracks are cut to: [`STAGING_FOLDER`] beside it, one
-    /// folder an image.
-    #[must_use]
-    pub fn staging(&self) -> PathBuf {
-        let folder = self.image.path.parent().unwrap_or_else(|| Path::new(""));
-        let stem = self.image.path.file_stem().map_or_else(
-            || "image".to_owned(),
-            |stem| stem.to_string_lossy().into_owned(),
-        );
-        folder.join(STAGING_FOLDER).join(clean_file_name(&stem))
+/// Makes a staging folder in `root`: [`STAGING_FOLDER`], a dash and a
+/// random suffix. `create_dir` refuses any entry already there, a link
+/// included, so the folder is always a new one Denkeeper made (D192); a
+/// taken name is tried again with another.
+///
+/// # Errors
+/// The folder can't be made.
+pub fn create_staging_root(root: &Path) -> io::Result<PathBuf> {
+    const ATTEMPTS: u32 = 16;
+    for attempt in 0..ATTEMPTS {
+        let mut bytes = [0u8; 8];
+        let suffix = match getrandom::fill(&mut bytes) {
+            Ok(()) => u64::from_le_bytes(bytes),
+            Err(_) => (u64::from(std::process::id()) << 32) | u64::from(attempt),
+        };
+        let path = root.join(format!("{STAGING_FOLDER}-{suffix:016x}"));
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
     }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free staging folder name"))
+}
+
+/// `relative` (an image's folder under the download, plain names only)
+/// made inside `staging` (from [`create_staging_root`]), so the tracks
+/// sit in folders of the image's folders' names, a set's `CD1` and `CD2`
+/// last as the multi-disc grouping reads them (D192). Each folder is
+/// made here or was by an earlier image of the import; one that is a
+/// link or not a folder is refused.
+///
+/// # Errors
+/// `relative` isn't plain names, or a folder can't be made or is taken.
+pub fn create_image_folder(staging: &Path, relative: &Path) -> io::Result<PathBuf> {
+    let mut folder = staging.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "an image folder that isn't plain names",
+            ));
+        };
+        folder.push(name);
+        match fs::create_dir(&folder) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if !fs::symlink_metadata(&folder)?.file_type().is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "a staging folder's name is taken by a link or file",
+                    ));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(folder)
 }
 
 /// Why an image wasn't cut.
@@ -74,6 +135,12 @@ pub enum SplitError {
     Tag(String),
     #[error("{0}-bit audio isn't cut")]
     Depth(u32),
+    #[error("{0} Hz audio isn't cut")]
+    Rate(u32),
+    #[error("{0}-channel audio isn't cut")]
+    Channels(usize),
+    #[error("the image's audio doesn't match its MD5")]
+    Mismatch,
     #[error("track {0} starts past the image's end")]
     PastEnd(u32),
 }
@@ -89,17 +156,15 @@ impl From<DecodeError> for SplitError {
 /// whose audio is in `found` and of a kind that is cut. A `FILE` is
 /// matched by name, ignoring case, else by its stem (sheets often name
 /// the `.wav` a rip was made from beside a `.flac`). Sheets that can't
-/// be read are logged and left out.
+/// be read (links, past [`MAX_CUE_SHEET_BYTES`], broken) are logged and
+/// left out, the others still read. A sheet without `REM DISCNUMBER`
+/// takes its image's disc folder's number (`CD2`, `Disc 2`).
 #[must_use]
 pub fn find_cue_images(cues: &[PathBuf], found: &[FoundFile]) -> Vec<CueImage> {
     let mut images = Vec::new();
     for cue in cues {
-        let sheet = match fs::read(cue).map(|bytes| parse_cue_sheet(&decode_cue_text(&bytes))) {
-            Ok(Ok(sheet)) => sheet,
-            Ok(Err(error)) => {
-                tracing::warn!(cue = %cue.display(), %error, "cue sheet not read");
-                continue;
-            }
+        let sheet = match read_cue_sheet(cue) {
+            Ok(sheet) => sheet,
             Err(error) => {
                 tracing::warn!(cue = %cue.display(), %error, "cue sheet not read");
                 continue;
@@ -123,10 +188,18 @@ pub fn find_cue_images(cues: &[PathBuf], found: &[FoundFile]) -> Vec<CueImage> {
             {
                 continue;
             }
+            let mut album = album.clone();
+            if album.disc_number.is_none() {
+                album.disc_number = image
+                    .path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|name| disc_from_folder(&name.to_string_lossy()));
+            }
             images.push(CueImage {
                 cue: cue.clone(),
                 image: image.clone(),
-                album: album.clone(),
+                album,
                 tracks: file.tracks,
             });
         }
@@ -134,10 +207,66 @@ pub fn find_cue_images(cues: &[PathBuf], found: &[FoundFile]) -> Vec<CueImage> {
     images
 }
 
-/// `name` (a sheet's `FILE`, relative to `folder`) among `found`, if it
-/// is of a kind that is cut.
+/// Why a cue sheet wasn't read.
+#[derive(Debug, thiserror::Error)]
+enum SheetError {
+    #[error("{0}")]
+    Io(#[from] io::Error),
+    #[error("not a regular file")]
+    NotAFile,
+    #[error("larger than {} bytes", MAX_CUE_SHEET_BYTES)]
+    TooLarge,
+    #[error("{0}")]
+    Parse(#[from] CueError),
+}
+
+/// A cue sheet read: a regular file, not a link, of at most
+/// [`MAX_CUE_SHEET_BYTES`] (checked before reading, and the read itself
+/// stops past it, should the file grow meanwhile).
+fn read_cue_sheet(cue: &Path) -> Result<CueSheet, SheetError> {
+    use std::io::Read;
+
+    let metadata = fs::symlink_metadata(cue)?;
+    if !metadata.file_type().is_file() {
+        return Err(SheetError::NotAFile);
+    }
+    if metadata.len() > MAX_CUE_SHEET_BYTES {
+        return Err(SheetError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    File::open(cue)?
+        .take(MAX_CUE_SHEET_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_CUE_SHEET_BYTES {
+        return Err(SheetError::TooLarge);
+    }
+    Ok(parse_cue_sheet(&decode_cue_text(&bytes))?)
+}
+
+/// A disc folder's number: `CD1`, `Disc 2`, `disk_03`, case ignored;
+/// `None` for any other name.
+fn disc_from_folder(name: &str) -> Option<u32> {
+    let lower = name.to_ascii_lowercase();
+    let rest = ["disc", "disk", "cd"]
+        .iter()
+        .find_map(|marker| lower.strip_prefix(marker))?;
+    let digits = rest.trim_start_matches([' ', '_', '-', '.']);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u32>().ok().filter(|disc| *disc > 0)
+}
+
+/// `name` (a sheet's `FILE`) among `found` in `folder`, if it is of a
+/// kind that is cut. Only its last component counts: a sheet made
+/// elsewhere names `C:\Rips\Album.wav`, and nothing outside the sheet's
+/// folder is ever cut (D192).
 fn image_file<'a>(folder: &Path, name: &str, found: &'a [FoundFile]) -> Option<&'a FoundFile> {
-    let written = folder.join(name.replace('\\', "/"));
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    if name.is_empty() || name == "." || name == ".." {
+        return None;
+    }
+    let written = folder.join(name);
     let stem = |path: &Path| {
         path.file_stem()
             .map(|stem| stem.to_string_lossy().to_lowercase())
@@ -171,30 +300,48 @@ fn image_file<'a>(folder: &Path, name: &str, found: &'a [FoundFile]) -> Option<&
         .filter(splittable)
 }
 
-/// Cuts `image` into its tracks under [`CueImage::staging`] (made
-/// afresh), tagged from the sheet; the files in track order. Lossless:
-/// each track holds exactly its samples at the image's rate, channels
-/// and depth. A track runs from its `INDEX 01` to the next one's, the
-/// last to the image's end; audio before the first track's is left out.
+/// Cuts `image` into its tracks in `folder` (made for it by
+/// [`create_image_folder`]), tagged from the sheet; the files in track
+/// order. Each file is new (an existing one is never written over) and
+/// synced to disk, with the folder, before it is returned: an import may
+/// move it by a hardlink (D192). Lossless: each track holds exactly its
+/// samples at the image's rate, channels and depth, a decoded sample
+/// deeper than the image's depth fails the cut, and a FLAC image's audio
+/// is checked against its MD5. A track runs from its `INDEX 01` to the
+/// next one's, the last to the image's end; audio before the first
+/// track's is left out.
 ///
 /// # Errors
-/// The image can't be read or decoded, its depth isn't 8 to 24 bits, a
-/// track starts past its end, or a file can't be written or tagged. The
-/// staging folder is removed then.
-pub fn split_image(image: &CueImage) -> Result<Vec<PathBuf>, SplitError> {
-    let staging = image.staging();
-    if staging.exists() {
-        fs::remove_dir_all(&staging)?;
-    }
-    fs::create_dir_all(&staging)?;
-    let cut = cut_tracks(image, &staging);
+/// The image can't be read or decoded or fails its MD5, its rate,
+/// channels or depth aren't cut (to 96 kHz, 8 channels, 8 to 24 bits in
+/// steps of 4), a track starts past its end, or a file can't be written
+/// or tagged. The files made are removed then; `folder` is left for its
+/// staging folder's removal.
+pub fn split_image(image: &CueImage, folder: &Path) -> Result<Vec<PathBuf>, SplitError> {
+    let mut created = Vec::new();
+    let cut = cut_tracks(image, folder, &mut created).and_then(|paths| {
+        for (path, track) in paths.iter().zip(&image.tracks) {
+            tag_track(path, image, track)?;
+            File::open(path)?.sync_all()?;
+        }
+        File::open(folder)?.sync_all()?;
+        Ok(paths)
+    });
     if cut.is_err() {
-        let _ = fs::remove_dir_all(&staging);
+        for path in &created {
+            let _ = fs::remove_file(path);
+        }
     }
     cut
 }
 
-fn cut_tracks(image: &CueImage, staging: &Path) -> Result<Vec<PathBuf>, SplitError> {
+/// The tracks cut into `staging`, untagged; each file made is added to
+/// `created` as it is, so a failed cut removes just those.
+fn cut_tracks(
+    image: &CueImage,
+    staging: &Path,
+    created: &mut Vec<PathBuf>,
+) -> Result<Vec<PathBuf>, SplitError> {
     let path = &image.image.path;
     let source = MediaSourceStream::new(Box::new(File::open(path)?), Default::default());
     let mut hint = Hint::new();
@@ -227,11 +374,19 @@ fn cut_tracks(image: &CueImage, staging: &Path) -> Result<Vec<PathBuf>, SplitErr
         .filter(|count| *count > 0)
         .ok_or_else(|| SplitError::Decode("no channels".to_owned()))?;
     let bits = params.bits_per_sample.unwrap_or(0);
-    if !(8..=24).contains(&bits) {
+    // What `flacenc` encodes, checked before any file is made (D192).
+    if !(8..=24).contains(&bits) || bits % 4 != 0 {
         return Err(SplitError::Depth(bits));
     }
+    if rate == 0 || rate > MAX_SAMPLE_RATE {
+        return Err(SplitError::Rate(rate));
+    }
+    if channels > MAX_CHANNELS {
+        return Err(SplitError::Channels(channels));
+    }
+    // Verifying: a FLAC image's MD5 is checked once it is all decoded.
     let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(&params, &AudioDecoderOptions::default())?;
+        .make_audio_decoder(&params, &AudioDecoderOptions::default().verify(true))?;
 
     let starts: Vec<u64> = image
         .tracks
@@ -245,20 +400,37 @@ fn cut_tracks(image: &CueImage, staging: &Path) -> Result<Vec<PathBuf>, SplitErr
     let mut position: u64 = 0;
     let mut samples: Vec<i32> = Vec::new();
     let shift = 32 - bits;
+    // The bits below the image's depth: zero in every sample of a
+    // lossless cut.
+    let below_depth = (1i32 << shift) - 1;
+    // Whether every packet was read, for the decoder's MD5 check.
+    let mut complete = false;
     'packets: loop {
         let packet = match format.next_packet() {
             Ok(Some(packet)) => packet,
-            Ok(None) => break,
+            Ok(None) => {
+                complete = true;
+                break;
+            }
             Err(error) => return Err(error.into()),
         };
         if packet.track_id != track_id {
             continue;
         }
         let decoded = decoder.decode(&packet)?;
+        if decoded.spec().channels().count() != channels {
+            return Err(SplitError::Decode("the channels change within the image".to_owned()));
+        }
         samples.clear();
         decoded.copy_to_vec_interleaved(&mut samples);
-        // The decoders fill all 32 bits; the image's depth is exact.
+        // The decoders fill all 32 bits; the image's depth is exact. A
+        // frame claiming more bits than the image's would lose them.
         for sample in &mut samples {
+            if *sample & below_depth != 0 {
+                return Err(SplitError::Decode(format!(
+                    "a frame holds more than the image's {bits} bits"
+                )));
+            }
             *sample >>= shift;
         }
         let mut chunk = samples.as_slice();
@@ -278,7 +450,9 @@ fn cut_tracks(image: &CueImage, staging: &Path) -> Result<Vec<PathBuf>, SplitErr
                 Some(open) => open,
                 None => {
                     let target = staging.join(track_file_name(&image.tracks[current]));
-                    writer.insert(TrackWriter::create(&target, rate, channels, bits)?)
+                    let new_writer = TrackWriter::create(&target, rate, channels, bits)?;
+                    created.push(target);
+                    writer.insert(new_writer)
                 }
             };
             open.push(&chunk[..take_samples])?;
@@ -301,23 +475,45 @@ fn cut_tracks(image: &CueImage, staging: &Path) -> Result<Vec<PathBuf>, SplitErr
     if let Some(missing) = image.tracks.get(current) {
         return Err(SplitError::PastEnd(missing.number));
     }
-    for (path, track) in paths.iter().zip(&image.tracks) {
-        tag_track(path, image, track)?;
+    if complete && decoder.finalize().verify_ok == Some(false) {
+        return Err(SplitError::Mismatch);
     }
     Ok(paths)
 }
 
-/// `NN - Title.flac`, or `NN.flac` for a track without a title.
+/// `NN - Title.flac`, or `NN.flac` for a track without a title. The
+/// title loses its control characters (a NUL can't be in a name) and is
+/// cut to [`MAX_TITLE_BYTES`] at a character's end (D192).
 fn track_file_name(track: &CueTrack) -> String {
     let title = track
         .title
         .as_deref()
-        .map(clean_file_name)
-        .filter(|title| !title.trim().is_empty());
+        .map(|title| {
+            let cleaned: String = clean_file_name(title)
+                .chars()
+                .filter(|character| !character.is_control())
+                .collect();
+            truncated(cleaned.trim(), MAX_TITLE_BYTES)
+                .trim_end()
+                .to_owned()
+        })
+        .filter(|title| !title.is_empty());
     match title {
         Some(title) => format!("{:02} - {title}.flac", track.number),
         None => format!("{:02}.flac", track.number),
     }
+}
+
+/// `text` cut to at most `max` bytes, at a character's end.
+fn truncated(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// The sheet's fields as the track's Vorbis comments, as a ripper
@@ -382,9 +578,11 @@ impl TrackWriter {
             FrameBuf::with_size(channels, block_size).map_err(|error| encode(&error))?,
             Context::new(bits, channels),
         );
+        // A new file only: nothing already there is written over (D192).
+        let file = OpenOptions::new().write(true).create_new(true).open(path)?;
         let mut writer = Self {
             path: path.to_path_buf(),
-            file: BufWriter::new(File::create(path)?),
+            file: BufWriter::new(file),
             config,
             stream,
             buffer,
@@ -392,7 +590,10 @@ impl TrackWriter {
             block_size,
             channels,
         };
-        writer.write_header()?;
+        if let Err(error) = writer.write_header() {
+            let _ = fs::remove_file(path);
+            return Err(error);
+        }
         Ok(writer)
     }
 
@@ -565,7 +766,10 @@ FILE "An Album.wav" WAVE
         fs::write(&cue, SHEET).unwrap();
         let images = find_cue_images(&[cue], &[found(&image)]);
         assert_eq!(images.len(), 1);
-        let paths = split_image(&images[0]).unwrap();
+        let staging = create_staging_root(folder.path()).unwrap();
+        let staged_name = staging.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(staged_name.starts_with(".denkeeper-split-"), "{staged_name}");
+        let paths = split_image(&images[0], &staging).unwrap();
         let names: Vec<String> = paths
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
@@ -574,11 +778,7 @@ FILE "An Album.wav" WAVE
             names,
             ["01 - One - Begin.flac", "02 - Two.flac", "03 - Three.flac"]
         );
-        assert!(
-            paths
-                .iter()
-                .all(|path| path.starts_with(images[0].staging()))
-        );
+        assert!(paths.iter().all(|path| path.parent() == Some(&*staging)));
 
         let mut joined = Vec::new();
         let mut lengths = Vec::new();
@@ -626,7 +826,8 @@ FILE "An Album.wav" WAVE
         let cue = folder.path().join("An Album.cue");
         fs::write(&cue, SHEET).unwrap();
         let images = find_cue_images(&[cue], &[found(&image)]);
-        let paths = split_image(&images[0]).unwrap();
+        let staging = create_staging_root(folder.path()).unwrap();
+        let paths = split_image(&images[0], &staging).unwrap();
         let mut joined = Vec::new();
         for path in &paths {
             let (samples, track_rate) = decode(path);
@@ -670,8 +871,180 @@ FILE "An Album.wav" WAVE
         let cue = folder.path().join("An Album.cue");
         fs::write(&cue, SHEET).unwrap();
         let images = find_cue_images(&[cue], &[found(&image)]);
-        let error = split_image(&images[0]).unwrap_err();
+        let staging = create_staging_root(folder.path()).unwrap();
+        let error = split_image(&images[0], &staging).unwrap_err();
         assert!(matches!(error, SplitError::PastEnd(2)), "{error}");
-        assert!(!images[0].staging().exists());
+        let left = fs::read_dir(&staging).unwrap().count();
+        assert_eq!(left, 0, "the tracks made are removed");
+    }
+
+    /// A download's own `.denkeeper-split` (here a link out of it) is
+    /// never reused: each staging folder is new, and a link inside one
+    /// is refused rather than followed (D192).
+    #[test]
+    fn staging_never_follows_a_downloads_links() {
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir(outside.path().join("An Album")).unwrap();
+        fs::write(outside.path().join("An Album/keep.flac"), b"mine").unwrap();
+        let download = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), download.path().join(STAGING_FOLDER)).unwrap();
+        let first = create_staging_root(download.path()).unwrap();
+        let second = create_staging_root(download.path()).unwrap();
+        assert_ne!(first, second);
+        for staging in [&first, &second] {
+            assert_eq!(staging.parent(), Some(download.path()));
+            let kind = fs::symlink_metadata(staging).unwrap().file_type();
+            assert!(kind.is_dir(), "{}", staging.display());
+        }
+        // The disc folders keep their names, the disc last.
+        let one = create_image_folder(&first, Path::new("An Album/CD1")).unwrap();
+        let two = create_image_folder(&first, Path::new("An Album/CD2")).unwrap();
+        assert_eq!(one, first.join("An Album/CD1"));
+        assert_eq!(two, first.join("An Album/CD2"));
+        assert_eq!(create_image_folder(&first, Path::new("")).unwrap(), first);
+        std::os::unix::fs::symlink(outside.path(), second.join("Linked")).unwrap();
+        assert!(create_image_folder(&second, Path::new("Linked/CD1")).is_err());
+        assert!(!outside.path().join("CD1").exists());
+        let escape = create_image_folder(&second, Path::new("../escape")).unwrap_err();
+        assert_eq!(escape.kind(), io::ErrorKind::InvalidInput);
+        assert!(!download.path().join("escape").exists());
+        fs::remove_dir_all(&first).unwrap();
+        fs::remove_dir_all(&second).unwrap();
+        assert_eq!(
+            fs::read(outside.path().join("An Album/keep.flac")).unwrap(),
+            b"mine"
+        );
+    }
+
+    /// A file already where a track goes is never written over: the cut
+    /// fails, the tracks it made are removed and the file is kept (D192).
+    #[test]
+    fn a_file_in_the_way_is_never_written_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let image = folder.path().join("An Album.wav");
+        wav(&image, 44_100, 2, 44_100 * 3);
+        let cue = folder.path().join("An Album.cue");
+        fs::write(&cue, SHEET).unwrap();
+        let images = find_cue_images(&[cue], &[found(&image)]);
+        let staging = create_staging_root(folder.path()).unwrap();
+        fs::write(staging.join("02 - Two.flac"), b"mine").unwrap();
+        let error = split_image(&images[0], &staging).unwrap_err();
+        let SplitError::Io(inner) = &error else {
+            panic!("{error}");
+        };
+        assert_eq!(inner.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(staging.join("02 - Two.flac")).unwrap(), b"mine");
+        assert!(!staging.join("01 - One - Begin.flac").exists());
+    }
+
+    /// A rate `flacenc` can't encode is refused before any file is made.
+    #[test]
+    fn rates_past_96_khz_are_left_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let image = folder.path().join("An Album.wav");
+        wav(&image, 192_000, 2, 192_000 * 3);
+        let cue = folder.path().join("An Album.cue");
+        fs::write(&cue, SHEET).unwrap();
+        let images = find_cue_images(&[cue], &[found(&image)]);
+        let staging = create_staging_root(folder.path()).unwrap();
+        let error = split_image(&images[0], &staging).unwrap_err();
+        assert!(matches!(error, SplitError::Rate(192_000)), "{error}");
+        assert!(fs::read_dir(&staging).unwrap().next().is_none());
+    }
+
+    /// A FLAC image whose audio doesn't match its MD5 isn't cut (D192).
+    #[test]
+    fn a_flac_image_failing_its_md5_is_left_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let image = folder.path().join("An Album.flac");
+        let samples: Vec<i32> = (0..44_100 * 3 * 2)
+            .map(|index: i32| (index * 7) % 20_000 - 10_000)
+            .collect();
+        let mut writer = TrackWriter::create(&image, 44_100, 2, 16).unwrap();
+        writer.push(&samples).unwrap();
+        writer.finish().unwrap();
+        let cue = folder.path().join("An Album.cue");
+        fs::write(&cue, SHEET).unwrap();
+        let images = find_cue_images(&[cue], &[found(&image)]);
+        let staging = create_staging_root(folder.path()).unwrap();
+        // Untouched, it cuts.
+        let paths = split_image(&images[0], &staging).unwrap();
+        assert_eq!(paths.len(), 3);
+        for path in &paths {
+            fs::remove_file(path).unwrap();
+        }
+        // "fLaC", the block header, then STREAMINFO's 18 bytes before
+        // its MD5.
+        let mut bytes = fs::read(&image).unwrap();
+        assert_eq!(&bytes[..4], b"fLaC");
+        bytes[26] ^= 0xFF;
+        fs::write(&image, bytes).unwrap();
+        let error = split_image(&images[0], &staging).unwrap_err();
+        assert!(matches!(error, SplitError::Mismatch), "{error}");
+        assert!(fs::read_dir(&staging).unwrap().next().is_none());
+    }
+
+    /// Titles lose control characters and are cut to fit a file name.
+    #[test]
+    fn long_and_control_titles_still_make_a_name() {
+        let track = |title: &str| CueTrack {
+            number: 7,
+            title: Some(title.to_owned()),
+            ..CueTrack::default()
+        };
+        let long = track(&format!("{}\0end", "曲".repeat(120)));
+        let name = track_file_name(&long);
+        assert!(name.len() <= 255, "{} bytes", name.len());
+        assert!(!name.contains('\0'));
+        assert!(name.starts_with("07 - 曲"), "{name}");
+        assert!(name.ends_with("曲.flac"), "{name}");
+        assert_eq!(track_file_name(&track("\0\u{1}")), "07.flac");
+        assert_eq!(track_file_name(&track("A\0B")), "07 - AB.flac");
+        assert_eq!(truncated("ab曲", 4), "ab");
+    }
+
+    #[test]
+    fn disc_folders_give_their_number() {
+        assert_eq!(disc_from_folder("CD1"), Some(1));
+        assert_eq!(disc_from_folder("Disc 2"), Some(2));
+        assert_eq!(disc_from_folder("disk_03"), Some(3));
+        assert_eq!(disc_from_folder("CD"), None);
+        assert_eq!(disc_from_folder("CD0"), None);
+        assert_eq!(disc_from_folder("CD1 Bonus"), None);
+        assert_eq!(disc_from_folder("An Album"), None);
+    }
+
+    /// A sheet too large or a link is skipped while the others are read;
+    /// a `FILE` with another machine's path is found by its name; a disc
+    /// folder gives the disc number (D192).
+    #[test]
+    fn sheets_are_read_with_limits() {
+        let folder = tempfile::tempdir().unwrap();
+        let disc = folder.path().join("CD2");
+        fs::create_dir(&disc).unwrap();
+        let flac = disc.join("An Album.flac");
+        let huge = disc.join("huge.cue");
+        let mut text = SHEET.to_owned();
+        text.push_str(&"REM COMMENT padding\n".repeat(60_000));
+        assert!(text.len() as u64 > MAX_CUE_SHEET_BYTES);
+        fs::write(&huge, text).unwrap();
+        let linked = disc.join("linked.cue");
+        let elsewhere = folder.path().join("elsewhere.cue");
+        fs::write(&elsewhere, SHEET).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
+        let windows = disc.join("windows.cue");
+        fs::write(
+            &windows,
+            SHEET.replace("\"An Album.wav\"", "\"C:\\Rips\\An Album.wav\""),
+        )
+        .unwrap();
+        let images = find_cue_images(&[huge, linked, windows.clone()], &[found(&flac)]);
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].cue, windows);
+        assert_eq!(images[0].image.path, flac);
+        assert_eq!(images[0].album.disc_number, Some(2));
+        let escaping = disc.join("escaping.cue");
+        fs::write(&escaping, SHEET.replace("\"An Album.wav\"", "\"..\"")).unwrap();
+        assert!(find_cue_images(&[escaping], &[found(&flac)]).is_empty());
     }
 }

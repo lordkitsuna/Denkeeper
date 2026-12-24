@@ -7113,6 +7113,7 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         }),
         mode: Mode::Copy,
         folder: None,
+        cut_tracks: &[],
     };
     let decide = || music_import_decisions(&pool, paths.clone(), &request, &settings, 2026);
     let results = import_approved_tracks(&pool, decide().await.unwrap(), &options)
@@ -8640,9 +8641,28 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
         )
         .unwrap();
     };
+    // The staging folders an import made, by their names (D192).
+    let staging_left = |folder: &std::path::Path| {
+        std::fs::read_dir(folder)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".denkeeper-split-")
+            })
+            .count()
+    };
     let outside = tempfile::tempdir().unwrap();
     let scanned = outside.path().join("Made Up Band - First (2001) [FLAC]");
     image(&scanned, "First");
+    // A folder of the staging name the download brings, here a link to
+    // another folder holding the image's stem: never used or removed.
+    let victim = tempfile::tempdir().unwrap();
+    std::fs::create_dir(victim.path().join("First")).unwrap();
+    std::fs::write(victim.path().join("First/keep.flac"), b"mine").unwrap();
+    std::os::unix::fs::symlink(victim.path(), scanned.join(".denkeeper-split")).unwrap();
     let done = run_downloaded_albums_scan(
         &pool,
         &command(
@@ -8670,11 +8690,19 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
     .body;
     assert_eq!(files.as_array().unwrap().len(), 2, "{files}");
     assert_eq!(files[0]["quality"]["quality"]["name"], "FLAC", "{files}");
-    assert!(
-        !scanned.join(".denkeeper-split").exists(),
-        "the cut files' folder is gone"
-    );
+    assert_eq!(staging_left(&scanned), 0, "the cut files' folder is gone");
     assert!(scanned.join("First.wav").is_file(), "the image is left");
+    assert_eq!(
+        std::fs::read(victim.path().join("First/keep.flac")).unwrap(),
+        b"mine",
+        "the download's own folder of the staging name is left alone"
+    );
+    assert!(
+        std::fs::symlink_metadata(scanned.join(".denkeeper-split"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
 
     // A finished download holding an image: cut by the poll's import,
     // the image's row in `download_files` imported with a track file.
@@ -8739,7 +8767,7 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
         settled,
         [("Second.wav".to_owned(), "imported".to_owned(), true)]
     );
-    assert!(!downloaded.join(".denkeeper-split").exists());
+    assert_eq!(staging_left(&downloaded), 0, "the cut files' folder is gone");
     assert!(downloaded.join("Second.wav").is_file(), "the image is left");
 }
 

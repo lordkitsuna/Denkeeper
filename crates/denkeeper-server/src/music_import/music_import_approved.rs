@@ -90,15 +90,20 @@ pub struct ImportOptions<'a> {
     pub mode: Mode,
     /// The files' folder name, parsed.
     pub folder: Option<&'a ParsedAlbumInfo>,
+    /// The tracks this import cut from cue sheet images (D191), by their
+    /// exact paths; empty when none were. Only these are Denkeeper's own
+    /// (D192): a folder of the staging folders' name a download brings
+    /// is imported by the mode like any other.
+    pub cut_tracks: &'a [PathBuf],
 }
 
 /// The import's mode for `source`; a track cut from a cue sheet image
 /// is Denkeeper's own, so moved whatever the mode (D191).
-fn transfer_mode(context: &Context<'_>, source: &Path) -> Mode {
-    if crate::music_import::cue_import::is_cut_track(source) {
+fn transfer_mode(options: &ImportOptions<'_>, source: &Path) -> Mode {
+    if options.cut_tracks.iter().any(|cut| cut == source) {
         Mode::Move
     } else {
-        context.options.mode
+        options.mode
     }
 }
 
@@ -487,7 +492,7 @@ async fn import_one(
     let placed = {
         let (source, destination, artist_path) =
             (source.clone(), destination.clone(), artist_path.clone());
-        let mode = transfer_mode(context, &source);
+        let mode = transfer_mode(context.options, &source);
         tokio::task::spawn_blocking(move || {
             let made = missing_folders(&artist_path, &destination);
             transfer::place(&source, &destination, mode).map(|temporary| (temporary, made))
@@ -534,7 +539,7 @@ async fn import_one(
         .iter()
         .map(|old| PathBuf::from(&old.path))
         .partition(|old| *old == destination);
-    let mode = transfer_mode(context, &source);
+    let mode = transfer_mode(context.options, &source);
     // The file takes its name before the record is committed, so an
     // import is never recorded without its file in place. One of the same
     // name is set aside first, so it isn't overwritten, and recycled after
@@ -893,5 +898,26 @@ mod tests {
         );
         assert_eq!(original_file_path(None, None, path), "CD1/01 - Song.flac");
         assert_eq!(original_file_path(None, None, "/Song.flac"), "Song.flac");
+    }
+
+    /// Only the exact tracks cut are always moved, not any file in a
+    /// folder named like the staging folders (D192).
+    #[test]
+    fn only_cut_tracks_are_always_moved() {
+        let cut = [PathBuf::from(
+            "/dl/.denkeeper-split-0123/Album/01 - One.flac",
+        )];
+        let options = ImportOptions {
+            replace_existing: true,
+            download: None,
+            mode: Mode::HardlinkOrCopy,
+            folder: None,
+            cut_tracks: &cut,
+        };
+        assert_eq!(transfer_mode(&options, &cut[0]), Mode::Move);
+        let lookalike = Path::new("/dl/Album/.denkeeper-split/Album/01 - One.flac");
+        assert_eq!(transfer_mode(&options, lookalike), Mode::HardlinkOrCopy);
+        let other = Path::new("/dl/.denkeeper-split-0123/Album/02 - Two.flac");
+        assert_eq!(transfer_mode(&options, other), Mode::HardlinkOrCopy);
     }
 }

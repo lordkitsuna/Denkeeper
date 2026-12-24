@@ -589,6 +589,7 @@ pub async fn run_music_manual_import(pool: &PgPool, command: &Command) -> Handle
                 .transfer(tracked.as_ref(), media.copy_using_hardlinks)
                 .strict(hardlinks_only),
             folder: None,
+            cut_tracks: &[],
         };
         let results = import_approved_tracks(pool, decisions, &options)
             .await
