@@ -61,6 +61,7 @@ fn update(download_id: &str, title: &str, matched: Option<MatchUpdate>) -> Track
         status: "ok".to_owned(),
         status_messages: Vec::new(),
         matched,
+        on_hold: false,
     }
 }
 
@@ -776,5 +777,154 @@ async fn a_link_group_holds_one_copy_per_library(pool: PgPool) {
         .await
         .is_err(),
         "one copy per library in a group"
+    );
+}
+
+/// D192: the stall clock counts only time a download could move. Letting
+/// a held download go, a gone one coming back (by a poll or a new grab)
+/// and a restart all start it over; a grab in another library's history
+/// doesn't make a download this client's to fail.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_stall_clock_counts_only_what_could_move(pool: PgPool) {
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let stand_still = || async {
+        sqlx::query("UPDATE tracked_downloads SET progress_at = now() - interval '2 hours'")
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    let restarted = || async {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT progress_at > now() - interval '1 minute' FROM tracked_downloads
+             WHERE download_id = 'AAA'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let mut held = update("AAA", "Droned.S01E01", None);
+    held.on_hold = true;
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&held))
+        .await
+        .unwrap();
+    stand_still().await;
+    let mut let_go = held;
+    let_go.on_hold = false;
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&let_go))
+        .await
+        .unwrap();
+    assert!(restarted().await, "let go by the client");
+
+    stand_still().await;
+    downloads::apply_poll(&pool, client, "torrent", &[])
+        .await
+        .unwrap();
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&let_go))
+        .await
+        .unwrap();
+    assert!(restarted().await, "back after a poll without it");
+
+    stand_still().await;
+    downloads::apply_poll(&pool, client, "torrent", &[])
+        .await
+        .unwrap();
+    let (series_id, episodes) = series_with_episodes(&pool).await;
+    let mut transaction = pool.begin().await.unwrap();
+    downloads::record_grab(
+        &mut transaction,
+        &downloads::Grab {
+            download_client_id: client,
+            download_id: "AAA".to_owned(),
+            protocol: "torrent".to_owned(),
+            title: "Droned.S01E01".to_owned(),
+            indexer: "Shows".to_owned(),
+            series_id,
+            episode_ids: vec![episodes[0]],
+            ambiguous: false,
+        },
+    )
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+    assert!(restarted().await, "grabbed again while gone");
+
+    stand_still().await;
+    assert_eq!(
+        downloads::restart_stall_clocks(&pool, client)
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(restarted().await, "the first poll after a pause");
+
+    // Grabbed by the movies only: not the shows' client's to fail.
+    let movie_id: i32 = sqlx::query_scalar(
+        "INSERT INTO movies (tmdb_id, title, sort_title, clean_title, title_slug, path,
+                             quality_profile_id)
+         VALUES (603, 'The Movie', 'movie', 'movie', 'the-movie-603', '/movies/The Movie', 1)
+         RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO movie_history (movie_id, event_type, quality_id, source_title, download_id)
+         VALUES ($1, 'grabbed', (SELECT min(quality) FROM movie_quality_definitions),
+                 'Droned.S01E01', 'AAA')",
+    )
+    .bind(movie_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The movies' client tracks the same download: its grab is theirs.
+    let movie_client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &definition("Transmission Movies"),
+        None,
+    )
+    .await
+    .unwrap();
+    downloads::apply_poll(&pool, movie_client, "torrent", std::slice::from_ref(&let_go))
+        .await
+        .unwrap();
+    stand_still().await;
+    assert!(
+        downloads::mark_stalled_downloads(&pool, 60, "stalled", &[client])
+            .await
+            .unwrap()
+            .is_empty(),
+        "another library's grab, and a client this poll didn't read"
+    );
+    sqlx::query("UPDATE download_clients SET enable = false WHERE id = $1")
+        .bind(movie_client)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        downloads::mark_stalled_downloads(&pool, 60, "stalled", &[movie_client])
+            .await
+            .unwrap()
+            .is_empty(),
+        "a disabled client"
+    );
+    sqlx::query("UPDATE download_clients SET enable = true WHERE id = $1")
+        .bind(movie_client)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        downloads::mark_stalled_downloads(&pool, 60, "stalled", &[client, movie_client])
+            .await
+            .unwrap(),
+        [(movie_client, "movies".to_owned())],
+        "only the movies' copy"
     );
 }

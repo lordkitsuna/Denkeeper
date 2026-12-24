@@ -12,7 +12,8 @@ mod tracked_download;
 
 pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
 pub use deleted_downloads::{
-    item_download_ids, remove_deleted_downloads, save_remove_deleted_downloads,
+    ItemDownload, item_download_ids, item_downloads, item_file_paths, remove_deleted_downloads,
+    save_remove_deleted_downloads,
 };
 pub use download_client::{
     DownloadClientDefinition, DownloadClientRow, client_folders, delete_download_clients,
@@ -29,7 +30,8 @@ pub use remote_path_mapping::{
     remote_path_mapping, remote_path_mappings, update_remote_path_mapping,
 };
 pub use stalled::{
-    mark_stalled_downloads, save_stalled_download_minutes, stalled_download_minutes,
+    mark_stalled_downloads, restart_stall_clocks, save_stalled_download_minutes,
+    stalled_download_minutes,
 };
 pub use tracked_download::{
     ClientView, Grab, MatchUpdate, MovieGrab, MusicGrab, StatusMessage, TrackedDownload,

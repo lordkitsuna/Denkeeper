@@ -40,6 +40,12 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
     let mut music_library = crate::downloads::music_poll::MusicLibrary::default();
     let mut unreachable = Vec::new();
     let mut failed_on_database = None;
+    // The clients read this time, the only ones the stall check reads
+    // (D192).
+    let mut polled_clients = Vec::new();
+    let unwatched_gap = crate::downloads::stalled::unwatched_gap(pool)
+        .await
+        .map_err(database)?;
     let polls = clients
         .iter()
         .map(|client| (client, Library::Series))
@@ -58,9 +64,22 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
             }
         };
         match polled {
-            Ok(()) => downloads::record_poll(pool, client.id, None)
-                .await
-                .map_err(database)?,
+            Ok(()) => {
+                // Time nobody watched the client isn't standing still.
+                if !crate::downloads::stalled::watched_since_last_poll(
+                    client,
+                    chrono::Utc::now(),
+                    unwatched_gap,
+                ) {
+                    downloads::restart_stall_clocks(pool, client.id)
+                        .await
+                        .map_err(database)?;
+                }
+                downloads::record_poll(pool, client.id, None)
+                    .await
+                    .map_err(database)?;
+                polled_clients.push(client.id);
+            }
             Err(PollError::Client(error)) => {
                 tracing::warn!(client = %client.definition.name, %error, "download client poll failed");
                 let message = error.to_string();
@@ -80,8 +99,9 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
     if let Some(error) = failed_on_database {
         return Err(database(error));
     }
-    // Downloads that stopped moving, failed as failed ones (D187).
-    crate::downloads::stalled::fail_stalled(pool)
+    // Downloads that stopped moving, failed as failed ones (D187); only
+    // of the clients just read, enabled and answering (D192).
+    crate::downloads::stalled::fail_stalled(pool, &polled_clients)
         .await
         .map_err(database)?;
     if unreachable.is_empty() {
@@ -168,6 +188,7 @@ async fn poll_client(
                 status: evaluation.status.to_owned(),
                 status_messages: evaluation.messages,
                 matched: new_match,
+                on_hold: item.on_hold,
             },
             None => {
                 // Past the checks: keep what was decided.
@@ -178,6 +199,7 @@ async fn poll_client(
                     status: row.status.clone(),
                     status_messages: row.status_messages.clone(),
                     matched: new_match,
+                    on_hold: item.on_hold,
                 }
             }
         };

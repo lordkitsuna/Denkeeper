@@ -139,22 +139,84 @@ async fn all_clients(
 /// Builds the list from every enabled download client of every library
 /// (D181: the movies' and music's downloads too, not as strangers).
 pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, denkeeper_db::sqlx::Error> {
-    cleanup_list_for(pool, HashSet::new()).await
+    cleanup_list_for(pool, None).await
 }
 
-/// [`cleanup_list`], with the downloads of a just deleted item (client
-/// ids, upper case) listed as removed from the library even while they
-/// download or wait for an import (D188).
+/// A just deleted item's downloads, by the link (D130) of the client that
+/// tracked each and its id there, upper case: the same download whichever
+/// library's copy of that client lists it, and never another client's
+/// download that happens to have the same id (D192).
+type DeletedDownloads = HashSet<(i32, String)>;
+
+/// What `RemoveDeletedDownloads` carries (D188, D192), read before the
+/// item was deleted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct DeletedItem {
+    /// The tracking client's row id and the download's id, upper case.
+    downloads: HashSet<(i32, String)>,
+    /// The item's files: kept ones (deleted without its files) still
+    /// protect the downloads hardlinked to them.
+    files: Vec<String>,
+}
+
+impl DeletedItem {
+    /// From the command's body: `downloads` as `{clientId, downloadId}`
+    /// and `files` as full paths. A body of an older version (bare
+    /// `downloadIds`) names no client, so it removes nothing.
+    fn from_body(body: &serde_json::Value) -> Self {
+        let downloads = body["downloads"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let client_id = i32::try_from(entry["clientId"].as_i64()?).ok()?;
+                let download_id = entry["downloadId"].as_str()?.to_uppercase();
+                Some((client_id, download_id))
+            })
+            .collect();
+        let files = body["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        Self { downloads, files }
+    }
+}
+
+/// [`cleanup_list`], or with `deleted`, only a just deleted item's
+/// downloads, listed as removed from the library even while they
+/// download or wait for an import (D188). That list asks only the
+/// clients that tracked them, skips the leftovers, and reads the
+/// library's files for hardlinks only when a client still holds one of
+/// them (D192).
 async fn cleanup_list_for(
     pool: &PgPool,
-    deleted: HashSet<String>,
+    deleted: Option<&DeletedItem>,
 ) -> Result<CleanupList, denkeeper_db::sqlx::Error> {
     let mut list = CleanupList::default();
     let mut found = Vec::new();
     let mappings = crate::downloads::path_mappings::path_mappings(pool).await?;
-    for client in all_clients(pool).await? {
+    let clients = all_clients(pool).await?;
+    let deleted_downloads: Option<DeletedDownloads> = deleted.map(|deleted| {
+        deleted
+            .downloads
+            .iter()
+            .filter_map(|(client_id, download_id)| {
+                let client = clients.iter().find(|client| client.id == *client_id)?;
+                Some((client.link_id, download_id.clone()))
+            })
+            .collect()
+    });
+    for client in &clients {
         let definition = &client.definition;
         if !definition.enable {
+            continue;
+        }
+        if let Some(deleted) = &deleted_downloads
+            && !deleted.iter().any(|(link_id, _)| *link_id == client.link_id)
+        {
             continue;
         }
         let problem = |error: &dyn std::fmt::Display| format!("{}: {error}", definition.name);
@@ -170,7 +232,15 @@ async fn cleanup_list_for(
                 continue;
             }
         };
-        let (items, folders) = match (connection.items().await, connection.folders().await) {
+        let items = connection.items().await;
+        // The folders only serve the leftovers, which a deleted item's
+        // removal doesn't list.
+        let folders = if deleted_downloads.is_some() {
+            Ok(ClientFolders::default())
+        } else {
+            connection.folders().await
+        };
+        let (items, folders) = match (items, folders) {
             (Ok(items), Ok(folders)) => (items, folders),
             (Err(error), _) | (_, Err(error)) => {
                 list.problems.push(problem(&error));
@@ -190,13 +260,23 @@ async fn cleanup_list_for(
     if found.is_empty() {
         return Ok(list);
     }
-    let library = downloads::library_file_paths(pool).await?;
-    let checked = tokio::task::spawn_blocking(move || check_on_disk(&found, &library, &deleted))
-        .await
-        .unwrap_or_else(|error| CleanupList {
-            items: Vec::new(),
-            problems: vec![format!("Reading the download folders failed: {error}")],
-        });
+    let mut library = Vec::new();
+    if let Some(deleted) = deleted {
+        // No client holds one of them any more: nothing on disk to read.
+        if !any_listed(&found, deleted_downloads.as_ref()) {
+            return Ok(list);
+        }
+        library.extend(deleted.files.iter().cloned());
+    }
+    library.extend(downloads::library_file_paths(pool).await?);
+    let checked = tokio::task::spawn_blocking(move || {
+        check_on_disk(&found, &library, deleted_downloads.as_ref())
+    })
+    .await
+    .unwrap_or_else(|error| CleanupList {
+        items: Vec::new(),
+        problems: vec![format!("Reading the download folders failed: {error}")],
+    });
     list.items = checked.items;
     list.problems.extend(checked.problems);
     Ok(list)
@@ -224,34 +304,26 @@ pub async fn remove_items(
 }
 
 /// `RemoveDeletedDownloads` (D188), queued when a series, movie or artist
-/// is deleted with `downloadIds`, its downloads: those the cleanup list
-/// then holds are removed with their data, as Activity > Cleanup removes
-/// them. One still hardlinked into the library stays.
+/// is deleted with its `downloads` (client and id) and `files`: those
+/// downloads the cleanup list then holds are removed with their data, as
+/// Activity > Cleanup removes them. One still hardlinked into the
+/// library, or to a file the item kept, stays (D192).
 pub async fn remove_deleted_downloads(pool: &PgPool, command: &Command) -> HandlerResult {
     let database = |error: denkeeper_db::sqlx::Error| {
         CommandError::new(format!("Database error while removing downloads: {error}"))
     };
-    let deleted: HashSet<String> = command.body["downloadIds"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(serde_json::Value::as_str)
-        .map(str::to_uppercase)
-        .collect();
-    if deleted.is_empty() {
+    let deleted = DeletedItem::from_body(&command.body);
+    if deleted.downloads.is_empty() {
         return Ok(Some("No downloads to remove".to_owned()));
     }
-    let list = cleanup_list_for(pool, deleted.clone())
+    let list = cleanup_list_for(pool, Some(&deleted))
         .await
         .map_err(database)?;
+    // The list holds only the item's downloads.
     let keys: Vec<String> = list
         .items
         .iter()
-        .filter(|item| {
-            item.download_id
-                .as_ref()
-                .is_some_and(|id| deleted.contains(&id.to_uppercase()))
-        })
+        .filter(|item| item.download_id.is_some())
         .map(CleanupItem::key)
         .collect();
     let report = remove_listed(pool, &list, &keys).await.map_err(database)?;
@@ -268,7 +340,9 @@ pub async fn remove_deleted_downloads(pool: &PgPool, command: &Command) -> Handl
 /// Queues `RemoveDeletedDownloads` for the downloads of the series, movie
 /// or artist `id` (`library`: `series`, `movies` or `music`), in the
 /// transaction that deletes it and before the delete clears their link;
-/// nothing when the setting is off or it has none (D188).
+/// nothing when the setting is off or it has none (D188). Each download
+/// goes with its client, and the item's files with them: a file it kept
+/// still protects the downloads hardlinked to it (D192).
 ///
 /// # Errors
 /// The database's.
@@ -280,13 +354,23 @@ pub(crate) async fn queue_deleted_downloads(
     if !downloads::remove_deleted_downloads(&mut *connection).await? {
         return Ok(());
     }
-    let ids = downloads::item_download_ids(&mut *connection, library, id).await?;
-    if ids.is_empty() {
+    let item_downloads = downloads::item_downloads(&mut *connection, library, id).await?;
+    if item_downloads.is_empty() {
         return Ok(());
     }
+    let files = downloads::item_file_paths(&mut *connection, library, id).await?;
+    let listed: Vec<serde_json::Value> = item_downloads
+        .iter()
+        .map(|download| {
+            serde_json::json!({
+                "clientId": download.client_id,
+                "downloadId": download.download_id,
+            })
+        })
+        .collect();
     let command = crate::movie_collections::queued(
         "RemoveDeletedDownloads",
-        serde_json::json!({ "downloadIds": ids }),
+        serde_json::json!({ "downloads": listed, "files": files }),
     );
     denkeeper_db::commands::push_in(connection, &command).await?;
     Ok(())
@@ -395,25 +479,88 @@ struct ClientFindings {
     outcomes: Vec<DownloadOutcome>,
 }
 
-/// The blocking part: drops items hardlinked into the library and lists
-/// the leftovers in each client's folders.
-fn check_on_disk(
+/// Every library copy's outcome of each download, by its client's link
+/// and id: a download is the same whichever copy of its client lists it
+/// (D181), and each copy that tracked it has its say (D192).
+fn outcomes_by_download(
     found: &[ClientFindings],
-    library: &[String],
-    deleted: &HashSet<String>,
-) -> CleanupList {
-    let linked = library_inodes(library);
-    let mut list = CleanupList::default();
-    // A download as whichever library's copy of its client tracked it:
-    // listed once, and never as a stranger to one copy because another
-    // grabbed it (D181).
-    let mut outcomes: std::collections::HashMap<(i32, &str), &DownloadOutcome> =
+) -> std::collections::HashMap<(i32, &str), Vec<&DownloadOutcome>> {
+    let mut outcomes: std::collections::HashMap<(i32, &str), Vec<&DownloadOutcome>> =
         std::collections::HashMap::new();
     for client in found {
         for outcome in &client.outcomes {
-            outcomes.insert((client.link_id, outcome.download_id.as_str()), outcome);
+            outcomes
+                .entry((client.link_id, outcome.download_id.as_str()))
+                .or_default()
+                .push(outcome);
         }
     }
+    outcomes
+}
+
+/// [`reason_for`] over every copy's outcome of a download: a stranger
+/// when no copy tracked it, else listed only when each copy lets it go,
+/// with the first one's reason.
+fn reason_of_all(item: &DownloadClientItem, tracked: &[&DownloadOutcome]) -> Option<CleanupReason> {
+    let Some((first, rest)) = tracked.split_first() else {
+        return reason_for(item, None);
+    };
+    let reason = reason_for(item, Some(*first))?;
+    rest.iter()
+        .all(|outcome| reason_for(item, Some(*outcome)).is_some())
+        .then_some(reason)
+}
+
+/// Why the download `item` (of a client of `link_id`) is on the list.
+/// With `deleted`, only a deleted item's downloads are, and those go
+/// whatever their state once no copy's row has an item any more (D188):
+/// one another library still wants stays (D192).
+fn download_reason(
+    item: &DownloadClientItem,
+    link_id: i32,
+    tracked: &[&DownloadOutcome],
+    deleted: Option<&DeletedDownloads>,
+) -> Option<CleanupReason> {
+    let Some(deleted) = deleted else {
+        return reason_of_all(item, tracked);
+    };
+    if !deleted.contains(&(link_id, item.download_id.to_uppercase())) {
+        return None;
+    }
+    reason_of_all(item, tracked).or_else(|| {
+        (!tracked.is_empty() && tracked.iter().all(|outcome| !outcome.has_item))
+            .then_some(CleanupReason::RemovedFromLibrary)
+    })
+}
+
+/// Whether any download of `found` is on the list (before the hardlink
+/// check), so the library's files are worth reading.
+fn any_listed(found: &[ClientFindings], deleted: Option<&DeletedDownloads>) -> bool {
+    let outcomes = outcomes_by_download(found);
+    found.iter().any(|client| {
+        client.items.iter().any(|item| {
+            let tracked = outcomes
+                .get(&(client.link_id, item.download_id.as_str()))
+                .map_or(&[][..], Vec::as_slice);
+            download_reason(item, client.link_id, tracked, deleted).is_some()
+        })
+    })
+}
+
+/// The blocking part: drops items hardlinked into the library and lists
+/// the leftovers in each client's folders. With `deleted`, only those
+/// downloads, and no leftovers.
+fn check_on_disk(
+    found: &[ClientFindings],
+    library: &[String],
+    deleted: Option<&DeletedDownloads>,
+) -> CleanupList {
+    let linked = library_inodes(library);
+    let mut list = CleanupList::default();
+    // A download as every library's copy of its client tracked it:
+    // listed once, and never as a stranger to one copy because another
+    // grabbed it (D181).
+    let outcomes = outcomes_by_download(found);
     let mut listed: HashSet<(i32, &str)> = HashSet::new();
     let mut leftovers: HashSet<PathBuf> = HashSet::new();
     for client in found {
@@ -421,17 +568,10 @@ fn check_on_disk(
             if !listed.insert((client.link_id, item.download_id.as_str())) {
                 continue;
             }
-            let outcome = outcomes
+            let tracked = outcomes
                 .get(&(client.link_id, item.download_id.as_str()))
-                .copied();
-            // A just deleted item's downloads go whatever their state.
-            let of_deleted = || {
-                deleted.contains(&item.download_id.to_uppercase())
-                    && outcome.is_some_and(|outcome| !outcome.has_item)
-            };
-            let Some(reason) = reason_for(item, outcome)
-                .or_else(|| of_deleted().then_some(CleanupReason::RemovedFromLibrary))
-            else {
+                .map_or(&[][..], Vec::as_slice);
+            let Some(reason) = download_reason(item, client.link_id, tracked, deleted) else {
                 continue;
             };
             if any_in(Path::new(&item.output_path), &linked) {
@@ -449,6 +589,9 @@ fn check_on_disk(
                 seeding_time: item.seeding_time,
                 reason,
             });
+        }
+        if deleted.is_some() {
+            continue;
         }
         let owned: HashSet<PathBuf> = client
             .items
@@ -595,6 +738,7 @@ mod tests {
             can_be_removed: false,
             can_move_files: false,
             has_post_import_category: false,
+            on_hold: false,
         }
     }
 
@@ -699,7 +843,7 @@ mod tests {
             ],
         }];
         let library = [library.join("e01.mkv").to_string_lossy().into_owned()];
-        let list = check_on_disk(&found, &library, &HashSet::new());
+        let list = check_on_disk(&found, &library, None);
         assert!(list.problems.is_empty(), "{:?}", list.problems);
         let mut shown: Vec<_> = list
             .items
@@ -773,7 +917,7 @@ mod tests {
             copy(1, Vec::new()),
             copy(2, vec![outcome("M", "imported", true, 1, 1)]),
         ];
-        let list = check_on_disk(&found, &[], &HashSet::new());
+        let list = check_on_disk(&found, &[], None);
         let listed: Vec<(&str, CleanupReason)> = list
             .items
             .iter()
@@ -799,13 +943,114 @@ mod tests {
             },
             outcomes: Vec::new(),
         }];
-        let list = check_on_disk(&found, &[], &HashSet::new());
+        let list = check_on_disk(&found, &[], None);
         assert!(list.items.is_empty());
         assert_eq!(list.problems.len(), 1);
         assert!(
             list.problems[0].contains("/no/such/folder"),
             "{:?}",
             list.problems
+        );
+    }
+
+    /// D192: a deleted series' download that the movies' copy of the same
+    /// client still tracks for a movie stays; one only the series tracked
+    /// goes, still downloading; another client's download with the same
+    /// id is never the series'.
+    #[test]
+    fn a_deleted_items_download_goes_only_when_no_copy_still_wants_it() {
+        let copy = |client_id, link_id, outcomes| ClientFindings {
+            client_id,
+            link_id,
+            client_name: "qBittorrent".to_owned(),
+            items: vec![item("SHARED", "/d/SHARED", 0), item("OWN", "/d/OWN", 5)],
+            folders: ClientFolders::default(),
+            outcomes,
+        };
+        let found = [
+            copy(
+                1,
+                7,
+                vec![
+                    outcome("SHARED", "importPending", false, 0, 0),
+                    outcome("OWN", "downloading", false, 0, 0),
+                ],
+            ),
+            copy(2, 7, vec![outcome("SHARED", "importPending", true, 0, 0)]),
+            // Another client: same ids, not the series'.
+            copy(3, 8, Vec::new()),
+        ];
+        let deleted: DeletedDownloads = [(7, "SHARED".to_owned()), (7, "OWN".to_owned())].into();
+        assert!(any_listed(&found, Some(&deleted)));
+        let list = check_on_disk(&found, &[], Some(&deleted));
+        let listed: Vec<(i32, &str, CleanupReason)> = list
+            .items
+            .iter()
+            .map(|item| (item.client_id, item.title.as_str(), item.reason))
+            .collect();
+        assert_eq!(
+            listed,
+            [(1, "OWN", CleanupReason::RemovedFromLibrary)],
+            "the movie's download and the other client's stay"
+        );
+        let nothing_left: DeletedDownloads = [(7, "SHARED".to_owned())].into();
+        assert!(
+            !any_listed(&found, Some(&nothing_left)),
+            "no disk read when nothing of the item's would go"
+        );
+    }
+
+    /// D192: a deleted item's removal lists no leftovers, and a file the
+    /// item kept still protects the download hardlinked to it.
+    #[cfg(unix)]
+    #[test]
+    fn a_deleted_items_kept_files_protect_its_downloads() {
+        let root = tempfile::tempdir().unwrap();
+        let downloads = root.path().join("downloads");
+        let kept = root.path().join("kept");
+        std::fs::create_dir(&downloads).unwrap();
+        std::fs::create_dir(&kept).unwrap();
+        std::fs::write(downloads.join("Linked.mkv"), b"video").unwrap();
+        std::fs::hard_link(downloads.join("Linked.mkv"), kept.join("e01.mkv")).unwrap();
+        std::fs::write(downloads.join("Stray.mkv"), b"x").unwrap();
+        let path = |name: &str| downloads.join(name).to_string_lossy().into_owned();
+        let found = [ClientFindings {
+            client_id: 1,
+            link_id: 1,
+            client_name: "Transmission".to_owned(),
+            items: vec![item("L", &path("Linked.mkv"), 0)],
+            folders: ClientFolders {
+                completed: Some(downloads.to_string_lossy().into_owned()),
+                ..ClientFolders::default()
+            },
+            outcomes: vec![outcome("L", "imported", false, 1, 0)],
+        }];
+        let deleted: DeletedDownloads = [(1, "L".to_owned())].into();
+        let files = [kept.join("e01.mkv").to_string_lossy().into_owned()];
+        let list = check_on_disk(&found, &files, Some(&deleted));
+        assert!(list.items.is_empty(), "{:?}", list.items);
+        let list = check_on_disk(&found, &[], Some(&deleted));
+        let listed: Vec<&str> = list.items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(listed, ["L"], "no leftovers, only the item's download");
+    }
+
+    #[test]
+    fn the_command_names_each_download_with_its_client() {
+        let body = serde_json::json!({
+            "downloads": [
+                {"clientId": 3, "downloadId": "abc"},
+                {"clientId": "x", "downloadId": "bad"},
+            ],
+            "files": ["/tv/Show/e01.mkv"],
+        });
+        let deleted = DeletedItem::from_body(&body);
+        assert_eq!(deleted.downloads, HashSet::from([(3, "ABC".to_owned())]));
+        assert_eq!(deleted.files, ["/tv/Show/e01.mkv"]);
+        assert!(
+            DeletedItem::from_body(&serde_json::json!({"downloadIds": ["ABC"]}))
+                .downloads
+                .is_empty(),
+            "an older body names no client"
         );
     }
 }

@@ -116,6 +116,7 @@ impl Blackhole {
                 can_be_removed: self.remove_completed_downloads,
                 can_move_files,
                 has_post_import_category: false,
+                on_hold: false,
             })
             .collect())
     }

@@ -9809,6 +9809,33 @@ async fn the_recycle_bin_page_restores_deletes_and_empties(pool: PgPool) {
 
     let page = signed_in(&app, "GET", "/system/recyclebin", &cookie, None).await;
     assert!(page.body.contains("No recycle bin"), "{}", page.body);
+    // Without a bin a restore is refused, never read against the working
+    // folder; and only fixed texts show, never a link's own words (D192).
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/system/recyclebin/restore",
+        &cookie,
+        Some("path=Show%2Fx.mkv"),
+    )
+    .await;
+    assert_eq!(
+        refused.location.as_deref(),
+        Some("/system/recyclebin?error=no-bin"),
+        "{}",
+        refused.body
+    );
+    let page = signed_in(&app, "GET", "/system/recyclebin?error=no-bin", &cookie, None).await;
+    assert!(page.body.contains("No recycle bin is set"), "{}", page.body);
+    let page = signed_in(
+        &app,
+        "GET",
+        "/system/recyclebin?error=Visit+evil.example",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(!page.body.contains("evil.example"), "{}", page.body);
 
     let form = format!(
         "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",

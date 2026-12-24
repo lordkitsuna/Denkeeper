@@ -4559,6 +4559,117 @@ async fn stalled_downloads_are_failed_once_the_setting_allows(pool: PgPool) {
     assert_eq!(state_of(4).await, "downloading", "it just started");
 }
 
+/// D192: only time a client was watched counts. A poll error, a long
+/// pause between polls (a restart, a paused queue) and a disabled
+/// client restart the clock or leave the downloads alone; a torrent
+/// Transmission holds (stopped, as `addPaused` leaves a grab) never
+/// stalls, and still shows as downloading, as upstream shows it.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn only_watched_time_stalls_a_download(pool: PgPool) {
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("two", "Possible.Agents.S01E02.1080p.WEB-DL-GRP", 3),
+            magnet_item("three", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 4),
+        ]);
+    });
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let hash = |n: u128| format!("{n:040x}");
+    let mut stopped = torrent(
+        &hash(4),
+        "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+        "tv-sonarr",
+        500,
+    );
+    stopped["status"] = json!(0);
+    stopped["eta"] = json!(-1);
+    transmission.with(|state| {
+        state.torrents = vec![
+            torrent(
+                &hash(3),
+                "Possible.Agents.S01E02.1080p.WEB-DL-GRP",
+                "tv-sonarr",
+                500,
+            ),
+            stopped,
+        ];
+    });
+    denkeeper_db::downloads::save_stalled_download_minutes(&pool, 60)
+        .await
+        .unwrap();
+    let poll = || denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool);
+    poll().await.unwrap();
+    let state_of = |n: u128| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT state FROM tracked_downloads WHERE upper(download_id) = upper($1)",
+            )
+            .bind(hash(n))
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let stand_still = || {
+        sqlx::query("UPDATE tracked_downloads SET progress_at = now() - interval '2 hours'")
+            .execute(&pool)
+    };
+    let set_client = |assignment: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(&format!("UPDATE download_clients SET {assignment}"))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+
+    // The first good poll after an error starts the clock over.
+    stand_still().await.unwrap();
+    set_client("poll_error = 'Unable to connect'").await;
+    poll().await.unwrap();
+    assert_eq!(state_of(3).await, "downloading", "after a poll error");
+    let restarted: bool = sqlx::query_scalar(
+        "SELECT progress_at > now() - interval '1 minute' FROM tracked_downloads
+         WHERE upper(download_id) = upper($1)",
+    )
+    .bind(hash(3))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(restarted, "the clock started over");
+
+    // So does the first poll after hours without one.
+    stand_still().await.unwrap();
+    set_client("polled_at = now() - interval '3 hours'").await;
+    poll().await.unwrap();
+    assert_eq!(state_of(3).await, "downloading", "after a long pause");
+
+    // A disabled client isn't read, so its downloads aren't judged.
+    stand_still().await.unwrap();
+    set_client("enable = false").await;
+    poll().await.unwrap();
+    assert_eq!(state_of(3).await, "downloading", "a disabled client");
+
+    // Watched for two hours without moving: failed; the stopped one stays.
+    set_client("enable = true").await;
+    poll().await.unwrap();
+    assert_eq!(state_of(3).await, "failed", "stalled while watched");
+    assert_eq!(state_of(4).await, "downloading", "held by the client");
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let held = queue.body["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|record| record["title"] == "Possible.Agents.S01E03.1080p.WEB-DL-GRP")
+        .cloned()
+        .expect("the held download is queued");
+    assert_eq!(held["status"], "downloading", "as upstream shows it");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_deleted_series_downloads_leave_the_client(pool: PgPool) {
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
@@ -4608,6 +4719,13 @@ async fn a_deleted_series_downloads_leave_the_client(pool: PgPool) {
         .iter()
         .find(|(name, _)| name == "RemoveDeletedDownloads")
         .expect("queued with the delete");
+    // Each download with its client, and the series' files (D192).
+    assert!(
+        body["downloads"].as_array().is_some_and(|listed| {
+            listed.len() == 2 && listed.iter().all(|entry| entry["clientId"].is_i64())
+        }) && body["files"].is_array(),
+        "{body}"
+    );
     let message = denkeeper_server::downloads::cleanup::remove_deleted_downloads(
         &pool,
         &command("RemoveDeletedDownloads", body.clone()),

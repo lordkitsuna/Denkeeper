@@ -180,6 +180,7 @@ impl Nzbget {
                 can_be_removed: true,
                 can_move_files: true,
                 has_post_import_category: false,
+                on_hold: false,
             });
         }
         Ok(items)
@@ -217,6 +218,7 @@ impl Nzbget {
                     can_be_removed: true,
                     can_move_files: true,
                     has_post_import_category: false,
+                    on_hold: false,
                 })
             })
             .collect())

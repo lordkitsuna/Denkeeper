@@ -298,6 +298,7 @@ fn client_items(
             can_be_removed,
             can_move_files: can_be_removed,
             has_post_import_category: settings.imported_category().is_some(),
+            on_hold: false,
         });
     }
     items

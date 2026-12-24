@@ -240,6 +240,35 @@ async fn status_depends_on_progress_and_torrent_state() {
     }
 }
 
+/// D192: stopped and checking torrents with data left stay downloading,
+/// as upstream reports them, but are on hold, so the stalled check leaves
+/// them alone (`addPaused` grabs among them).
+#[tokio::test]
+async fn stopped_and_checking_torrents_are_on_hold() {
+    let setup = Setup::new().await;
+    let client = setup.client();
+    // (left until done, torrent status, on hold)
+    let cases = [
+        (1000, 0, true),
+        (1000, 1, true),
+        (1000, 2, true),
+        (1000, 3, false),
+        (1000, 4, false),
+        (0, 0, false),
+        (0, 2, false),
+        (0, 6, false),
+    ];
+    for (left, status, expected) in cases {
+        setup.torrents(vec![torrent(status, left == 0, left, 1000)]);
+        let items = client.items().await.expect("items");
+        assert_eq!(
+            items[0].on_hold, expected,
+            "left {left}, status {status}: {:?}",
+            items[0]
+        );
+    }
+}
+
 #[tokio::test]
 async fn items_outside_the_category_or_directory_are_left_out() {
     let mut setup = Setup::new().await;

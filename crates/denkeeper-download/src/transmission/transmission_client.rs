@@ -396,6 +396,7 @@ fn client_items(context: &ItemsContext<'_>) -> Vec<DownloadClientItem> {
             can_move_files: can_be_removed && torrent.status == torrent_status::STOPPED,
             has_post_import_category: settings.imported_category().is_some()
                 && context.supports_labels,
+            on_hold: on_hold(torrent),
         });
     }
     items
@@ -432,6 +433,17 @@ fn item_status(torrent: &TransmissionTorrent) -> (DownloadItemStatus, Option<Str
         DownloadItemStatus::Downloading
     };
     (status, None)
+}
+
+/// Stopped, or checking its data, with data left: downloading as
+/// upstream reports it, but not moving because Transmission holds it
+/// (`addPaused`, a pause, a verify), so never stalled (D192).
+fn on_hold(torrent: &TransmissionTorrent) -> bool {
+    torrent.left_until_done > 0
+        && matches!(
+            torrent.status,
+            torrent_status::STOPPED | torrent_status::CHECK | torrent_status::CHECK_WAIT
+        )
 }
 
 fn remaining_time(eta: i64) -> Option<Duration> {

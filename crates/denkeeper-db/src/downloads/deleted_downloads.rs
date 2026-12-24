@@ -47,3 +47,68 @@ pub async fn item_download_ids<'e>(
     .fetch_all(executor)
     .await
 }
+
+/// A download still in a client: the tracking client's row and its id
+/// there (D192: an id alone may name another client's download).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemDownload {
+    pub client_id: i32,
+    pub download_id: String,
+}
+
+/// [`item_download_ids`] with the client that tracks each, sorted by
+/// client then id.
+pub async fn item_downloads<'e>(
+    executor: impl PgExecutor<'e>,
+    library: &str,
+    id: i32,
+) -> Result<Vec<ItemDownload>, sqlx::Error> {
+    sqlx::query_as!(
+        ItemDownload,
+        r#"
+        SELECT DISTINCT download_client_id AS "client_id!", download_id AS "download_id!"
+        FROM tracked_downloads
+        WHERE gone_at IS NULL
+          AND CASE $1::text WHEN 'series' THEN series_id = $2
+                            WHEN 'movies' THEN movie_id = $2
+                            WHEN 'music' THEN artist_id = $2
+                            ELSE false END
+        ORDER BY 1, 2
+        "#,
+        library,
+        id,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+/// The full paths of the series', movie's or artist's files (as
+/// `library_file_paths` builds them), read before it is deleted: files it
+/// keeps still protect the downloads hardlinked to them (D192).
+pub async fn item_file_paths<'e>(
+    executor: impl PgExecutor<'e>,
+    library: &str,
+    id: i32,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT rtrim(s.path, '/') || '/' || f.relative_path AS "path!"
+        FROM episode_files f JOIN series s ON s.id = f.series_id
+        WHERE $1::text = 'series' AND s.id = $2
+        UNION ALL
+        SELECT rtrim(m.path, '/') || '/' || f.relative_path
+        FROM movie_files f JOIN movies m ON m.id = f.movie_id
+        WHERE $1::text = 'movies' AND m.id = $2
+        UNION ALL
+        SELECT f.path
+        FROM track_files f
+        JOIN albums al ON al.id = f.album_id
+        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        WHERE $1::text = 'music' AND a.id = $2
+        "#,
+        library,
+        id,
+    )
+    .fetch_all(executor)
+    .await
+}

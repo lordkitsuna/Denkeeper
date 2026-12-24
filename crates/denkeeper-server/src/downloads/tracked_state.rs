@@ -275,6 +275,7 @@ mod tests {
             can_be_removed: false,
             can_move_files: false,
             has_post_import_category: false,
+            on_hold: false,
         }
     }
 
