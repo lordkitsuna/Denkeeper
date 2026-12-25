@@ -1384,3 +1384,29 @@ the list is complete.
     (`-h <socket folder> -p <port>`) when several are installed.
   - why the log folder must be absolute under systemd: the default
     `log` is relative to the working folder, `/` for a service.
+- 22c: the imports finish at once and fetch metadata afterwards. Today
+  the Sonarr import fetches each series from TMDB, one after another,
+  before the next (`sonarr_import/apply_library.rs`), so a large library
+  takes many minutes. Instead:
+  - Everything read from the old database is written in one go: the
+    settings and providers, each series with its path, profile, tags
+    and monitoring under Sonarr's title, and Sonarr's episodes and
+    files staged in PostgreSQL. The staging survives a restart (the
+    fixed decision on persistent state).
+  - A background job then fetches each series and matches the staged
+    episodes and files to TMDB's (`episode_match.rs`). Files must wait
+    for this, since they're linked to TMDB's episodes, not Sonarr's.
+    It resumes after a restart.
+  - Until its series is done, a series shows as waiting for metadata.
+    Disk scans, searches and RSS grabs leave it alone, so a scan can't
+    link its files before the staged mapping does.
+  - The import page shows the job's progress and what each series
+    became, as the import's report does now.
+  - Radarr's import (TMDB) and Lidarr's (MusicBrainz, one request a
+    second) the same way; Lidarr's gains the most.
+- 22d: TMDB requests faster. The client spaces requests 50 ms apart
+  (`tmdb_client.rs`, 20 a second); move to just below TMDB's limit
+  (check its documented limit first; about 40 a second if it's still
+  about 50). The spacing only helps when requests overlap: a
+  one-at-a-time import is held back by each request's round trip, so
+  22c's job fetches a few series at once under the shared spacing.
