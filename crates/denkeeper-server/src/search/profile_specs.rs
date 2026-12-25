@@ -4,7 +4,7 @@
 //! D24, D25). Pure functions over what
 //! the search loaded.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::library::EpisodeView;
@@ -439,8 +439,14 @@ fn disk_failure(
     }
 }
 
+/// Upstream's `QueueSpecification`, except that the release is rejected
+/// only when every one of its episodes is in a queued download it
+/// doesn't beat: one that brings an episode nothing in the queue covers
+/// at equal or better preference goes ahead, and the queued downloads
+/// keep downloading (D195). The failure is the first such download's.
 fn queue(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
-    let profile = facts.profile;
+    let mut first: Option<Failure> = None;
+    let mut covered: HashSet<i32> = HashSet::new();
     for queued in facts.queued {
         if queued.failed_pending
             || !queued
@@ -450,80 +456,99 @@ fn queue(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
         {
             continue;
         }
-        let label = quality_label(&queued.quality);
-        if !profile.cutoff_not_met(
-            scored(&queued.quality, queued.format_score),
-            Some(subject.quality),
-        ) {
-            return Some((
-                "queueCutoffMet",
-                format!("Release in queue already meets cutoff: {label}"),
-            ));
-        }
-        let failure = match profile.is_upgradable(
-            scored(&queued.quality, queued.format_score),
-            release(subject),
-            facts.propers,
-        ) {
-            Ok(()) => None,
-            Err(UpgradeRejection::BetterQuality) => Some((
-                "queueHigherPreference",
-                format!("Release in queue is of equal or higher preference: {label}"),
-            )),
-            Err(UpgradeRejection::BetterRevision) => Some((
-                "queueHigherRevision",
-                format!(
-                    "Release in queue is of equal or higher revision: {}",
-                    revision_label(&queued.quality.revision)
-                ),
-            )),
-            Err(UpgradeRejection::QualityCutoff) => Some((
-                "queueCutoffMet",
-                format!(
-                    "Release in queue meets quality cutoff: {}",
-                    profile.cutoff_entry().label()
-                ),
-            )),
-            Err(UpgradeRejection::CustomFormatCutoff) => Some((
-                "queueCustomFormatCutoffMet",
-                format!(
-                    "Release in queue meets Custom Format cutoff: {}",
-                    profile.cutoff_format_score
-                ),
-            )),
-            Err(UpgradeRejection::CustomFormatScore) => Some((
-                "queueCustomFormatScore",
-                format!(
-                    "Release in queue has an equal or higher Custom Format score: {}",
-                    queued.format_score
-                ),
-            )),
-            Err(UpgradeRejection::MinCustomFormatScore) => Some((
-                "queueCustomFormatScoreIncrement",
-                format!(
-                    "Release in queue has Custom Format score within Custom Format score increment: {}",
-                    profile.min_upgrade_format_score
-                ),
-            )),
-            Err(UpgradeRejection::UpgradesNotAllowed) => Some((
-                "queueUpgradesNotAllowed",
-                format!(
-                    "Release in queue and Quality Profile '{}' does not allow upgrades",
-                    profile.name
-                ),
-            )),
+        let Some(failure) = queued_failure(facts, subject, queued) else {
+            continue;
         };
-        if failure.is_some() {
-            return failure;
+        covered.extend(queued.episode_ids.iter().copied());
+        if first.is_none() {
+            first = Some(failure);
         }
-        if is_revision_upgrade(&queued.quality, subject.quality)
-            && facts.propers == ProperDownloadTypes::DoNotUpgrade
-        {
-            return Some((
-                "queuePropersDisabled",
-                "Proper downloading is disabled".to_owned(),
-            ));
-        }
+    }
+    let all_covered = subject.episode_ids.iter().all(|id| covered.contains(id));
+    first.filter(|_| all_covered)
+}
+
+/// Why `queued` rejects the release, as upstream's `QueueSpecification`
+/// tells it for one download in the queue.
+fn queued_failure(
+    facts: &SeriesFacts<'_>,
+    subject: &Subject<'_>,
+    queued: &Queued,
+) -> Option<Failure> {
+    let profile = facts.profile;
+    let label = quality_label(&queued.quality);
+    if !profile.cutoff_not_met(
+        scored(&queued.quality, queued.format_score),
+        Some(subject.quality),
+    ) {
+        return Some((
+            "queueCutoffMet",
+            format!("Release in queue already meets cutoff: {label}"),
+        ));
+    }
+    let failure = match profile.is_upgradable(
+        scored(&queued.quality, queued.format_score),
+        release(subject),
+        facts.propers,
+    ) {
+        Ok(()) => None,
+        Err(UpgradeRejection::BetterQuality) => Some((
+            "queueHigherPreference",
+            format!("Release in queue is of equal or higher preference: {label}"),
+        )),
+        Err(UpgradeRejection::BetterRevision) => Some((
+            "queueHigherRevision",
+            format!(
+                "Release in queue is of equal or higher revision: {}",
+                revision_label(&queued.quality.revision)
+            ),
+        )),
+        Err(UpgradeRejection::QualityCutoff) => Some((
+            "queueCutoffMet",
+            format!(
+                "Release in queue meets quality cutoff: {}",
+                profile.cutoff_entry().label()
+            ),
+        )),
+        Err(UpgradeRejection::CustomFormatCutoff) => Some((
+            "queueCustomFormatCutoffMet",
+            format!(
+                "Release in queue meets Custom Format cutoff: {}",
+                profile.cutoff_format_score
+            ),
+        )),
+        Err(UpgradeRejection::CustomFormatScore) => Some((
+            "queueCustomFormatScore",
+            format!(
+                "Release in queue has an equal or higher Custom Format score: {}",
+                queued.format_score
+            ),
+        )),
+        Err(UpgradeRejection::MinCustomFormatScore) => Some((
+            "queueCustomFormatScoreIncrement",
+            format!(
+                "Release in queue has Custom Format score within Custom Format score increment: {}",
+                profile.min_upgrade_format_score
+            ),
+        )),
+        Err(UpgradeRejection::UpgradesNotAllowed) => Some((
+            "queueUpgradesNotAllowed",
+            format!(
+                "Release in queue and Quality Profile '{}' does not allow upgrades",
+                profile.name
+            ),
+        )),
+    };
+    if failure.is_some() {
+        return failure;
+    }
+    if is_revision_upgrade(&queued.quality, subject.quality)
+        && facts.propers == ProperDownloadTypes::DoNotUpgrade
+    {
+        return Some((
+            "queuePropersDisabled",
+            "Proper downloading is disabled".to_owned(),
+        ));
     }
     None
 }
@@ -1063,6 +1088,44 @@ mod tests {
             world.judge(Quality::BLURAY_720P, 1000, &[1], false),
             Vec::<&str>::new(),
             "failed pending"
+        );
+    }
+
+    #[test]
+    fn a_release_bringing_episodes_the_queue_lacks_goes_ahead() {
+        let mut world = World::new();
+        world.episodes.insert(4, episode(4, 4, Some(60), None));
+        world.queued.push(Queued {
+            episode_ids: vec![1],
+            quality: model(Quality::WEBDL_720P, 1),
+            format_score: 0,
+            failed_pending: false,
+        });
+        assert_eq!(
+            world.judge(Quality::HDTV_720P, 1000, &[1], false),
+            ["queueHigherPreference"],
+            "every episode is in the queue at a better quality"
+        );
+        assert_eq!(
+            world.judge(Quality::HDTV_720P, 2000, &[1, 4], false),
+            Vec::<&str>::new(),
+            "episode 4 is in no download (D195)"
+        );
+        world.queued.push(Queued {
+            episode_ids: vec![4],
+            quality: model(Quality::HDTV_720P, 1),
+            format_score: 0,
+            failed_pending: false,
+        });
+        assert_eq!(
+            world.judge(Quality::HDTV_720P, 2000, &[1, 4], false),
+            ["queueHigherPreference"],
+            "two downloads together cover both episodes"
+        );
+        assert_eq!(
+            world.judge(Quality::WEBDL_720P, 2000, &[1, 4], false),
+            Vec::<&str>::new(),
+            "the release beats the download of episode 4"
         );
     }
 

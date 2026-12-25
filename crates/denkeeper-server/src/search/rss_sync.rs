@@ -21,7 +21,9 @@ use tokio::task::JoinSet;
 use crate::client_cache;
 use crate::search::grab::ReleaseSource;
 use crate::search::process::{Processed, process_decisions};
-use crate::search::release_search::{DecisionContext, Source, decide, release_series};
+use crate::search::release_search::{
+    DecisionContext, DecisionOrder, Source, decide, release_series,
+};
 use crate::search::release_specs::Mode;
 use crate::search::series_judge::SeriesJudge;
 
@@ -255,6 +257,7 @@ async fn judge_and_process(
         decisions,
         &judges,
         ReleaseSource::Rss,
+        DecisionOrder::Upstream,
         &HashSet::new(),
         None,
     )

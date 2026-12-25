@@ -22,16 +22,17 @@ use serde::Deserialize;
 
 use crate::search::grab::{GrabError, GrabRequest, ReleaseSource, grab};
 use crate::search::release_search::{
-    DecisionContext, ReleaseDecision, Search, SearchMemos, Source, decide, dedupe,
+    DecisionContext, DecisionOrder, ReleaseDecision, Search, SearchMemos, Source, decide, dedupe,
     episode_searches, memos_for, prioritize, run_search, search_indexers, season_searches,
 };
 use crate::search::release_specs::Mode;
 use crate::search::series_judge::SeriesJudge;
 
 /// Grabs the best approved of `decisions` (judged by a version's judge)
-/// for the version, one release per episode; `grabbed` holds the guids
-/// grabbed in this run and takes the new ones. A torrent already in the
-/// queue for another version or the main one is left (D192). Returns
+/// for the version, one release per episode, in `order` (a season's
+/// covering releases first in a season search, D195); `grabbed` holds the
+/// guids grabbed in this run and takes the new ones. A torrent already in
+/// the queue for another version or the main one is left (D192). Returns
 /// the grabs.
 ///
 /// # Errors
@@ -42,6 +43,7 @@ pub async fn grab_for_version(
     decisions: Vec<ReleaseDecision>,
     grabbed: &mut HashSet<String>,
     source: ReleaseSource,
+    order: DecisionOrder,
 ) -> Result<usize, sqlx::Error> {
     let Some(version) = &judge.version else {
         return Ok(0);
@@ -56,7 +58,7 @@ pub async fn grab_for_version(
                 && !judge.queued_elsewhere(&decision.release)
         })
         .collect();
-    prioritize(&mut decisions);
+    prioritize(&mut decisions, order);
     let mut taken: HashSet<i32> = HashSet::new();
     let mut grabs = 0;
     let two_weeks_ago = Utc::now() - Duration::days(14);
@@ -121,7 +123,8 @@ fn searches_for(judge: &SeriesJudge, episodes: &[EpisodeView]) -> Vec<Search> {
 }
 
 /// Searches `episodes` (one, or several of one season) for each of
-/// `versions` and grabs for them. Returns the grabs.
+/// `versions` and grabs for them; several are a season search (D195).
+/// Returns the grabs.
 ///
 /// # Errors
 /// The database's.
@@ -132,6 +135,11 @@ pub async fn search_versions(
     episodes: &[EpisodeView],
     grabbed: &mut HashSet<String>,
 ) -> Result<usize, sqlx::Error> {
+    let order = if episodes.len() > 1 {
+        DecisionOrder::SeasonPacksFirst
+    } else {
+        DecisionOrder::Upstream
+    };
     let mut grabs = 0;
     for version in versions {
         let series_id = version.series_id;
@@ -154,7 +162,7 @@ pub async fn search_versions(
                 .await,
             );
         }
-        grabs += grab_for_version(pool, &judge, decisions, grabbed, run.source).await?;
+        grabs += grab_for_version(pool, &judge, decisions, grabbed, run.source, order).await?;
     }
     Ok(grabs)
 }
@@ -236,7 +244,15 @@ pub async fn rss_versions(
                 continue;
             }
         };
-        grabs += grab_for_version(pool, &judge, decisions, grabbed, ReleaseSource::Rss).await?;
+        grabs += grab_for_version(
+            pool,
+            &judge,
+            decisions,
+            grabbed,
+            ReleaseSource::Rss,
+            DecisionOrder::Upstream,
+        )
+        .await?;
     }
     Ok(grabs)
 }

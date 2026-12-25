@@ -109,6 +109,21 @@ struct Ranking {
     preferred_size: Option<i64>,
     /// The release's protocol is the delay profile's preferred one.
     preferred_protocol: bool,
+    /// In a season search, the release holds the season's wanted episodes
+    /// (D195); always false outside one.
+    covers_season: bool,
+}
+
+/// How [`prioritize`] orders a run's releases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecisionOrder {
+    /// Upstream's `DownloadDecisionComparer` alone: RSS, episode searches,
+    /// pushed releases and interactive results.
+    Upstream,
+    /// A season search (D195): releases covering the season's wanted
+    /// episodes first, whatever their quality or custom format score, then
+    /// the rest; each part in upstream's order.
+    SeasonPacksFirst,
 }
 
 impl ReleaseDecision {
@@ -120,6 +135,13 @@ impl ReleaseDecision {
     #[must_use]
     pub fn temporarily_rejected(&self) -> bool {
         !self.rejections.is_empty() && self.rejections.iter().all(|rejection| rejection.temporary)
+    }
+
+    /// Judged in a season search, the release is a season pack or holds
+    /// every searched episode still wanted (D195).
+    #[must_use]
+    pub fn covers_season(&self) -> bool {
+        self.ranking.covers_season
     }
 }
 
@@ -310,7 +332,7 @@ async fn interactive_search_with(
         );
     }
     let mut decisions = dedupe(decisions);
-    prioritize(&mut decisions);
+    prioritize(&mut decisions, DecisionOrder::Upstream);
     Ok(decisions)
 }
 
@@ -1060,6 +1082,12 @@ fn judge_release(
             temporary: true,
         });
     }
+    let covers = context.search.and_then(|search| search.season).is_some()
+        && covers_season(
+            parsed.full_season,
+            &decision.episode_ids,
+            &wanted_ids(context, judge, &searched),
+        );
     decision.ranking = Ranking {
         quality_index,
         anime: judge.info.series_type == SeriesType::Anime,
@@ -1071,7 +1099,46 @@ fn judge_release(
             .unwrap_or(0),
         preferred_size: preferred_size(facts.profile, &quality, runtime),
         preferred_protocol: protocol == judge.delay_profile.preferred_protocol,
+        covers_season: covers,
     };
+}
+
+/// The searched episodes still wanted: aired, monitored when the search
+/// asks only for those, not in the queue, and without a file that meets
+/// the cutoff.
+fn wanted_ids(
+    context: &DecisionContext<'_>,
+    judge: &SeriesJudge,
+    searched: &[&EpisodeView],
+) -> Vec<i32> {
+    let monitored_only = matches!(
+        context.mode,
+        Mode::Search {
+            monitored_only: true,
+            ..
+        }
+    );
+    let now = context.now;
+    searched
+        .iter()
+        .filter(|episode| {
+            (!monitored_only || episode.monitored)
+                && episode.aired_at().is_some_and(|aired| aired <= now)
+                && !judge.is_queued(episode.id)
+                && judge.wants(episode)
+        })
+        .map(|episode| episode.id)
+        .collect()
+}
+
+/// D195: a season pack, or a release of several episodes holding every
+/// one of `wanted` (none wanted: only a season pack covers). A release of
+/// one episode never covers the season.
+fn covers_season(full_season: bool, episode_ids: &[i32], wanted: &[i32]) -> bool {
+    full_season
+        || (episode_ids.len() > 1
+            && !wanted.is_empty()
+            && wanted.iter().all(|id| episode_ids.contains(id)))
 }
 
 /// Bytes at the quality's preferred size for `runtime` minutes.
@@ -1091,8 +1158,9 @@ fn preferred_size(
 
 /// Upstream's `PrioritizeDecisions`: per series in order of appearance, best
 /// first by `DownloadDecisionComparer`; releases of no series after them in
-/// their order.
-pub fn prioritize(decisions: &mut [ReleaseDecision]) {
+/// their order. In a season search, releases covering the season come
+/// first within each series (D195).
+pub fn prioritize(decisions: &mut [ReleaseDecision], order: DecisionOrder) {
     let mut series_order: Vec<i32> = Vec::new();
     for decision in decisions.iter() {
         if let Some(id) = decision.series_id
@@ -1108,10 +1176,16 @@ pub fn prioritize(decisions: &mut [ReleaseDecision]) {
             .unwrap_or(0),
         None => series_order.len(),
     };
+    let packs_first = order == DecisionOrder::SeasonPacksFirst;
     decisions.sort_by(|a, b| {
         rank(a).cmp(&rank(b)).then_with(|| {
             if a.series_id.is_some() {
-                compare_decisions(b, a)
+                let covers = if packs_first {
+                    b.ranking.covers_season.cmp(&a.ranking.covers_season)
+                } else {
+                    Ordering::Equal
+                };
+                covers.then_with(|| compare_decisions(b, a))
             } else {
                 Ordering::Equal
             }
@@ -1209,5 +1283,134 @@ fn age_score(decision: &ReleaseDecision) -> i64 {
         )]
         let score = -((age.num_days() as f64).log10().round() as i64);
         score
+    }
+}
+
+#[cfg(test)]
+impl ReleaseDecision {
+    /// An approved decision of series 1 for `episode_ids`, its title
+    /// parsed, ranked by `quality_index` (the profile's index) and
+    /// `custom_format_score`, covering the season as `covers_season` says.
+    pub(crate) fn for_test(
+        guid: &str,
+        title: &str,
+        episode_ids: &[i32],
+        quality_index: usize,
+        custom_format_score: i32,
+        covers_season: bool,
+    ) -> Self {
+        Self {
+            release: ReleaseInfo {
+                guid: guid.to_owned(),
+                title: title.to_owned(),
+                size: 0,
+                download_url: None,
+                info_url: None,
+                comment_url: None,
+                publish_date: chrono::Utc::now() - chrono::Duration::days(1),
+                languages: Vec::new(),
+                movie_languages: Vec::new(),
+                tvdb_id: 0,
+                tvrage_id: 0,
+                tmdb_id: 0,
+                imdb_id: None,
+                indexer_flags: denkeeper_indexers::IndexerFlags::default(),
+                protocol: denkeeper_indexers::DownloadProtocol::Torrent,
+                info_hash: None,
+                magnet_url: None,
+                seeders: Some(10),
+                peers: Some(10),
+            },
+            indexer_id: 1,
+            indexer: "Indexer".to_owned(),
+            indexer_priority: 25,
+            parsed: parse_title(title),
+            series_id: Some(1),
+            episode_ids: episode_ids.to_vec(),
+            ambiguous: false,
+            episode_requested: true,
+            download_allowed: true,
+            rejections: Vec::new(),
+            quality_weight: i32::try_from(quality_index).unwrap_or(0) * 100,
+            custom_formats: Vec::new(),
+            custom_format_score,
+            languages: Vec::new(),
+            ranking: Ranking {
+                quality_index,
+                anime: true,
+                episode_count: episode_ids.len(),
+                first_episode_number: 1,
+                preferred_size: None,
+                preferred_protocol: true,
+                covers_season,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn guids(decisions: &[ReleaseDecision]) -> Vec<&str> {
+        decisions
+            .iter()
+            .map(|decision| decision.release.guid.as_str())
+            .collect()
+    }
+
+    fn season() -> Vec<i32> {
+        (1..=12).collect()
+    }
+
+    /// Episode 1 alone, of a better quality and a higher score.
+    fn single() -> ReleaseDecision {
+        ReleaseDecision::for_test("single", "[Grp] Show - 01 [1080p]", &[1], 5, 100, false)
+    }
+
+    fn pack() -> ReleaseDecision {
+        ReleaseDecision::for_test("pack", "[Grp] Show (01-12) [720p]", &season(), 3, 0, true)
+    }
+
+    #[test]
+    fn a_season_search_ranks_the_pack_above_a_better_lone_episode() {
+        let mut searched = vec![single(), pack()];
+        prioritize(&mut searched, DecisionOrder::SeasonPacksFirst);
+        assert_eq!(
+            guids(&searched),
+            ["pack", "single"],
+            "the pack covers the season, whatever the single's quality and score (D195)"
+        );
+        let mut upstream = vec![pack(), single()];
+        prioritize(&mut upstream, DecisionOrder::Upstream);
+        assert_eq!(
+            guids(&upstream),
+            ["single", "pack"],
+            "upstream's comparer: quality before the episode count"
+        );
+    }
+
+    #[test]
+    fn what_covers_a_season() {
+        assert!(
+            covers_season(true, &[1, 2, 3], &[]),
+            "a season pack covers it even with nothing wanted"
+        );
+        assert!(
+            covers_season(false, &season(), &[1, 2, 3]),
+            "a batch holding every wanted episode"
+        );
+        assert!(
+            !covers_season(false, &[1, 2], &[1, 2, 3]),
+            "episode 3 is wanted and missing from it"
+        );
+        assert!(
+            !covers_season(false, &[1], &[1]),
+            "a lone episode never covers the season"
+        );
+        assert!(
+            !covers_season(false, &[1, 2], &[]),
+            "nothing wanted: only a season pack covers"
+        );
     }
 }

@@ -282,6 +282,7 @@ async fn judge_and_process(
         vec![decision.clone()],
         &judges,
         ReleaseSource::ReleasePush,
+        crate::search::release_search::DecisionOrder::Upstream,
         &std::collections::HashSet::new(),
         download_client_id,
     )

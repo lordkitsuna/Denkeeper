@@ -1,6 +1,7 @@
 //! The automatic search commands (upstream's `EpisodeSearchService`,
 //! `SeasonSearchService`, `SeriesSearchService`): search, judge, grab.
-//! Anime seasons search packs first (D10, D25).
+//! Anime seasons search packs first (D10, D25); a season's releases that
+//! cover it are grabbed before its single episodes (D195).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -20,8 +21,8 @@ use crate::api::wanted_routes::cutoff_qualities;
 use crate::search::grab::ReleaseSource;
 use crate::search::process::{Processed, process_decisions};
 use crate::search::release_search::{
-    ReleaseDecision, Search, SearchError, criteria, dedupe, episode_searches, memos_for,
-    requests_sent, run_search, search_indexers, season_searches,
+    DecisionOrder, ReleaseDecision, Search, SearchError, criteria, dedupe, episode_searches,
+    memos_for, requests_sent, run_search, search_indexers, season_searches,
 };
 use crate::search::release_specs::Mode;
 use crate::search::series_judge::SeriesJudge;
@@ -435,7 +436,15 @@ async fn search_group(
                 .await,
             );
         }
-        process(pool, decisions, &judges, run.source, &HashSet::new()).await?
+        process(
+            pool,
+            decisions,
+            &judges,
+            run.source,
+            DecisionOrder::Upstream,
+            &HashSet::new(),
+        )
+        .await?
     } else if judge.info.series_type == SeriesType::Anime && episodes[0].season_number > 0 {
         anime_season(
             pool,
@@ -463,7 +472,15 @@ async fn search_group(
                 .await,
             );
         }
-        process(pool, decisions, &judges, run.source, &HashSet::new()).await?
+        process(
+            pool,
+            decisions,
+            &judges,
+            run.source,
+            DecisionOrder::SeasonPacksFirst,
+            &HashSet::new(),
+        )
+        .await?
     };
     // The series' monitored versions, judged on the same results (the
     // memos answer their queries; D186). Anime seasons' own searches
@@ -520,6 +537,7 @@ async fn process(
     decisions: Vec<ReleaseDecision>,
     judges: &HashMap<i32, &SeriesJudge>,
     source: ReleaseSource,
+    order: DecisionOrder,
     already_grabbed: &HashSet<i32>,
 ) -> Result<Processed, CommandError> {
     process_decisions(
@@ -527,6 +545,7 @@ async fn process(
         dedupe(decisions),
         judges,
         source,
+        order,
         already_grabbed,
         None,
     )
@@ -535,7 +554,9 @@ async fn process(
 }
 
 /// D10: pack queries first unless the season is still airing; then one
-/// query per wanted aired episode that neither a grab nor the queue covers.
+/// query per wanted aired episode that neither a grab, a pack held for
+/// the delay (D195) nor the queue covers. Both steps rank the releases
+/// covering the season first (D195).
 async fn anime_season(
     pool: &PgPool,
     run: &RunContext,
@@ -575,7 +596,15 @@ async fn anime_season(
         };
         let decisions =
             run_search(pool, &run.identities, judge, indexers, &packs, mode, memos).await;
-        processed = process(pool, decisions, &judges, run.source, &HashSet::new()).await?;
+        processed = process(
+            pool,
+            decisions,
+            &judges,
+            run.source,
+            DecisionOrder::SeasonPacksFirst,
+            &HashSet::new(),
+        )
+        .await?;
     }
     let uncovered: Vec<&EpisodeView> = episodes
         .iter()
@@ -585,6 +614,7 @@ async fn anime_season(
                 && judge.wants(episode)
                 && !judge.is_queued(episode.id)
                 && !processed.grabbed_episodes.contains(&episode.id)
+                && !processed.held_pack_episodes.contains(&episode.id)
         })
         .collect();
     if uncovered.is_empty() {
@@ -607,17 +637,24 @@ async fn anime_season(
         decisions
             .extend(run_search(pool, &run.identities, judge, indexers, &search, mode, memos).await);
     }
+    let covered: HashSet<i32> = processed
+        .grabbed_episodes
+        .union(&processed.held_pack_episodes)
+        .copied()
+        .collect();
     let more = process(
         pool,
         decisions,
         &judges,
         run.source,
-        &processed.grabbed_episodes,
+        DecisionOrder::SeasonPacksFirst,
+        &covered,
     )
     .await?;
     processed.grabbed += more.grabbed;
     processed.failed += more.failed;
     processed.grabbed_episodes.extend(more.grabbed_episodes);
+    processed.held_pack_episodes.extend(more.held_pack_episodes);
     Ok(processed)
 }
 
