@@ -1421,3 +1421,30 @@ the list is complete.
   live updates of step 8c). A run that hasn't moved for a while says
   so, so a stall is visible without the logs. 22c's background job
   shows the same way.
+- 22g: a season search grabs the whole season before its episodes.
+  Anime seasons especially: indexers list a lone first episode beside
+  the season pack, and today's ranking (upstream's
+  `DownloadDecisionComparer`: quality and custom format score before
+  episode count, `release_search.rs`) can grab the lone episode first;
+  the pack then overlaps a grab of the same run and is skipped, and
+  later the queue check (`profile_specs.rs`, upstream's
+  `QueueSpecification`: any episode in the queue at equal or better
+  preference) rejects it. The owner's choices (2026-12-25):
+  - In a season search, an approved release covering the season's
+    wanted episodes wins over single episodes even when a single is of
+    better quality or scores higher; singles only fill episodes no
+    approved pack covers. The profile still decides what is approved;
+    a better single can come later as an upgrade.
+  - A lone episode the pack covers is not grabbed at all.
+  - A pack is not rejected because some of its episodes are already
+    downloading as singles, when it brings wanted episodes nothing in
+    the queue covers; the singles keep downloading.
+  A decision entry, since it departs from upstream.
+- 22h: music already on disk. Adding a music root folder scans it, but
+  files of artists not in the library stay unmatched: Lidarr's
+  `addNewArtists` isn't read (D177, 19h6b1). The owner's library has
+  never been in Lidarr, so the artists must come from the files: their
+  MusicBrainz tags where present, otherwise artist and album tags or
+  folder names looked up on MusicBrainz, added with the root folder's
+  defaults. How it is offered (automatic as Lidarr, or a page to review
+  the matches first, as Series > Library Import) is the owner's choice.
