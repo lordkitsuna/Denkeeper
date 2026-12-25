@@ -6761,3 +6761,85 @@ turned up, collected first and then worked through.
   throttles instead of debouncing, so a steady stream of events still
   shows. Runs are kept 30 days, and a command's run is replaced when
   the same command runs again.
+
+## D195. A season search grabs the season before its episodes (2026-12-25)
+
+PLAN.md 22g, from the owner's install. Indexers, anime's especially,
+list a lone first episode beside the season pack. Upstream's
+`DownloadDecisionComparer` ranks quality and custom format score before
+the episode count, so a better lone episode was grabbed first; the pack
+then overlapped that grab and was skipped, and later searches and RSS
+rejected it in `QueueSpecification`, since one of its episodes was
+queued. The owner's choices, departing from upstream:
+- **Releases covering the season rank first in a season search**
+  (`DecisionOrder::SeasonPacksFirst`): SeasonSearch; the per-season
+  parts of SeriesSearch, MissingEpisodeSearch and
+  CutoffUnmetEpisodeSearch; both steps of an anime season (D10); a
+  version's season search (D186). Any search of more than one episode
+  counts. Covering releases come before all others, whatever their
+  quality or score, and each group keeps upstream's order. A release
+  covers the season when it is a season pack, or holds two or more
+  episodes including every searched episode still wanted (aired,
+  monitored when the search asks for that, not queued, without a file
+  meeting the cutoff). A lone episode never covers it. The profile
+  still decides what is approved; a better single can come later as an
+  upgrade. RSS, episode searches, pending releases, pushed releases and
+  interactive results keep upstream's order (in interactive search the
+  user picks).
+- **A single the season's release covers isn't grabbed in that
+  search.** Once the pack is grabbed, the overlap rule skips them. When
+  the covering pack is held by the delay, the singles it covers are
+  neither grabbed nor held, and the anime per-episode step leaves those
+  episodes to it. Held beside it, a better single would be judged again
+  with the pack in upstream's order when the delay ended, win, and take
+  the pack's pending row with its grab. A pack held because a download
+  client failed doesn't count as covering.
+- **The queue check rejects a release only when every one of its
+  episodes is in a queued download it doesn't beat** (upstream rejects
+  on any one). A release bringing episodes nothing in the queue covers
+  at equal or better preference goes ahead, in RSS and every search;
+  the queued downloads keep downloading. The rejection's reason is the
+  first such download's.
+- Import needed no change: the pack's file for an episode already
+  imported from the single is "not an upgrade", which is skipped, not
+  rejected, so the download completes (D8, D28).
+
+## D196. Music > Library Import reviews folders before adding (2026-12-25)
+
+PLAN.md 22h. Lidarr's disk scan can add artists from files
+(`addNewArtists`); Denkeeper's doesn't (D177, 19h6b1), so a music
+folder that was never in Lidarr showed nothing. The owner chose a page
+that proposes and lets the user confirm over adding by itself.
+- **The folders are kept in PostgreSQL** (`music_folder_matches`,
+  migration 130): each folder of a music root folder that no artist
+  has, its status, how it was identified, the MusicBrainz candidates and
+  the user's choice, so progress and choices survive a restart. Rows
+  change through `ui_notify('musicfolders')`.
+- **`IdentifyMusicFolders`** (one per root folder, resumed at start)
+  lists the unmapped folders and identifies them one at a time under
+  MusicBrainz's pace (about one request a second), writing each as it
+  goes. A row the user acted on meanwhile is left as they set it;
+  looking again keeps every choice. It reads up to 8 files' tags per
+  folder (off the runtime) and uses, in order: the MusicBrainz
+  album-artist id most files carry (as Picard writes it), the artist
+  id, the album artist or artist name most files carry, then the
+  folder's name without its notes. Compilations (the Various Artists
+  id, various-style names, files of many artists) aren't guessed and
+  wait for the user. A MusicBrainz failure marks that folder and stops;
+  "Go on" continues.
+- **Ranking.** Candidates whose name, sort name or alias equals the
+  name searched for come first, otherwise MusicBrainz's order; five are
+  kept. A tag's id or a single exact match is "proposed" and can be
+  confirmed with the other sure ones at once; anything else is
+  "guessed" and confirmed one by one. A candidate already in the library
+  can't be chosen.
+- **`AddMusicFolders`** adds the confirmed artists one after another,
+  with the folder itself as the artist's path (not a name built from
+  the naming settings) and the root folder's defaults as Lidarr's
+  `EnsureArtistAdded` sets them. Nothing is searched for. The new
+  artist's refresh scans its folder and links the files already there.
+- The page writes each choice at once. The live script no longer
+  replaces a live block while one of its fields has the focus, so a
+  refresh can't sweep away a half-typed search. There is no API route:
+  Lidarr has none for this.
+

@@ -3616,3 +3616,19 @@ D180. The findings D179 left, fixed one commit each.
 - The three imports stage their library when tracked (`stage_library`, `stage_movie_library`, `stage_music_library`, each with `add_staged`); the CLI still adds it inline. Each refuses another program's database (`Database::program`).
 - Settings > Import for all three programs, with the run's stage, bar, current items, problems, report, Continue and recent runs; the old Radarr and Lidarr pages redirect there; Settings lists it once. The live script throttles and can reload on a timer (`data-live-every`).
 - Tests: `a_page_import_stages_its_series_for_the_background`, `another_programs_database_is_refused`, `a_page_import_stages_movies_then_collections`, `the_lidarr_import_command_leaves_its_artists_to_the_background`, the Lidarr command's runs recorded, `the_import_page_queues_radarrs_and_lidarrs_commands`, `the_import_page_shows_a_runs_progress`.
+
+## 2026-12-25: Season packs before episodes (D195, 22g)
+
+- `release_search::DecisionOrder`: season searches (any search of more than one episode, versions' too) rank releases covering the season's wanted episodes first; RSS, episode, pending, pushed and interactive keep upstream's order. `process.rs`'s grab loop as `Run` and `Step`: covered singles skipped, and not held while the covering pack waits out the delay; the anime per-episode step leaves those episodes to it.
+- `profile_specs::queue`: a release is rejected only when every one of its episodes is queued at equal or better preference.
+- Tests: `a_season_search_ranks_the_pack_above_a_better_lone_episode`, `what_covers_a_season`, `a_season_search_grabs_the_pack_and_not_the_better_lone_episode`, `rss_and_episode_searches_keep_upstreams_order`, `a_delayed_pack_keeps_the_singles_it_covers_back`, `a_later_step_leaves_what_an_earlier_one_covers`, `a_release_bringing_episodes_the_queue_lacks_goes_ahead`.
+- Written by a sub-agent in its own branch without builds; merged, built and tested once by the lead (as D192).
+
+## 2026-12-25: Music > Library Import (D196, 22h)
+
+- Migration 130: `music_folder_matches`; `denkeeper_db::music::music_folder_match`.
+- `music_library_import`: `folder_identity` (tags, then names, then the folder's name; candidates ranked, proposals), `IdentifyMusicFolders` and `AddMusicFolders`, both resumed at start.
+- `/music/libraryimport`: root folders, progress, the folders with their candidates, confirm, pick, search, leave out, confirm the sure ones, add; in the Music sidebar and the index's toolbar. The live script waits while a field in the live block has the focus.
+- Tests: `folder_identity`'s unit tests, `artists_come_with_the_root_folders_defaults_and_their_folder`, `every_status_has_words`, `notices_say_what_was_done`, `tests/music_library_import.rs` (`unmapped_folders_are_identified_by_their_tags_and_names`, `confirmed_folders_are_added_with_the_root_folders_defaults`), `the_music_library_import_page_reviews_folders_before_adding`.
+- Written by a sub-agent in its own branch without builds; merged, built and tested once by the lead.
+

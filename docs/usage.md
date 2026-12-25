@@ -28,7 +28,8 @@ checkbox per library. Installing it: [install.md](install.md).
    container, another machine), add a remote path mapping.
 5. **Add something.** Series > Add New, Movies > Add New, Music > Add New
    search TMDB (series, movies) and MusicBrainz (artists, albums). Existing
-   folders: Series > Library Import, or the Manual Import pages.
+   folders: Series > Library Import, Music > Library Import (below), or
+   the Manual Import pages.
 
 From then on Denkeeper refreshes metadata, watches the indexers' RSS
 feeds (every 15 minutes), searches for what's missing when asked, sends
@@ -124,6 +125,38 @@ Unavailable and the log says why.
   theme.
 - **System:** status and health, scheduled tasks, backups, events, dry
   run's plans, log files.
+
+## Music already on disk
+
+Music > Library Import adds the artists whose folders are already in a
+music root folder. Pick the root folder and click "Look at the folders":
+Denkeeper lists the folders no artist has, reads a few files' tags in
+each and asks MusicBrainz who they're by. MusicBrainz allows about one
+request a second, so a large library takes a while; the page fills in as
+it goes, and the work goes on after a restart.
+
+Each folder shows the artist Denkeeper takes it for. "Match" means it is
+sure (MusicBrainz ids in the tags, as Picard writes them, or the only
+artist of that name); "Check" means look before confirming; "Needs you"
+covers compilations of various artists and folders where nothing was
+found. For each one you can confirm it, pick another candidate, search
+MusicBrainz yourself, or leave the folder out; "Confirm the sure
+matches" confirms all the sure ones at once. "Add confirmed artists"
+adds them in the background with the root folder's quality profile,
+metadata profile, monitoring and tags. Each artist keeps its folder as
+it is, and its refresh links the files already in it. Nothing you
+didn't confirm is added, and nothing is searched for.
+
+## Season packs before episodes
+
+A season search (Search Season, a series or missing search, an anime
+season) grabs a release that covers the season's wanted episodes before
+any single episode, even a single of better quality or a higher custom
+format score; singles only fill episodes no pack covers, and a better
+one can still come later as an upgrade. A pack isn't refused because a
+few of its episodes are already downloading as singles: it's grabbed
+for the episodes it brings, and the singles finish. RSS, episode
+searches and interactive search keep Sonarr's order.
 
 ## Custom formats by indexer
 

@@ -22,7 +22,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `src/music_covers.rs`: artist images and album covers in
     `MediaCover/Artists/` and `MediaCover/Albums/` (D177).
   - `src/metadata_files/`: the Kodi (XBMC) / Emby consumer's NFOs and
-    images in series folders (`kodi.rs` renders, `writer.rs` writes and
+    images in series folders (`kodi.rs` renders with `nfo_xml.rs`, the
+    NFOs' XML indented as upstream's `XmlWriter`; `writer.rs` writes and
     tracks them in `extra_files`; D71), and the Roksbox, WDTV and Plex
     consumers' files (`other_consumers.rs`; D91); Radarr's movie
     consumers' files (`movie_kodi.rs` renders Kodi's NFO,
@@ -106,8 +107,11 @@ file updates its line here. Decision numbers (`D186`) point into
     `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
     a series brings to decisions), `profile_specs.rs` and `release_specs.rs`
-    (the specifications; D24, D25), `process.rs` (grabbing approved
-    releases), `rss_sync.rs`, `search_commands.rs` (episode, season,
+    (the specifications; D24, D25; the queue check over every episode,
+    D195), `process.rs` (grabbing approved releases; `Run` and `Step`,
+    the skip and hold rules), `release_search.rs`'s `DecisionOrder`
+    (season searches rank releases covering the season first; D195),
+    `rss_sync.rs`, `search_commands.rs` (episode, season,
     series and missing searches; D10), `indexer_health.rs` (back-off
     around indexer requests; D26), `release_cache.rs` (results kept 30 minutes),
     `grab.rs` (client choice, torrent or magnet, recording the grab; D23),
@@ -115,6 +119,13 @@ file updates its line here. Decision numbers (`D186`) point into
     D27), `pending.rs` (the delay and pending releases; D38),
     `release_comparer.rs` (upstream's `ReleaseComparer` and
     `Blocklisted`, both libraries; D136).
+  - `src/music_library_import/`: Music > Library Import (D196):
+    `folder_identity.rs` (who a folder is by, from its tags and name;
+    candidate ranking and proposals; pure), `identify_job.rs`
+    (`IdentifyMusicFolders`: a root folder's unmapped folders listed and
+    identified in the background), `add_job.rs` (`AddMusicFolders`: the
+    confirmed artists added with the root folder's defaults, their
+    folders as paths).
   - `src/music_import/`: importing tracks (D177): `audio_tag.rs`
     (Lidarr's `AudioTag` read with `lofty`, TagLib's codec
     descriptions, the identification's track info),
@@ -225,7 +236,8 @@ file updates its line here. Decision numbers (`D186`) point into
     audio is, D177), `disk_scan.rs`
     (`RescanSeries`: files added and removed), `episode_version_files.rs`
     (a series version's files deleted, a found file's version; D186).
-  - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
+  - `src/ui/`: the web UI (D29): `ui_state.rs` (`UiState`, what the
+    handlers share), `ui_router.rs` (routes and which need a
     viewer), `ui_access.rs` (sessions, local addresses and allowed hosts,
     external sign-in through a trusted proxy, same-origin POSTs, cookies; D180), `credentials.rs` (argon2id, session tokens,
     the first account, password reset), `login_lockout.rs`,
@@ -254,6 +266,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `movie_naming_page.rs` (Settings > Movies > Naming; D152),
     `music_naming_page.rs` (Settings > Music > Naming; D177),
     `music_import_page.rs` (Music > Manual Import; D177),
+    `music_library_import_page.rs` with `templates/music_library_import.html`
+    (Music > Library Import at `/music/libraryimport`: the review; D196),
     `movie_collection_page.rs` (Movies > Collections; D158),
     `movie_discover_page.rs` (Movies > Discover; D164),
     `music_list_pages.rs` (Settings > Music > Import Lists' exclusions;
@@ -351,7 +365,8 @@ file updates its line here. Decision numbers (`D186`) point into
     (Lidarr's schema at migration 81 derived from its migrations,
     `tests/fixtures/lidarr-schema.sql`, with made-up rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
-  - `src/api/`: `/api` routes: `router.rs` (route table, key check),
+  - `src/api/`: `/api` routes: `api_state.rs` (`ApiState`, what the
+    handlers share), `api_info.rs` (`GET /api`), `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
     query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup), `series_add.rs` (add, import, delete; D18, D65),
     `series_edit.rs` (series, season and episode PUTs; D19),
@@ -468,7 +483,9 @@ file updates its line here. Decision numbers (`D186`) point into
   - `tests/sonarr_import.rs`: the Sonarr import against PostgreSQL and
     the fake TMDB (`db-tests`; needs `sqlite3`); `tests/radarr_import.rs`
     the same for the Radarr import (D176), `tests/lidarr_import.rs` for
-    the Lidarr import (D177).
+    the Lidarr import (D177). `tests/music_library_import.rs`: Music >
+    Library Import's identification on the fake MusicBrainz and its
+    adds, against PostgreSQL (D196).
   - `tests/dry_run.rs`: dry run mode (D178), its own binary since the
     mode is on for the whole process.
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
@@ -519,7 +536,8 @@ file updates its line here. Decision numbers (`D186`) point into
   - `tests/support/`: fake TMDB server (also serves as a fake XEM) and
     `music_brainz.rs`, a fake MusicBrainz; `tests/refresh.rs`,
     `tests/movies.rs` and `tests/music_refresh.rs` (`db-tests`);
-    `tests/musicbrainz.rs`.
+    `tests/musicbrainz.rs`; `tests/tmdb_client.rs` (the TMDB client
+    against the fake: auth, pacing, retries, errors).
 - `crates/denkeeper-parser/`: release and file name parsing, ported from
   upstream (D20). Pure functions, no I/O.
   - `src/upstream_regex.rs`: upstream's .NET patterns on fancy-regex, with
@@ -700,6 +718,8 @@ file updates its line here. Decision numbers (`D186`) point into
     and history's links; D186).
   - `src/music/`: the music library (D177): `music_profile.rs` (Lidarr's
     quality definitions, quality and metadata profiles),
+    `music_folder_match.rs` (Music > Library Import's folders,
+    `music_folder_matches`, migration 130; D196),
     `music_artist.rs` (artists, their metadata, albums, releases and
     tracks; what a refresh writes), `music_album.rs` (albums as the
     API shows and edits them), `music_root_folder.rs` (music root
@@ -750,7 +770,8 @@ file updates its line here. Decision numbers (`D186`) point into
   - `migrations/`: embedded SQL migrations.
   - `tests/commands.rs`, `tests/library.rs`, `tests/downloads.rs`,
     `tests/profiles.rs`, `tests/import_lists.rs`, `tests/movie_qualities.rs`,
-    `tests/music_profiles.rs`: database suites
+    `tests/music_profiles.rs`, `tests/connections.rs` (connections and
+    the notification outbox), `tests/naming.rs`: database suites
     (`db-tests` feature).
 - `tools/db-perf/`: synthetic library seed and the bench runner (D34).
 - `tools/compare/`: timing and memory scripts against upstream Sonarr
