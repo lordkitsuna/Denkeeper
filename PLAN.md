@@ -1410,3 +1410,17 @@ the list is complete.
   about 50). The spacing only helps when requests overlap: a
   one-at-a-time import is held back by each request's round trip, so
   22c's job fetches a few series at once under the shared spacing.
+- 22e: one import page for all three. Settings > Import takes the old
+  database's path and which program it's from (Sonarr, Radarr or
+  Lidarr), and checks the file matches before reading it (a
+  `radarr.db` given as Sonarr's is refused with a reason). The three
+  pages today (`/settings/import`, `/settings/movies/import`,
+  `/settings/music/import`) lead to it.
+- 22f: an import shows its progress while it runs: its stage (reading,
+  settings, library, metadata), how far through (`142 of 610 series`,
+  as a bar and a percentage), the item it's on, and the problems so
+  far. The progress is kept in PostgreSQL with the command, so it
+  survives a reload and a restart, and the page updates itself (the
+  live updates of step 8c). A run that hasn't moved for a while says
+  so, so a stall is visible without the logs. 22c's background job
+  shows the same way.
