@@ -107,7 +107,8 @@ Unavailable and the log says why.
 ## The web UI
 
 - **Series, Movies, Music:** the libraries, each with its index, details
-  pages, editing, Add New and Manual Import; Movies also has Collections
+  pages, editing, Add New and Manual Import; Series and Music also have
+  Library Import for folders already on disk, Movies has Collections
   and Discover.
 - **Calendar:** episodes, movies and albums by date; an iCal feed per
   library for calendar programs, in the calendar's iCal Feeds menu (`/feed/v5/calendar/sonarr.ics`,
@@ -122,9 +123,9 @@ Unavailable and the log says why.
 - **Wanted:** missing and cutoff-unmet items, searched from there.
 - **Settings:** as above; Settings > General holds sign-in, the account,
   the API key, the proxy, backups and dry run mode; Settings > UI the
-  theme.
-- **System:** status and health, scheduled tasks, backups, events, dry
-  run's plans, log files.
+  theme; Settings > Import the Sonarr, Radarr and Lidarr imports.
+- **System:** status and health, scheduled tasks, backups, the recycle
+  bin, events, dry run's plans, log files.
 
 ## Music already on disk
 

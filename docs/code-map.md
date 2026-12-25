@@ -507,8 +507,21 @@ file updates its line here. Decision numbers (`D186`) point into
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,
     `root_folder_resource.rs`, `parse_resource.rs`, `provider_resource.rs`
     (with field lists), `queue_resource.rs`, `paging_resource.rs`,
-    `release_resource.rs`, `history_resource.rs`, `system_resource.rs`, `health_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`, `custom_format_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
-    request bodies.
+    `release_resource.rs`, `history_resource.rs`, `system_resource.rs`, `health_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`, `custom_format_resource.rs`,
+    `episode_file_resource.rs`, `tag_resource.rs`, `auto_tagging_resource.rs`,
+    `custom_filter_resource.rs`, `delay_profile_resource.rs`,
+    `release_profile_resource.rs`, `remote_path_mapping_resource.rs`,
+    `rename_episode_resource.rs`, `naming_settings_resource.rs`,
+    `media_management_settings_resource.rs`, `general_settings_resource.rs`,
+    `ui_settings_resource.rs`, `client_settings_resource.rs` (indexer and
+    download client settings), `import_list_exclusion_resource.rs`,
+    `import_list_settings_resource.rs`, `manual_import_resource.rs`,
+    `filesystem_resource.rs` (disk space, browsing), `backup_resource.rs`,
+    `language_resource.rs`, `log_file_resource.rs`; Radarr's
+    `movie_release_resource.rs` and `movie_manual_import_resource.rs`:
+    resources; `series_request.rs`, `episode_request.rs`:
+    request bodies. `src/spec.rs`: the vendored v5 spec, loaded for the
+    contract tests.
 - `crates/denkeeper-metadata/`: metadata providers (D13).
   - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,
     errors without the key); `src/tmdb/models.rs`: the response fields used.
@@ -530,9 +543,10 @@ file updates its line here. Decision numbers (`D186`) point into
     `tests/acoustid.rs` against a fake;
     `src/cover_art.rs`: the Cover Art Archive's album covers and
     fanart.tv's artist images (with the user's key).
-  - `src/xem/`: TheXEM client, `scene_entries` (upstream's mapping and
-    extrapolation, pure) and `update_scene_numbering` (the scene ordering,
-    run after each refresh; D77).
+  - `src/xem/`: TheXEM client (`xem_client.rs`), `scene_entries`
+    (`scene_numbers.rs`: upstream's mapping and extrapolation, pure) and
+    `update_scene_numbering` (`update.rs`: the scene ordering, run after
+    each refresh; D77).
   - `tests/support/`: fake TMDB server (also serves as a fake XEM) and
     `music_brainz.rs`, a fake MusicBrainz; `tests/refresh.rs`,
     `tests/movies.rs` and `tests/music_refresh.rs` (`db-tests`);
@@ -602,7 +616,8 @@ file updates its line here. Decision numbers (`D186`) point into
   several files' qualities), `src/profile_validation.rs`, `src/upgradable.rs`
   (`UpgradableSpecification`), `src/custom_format.rs` (conditions,
   matching, stored shape, presets; D27), `src/release_profile.rs` (term
-  matching and the release profile rules; D40).
+  matching and the release profile rules; D40), `src/regex_cache.rs`
+  (users' patterns compiled once per process; D179).
 - `crates/denkeeper-organizer/`: naming (D42): `src/naming_config.rs`
   (settings and their enums), `src/file_name_builder.rs` (upstream's
   `FileNameBuilder`), `src/title_forms.rs` (title forms and name
@@ -626,16 +641,24 @@ file updates its line here. Decision numbers (`D186`) point into
   client; D165); Lidarr's lists (D177): `src/music_lists.rs` (Lidarr,
   Custom, Headphones, Last.fm User and Tag, MusicBrainz Series),
   `src/music_import_list.rs`, `src/music_list_item.rs`;
+  `src/import_list_error.rs`;
   `tests/lists.rs`, `tests/movie_lists.rs` and `tests/music_lists.rs`
   against fake servers.
 - `crates/denkeeper-http/`: outbound HTTP settings every client shares:
   `src/outbound_proxy.rs` (the proxy in use, bypass rules; D97);
   `tests/proxied.rs` (fake HTTP and SOCKS5 proxies).
-- `crates/denkeeper-provider/`: provider settings as upstream's field lists
-  (`FieldDefinition`, masking, `read_fields`), shared by download clients and
-  indexers; `src/settings_rules.rs` (upstream's host and URL base rules).
+- `crates/denkeeper-provider/`: provider settings as upstream's field lists,
+  shared by download clients, indexers, connections and lists:
+  `src/field_definition.rs` (`FieldDefinition`, one field),
+  `src/settings_fields.rs` (to and from field lists, masking,
+  `read_fields`; upstream's `SchemaBuilder`), `src/settings_failure.rs`
+  (a value failing validation), `src/settings_rules.rs` (upstream's host
+  and URL base rules).
 - `crates/denkeeper-download/`: download clients (D22). `src/download_client.rs`
   (the client enum), `src/implementation.rs` (what `schema` lists),
+  `src/download_client_item.rs` (one download as a client reports it),
+  `src/download_client_error.rs`, `src/os_path.rs` (comparing a client's
+  paths, which may be another machine's),
   `src/transmission/` (RPC, settings and validator, item mapping),
   `src/qbittorrent/` (Web API v2, settings and validator, item mapping;
   D39), `src/sabnzbd/` (JSON API, settings and validator, item mapping;
@@ -648,7 +671,7 @@ file updates its line here. Decision numbers (`D186`) point into
   watch folder scan; D82), `src/nzb_fetch.rs` (fetching and checking NZBs),
   `src/remote_path.rs` (remote path mappings; D41),
   `src/torrent_info.rs` (info hashes, file names), `src/torrent_fetch.rs`;
-  `tests/support/` is the fake Transmission, `tests/qbittorrent.rs`,
+  `tests/support/` is the fake Transmission (`tests/transmission.rs`), `tests/qbittorrent.rs`,
   `tests/sabnzbd.rs`, `tests/nzbget.rs`, `tests/deluge.rs` and
   `tests/rtorrent.rs` have their own fakes.
 - `crates/denkeeper-notifications/`: connections (D37). `src/implementation.rs`
@@ -674,7 +697,12 @@ file updates its line here. Decision numbers (`D186`) point into
   (fetching, paging, test; RSS paged back to the last release seen,
   failures remembered per run; D192), `src/rss_mark.rs` (that mark),
   `src/cleanse_message.rs` (keys and tracker URLs out of errors; D192),
-  `src/search_criteria.rs` (Lidarr's `MusicSearchCriteria` too; D177); `tests/fixtures/` holds
+  `src/search_criteria.rs` (Lidarr's `MusicSearchCriteria` too; D177),
+  `src/release_info.rs` (one release from a feed), `src/xml_dates.rs`
+  (feed dates as upstream reads them), `src/indexer_error.rs`;
+  `tests/indexers.rs` (against the fake indexer), `tests/requests.rs`,
+  `tests/movie_requests.rs` and `tests/music_requests.rs` (upstream's
+  search and feed URL cases); `tests/fixtures/` holds
   upstream's feed files, `tests/support/` the fake indexer.
 - `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
@@ -686,11 +714,12 @@ file updates its line here. Decision numbers (`D186`) point into
     client settings rows (D53); `src/custom_filter.rs`: saved filters
     (D110); `src/auth.rs`: UI
     accounts, sessions and sign-in settings (D29).
-  - `src/library/`: tags (`tag.rs`), auto tagging rules (`auto_tag.rs`, D122), series, episodes (content without numbers; the
+  - `src/library/`: tags (`tag.rs`), auto tagging rules (`auto_tag.rs`, D122), series, episodes (`episode.rs`: content without numbers; the
     `display_*`, `episode_file_id` and `episode_file_quality_id` columns
     are trigger-kept copies, migrations 19 and 22; `season_statistics` and `ordering_statistics` are
-    trigger-kept too, migration 21), orderings and their entries, episode files and coverage,
-    extra files (`extra_file.rs`, D69)
+    trigger-kept too, migration 21), orderings and their entries (`ordering.rs`;
+    scene numbering's storage, `scene_numbering.rs`, D77), episode files and
+    coverage (`episode_file.rs`), extra files (`extra_file.rs`, D69)
     (D13, D14); `displayed_episodes`
     reads episodes through the display ordering; `library_view.rs` holds the
     batched API read views (D16); `root_folder.rs` the root folder rows (D17); `pending_add.rs` the add
@@ -710,6 +739,7 @@ file updates its line here. Decision numbers (`D186`) point into
     settings; D141; its metadata settings, D155), `movie_extra_file.rs` (their extras; D146),
     `movie_collection.rs` (collections, their tags and movies; D157),
     `movie_exclusion.rs` (import list exclusions; D159),
+    `movie_delay_profile.rs` and `movie_release_profile.rs` (D105),
     `movie_import_list.rs` (import lists, the sync level; D160),
     `movie_list_sync.rs` (their items and statuses, D161; the listed
     movies' TMDB details, D162),
@@ -752,18 +782,22 @@ file updates its line here. Decision numbers (`D186`) point into
     D130), stalled downloads and their setting (`stalled.rs`, D187), a deleted
     item's downloads (`deleted_downloads.rs`, D188), and tracked downloads (one poll per
     transaction, the queue read, state changes, grabs), remote path
-    mappings (D41).
+    mappings (D41); by file: `tracked_download.rs`, `download_file.rs` (a
+    download's files and what became of each; D8, D28),
+    `pending_release.rs` (D38), `remote_path_mapping.rs`.
   - `src/indexers/`: indexer rows, one copy per library, linked (D129),
-    and back-off status; `src/history/`:
-    history rows (event type an enum, quality as id and
+    and back-off status (`indexer_status.rs`); `src/history/`:
+    history rows (`history_entry.rs`; (event type an enum, quality as id and
     revision, JSON rebuilt from `qualities`, migration 23; older rows
     packed per series and year in `history_archive`, migration 24, read
-    together with recent ones); `src/blocklist/`: blocklist rows;
+    together with recent ones); `src/blocklist/`: blocklist rows
+    (`blocklist_entry.rs`);
     `src/profiles/`: quality definition, profile (with format scores),
     custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45), exclusions (D46) and what
     the sync keeps: items, statuses, the clean library settings (D47); `src/connections/`: connection rows (one copy per library, linked;
-    D131), the notification outbox, notice data and announced health issues (D37); `src/metadata/`: metadata
-    consumer rows, per library (D70, D148); `src/log_events.rs`: the database log (D124);
+    D131), the notification outbox (`outbox.rs`), notice data
+    (`notice_data.rs`) and announced health issues (`health_state.rs`; D37); `src/metadata/`: metadata
+    consumer rows, per library (`consumer.rs`; D70, D148); `src/log_events.rs`: the database log (D124);
     `src/health_dismissals.rs`: health issues hidden (D190);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
@@ -773,8 +807,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `tests/music_profiles.rs`, `tests/connections.rs` (connections and
     the notification outbox), `tests/naming.rs`: database suites
     (`db-tests` feature).
-- `tools/db-perf/`: synthetic library seed and the bench runner (D34).
-- `tools/compare/`: timing and memory scripts against upstream Sonarr
+- `tools/db-perf/`: synthetic library seed (`seed.sql`) and the bench runner (D34).
+- `tools/compare/`: timing and memory scripts (`bench.py`, `mem.py`) against upstream Sonarr
   (`docs/upstream-comparison.md`).
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
 - `docs/feature-research.md`: what upstream users ask for, with links and

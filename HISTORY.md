@@ -3632,3 +3632,10 @@ D180. The findings D179 left, fixed one commit each.
 - Tests: `folder_identity`'s unit tests, `artists_come_with_the_root_folders_defaults_and_their_folder`, `every_status_has_words`, `notices_say_what_was_done`, `tests/music_library_import.rs` (`unmapped_folders_are_identified_by_their_tags_and_names`, `confirmed_folders_are_added_with_the_root_folders_defaults`), `the_music_library_import_page_reviews_folders_before_adding`.
 - Written by a sub-agent in its own branch without builds; merged, built and tested once by the lead.
 
+
+## 2026-12-25: The docs brought up to date
+
+- `PROGRESS.md` rewritten: State says what Denkeeper does now (steps 0 to 22, D1 to D196), Next what is left; the old running list lives on in this file.
+- `PLAN.md`: the crates as built in place of the first plan's list; steps 8, 10, 13, 14, 16 to 22 and the later steps marked done.
+- `docs/code-map.md`: every module, test file and tool named (the API resources, provider, download, indexer, import list and profile files, the database folders' files, XEM, the tools' scripts); checked both ways against the tree.
+- `README.md`: imports from one page in the background, season packs first, Music > Library Import, the dry run's proof. `docs/usage.md`: the page list.

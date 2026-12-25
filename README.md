@@ -34,9 +34,11 @@ and works through that list of requests.
   that speak those APIs can talk to it.
 - **Imports from existing Sonarr, Radarr and Lidarr databases.** They bring
   over the library, its files, profiles, custom formats, indexers,
-  clients, connections and lists. Each import can first report what it
-  would create, update or skip. The old database is only read, never
-  changed.
+  clients, connections and lists, from one page that tells them apart.
+  Each import can first report what it would create, update or skip. The
+  settings come at once and the library follows in the background, with
+  a progress bar and what is being added. The old database is only read,
+  never changed.
 
 ### More than one version of a series or movie
 Keep a 4K and a 1080p copy, or a remux beside a smaller encode. Each
@@ -105,7 +107,8 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
 
 ### Trying things safely
 - **Dry run mode.** One switch restarts Denkeeper with the Linux kernel
-  (Landlock) refusing every write to disk. You can add a library, run
+  (Landlock) refusing every write to disk, proved by a test write at
+  start. You can add a library, run
   imports and searches, and System > Dry Run lists every move, rename,
   delete and grab it would have made. A good first step after importing
   from Sonarr, Radarr or Lidarr.
@@ -117,6 +120,11 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
 - **Rename previews** before a mass rename from select mode.
 
 ### Searching and the library
+- **Season packs before episodes.** A season search grabs the release
+  that covers the season before any lone episode, even a better one, so
+  a pilot listed beside the pack can't keep the pack from being grabbed.
+  A pack isn't refused because a few of its episodes are already
+  downloading.
 - **Your own words in interactive search**, plus previous and next
   episode links on the search page.
 - **Blocklist a release straight from the search results**
@@ -137,6 +145,9 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
 - **A warning before you leave a form you haven't saved.**
 
 ### Music
+- **Music that was never in Lidarr** is identified from its tags and
+  folder names on Music > Library Import; you review the matches before
+  any artist is added.
 - **Single-file albums with a cue sheet are cut into FLAC tracks**,
   losslessly, tagged from the sheet and imported like any album. This is
   Lidarr's most-asked-for import feature

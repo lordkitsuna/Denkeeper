@@ -3,15 +3,14 @@
 Roadmap in steps. Only the current step is detailed; later steps get detailed
 when they start. Decisions behind this plan: `docs/DECISIONS.md`.
 
-Planned crates (create each when its step starts):
-- `denkeeper-server`: binary; config, listeners, routing, API v5 handlers, UI pages.
-- `denkeeper-db`: sqlx pool, migrations, queries, job queue.
-- `sonarr-core`: domain types and state machines (series, episodes, files,
-  downloads, commands).
-- `denkeeper-api`: v5 DTOs matching `openapi.json`, conversions to and from core.
-- `denkeeper-parser`: release and file name parsing.
-- Later: `denkeeper-indexers`, `denkeeper-download-clients`, `denkeeper-metadata`,
-  `sonarr-import`, `denkeeper-notifications`, `sonarr-ui`.
+The crates as built (AGENTS.md lists their roles, `docs/code-map.md`
+their modules): `denkeeper-server` (the binary, routes, UI, services),
+`denkeeper-db`, `denkeeper-api`, `denkeeper-parser`, `denkeeper-matching`,
+`denkeeper-profiles`, `denkeeper-organizer`, `denkeeper-metadata`,
+`denkeeper-indexers`, `denkeeper-download`, `denkeeper-notifications`,
+`denkeeper-importlists`, `denkeeper-provider`, `denkeeper-http`. (The first
+plan had a `sonarr-core` domain crate and a separate UI crate; neither
+was made: the domain lives in the crates above, the UI in the server.)
 
 ## Step 0: bootstrap (done)
 License, docs, workspace skeleton, CI.
@@ -576,7 +575,7 @@ Upstream: `Download/CompletedDownloadService`,
   file, a rejected file blocking, a pack missing an episode still leaving
   the queue (D8), the disk scan adding and removing files.
 
-## Step 8: server-rendered UI
+## Step 8: server-rendered UI (done)
 Goal: the web UI, rendered by axum, looking like upstream's (v5 theme: the
 paper/ink palette, light and dark), with minimal JS (D5). Decision D29.
 Sub-steps, each its own PR (stacked):
@@ -772,7 +771,7 @@ append with trimming, one-day reads), `log_files.rs` (list, read, the
 Config: `[log] directory`, `file_retention_days`, `archive_level`,
 `zstd_command`.
 
-## Step 10: database performance pass (in progress)
+## Step 10: database performance pass (done)
 Decision D34. The schema is ours, but no pass had measured it at scale.
 10a (done): the seed, the bench and the baseline (`docs/db-performance.md`).
 10b (done): custom plans per run (G4), foreign key indexes (migration 17).
@@ -872,7 +871,7 @@ with a reason; never removed automatically.
   with other categories, downloading and completed folders the same, the
   library on another filesystem (hardlinks fail).
 
-## Step 13: connections (notifications) (D37)
+## Step 13: connections (notifications) (D37) (done)
 Upstream: `NzbDrone.Core/Notifications`, `Sonarr.Api.V5/Connections`.
 Order agreed with the owner: notifications, then language and indexer
 flag conditions, delay profiles, more download clients.
@@ -887,7 +886,7 @@ flag conditions, delay profiles, more download clients.
   complete, episode file delete, manual interaction.
 - 13c (done), the Sonarr import brings Discord and Webhook connections over.
 
-## Step 14: delay profiles (D38)
+## Step 14: delay profiles (D38) (done)
 Upstream: `NzbDrone.Core/Profiles/Delay`, `Download/Pending`,
 `DecisionEngine/Specifications/RssSync/DelaySpecification.cs`.
 - 14a (done): the profiles: migration 31, `/api/v5/delayprofile` with
@@ -902,7 +901,7 @@ Upstream: `NzbDrone.Core/Profiles/Delay`, `Download/Pending`,
 - 14d (done): `/api/v5/tag`, and Settings > Profiles for delay profiles
   with tags.
 
-## Later steps (order to be confirmed)
+## Later steps, including step 15 (done)
 Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet
 list's episodes for the same filters, minus the queue, searched a season
 at a time, longest-unsearched first; "Search All" on its page).
@@ -911,7 +910,7 @@ conditions (done, D27); delay profiles (step 14, done); more download
 clients (step 15, D39, done: qBittorrent, SABnzbd with the usenet grab,
 NZBGet).
 
-## Step 16: the owner's next four features
+## Step 16: the owner's next four features (done)
 In the owner's order:
 - 16a (done, D40): release profiles: required and ignored terms
   (substrings or `/regex/`), the air date restriction, season packs
@@ -945,7 +944,7 @@ In the owner's order:
   - Not ported (owner, 2026-12-09): AniList, MyAnimeList and other lists
     that need a sign-in or ids TMDB can't map.
 
-## Step 17: movies (Radarr) (D98)
+## Step 17: movies (Radarr) (D98) (done)
 The owner (2026-12-16): Denkeeper does what Radarr does too, beside the
 shows. Radarr's API v3 is served at `/api/v3` with the same API key; the
 UI gets Movies under Series and the movie settings. Reference: Radarr's
@@ -1127,7 +1126,7 @@ its own PR, in this order:
   - 17j3b (D176): import lists, metadata consumers, auto tagging.
   - 17j4 (D176): Settings > Import from Radarr.
 
-## Step 18: the Sonarr UI's missing tools (D108)
+## Step 18: the Sonarr UI's missing tools (D108) (done)
 The owner (2026-12-16), after looking at the live instance: the pages
 work, but much of upstream's frontend around them is missing. This step
 runs before 17e3. The plain table stays the series index's default
@@ -1173,7 +1172,7 @@ reference commit. Each part is its own PR:
 - 18h (D125): the UI settings in use: Light and Auto themes, colour-impaired
   mode, header colour.
 
-## Step 19: music (Lidarr) (D177)
+## Step 19: music (Lidarr) (D177) (done)
 The owner (2026-12-21): the last media type. Denkeeper does what Lidarr
 does, beside the shows and movies. Lidarr's API v1 is served at
 `/api/v1` with the same API key (no clash with `/api/v5` or `/api/v3`);
@@ -1293,7 +1292,7 @@ naming, profiles, lists). Each part is its own commit, in this order:
   consumers, auto tagging; 19l4 the page and `ImportLidarr`.
 
 
-## Step 20: several versions of a movie or series (D186)
+## Step 20: several versions of a movie or series (D186) (done)
 The owner (2026-12-23, D184): the most asked-for feature across
 Sonarr's and Radarr's trackers. An item keeps its main version, which
 is all the Sonarr and Radarr APIs show, and may have extra versions,
@@ -1327,7 +1326,7 @@ its own commit:
     `SeriesVersionsSearch` for a version's own search and its failed
     downloads.
 
-## Step 21: the rest of the owner's feature program (D184)
+## Step 21: the rest of the owner's feature program (D184) (done)
 In the owner's order, each its own commit:
 - 21a: stalled downloads (D187): a download Denkeeper grabbed that
   hasn't moved for the set minutes is failed as a failed download is.
@@ -1366,7 +1365,7 @@ In the owner's order, each its own commit:
   - 21e3: the download import and DownloadedAlbumsScan cut images.
     Done; step 21 is done.
 
-## Step 22: findings from installing on a real server
+## Step 22: findings from installing on a real server (D194 to D196) (done)
 Collected while the owner installs on a real server, and started once
 the list is complete.
 - 22a: a dry run's sandbox proven at start. The sandboxed child tries
