@@ -1446,5 +1446,7 @@ the list is complete.
   never been in Lidarr, so the artists must come from the files: their
   MusicBrainz tags where present, otherwise artist and album tags or
   folder names looked up on MusicBrainz, added with the root folder's
-  defaults. How it is offered (automatic as Lidarr, or a page to review
-  the matches first, as Series > Library Import) is the owner's choice.
+  defaults. The owner's choice (2026-12-25): a page to review the
+  matches first, as Series > Library Import: each unmatched folder with
+  the artist it was taken for, the user confirms or corrects each match
+  before anything is added, and nothing is added automatically.
