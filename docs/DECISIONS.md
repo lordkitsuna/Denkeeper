@@ -6964,5 +6964,8 @@ than a media server should hold.
 - **Agreed with Foxden's agent**: Foxden pulls (one cached episode list
   per series) and stays usable without Denkeeper; Denkeeper's NFOs, with
   `<uniqueid>` for tvdb, tmdb and Denkeeper's episode id, stay the
-  contract for ids. Later, if wanted: Denkeeper acting on Foxden's
+  contract for ids. Foxden reads a finished `EpisodeSearch`'s message
+  ("N episode(s) grabbed", upstream's, held by an api_v5 test) and its
+  status values: a change to either is told to Foxden. Later, if wanted:
+  Denkeeper acting on Foxden's
   watch-state webhooks, and a "moved from A to B" event.

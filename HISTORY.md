@@ -3660,4 +3660,5 @@ D180. The findings D179 left, fixed one commit each.
 
 - Settings > General makes, replaces or removes a limited API key (`host_settings.limited_api_key`, migration 132), for Foxden's gap check before autoplay: it reads the library in all three APIs and queues searches, and gets 403 elsewhere. Changes apply at once.
 - Agreed with the Foxden project's agent: Foxden pulls episode state with this key (optional on its side); Denkeeper's NFOs stay the id contract.
+- Foxden's side pushed (its P33.1 to P33.3): it reads the search message and command statuses, so D199 records them as a contract.
 - Tests: `the_limited_key_reads_the_library_and_queues_searches_only` (api_v5, every allowed route), `the_limited_api_key_is_made_replaced_and_removed_at_once` (ui), unit tests in `limited_key.rs` and `api_key.rs`.
