@@ -54,9 +54,35 @@ Denkeeper creates its tables itself on first start and upgrades them on
 every later start (migrations run before it serves). The role must own the
 database's `public` schema, which a database it owns does.
 
-A local Unix socket connection works too and needs no password, with peer
-or trust authentication for that role in `pg_hba.conf`:
-`postgres:///denkeeper?host=/run/postgresql`.
+**Several PostgreSQL versions installed?** Each server has its own socket
+folder and port, and `psql` without options talks to the default one,
+which may not be 19. Point the commands at the right server and check its
+version first:
+
+```sh
+sudo -u postgres psql -h /run/postgresql19 -p 5433 -c 'SELECT version();'
+sudo -u postgres psql -h /run/postgresql19 -p 5433 <<'SQL'
+CREATE ROLE denkeeper LOGIN PASSWORD 'choose-a-password';
+CREATE DATABASE denkeeper OWNER denkeeper;
+SQL
+```
+
+(`export PGHOST=/run/postgresql19 PGPORT=5433` does the same for every
+command in that shell.)
+
+A local Unix socket connection works too. In the URL, the socket folder
+and everything else go in the query, after `?`, not between `@` and `/`:
+
+```text
+postgres:///denkeeper?host=/run/postgresql
+postgres:///denkeeper?host=/run/postgresql19&port=5433&user=denkeeper&password=secret
+```
+
+The port still counts over a socket: it names the socket's file
+(`.s.PGSQL.5433`). With peer or trust authentication for that role in
+`pg_hba.conf`, leave the password out. A password with `@ & / # % + ?` or
+spaces in it is percent-encoded (`@` is `%40`, `&` is `%26`, `/` is `%2F`,
+`#` is `%23`, `%` is `%25`, `+` is `%2B`).
 
 ## 3. Create a user and folders
 
@@ -83,6 +109,15 @@ url_base = ""            # or "/sonarr" etc. when served under a sub-path
 [log]
 directory = "/var/lib/denkeeper/log"
 ```
+
+The file is TOML: text, network ranges included, goes in quotes, so a list
+of proxies is `trusted_networks = ["10.0.3.0/24", "10.0.4.0/24"]`.
+
+Give the log folder as an absolute path. A relative one, like the default
+`log`, is inside the working folder, which is `/` for a systemd service
+without `WorkingDirectory=`; Denkeeper then can't make it and logs only to
+the journal (the example unit sets the working folder to
+`/var/lib/denkeeper`).
 
 Keep secrets out of the file where you can and pass them as environment
 variables instead (systemd's `EnvironmentFile=` with a file only root can
@@ -128,7 +163,10 @@ journalctl -u denkeeper -f
 ```
 
 The unit puts the socket in `/run/denkeeper/` (a setgid directory owned by
-the `denkeeper` group). Denkeeper starts even before the database is up: it
+the `denkeeper` group) and works in `/var/lib/denkeeper`, which systemd
+makes for the `denkeeper` user. If your PostgreSQL's unit isn't called
+`postgresql.service` (several versions installed, say), name yours in its
+`After=` line. Denkeeper starts even before the database is up: it
 waits for it, then runs the migrations.
 
 **Without nginx**, listen on TCP instead: set `tcp_bind = "0.0.0.0:8989"`

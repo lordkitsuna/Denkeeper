@@ -3599,3 +3599,7 @@ D180. The findings D179 left, fixed one commit each.
 
 - `write_sandbox::{prove, ProbeFolder}`: the supervisor's restricted thread tries a write it must refuse before starting the child; one that goes through makes the mode Unavailable.
 - Tests: `a_write_that_goes_through_disproves_the_sandbox`, `a_probe_folder_is_removed_with_what_was_written`, `a_probe_folder_isnt_made_in_the_log_folder`, and the restricted-thread test proving its sandbox.
+
+## 2026-12-25: The install guide's gaps (D194, 22b)
+
+- `docs/install.md`: several PostgreSQL servers, socket URLs with a port and percent-encoded passwords, quoted `trusted_networks`, an absolute log folder. `docs/config.example.toml` says the same at each key; `docs/denkeeper.example.service` sets `StateDirectory=` and `WorkingDirectory=`.

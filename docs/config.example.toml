@@ -20,7 +20,8 @@ socket_mode = "0660"
 url_base = "/sonarr"
 
 # Proxies whose X-Forwarded-* headers are believed, besides loopback and the
-# Unix socket (always trusted). Addresses or CIDR networks.
+# Unix socket (always trusted). Addresses or CIDR networks, each in quotes:
+# trusted_networks = ["10.0.3.0/24", "192.0.2.7"]
 # DENKEEPER_TRUSTED_NETWORKS (comma-separated)
 trusted_networks = []
 
@@ -34,7 +35,9 @@ allowed_hosts = []
 [database]
 # PostgreSQL 19 or newer. Holds the password, so prefer the environment
 # variable over the file, and keep the file private if you put it here.
-# A Unix socket works too: postgres:///sonarr?host=/run/postgresql
+# A Unix socket works too, with the folder (and port, user, password) in the
+# query: postgres:///sonarr?host=/run/postgresql19&port=5433&user=sonarr
+# Percent-encode a password's special characters (@ is %40, & is %26).
 # DENKEEPER_DATABASE_URL
 # url = "postgres://sonarr:password@127.0.0.1:5432/sonarr"
 
@@ -81,7 +84,9 @@ max_connections = 10
 # DENKEEPER_LOG_LEVEL
 level = "info"
 # Daily log files (denkeeper.YYYY-MM-DD.txt) and archive.log.zst live here.
-# Empty turns log files off. DENKEEPER_LOG_DIRECTORY
+# Empty turns log files off. A relative path is inside the working folder
+# (/ for a systemd service without WorkingDirectory=), so give an absolute
+# one. DENKEEPER_LOG_DIRECTORY
 # directory = "log"
 # Days a log file stays as is before it is compressed into archive.log.zst
 # (one zstd frame per day; zstdcat and zstdgrep read the archive).

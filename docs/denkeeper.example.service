@@ -4,6 +4,7 @@
 
 [Unit]
 Description=Denkeeper
+# Name your PostgreSQL's unit if it's called something else.
 After=network-online.target postgresql.service
 Wants=network-online.target
 
@@ -13,6 +14,10 @@ Group=denkeeper
 ExecStart=/usr/local/bin/denkeeper --config /etc/denkeeper/config.toml
 RuntimeDirectory=denkeeper
 RuntimeDirectoryMode=2750
+# /var/lib/denkeeper, the denkeeper user's; relative paths in the config
+# (the default log folder "log") are inside it.
+StateDirectory=denkeeper
+WorkingDirectory=/var/lib/denkeeper
 Environment=DENKEEPER_SOCKET_PATH=/run/denkeeper/denkeeper.sock
 # glibc's allocator keeps one heap per thread and hands little of it back
 # after a burst of large responses. Two arenas and earlier trimming cut what

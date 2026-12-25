@@ -6708,3 +6708,10 @@ turned up, collected first and then worked through.
   warns about and System > Dry Run shows. The folder and anything
   written in it are removed once the child has started. If the folder
   can't be made, the kernel's answer stands and stderr says why.
+- **The install guide's gaps (22b).** TOML lists of quoted strings for
+  `trusted_networks`; socket URLs with the folder, port, user and
+  password in the query and percent-encoded passwords; `psql -h -p`
+  when several PostgreSQL servers are installed; an absolute log
+  folder, since a relative one is inside the working folder (`/` for
+  a service). The example unit now sets `StateDirectory=` and
+  `WorkingDirectory=/var/lib/denkeeper`, so the default `log` works.
