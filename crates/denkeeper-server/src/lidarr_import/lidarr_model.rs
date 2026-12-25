@@ -100,7 +100,7 @@ pub struct LidarrMetadataProfile {
 
 /// An artist with what Lidarr knows of it (`Artists` and its
 /// `ArtistMetadata`); profile and tag ids are Lidarr's.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LidarrArtist {
     pub id: i32,
     pub artist_metadata_id: i32,
@@ -109,7 +109,7 @@ pub struct LidarrArtist {
     pub path: String,
     pub monitored: bool,
     /// API v1's `NewItemMonitorTypes` name.
-    pub monitor_new_items: &'static str,
+    pub monitor_new_items: String,
     pub quality_profile_id: i32,
     pub metadata_profile_id: i32,
     pub tags: Vec<i32>,
@@ -117,7 +117,7 @@ pub struct LidarrArtist {
 }
 
 /// An album's monitoring as Lidarr has it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LidarrAlbum {
     pub id: i32,
     pub artist_metadata_id: i32,
@@ -130,7 +130,7 @@ pub struct LidarrAlbum {
 }
 
 /// A track file with the MusicBrainz ids of the tracks it holds.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LidarrTrackFile {
     pub id: i32,
     /// Lidarr's album id.
@@ -709,7 +709,8 @@ async fn read_library(database: &SonarrDatabase, data: &mut LidarrData) -> Resul
             name: text(&row, "Name").unwrap_or_default(),
             path: text(&row, "Path").unwrap_or_default(),
             monitored: flag(&row, "Monitored"),
-            monitor_new_items: new_item_monitor_option(optional_i64(&row, "MonitorNewItems")),
+            monitor_new_items: new_item_monitor_option(optional_i64(&row, "MonitorNewItems"))
+                .to_owned(),
             quality_profile_id: int(&row, "QualityProfileId"),
             metadata_profile_id: int(&row, "MetadataProfileId"),
             tags: ids(&json(&row, "Tags")),

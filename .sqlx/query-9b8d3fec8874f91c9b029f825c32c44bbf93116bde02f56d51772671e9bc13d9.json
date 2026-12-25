@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM commands\n                          WHERE name = 'ImportLibrary'\n                            AND body = jsonb_build_object('runId', $1::integer)\n                            AND status IN ('queued', 'started'))\n           AS \"queued!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "queued!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9b8d3fec8874f91c9b029f825c32c44bbf93116bde02f56d51772671e9bc13d9"
+}

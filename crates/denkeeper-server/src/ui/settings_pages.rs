@@ -112,19 +112,9 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
         ),
         ("UI", "/settings/ui", "Dates, times and calendar"),
         (
-            "Import from Sonarr",
+            "Import",
             "/settings/import",
-            "Series and settings from a Sonarr database",
-        ),
-        (
-            "Import from Radarr",
-            "/settings/movies/import",
-            "Movies and settings from a Radarr database",
-        ),
-        (
-            "Import from Lidarr",
-            "/settings/music/import",
-            "Artists and settings from a Lidarr database",
+            "Series, movies, music and settings from a Sonarr, Radarr or Lidarr database",
         ),
     ]
     .into_iter()

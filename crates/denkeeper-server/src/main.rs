@@ -552,6 +552,21 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             database.pool().clone(),
             musicbrainz.clone(),
         );
+        // The imports' libraries, added in the background (D194); runs a
+        // stop interrupted go on.
+        denkeeper_server::import_job::library_job::register(
+            &mut registry,
+            database.pool().clone(),
+            denkeeper_server::import_job::library_job::LibraryClients {
+                tmdb: tmdb.clone(),
+                musicbrainz: musicbrainz.clone(),
+            },
+        );
+        match denkeeper_server::import_job::library_job::resume(database.pool()).await {
+            Ok(0) => {}
+            Ok(runs) => tracing::info!(runs, "imports: adding their libraries again"),
+            Err(error) => tracing::warn!(%error, "imports: their libraries weren't resumed"),
+        }
         // The music lists need MusicBrainz too (D177).
         denkeeper_server::commands::register_import_list_sync(
             &mut registry,

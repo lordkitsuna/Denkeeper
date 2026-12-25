@@ -691,3 +691,226 @@ async fn a_stale_tmdb_id_is_found_again_by_tvdb_id(pool: PgPool) {
     .unwrap();
     assert_eq!(tmdb_ids, ["2045"]);
 }
+
+/// From the page (D194): the import writes the settings and stages the
+/// series, finishing at once; the background job adds them, picking up
+/// an item a stop left half done, and ends the run. A series an earlier
+/// try added is left as it is. Another import waits while one adds its
+/// library, and the next start queues an unfinished one again.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
+    use std::sync::Arc;
+
+    use denkeeper_server::import_job::import_progress::ImportProgress;
+    use denkeeper_server::import_job::library_job::{
+        self, LibraryClients, after_import, run_library,
+    };
+    use denkeeper_server::sonarr_import::import_run::run_import_with;
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    let tmdb = Arc::new(tmdb_client(&fake));
+    let progress = ImportProgress::start(&pool, "sonarr", false, None, path.to_str().unwrap())
+        .await
+        .unwrap();
+    let run_id = progress.run_id().unwrap();
+
+    let report = run_import_with(&pool, Some(&tmdb), &path, "sqlite3", false, &progress)
+        .await
+        .unwrap();
+    assert_eq!(report.staged, 2);
+    let text = report.text();
+    assert!(
+        text.contains("2 series to add from TMDB: they're being added in the background"),
+        "{text}"
+    );
+    let series: i64 = sqlx::query_scalar("SELECT count(*) FROM series")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(series, 0, "the series wait for the job");
+    let tags: i64 = sqlx::query_scalar("SELECT count(*) FROM tags")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tags, 2, "the settings came at once");
+    let staged: Vec<(String, String)> = sqlx::query_as(
+        "SELECT title, status FROM import_items WHERE run_id = $1 ORDER BY position",
+    )
+    .bind(run_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        staged,
+        [
+            ("Kim Possible".to_owned(), "pending".to_owned()),
+            ("One Piece".to_owned(), "pending".to_owned())
+        ]
+    );
+    let kim_payload: serde_json::Value =
+        sqlx::query_scalar("SELECT payload FROM import_items WHERE run_id = $1 AND position = 0")
+            .bind(run_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    after_import(&pool, &progress, &text, report.staged)
+        .await
+        .unwrap();
+    let (stage, kept): (String, Option<String>) =
+        sqlx::query_as("SELECT stage, report FROM import_runs WHERE id = $1")
+            .bind(run_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stage, "library");
+    assert_eq!(kept.as_deref(), Some(text.as_str()));
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commands WHERE name = 'ImportLibrary' AND body = $1
+           AND status = 'queued'",
+    )
+    .bind(library_job::command_body(run_id))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(queued, 1, "the job is queued");
+    assert!(
+        denkeeper_db::imports::library_queued(&pool, run_id)
+            .await
+            .unwrap()
+    );
+    // A second import waits; a dry run doesn't add, so it may go on.
+    let refused = library_job::refuse_while_adding(&pool, "sonarr")
+        .await
+        .unwrap_err();
+    assert!(
+        refused.message.contains("still adding"),
+        "{}",
+        refused.message
+    );
+    library_job::refuse_while_adding(&pool, "radarr")
+        .await
+        .unwrap();
+    // A start queues it again only once.
+    assert_eq!(library_job::resume(&pool).await.unwrap(), 1);
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM commands WHERE name = 'ImportLibrary'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, 1);
+
+    // A stop left the first item working.
+    sqlx::query("UPDATE import_items SET status = 'working' WHERE run_id = $1 AND position = 0")
+        .bind(run_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let clients = LibraryClients {
+        tmdb: Some(tmdb.clone()),
+        musicbrainz: None,
+    };
+    let summary = run_library(&pool, &clients, run_id).await.unwrap();
+    assert_eq!(summary, "Added the import's 2 series");
+    let items: Vec<(String, String, serde_json::Value)> = sqlx::query_as(
+        "SELECT status, outcome, payload FROM import_items WHERE run_id = $1 ORDER BY position",
+    )
+    .bind(run_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(items[0].0, "done");
+    assert!(
+        items[0]
+            .1
+            .contains("Kim Possible added: 3 of 3 episodes matched, 1 of 1 files linked"),
+        "{}",
+        items[0].1
+    );
+    assert_eq!(items[0].2, json!({}), "a finished item's payload goes");
+    assert_eq!(items[1].0, "done", "{}", items[1].1);
+    let with_file: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM episodes e JOIN series s ON s.id = e.series_id
+         WHERE s.title = 'Kim Possible' AND e.episode_file_id IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(with_file, 2, "its file came, as an inline import's does");
+    let (stage, finished, kept): (String, bool, Option<String>) = sqlx::query_as(
+        "SELECT stage, finished_at IS NOT NULL, report FROM import_runs WHERE id = $1",
+    )
+    .bind(run_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((stage.as_str(), finished), ("done", true));
+    assert_eq!(kept.as_deref(), Some(text.as_str()), "the report stays");
+    assert!(
+        run_library(&pool, &clients, run_id)
+            .await
+            .unwrap()
+            .contains("has finished already")
+    );
+    library_job::refuse_while_adding(&pool, "sonarr")
+        .await
+        .unwrap();
+
+    // Tried again after an earlier try added it: left as it is.
+    let again =
+        denkeeper_server::sonarr_import::apply_library::add_staged(&pool, &tmdb, &kim_payload)
+            .await;
+    assert_eq!(again.failures, 0);
+    assert!(
+        again.lines[0].contains("Kim Possible: already in Denkeeper"),
+        "{:?}",
+        again.lines
+    );
+    let kims: i64 = sqlx::query_scalar("SELECT count(*) FROM series WHERE title = 'Kim Possible'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kims, 1);
+}
+
+/// A database from another program is refused before anything is read,
+/// naming the program it is from (D194).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn another_programs_database_is_refused(pool: PgPool) {
+    use denkeeper_server::radarr_import::radarr_run::run_radarr_import;
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let error = run_radarr_import(&pool, None, &path, "sqlite3", true)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "this is a Sonarr database, not Radarr's: choose Sonarr as the program, or give Radarr's database"
+    );
+    let error = denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import(
+        &pool, None, &path, "sqlite3", true,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("not Lidarr's"), "{error}");
+    let other = folder.path().join("other.db");
+    let made = std::process::Command::new("sqlite3")
+        .arg(&other)
+        .arg("CREATE TABLE Notes (Id INTEGER);")
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let error = dry_run(&pool, None, &other, "sqlite3").await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("this isn't a Sonarr, Radarr or Lidarr database"),
+        "{error}"
+    );
+}

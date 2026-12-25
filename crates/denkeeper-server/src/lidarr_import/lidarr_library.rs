@@ -10,25 +10,43 @@
 //! as for any added artist, for covers, auto tags and the folder scan;
 //! the worker runs it, at the next start after a command-line import. An
 //! artist is one unit: if adding it fails, the log says so and the next
-//! goes on.
+//! goes on. An import from the page stages its artists
+//! ([`stage_music_library`]) and the background job adds them
+//! ([`add_staged`], D194).
 
 use denkeeper_db::music::{self, AlbumEdit, NewTrackFile};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use serde_json::Value;
 
-use super::lidarr_model::{LidarrArtist, LidarrData};
+use super::lidarr_model::{LidarrAlbum, LidarrArtist, LidarrData, LidarrTrackFile};
 use super::lidarr_plan::LidarrPlan;
 use super::lidarr_run::LidarrIds;
 use crate::disk;
+use crate::import_job::library_job::ItemResult;
 use crate::movie_collections::queued;
 use crate::music_artists::{self, ArtistAddChoices, ArtistAddError, ArtistFolder};
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
 use crate::sonarr_import::import_plan::Action;
 
-/// Adds the artists and exclusions the plan creates. Without MusicBrainz
-/// no artist can be added.
+/// An artist staged for adding (D194, 22c): Lidarr's, its albums and
+/// track files as Lidarr has them, Lidarr's ids as Denkeeper's, and the
+/// music's first profiles for one whose profile didn't come.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StagedArtist {
+    /// The plan's name for it.
+    pub name: String,
+    pub artist: LidarrArtist,
+    pub albums: Vec<LidarrAlbum>,
+    pub track_files: Vec<LidarrTrackFile>,
+    pub ids: LidarrIds,
+    pub first_quality: Option<i32>,
+    pub first_metadata: Option<i32>,
+}
+
+/// Adds the artists and exclusions the plan creates, one after another.
+/// Without MusicBrainz no artist can be added.
 ///
 /// # Errors
 /// The database's, where nothing can go on.
@@ -40,45 +58,97 @@ pub async fn apply_music_library(
     ids: &LidarrIds,
     log: &mut ImportLog,
 ) -> Result<(), ImportError> {
+    let staged = stage_music_library(pool, musicbrainz.is_some(), data, plan, ids, log).await?;
+    if let Some(client) = musicbrainz {
+        for artist in staged {
+            add_staged_artist(pool, client, artist).await.into_log(log);
+        }
+    }
+    apply_music_exclusions(pool, data, plan, log).await;
+    Ok(())
+}
+
+/// The artists the plan creates, each with what adding it needs.
+/// Without MusicBrainz (`has_musicbrainz` false) there are none, and the
+/// log says why.
+///
+/// # Errors
+/// The database's.
+pub async fn stage_music_library(
+    pool: &PgPool,
+    has_musicbrainz: bool,
+    data: &LidarrData,
+    plan: &LidarrPlan,
+    ids: &LidarrIds,
+    log: &mut ImportLog,
+) -> Result<Vec<StagedArtist>, ImportError> {
     let to_add: Vec<_> = plan
         .artists
         .iter()
         .filter(|artist| artist.item.action == Action::Create)
         .collect();
-    match musicbrainz {
-        None if !to_add.is_empty() => log.failed(format!(
+    if to_add.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !has_musicbrainz {
+        log.failed(format!(
             "{} artists: adding needs MusicBrainz, whose client couldn't be set up",
             to_add.len()
-        )),
-        None => {}
-        Some(client) => {
-            // A profile that didn't come: the music's first.
-            let first_quality = music::music_quality_profiles(pool)
-                .await?
-                .iter()
-                .map(|profile| profile.id)
-                .min();
-            let first_metadata = music::music_metadata_profiles(pool)
-                .await?
-                .iter()
-                .map(|profile| profile.id)
-                .min();
-            let defaults = (first_quality, first_metadata);
-            for planned in to_add {
-                let Some(artist) = data
-                    .artists
-                    .iter()
-                    .find(|artist| artist.id == planned.lidarr_id)
-                else {
-                    continue;
-                };
-                match add_artist(pool, client, data, ids, defaults, artist, log).await {
-                    Ok(line) => log.done(format!("Artist {}: {line}", planned.item.name)),
-                    Err(reason) => log.failed(format!("artist {}: {reason}", planned.item.name)),
-                }
-            }
-        }
+        ));
+        return Ok(Vec::new());
     }
+    // A profile that didn't come: the music's first.
+    let first_quality = music::music_quality_profiles(pool)
+        .await?
+        .iter()
+        .map(|profile| profile.id)
+        .min();
+    let first_metadata = music::music_metadata_profiles(pool)
+        .await?
+        .iter()
+        .map(|profile| profile.id)
+        .min();
+    let mut staged = Vec::new();
+    for planned in to_add {
+        let Some(artist) = data
+            .artists
+            .iter()
+            .find(|artist| artist.id == planned.lidarr_id)
+        else {
+            continue;
+        };
+        let albums: Vec<LidarrAlbum> = data
+            .albums
+            .iter()
+            .filter(|album| album.artist_metadata_id == artist.artist_metadata_id)
+            .cloned()
+            .collect();
+        let track_files = data
+            .track_files
+            .iter()
+            .filter(|file| albums.iter().any(|album| album.id == file.album_id))
+            .cloned()
+            .collect();
+        staged.push(StagedArtist {
+            name: planned.item.name.clone(),
+            artist: artist.clone(),
+            albums,
+            track_files,
+            ids: ids.clone(),
+            first_quality,
+            first_metadata,
+        });
+    }
+    Ok(staged)
+}
+
+/// The import list exclusions the plan creates.
+pub async fn apply_music_exclusions(
+    pool: &PgPool,
+    data: &LidarrData,
+    plan: &LidarrPlan,
+    log: &mut ImportLog,
+) {
     for (exclusion, item) in data.exclusions.iter().zip(&plan.exclusions) {
         if item.action != Action::Create {
             continue;
@@ -88,7 +158,44 @@ pub async fn apply_music_library(
             Err(error) => log.failed(format!("import list exclusion {}: {error}", item.name)),
         }
     }
-    Ok(())
+}
+
+/// Adds one artist staged by [`stage_music_library`] and kept as JSON:
+/// the background job's unit.
+pub async fn add_staged(pool: &PgPool, client: &MusicBrainzClient, payload: &Value) -> ItemResult {
+    match serde_json::from_value::<StagedArtist>(payload.clone()) {
+        Ok(artist) => add_staged_artist(pool, client, artist).await,
+        Err(error) => ItemResult::failed(format!("its staged data is unreadable: {error}")),
+    }
+}
+
+async fn add_staged_artist(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    staged: StagedArtist,
+) -> ItemResult {
+    let data = LidarrData {
+        albums: staged.albums,
+        track_files: staged.track_files,
+        ..LidarrData::default()
+    };
+    let defaults = (staged.first_quality, staged.first_metadata);
+    let mut log = ImportLog::default();
+    match add_artist(
+        pool,
+        client,
+        &data,
+        &staged.ids,
+        defaults,
+        &staged.artist,
+        &mut log,
+    )
+    .await
+    {
+        Ok(line) => log.done(format!("Artist {}: {line}", staged.name)),
+        Err(reason) => log.failed(format!("artist {}: {reason}", staged.name)),
+    }
+    ItemResult::from_log(log)
 }
 
 /// One artist: added, refreshed, its albums' monitoring and its files.
@@ -125,7 +232,7 @@ async fn add_artist(
     let choices = ArtistAddChoices {
         folder: ArtistFolder::Path(disk::clean_path(&artist.path)),
         monitored: artist.monitored,
-        monitor_new_items: artist.monitor_new_items.to_owned(),
+        monitor_new_items: artist.monitor_new_items.clone(),
         quality_profile_id,
         metadata_profile_id,
         tags,

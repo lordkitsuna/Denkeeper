@@ -22,17 +22,18 @@ use denkeeper_profiles::music_profiles::{add_missing_qualities, validate_music_p
 
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, Registry};
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
-use serde::Deserialize;
 
-use super::lidarr_library::apply_music_library;
+use super::lidarr_library::{apply_music_exclusions, apply_music_library, stage_music_library};
 use super::lidarr_model::{LidarrData, LidarrQualityProfile, read_lidarr};
 use super::lidarr_plan::{LidarrPlan, MusicExisting, plan_lidarr_import};
 use super::lidarr_providers::{apply_music_lists_and_rules, apply_music_providers};
+use crate::commands::{ImportArguments, end_import, start_import};
+use crate::import_job::import_progress::ImportProgress;
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
 use crate::sonarr_import::import_plan::{Action, release_profile_key, remote_path_key};
 use crate::sonarr_import::sonarr_model::SonarrCustomFormat;
-use crate::sonarr_import::sqlite_reader::SonarrDatabase;
+use crate::sonarr_import::sqlite_reader::{Program, SonarrDatabase};
 
 /// What an import found and did.
 #[derive(Debug, Clone)]
@@ -40,6 +41,8 @@ pub struct LidarrReport {
     pub plan: LidarrPlan,
     /// `None` for a dry run.
     pub log: Option<ImportLog>,
+    /// Artists staged for the background job (D194).
+    pub staged: usize,
 }
 
 impl LidarrReport {
@@ -55,6 +58,12 @@ impl LidarrReport {
                     text.push_str(line);
                     text.push('\n');
                 }
+                if self.staged > 0 {
+                    text.push_str(&format!(
+                        "{} artists to add from MusicBrainz: they're being added in the background, a few at a time.\n",
+                        self.staged
+                    ));
+                }
                 text.push_str(&match log.failures {
                     0 => "Imported.".to_owned(),
                     n => format!(
@@ -68,7 +77,7 @@ impl LidarrReport {
 }
 
 /// Lidarr's ids to Denkeeper's, for what later steps refer to.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LidarrIds {
     pub tags: HashMap<i32, i32>,
     pub custom_formats: HashMap<i32, i32>,
@@ -89,8 +98,37 @@ pub async fn run_lidarr_import(
     sqlite_command: &str,
     dry_run_only: bool,
 ) -> Result<LidarrReport, ImportError> {
+    run_lidarr_import_with(
+        pool,
+        musicbrainz,
+        lidarr_db,
+        sqlite_command,
+        dry_run_only,
+        &ImportProgress::untracked(),
+    )
+    .await
+}
+
+/// [`run_lidarr_import`], reporting to `progress`. With a tracked run,
+/// the artists are staged in it for the background job instead of added
+/// (D194); the caller queues the job.
+///
+/// # Errors
+/// The database can't be read, or the music library's can't.
+pub async fn run_lidarr_import_with(
+    pool: &PgPool,
+    musicbrainz: Option<&MusicBrainzClient>,
+    lidarr_db: &Path,
+    sqlite_command: &str,
+    dry_run_only: bool,
+    progress: &ImportProgress,
+) -> Result<LidarrReport, ImportError> {
     let database = SonarrDatabase::open(lidarr_db, sqlite_command).await?;
+    database.expect_program(Program::Lidarr).await?;
     let data = read_lidarr(&database).await?;
+    progress
+        .stage("planning", "Comparing with what Denkeeper has")
+        .await;
     let mut existing = music_existing(pool).await?;
     let local_paths: Vec<String> = data
         .remote_path_mappings
@@ -110,33 +148,55 @@ pub async fn run_lidarr_import(
     .unwrap_or_default();
     let plan = plan_lidarr_import(&data, &existing);
     if dry_run_only {
-        return Ok(LidarrReport { plan, log: None });
+        return Ok(LidarrReport {
+            plan,
+            log: None,
+            staged: 0,
+        });
     }
+    progress
+        .stage(
+            "settings",
+            "Settings, profiles, indexers, download clients, connections and lists",
+        )
+        .await;
     let mut log = ImportLog::default();
     let ids = apply_music_settings(pool, &data, &plan, &mut log).await?;
     let indexer_ids = apply_music_providers(pool, &data, &plan, &ids, &mut log).await?;
     apply_release_profiles(pool, &data, &plan, &ids, &indexer_ids, &mut log).await;
     apply_music_lists_and_rules(pool, &data, &plan, &ids, &mut log).await?;
-    apply_music_library(pool, musicbrainz, &data, &plan, &ids, &mut log).await?;
-    tracing::info!(failures = log.failures, "Lidarr import finished");
+    let mut staged = 0;
+    match progress.run_id() {
+        None => apply_music_library(pool, musicbrainz, &data, &plan, &ids, &mut log).await?,
+        Some(run_id) => {
+            let artists =
+                stage_music_library(pool, musicbrainz.is_some(), &data, &plan, &ids, &mut log)
+                    .await?;
+            let items: Vec<(String, serde_json::Value)> = artists
+                .iter()
+                .map(|artist| {
+                    (
+                        artist.name.clone(),
+                        serde_json::to_value(artist).unwrap_or_default(),
+                    )
+                })
+                .collect();
+            denkeeper_db::imports::stage_items(pool, run_id, &items).await?;
+            staged = items.len();
+            apply_music_exclusions(pool, &data, &plan, &mut log).await;
+        }
+    }
+    tracing::info!(failures = log.failures, staged, "Lidarr import finished");
     Ok(LidarrReport {
         plan,
         log: Some(log),
+        staged,
     })
 }
 
-/// `ImportLidarrCommand`'s body, as `ImportSonarr`'s.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ImportArguments {
-    path: String,
-    #[serde(default)]
-    dry_run: bool,
-}
-
-/// Registers `ImportLidarr` (`path`, `dryRun`): the import run by the
-/// worker, its report the command's message, as `ImportRadarr` (D176).
-/// Long running, so exclusive commands wait.
+/// Registers `ImportLidarr` (`path`, `dryRun`, as `ImportSonarr`'s): the
+/// import run by the worker, its report the command's message, as
+/// `ImportRadarr` (D176). Long running, so exclusive commands wait.
 pub fn register(
     registry: &mut Registry,
     pool: PgPool,
@@ -160,16 +220,18 @@ async fn import_lidarr(
 ) -> HandlerResult {
     let arguments: ImportArguments = serde_json::from_value(command.body.clone())
         .map_err(|error| CommandError::new(format!("ImportLidarr needs a path: {error}")))?;
-    let report = run_lidarr_import(
+    let progress = start_import(pool, "lidarr", &arguments, command).await?;
+    let result = run_lidarr_import_with(
         pool,
         musicbrainz,
         Path::new(&arguments.path),
         "sqlite3",
         arguments.dry_run,
+        &progress,
     )
     .await
-    .map_err(|error| CommandError::new(format!("Importing from Lidarr failed: {error}")))?;
-    Ok(Some(report.text()))
+    .map(|report| (report.text(), report.staged));
+    end_import(pool, &progress, "Lidarr", result).await
 }
 
 /// What the music library already has, as the plan compares it.

@@ -284,9 +284,10 @@ file updates its line here. Decision numbers (`D186`) point into
     D44),
     `custom_format_pages.rs` (formats and their conditions; the shows',
     the movies' or the music's by `Library`, D104, D177),
-    `import_page.rs` (Settings > Import from Sonarr, D35; from
-    Radarr at `/settings/movies/import`, D176; from Lidarr at
-    `/settings/music/import`, D177),
+    `import_page.rs` (Settings > Import for Sonarr, Radarr and Lidarr,
+    D35, D176, D177: the program chosen, a run's progress, recent runs,
+    Continue; the old `/settings/movies/import` and
+    `/settings/music/import` lead there; D194),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `dry_run_page.rs` (System > Dry Run and Settings > General's switch;
     D178),
@@ -320,6 +321,13 @@ file updates its line here. Decision numbers (`D186`) point into
     clients and connections, validated as the API saves them), `import_run.rs` (a whole
     import and its report; `--import-sonarr`), `test_fixture.rs` (a Sonarr v4 schema,
     `tests/fixtures/sonarr-v4-schema.sql`, with sample rows).
+    `sqlite_reader.rs` also tells which program a database is from.
+  - `src/import_job/`: an import's progress and its library added in
+    the background (D194): `import_progress.rs` (`ImportProgress`: the
+    run's stage and what it's on, written to `import_runs`; untracked
+    for the CLI and tests), `library_job.rs` (`ImportLibrary`: the
+    staged series, movies and artists added four at a time, resumed
+    after a restart; a second import refused meanwhile).
   - `src/radarr_import/`: importing a Radarr database into the movies'
     library (D176), on the Sonarr import's reader and plan items:
     `radarr_model.rs` (Radarr's tables typed), `radarr_plan.rs` (the
@@ -710,6 +718,9 @@ file updates its line here. Decision numbers (`D186`) point into
     the metadata consumers' files),
     `music_naming.rs` (Lidarr's naming
     settings row).
+  - `src/imports.rs`: import runs and their staged library items
+    (`import_runs`, `import_items`, migration 129; D194): claimed with
+    `SKIP LOCKED`, counts and outcomes for the page.
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim;
     pausing and cancelling all, D191).

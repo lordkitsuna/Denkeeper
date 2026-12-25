@@ -19,7 +19,7 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use crate::ui::ui_state::UiState;
 
 /// Topics the database announces; anything else on the channel is ignored.
-const TOPICS: &[&str] = &["queue", "history", "blocklist", "commands"];
+const TOPICS: &[&str] = &["queue", "history", "blocklist", "commands", "imports"];
 /// Sent when a browser fell behind and missed some: refetch everything.
 const EVERYTHING: &str = "all";
 /// Ends every stream: the server is shutting down, and graceful shutdown

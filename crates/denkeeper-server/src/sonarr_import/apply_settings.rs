@@ -37,7 +37,7 @@ impl ImportLog {
 }
 
 /// Sonarr's ids to Denkeeper's, for what later steps refer to.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IdMap {
     pub tags: HashMap<i32, i32>,
     pub custom_formats: HashMap<i32, i32>,

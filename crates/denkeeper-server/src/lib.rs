@@ -17,6 +17,7 @@ pub mod dry_run;
 pub mod dry_run_supervisor;
 pub mod health;
 pub mod import;
+pub mod import_job;
 pub mod import_lists;
 pub mod lidarr_import;
 pub mod lifecycle;

@@ -33,6 +33,46 @@ pub enum ReadError {
     Query(String),
     #[error("sqlite3's output wasn't the JSON expected: {0}")]
     Output(String),
+    #[error("{}", wrong_program(*expected, *found))]
+    WrongProgram {
+        expected: Program,
+        found: Option<Program>,
+    },
+}
+
+/// The program a database comes from, as its tables show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Program {
+    Sonarr,
+    Radarr,
+    Lidarr,
+}
+
+impl Program {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sonarr => "Sonarr",
+            Self::Radarr => "Radarr",
+            Self::Lidarr => "Lidarr",
+        }
+    }
+}
+
+fn wrong_program(expected: Program, found: Option<Program>) -> String {
+    match found {
+        Some(found) => format!(
+            "this is a {} database, not {}'s: choose {} as the program, or give {}'s database",
+            found.name(),
+            expected.name(),
+            found.name(),
+            expected.name()
+        ),
+        None => format!(
+            "this isn't a Sonarr, Radarr or Lidarr database (none of their tables are in it), so not {}'s",
+            expected.name()
+        ),
+    }
 }
 
 /// A Sonarr database file and the `sqlite3` program that reads it.
@@ -120,6 +160,39 @@ impl SonarrDatabase {
             .into_iter()
             .filter_map(|row| row.get("name").and_then(Value::as_str).map(str::to_owned))
             .collect())
+    }
+
+    /// The program whose database this is: Sonarr's has series and
+    /// episodes, Lidarr's artists and albums, Radarr's movies.
+    pub async fn program(&self) -> Result<Option<Program>, ReadError> {
+        let rows = self
+            .query("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .await?;
+        let has = |table: &str| {
+            rows.iter()
+                .any(|row| row.get("name").and_then(Value::as_str) == Some(table))
+        };
+        Ok(if has("Series") && has("Episodes") {
+            Some(Program::Sonarr)
+        } else if has("Artists") && has("Albums") {
+            Some(Program::Lidarr)
+        } else if has("Movies") {
+            Some(Program::Radarr)
+        } else {
+            None
+        })
+    }
+
+    /// Refuses a database that isn't `expected`'s, before anything is
+    /// read from it.
+    ///
+    /// # Errors
+    /// [`ReadError::WrongProgram`], or sqlite3's.
+    pub async fn expect_program(&self, expected: Program) -> Result<(), ReadError> {
+        match self.program().await? {
+            Some(found) if found == expected => Ok(()),
+            found => Err(ReadError::WrongProgram { expected, found }),
+        }
     }
 
     /// Upstream's schema version: the newest applied migration

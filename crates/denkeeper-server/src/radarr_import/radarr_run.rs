@@ -2,7 +2,8 @@
 //! only that was asked for, the settings in the movies' library. Each
 //! item is written on its own; one that fails is reported and the rest
 //! go on, so a re-run picks up where a failure stopped. The command line
-//! and the `ImportRadarr` command both run this.
+//! and the `ImportRadarr` command both run this; the command stages the
+//! movies for the background job instead (D194).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,15 +18,16 @@ use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::movie_profiles::{MovieProfileItem, validate_movie_profile};
 
-use super::radarr_library::apply_movie_library;
+use super::radarr_library::{apply_movie_exclusions, apply_movie_library, stage_movie_library};
 use super::radarr_model::{RadarrData, RadarrQualityProfile, read_radarr};
 use super::radarr_plan::{MovieExisting, RadarrPlan, plan_radarr_import};
 use super::radarr_providers::{apply_movie_lists_and_rules, apply_movie_providers};
+use crate::import_job::import_progress::ImportProgress;
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
 use crate::sonarr_import::import_plan::{Action, release_profile_key, remote_path_key};
 use crate::sonarr_import::sonarr_model::SonarrCustomFormat;
-use crate::sonarr_import::sqlite_reader::SonarrDatabase;
+use crate::sonarr_import::sqlite_reader::{Program, SonarrDatabase};
 
 /// What an import found and did.
 #[derive(Debug, Clone)]
@@ -33,6 +35,8 @@ pub struct RadarrReport {
     pub plan: RadarrPlan,
     /// `None` for a dry run.
     pub log: Option<ImportLog>,
+    /// Movies and collections staged for the background job (D194).
+    pub staged: usize,
 }
 
 impl RadarrReport {
@@ -47,6 +51,12 @@ impl RadarrReport {
                 for line in &log.lines {
                     text.push_str(line);
                     text.push('\n');
+                }
+                if self.staged > 0 {
+                    text.push_str(&format!(
+                        "{} movies and collections to add from TMDB: they're being added in the background, a few at a time.\n",
+                        self.staged
+                    ));
                 }
                 text.push_str(&match log.failures {
                     0 => "Imported.".to_owned(),
@@ -78,8 +88,34 @@ pub async fn run_radarr_import(
     sqlite_command: &str,
     dry_run_only: bool,
 ) -> Result<RadarrReport, ImportError> {
+    run_radarr_import_with(
+        pool,
+        tmdb,
+        radarr_db,
+        sqlite_command,
+        dry_run_only,
+        &ImportProgress::untracked(),
+    )
+    .await
+}
+
+/// [`run_radarr_import`], reporting to `progress`. With a tracked run,
+/// the movies and collections are staged in it for the background job
+/// instead of added (D194); the caller queues the job.
+pub async fn run_radarr_import_with(
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    radarr_db: &Path,
+    sqlite_command: &str,
+    dry_run_only: bool,
+    progress: &ImportProgress,
+) -> Result<RadarrReport, ImportError> {
     let database = SonarrDatabase::open(radarr_db, sqlite_command).await?;
+    database.expect_program(Program::Radarr).await?;
     let data = read_radarr(&database).await?;
+    progress
+        .stage("planning", "Comparing with what Denkeeper has")
+        .await;
     let mut existing = movie_existing(pool).await?;
     let local_paths: Vec<String> = data
         .remote_path_mappings
@@ -99,18 +135,43 @@ pub async fn run_radarr_import(
     .unwrap_or_default();
     let plan = plan_radarr_import(&data, &existing);
     if dry_run_only {
-        return Ok(RadarrReport { plan, log: None });
+        return Ok(RadarrReport {
+            plan,
+            log: None,
+            staged: 0,
+        });
     }
+    progress
+        .stage(
+            "settings",
+            "Settings, profiles, indexers, download clients, connections and lists",
+        )
+        .await;
     let mut log = ImportLog::default();
     let ids = apply_movie_settings(pool, &data, &plan, &mut log).await?;
     let indexer_ids = apply_movie_providers(pool, &data, &plan, &ids, &mut log).await?;
     apply_release_profiles(pool, &data, &plan, &ids, &indexer_ids, &mut log).await;
     apply_movie_lists_and_rules(pool, &data, &plan, &ids, &mut log).await?;
-    apply_movie_library(pool, tmdb, &data, &plan, &ids, &mut log).await?;
-    tracing::info!(failures = log.failures, "Radarr import finished");
+    let mut staged = 0;
+    match progress.run_id() {
+        None => apply_movie_library(pool, tmdb, &data, &plan, &ids, &mut log).await?,
+        Some(run_id) => {
+            let items =
+                stage_movie_library(pool, tmdb.is_some(), &data, &plan, &ids, &mut log).await?;
+            let items: Vec<(String, serde_json::Value)> = items
+                .iter()
+                .map(|item| (item.title(), serde_json::to_value(item).unwrap_or_default()))
+                .collect();
+            denkeeper_db::imports::stage_items(pool, run_id, &items).await?;
+            staged = items.len();
+            apply_movie_exclusions(pool, &data, &plan, &mut log).await?;
+        }
+    }
+    tracing::info!(failures = log.failures, staged, "Radarr import finished");
     Ok(RadarrReport {
         plan,
         log: Some(log),
+        staged,
     })
 }
 

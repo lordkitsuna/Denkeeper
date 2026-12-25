@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE import_runs\n         SET stage = CASE WHEN $2 THEN 'failed' ELSE 'done' END, current = NULL,\n             report = coalesce($3, report), updated_at = now(), finished_at = now()\n         WHERE id = $1 AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d965382b9740cfa05f553365949d4d5c2b90aa46dd7138662c5d288e7dc0347c"
+}

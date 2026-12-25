@@ -166,14 +166,14 @@ pub struct SonarrQualityProfile {
 }
 
 /// Upstream's `SeriesTypes`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SonarrSeriesType {
     Standard,
     Daily,
     Anime,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SonarrSeries {
     pub id: i32,
     pub tvdb_id: Option<i32>,
@@ -195,7 +195,7 @@ pub struct SonarrSeries {
 }
 
 /// TVDB-numbered, as Sonarr's episodes are.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SonarrEpisode {
     pub id: i32,
     pub series_id: i32,
@@ -209,7 +209,7 @@ pub struct SonarrEpisode {
     pub tvdb_id: Option<i32>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SonarrEpisodeFile {
     pub id: i32,
     pub series_id: i32,

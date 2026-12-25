@@ -7,7 +7,9 @@
 //! longer has it, the movie is found again by its IMDb id. A movie is one
 //! unit: if adding it fails, the log says so and the next goes on. Its
 //! refresh is queued, as for any added movie (D153): the worker runs it,
-//! at the next start after a command-line import.
+//! at the next start after a command-line import. An import from the
+//! page stages its movies and collections ([`stage_movie_library`]) and
+//! the background job adds them ([`add_staged`], D194).
 
 use denkeeper_db::movies::{self, CollectionSettings, NewMovieFile};
 use denkeeper_db::sqlx::PgPool;
@@ -18,14 +20,58 @@ use super::radarr_model::{RadarrData, RadarrMovie, RadarrMovieFile};
 use super::radarr_plan::RadarrPlan;
 use super::radarr_run::RadarrIds;
 use crate::disk;
+use crate::import_job::library_job::ItemResult;
 use crate::movie_adding::{self, MovieAddChoices, MovieAddError, MovieFolder};
 use crate::movie_collections::queued;
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
 use crate::sonarr_import::import_plan::Action;
 
-/// Adds the collections, movies and exclusions the plan creates. Without
-/// TMDB no movie or collection can be added.
+/// A movie or collection staged for adding (D194, 22c), with Radarr's
+/// settings as Denkeeper's ids.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum StagedRadarr {
+    Movie(Box<StagedMovie>),
+    Collection(StagedCollection),
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StagedMovie {
+    /// The plan's name for it.
+    pub name: String,
+    pub movie: RadarrMovie,
+    pub quality_profile_id: i32,
+    pub tags: Vec<i32>,
+    /// Its newest file in Radarr.
+    pub file: Option<RadarrMovieFile>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StagedCollection {
+    pub name: String,
+    pub tmdb_id: i32,
+    pub monitored: bool,
+    pub search_on_add: bool,
+    pub quality_profile_id: i32,
+    pub minimum_availability: String,
+    pub root_folder_path: String,
+    pub tags: Vec<i32>,
+}
+
+impl StagedRadarr {
+    /// The title the import page shows while it's added.
+    #[must_use]
+    pub fn title(&self) -> String {
+        match self {
+            Self::Movie(movie) => movie.name.clone(),
+            Self::Collection(collection) => format!("Collection {}", collection.name),
+        }
+    }
+}
+
+/// Adds the collections, movies and exclusions the plan creates, one
+/// after another. Without TMDB no movie or collection can be added.
 pub async fn apply_movie_library(
     pool: &PgPool,
     tmdb: Option<&TmdbClient>,
@@ -34,6 +80,36 @@ pub async fn apply_movie_library(
     ids: &RadarrIds,
     log: &mut ImportLog,
 ) -> Result<(), ImportError> {
+    let staged = stage_movie_library(pool, tmdb.is_some(), data, plan, ids, log).await?;
+    if let Some(tmdb) = tmdb {
+        // Collections first, as before the background job (D194).
+        let (collections, movies): (Vec<_>, Vec<_>) = staged
+            .into_iter()
+            .partition(|item| matches!(item, StagedRadarr::Collection(_)));
+        for item in collections.into_iter().chain(movies) {
+            add_staged_item(pool, tmdb, item).await.into_log(log);
+        }
+    }
+    apply_movie_exclusions(pool, data, plan, log).await
+}
+
+/// The movies, then the collections, the plan creates, each with what
+/// adding it needs; then the import list exclusions, which need no
+/// TMDB. Collections come last so that their movies are in, with
+/// Radarr's settings, before a collection sync could add them (D194).
+/// Without TMDB (`has_tmdb` false) nothing is staged
+/// and the log says why.
+///
+/// # Errors
+/// The database's.
+pub async fn stage_movie_library(
+    pool: &PgPool,
+    has_tmdb: bool,
+    data: &RadarrData,
+    plan: &RadarrPlan,
+    ids: &RadarrIds,
+    log: &mut ImportLog,
+) -> Result<Vec<StagedRadarr>, ImportError> {
     let fallback_profile = movies::movie_quality_profiles(pool)
         .await?
         .first()
@@ -70,85 +146,84 @@ pub async fn apply_movie_library(
         .iter()
         .filter(|movie| movie.item.action == Action::Create)
         .collect();
-    let tmdb = match tmdb {
-        Some(tmdb) => Some(tmdb),
-        None => {
-            for (count, what) in [
-                (movies_to_add.len(), "movies"),
-                (collections.len(), "collections"),
-            ] {
-                if count > 0 {
-                    log.failed(format!(
-                        "{count} {what}: adding needs a TMDB key ([metadata] tmdb_api_key)"
-                    ));
-                }
-            }
-            None
-        }
-    };
-
-    if let Some(tmdb) = tmdb {
-        for (collection, item) in collections {
-            let Some(quality_profile_id) =
-                profile_of(collection.quality_profile_id, &item.name, log)
-            else {
+    if !has_tmdb {
+        for (count, what) in [
+            (movies_to_add.len(), "movies"),
+            (collections.len(), "collections"),
+        ] {
+            if count > 0 {
                 log.failed(format!(
-                    "collection {}: there is no quality profile",
-                    item.name
+                    "{count} {what}: adding needs a TMDB key ([metadata] tmdb_api_key)"
                 ));
-                continue;
-            };
-            let settings = CollectionSettings {
-                monitored: collection.monitored,
-                search_on_add: collection.search_on_add,
-                quality_profile_id,
-                minimum_availability: collection.minimum_availability.to_owned(),
-                root_folder_path: disk::clean_path(&collection.root_folder_path),
-                tags: tags_of(&collection.tags),
-            };
-            match keep_collection(pool, tmdb, collection.tmdb_id, &settings).await {
-                Ok(line) => log.done(format!("Collection {}: {line}", item.name)),
-                Err(reason) => log.failed(format!("collection {}: {reason}", item.name)),
             }
         }
+        return Ok(Vec::new());
+    }
 
-        for planned in movies_to_add {
-            let Some(movie) = data
-                .movies
-                .iter()
-                .find(|movie| movie.id == planned.radarr_id)
-            else {
-                continue;
-            };
-            let Some(quality_profile_id) =
-                profile_of(movie.quality_profile_id, &planned.item.name, log)
-            else {
-                log.failed(format!(
-                    "{}: there is no quality profile",
-                    planned.item.name
-                ));
-                continue;
-            };
-            let choices = MovieAddChoices {
-                folder: MovieFolder::Path(disk::clean_path(&movie.path)),
-                monitored: movie.monitored,
-                minimum_availability: movie.minimum_availability.to_owned(),
-                quality_profile_id,
-                tags: tags_of(&movie.tags),
-                add_options: None,
-            };
-            let file = data
+    let mut staged = Vec::new();
+    for planned in movies_to_add {
+        let Some(movie) = data
+            .movies
+            .iter()
+            .find(|movie| movie.id == planned.radarr_id)
+        else {
+            continue;
+        };
+        let Some(quality_profile_id) =
+            profile_of(movie.quality_profile_id, &planned.item.name, log)
+        else {
+            log.failed(format!(
+                "{}: there is no quality profile",
+                planned.item.name
+            ));
+            continue;
+        };
+        staged.push(StagedRadarr::Movie(Box::new(StagedMovie {
+            name: planned.item.name.clone(),
+            movie: movie.clone(),
+            quality_profile_id,
+            tags: tags_of(&movie.tags),
+            file: data
                 .movie_files
                 .iter()
                 .filter(|file| file.movie_id == movie.id)
-                .max_by_key(|file| file.id);
-            match add_movie(pool, tmdb, movie, &choices, file, log).await {
-                Ok(line) => log.done(format!("{}: {line}", planned.item.name)),
-                Err(reason) => log.failed(format!("{}: {reason}", planned.item.name)),
-            }
-        }
+                .max_by_key(|file| file.id)
+                .cloned(),
+        })));
     }
+    for (collection, item) in collections {
+        let Some(quality_profile_id) = profile_of(collection.quality_profile_id, &item.name, log)
+        else {
+            log.failed(format!(
+                "collection {}: there is no quality profile",
+                item.name
+            ));
+            continue;
+        };
+        staged.push(StagedRadarr::Collection(StagedCollection {
+            name: item.name.clone(),
+            tmdb_id: collection.tmdb_id,
+            monitored: collection.monitored,
+            search_on_add: collection.search_on_add,
+            quality_profile_id,
+            minimum_availability: collection.minimum_availability.to_owned(),
+            root_folder_path: disk::clean_path(&collection.root_folder_path),
+            tags: tags_of(&collection.tags),
+        }));
+    }
+    Ok(staged)
+}
 
+/// The import list exclusions the plan creates.
+///
+/// # Errors
+/// The database's.
+pub async fn apply_movie_exclusions(
+    pool: &PgPool,
+    data: &RadarrData,
+    plan: &RadarrPlan,
+    log: &mut ImportLog,
+) -> Result<(), ImportError> {
     let exclusions: Vec<(i32, String, i32)> = data
         .exclusions
         .iter()
@@ -173,6 +248,59 @@ pub async fn apply_movie_library(
         }
     }
     Ok(())
+}
+
+/// Adds one movie or collection staged by [`stage_movie_library`] and
+/// kept as JSON: the background job's unit.
+pub async fn add_staged(pool: &PgPool, tmdb: &TmdbClient, payload: &Value) -> ItemResult {
+    match serde_json::from_value::<StagedRadarr>(payload.clone()) {
+        Ok(item) => add_staged_item(pool, tmdb, item).await,
+        Err(error) => ItemResult::failed(format!("its staged data is unreadable: {error}")),
+    }
+}
+
+async fn add_staged_item(pool: &PgPool, tmdb: &TmdbClient, item: StagedRadarr) -> ItemResult {
+    let mut log = ImportLog::default();
+    match item {
+        StagedRadarr::Collection(collection) => {
+            let settings = CollectionSettings {
+                monitored: collection.monitored,
+                search_on_add: collection.search_on_add,
+                quality_profile_id: collection.quality_profile_id,
+                minimum_availability: collection.minimum_availability,
+                root_folder_path: collection.root_folder_path,
+                tags: collection.tags,
+            };
+            match keep_collection(pool, tmdb, collection.tmdb_id, &settings).await {
+                Ok(line) => log.done(format!("Collection {}: {line}", collection.name)),
+                Err(reason) => log.failed(format!("collection {}: {reason}", collection.name)),
+            }
+        }
+        StagedRadarr::Movie(staged) => {
+            let choices = MovieAddChoices {
+                folder: MovieFolder::Path(disk::clean_path(&staged.movie.path)),
+                monitored: staged.movie.monitored,
+                minimum_availability: staged.movie.minimum_availability.clone(),
+                quality_profile_id: staged.quality_profile_id,
+                tags: staged.tags,
+                add_options: None,
+            };
+            match add_movie(
+                pool,
+                tmdb,
+                &staged.movie,
+                &choices,
+                staged.file.as_ref(),
+                &mut log,
+            )
+            .await
+            {
+                Ok(line) => log.done(format!("{}: {line}", staged.name)),
+                Err(reason) => log.failed(format!("{}: {reason}", staged.name)),
+            }
+        }
+    }
+    ItemResult::from_log(log)
 }
 
 /// The collection from TMDB with Radarr's settings; one kept already (a

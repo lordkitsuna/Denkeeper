@@ -12,7 +12,8 @@ use denkeeper_metadata::tmdb::TmdbClient;
 
 use super::import_plan::{Existing, ImportPlan, Resolved, plan_import};
 use super::sonarr_model::{SonarrData, SonarrSeries, read_sonarr};
-use super::sqlite_reader::{ReadError, SonarrDatabase};
+use super::sqlite_reader::{Program, ReadError, SonarrDatabase};
+use crate::import_job::import_progress::ImportProgress;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
@@ -30,8 +31,30 @@ pub async fn dry_run(
     denkeeper_db: &Path,
     sqlite_command: &str,
 ) -> Result<(SonarrData, ImportPlan), ImportError> {
+    dry_run_with(
+        pool,
+        tmdb,
+        denkeeper_db,
+        sqlite_command,
+        &ImportProgress::untracked(),
+    )
+    .await
+}
+
+/// [`dry_run`], reporting to `progress` (D194).
+pub async fn dry_run_with(
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    denkeeper_db: &Path,
+    sqlite_command: &str,
+    progress: &ImportProgress,
+) -> Result<(SonarrData, ImportPlan), ImportError> {
     let database = SonarrDatabase::open(denkeeper_db, sqlite_command).await?;
+    database.expect_program(Program::Sonarr).await?;
     let data = read_sonarr(&database).await?;
+    progress
+        .stage("planning", "Comparing with what Denkeeper has")
+        .await;
     let mut existing = existing(pool).await?;
     let local_paths: Vec<String> = data
         .remote_path_mappings
@@ -49,7 +72,7 @@ pub async fn dry_run(
     })
     .await
     .unwrap_or_default();
-    let resolved = resolve_series(tmdb, &data.series).await;
+    let resolved = resolve_series(tmdb, &data.series, progress).await;
     let plan = plan_import(&data, &existing, &resolved);
     Ok((data, plan))
 }
@@ -157,9 +180,21 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, denkeeper_db::sqlx::Err
 pub async fn resolve_series(
     tmdb: Option<&TmdbClient>,
     series: &[SonarrSeries],
+    progress: &ImportProgress,
 ) -> HashMap<i32, Resolved> {
     let mut resolved = HashMap::new();
+    let missing = series.iter().filter(|show| show.tmdb_id.is_none()).count();
+    let mut looked_up = 0;
     for show in series {
+        if show.tmdb_id.is_none() {
+            looked_up += 1;
+            progress
+                .current(&format!(
+                    "Finding {} on TMDB ({looked_up} of {missing} without a TMDB id)",
+                    show.title
+                ))
+                .await;
+        }
         let outcome = match (show.tmdb_id, show.tvdb_id, tmdb) {
             (Some(id), _, _) => Ok(i64::from(id)),
             (None, None, _) => Err("Sonarr has neither a TMDB nor a TVDB id for it".to_owned()),

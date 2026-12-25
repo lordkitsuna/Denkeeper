@@ -3608,3 +3608,11 @@ D180. The findings D179 left, fixed one commit each.
 
 - `tmdb_client::DEFAULT_SPACING`: 28 ms (about 36 requests a second), from 50.
 
+
+## 2026-12-25: Imports in the background, one import page, progress (D194, 22c, 22e, 22f)
+
+- Migration 129: `import_runs` (a run's stage, what it's on, its report) and `import_items` (staged library items), announced as `imports` on the live events. `denkeeper_db::imports` reads and writes them.
+- `import_job::import_progress::ImportProgress` records a run from the page; `import_job::library_job` is `ImportLibrary`, which adds the staged series, movies, collections and artists four at a time, resumes after a restart and keeps a second import of the same program waiting.
+- The three imports stage their library when tracked (`stage_library`, `stage_movie_library`, `stage_music_library`, each with `add_staged`); the CLI still adds it inline. Each refuses another program's database (`Database::program`).
+- Settings > Import for all three programs, with the run's stage, bar, current items, problems, report, Continue and recent runs; the old Radarr and Lidarr pages redirect there; Settings lists it once. The live script throttles and can reload on a timer (`data-live-every`).
+- Tests: `a_page_import_stages_its_series_for_the_background`, `another_programs_database_is_refused`, `a_page_import_stages_movies_then_collections`, `the_lidarr_import_command_leaves_its_artists_to_the_background`, the Lidarr command's runs recorded, `the_import_page_queues_radarrs_and_lidarrs_commands`, `the_import_page_shows_a_runs_progress`.

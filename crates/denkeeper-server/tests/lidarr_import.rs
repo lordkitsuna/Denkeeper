@@ -667,4 +667,115 @@ async fn the_lidarr_import_command_reports_as_its_message(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(error.message.contains("doesn't exist"), "{}", error.message);
+    // Each run is recorded for the page (D194): the dry run done with
+    // its report, the missing file failed with why.
+    let runs = denkeeper_db::imports::recent_runs(&pool, 5).await.unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].stage, "failed");
+    assert!(
+        runs[0]
+            .report
+            .as_deref()
+            .unwrap_or_default()
+            .contains("doesn't exist"),
+        "{:?}",
+        runs[0].report
+    );
+    assert_eq!((runs[1].stage.as_str(), runs[1].dry_run), ("done", true));
+    assert_eq!(runs[1].report.as_deref(), Some(message.as_str()));
+}
+
+/// From the page (D194): `ImportLidarr` records its run and stages the
+/// artist; its message says the library goes on in the background, and
+/// `ImportLibrary` adds the artist as the import itself would.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_lidarr_import_command_leaves_its_artists_to_the_background(pool: PgPool) {
+    use std::sync::Arc;
+
+    use denkeeper_db::commands::{self, Priority, Registry, Trigger};
+    use denkeeper_server::import_job::library_job::{self, LibraryClients};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = lidarr_database(folder.path(), LIBRARY_ROWS) else {
+        return;
+    };
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::lidarr_import::lidarr_run::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+    );
+    library_job::register(
+        &mut registry,
+        pool.clone(),
+        LibraryClients {
+            tmdb: None,
+            musicbrainz: Some(client),
+        },
+    );
+    let new = registry
+        .new_command(
+            "ImportLidarr",
+            json!({"path": path, "dryRun": false}),
+            Priority::Normal,
+            Trigger::Manual,
+        )
+        .unwrap();
+    let command = commands::push(&pool, &new).await.unwrap().command().clone();
+    let import_id = command.id;
+    let message = registry
+        .get("ImportLidarr")
+        .unwrap()
+        .start(command)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        message
+            .contains("1 artists to add from MusicBrainz: they're being added in the background"),
+        "{message}"
+    );
+    assert!(music::artist_views(&pool, None).await.unwrap().is_empty());
+    let run = denkeeper_db::imports::run_of_command(&pool, import_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (run.program.as_str(), run.stage.as_str()),
+        ("lidarr", "library")
+    );
+
+    let job = sqlx::query_scalar::<_, i32>(
+        "SELECT id FROM commands WHERE name = 'ImportLibrary' AND status = 'queued'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let job = commands::get(&pool, job).await.unwrap().unwrap();
+    let summary = registry
+        .get("ImportLibrary")
+        .unwrap()
+        .start(job)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(summary, "Added the import's 1 artists");
+    let outcome: String = sqlx::query_scalar("SELECT outcome FROM import_items WHERE run_id = $1")
+        .bind(run.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(
+        outcome.contains("Artist Made Up Band: added with 2 albums as in Lidarr and 2 track files"),
+        "{outcome}"
+    );
+    assert_eq!(music::artist_views(&pool, None).await.unwrap().len(), 1);
+    let finished = denkeeper_db::imports::import_run(&pool, run.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(finished.stage, "done");
 }

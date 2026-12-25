@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE import_items SET status = 'pending', updated_at = now()\n         WHERE run_id = $1 AND status = 'working'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "17b9b619489eb17369add58de52576ae130f14fb9869e034754a626419fcc7fd"
+}

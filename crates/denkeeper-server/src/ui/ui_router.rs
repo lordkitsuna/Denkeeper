@@ -1139,13 +1139,14 @@ pub fn router(ui: UiState) -> Router {
             "/settings/import",
             routing::get(import_page::page).post(import_page::start),
         )
+        // The Radarr and Lidarr imports' old pages (D194).
         .route(
             "/settings/movies/import",
-            routing::get(import_page::radarr_page).post(import_page::start_radarr),
+            routing::get(import_page::radarr_page),
         )
         .route(
             "/settings/music/import",
-            routing::get(import_page::lidarr_page).post(import_page::start_lidarr),
+            routing::get(import_page::lidarr_page),
         )
         .route(
             "/settings/general/security",

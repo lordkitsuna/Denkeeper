@@ -660,3 +660,85 @@ async fn providers_come_into_the_movies_library_linked_with_the_shows(pool: PgPo
         .link_id;
     assert_eq!(link_of(Library::Movies).await, series_link);
 }
+
+/// From the page (D194): the movies and then the collection are staged,
+/// the exclusions written at once; the background job adds the rest as
+/// the import itself would.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_page_import_stages_movies_then_collections(pool: PgPool) {
+    use std::sync::Arc;
+
+    use denkeeper_server::import_job::import_progress::ImportProgress;
+    use denkeeper_server::import_job::library_job::{LibraryClients, run_library};
+    use denkeeper_server::radarr_import::radarr_run::run_radarr_import_with;
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = radarr_database(folder.path(), "") else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        "/movie/910001",
+        movie_details(910_001, "tt9100010", "Possible Heist"),
+    );
+    fake.serve(
+        "/collection/910100",
+        json!({"id": 910_100, "name": "Heist Collection", "overview": "Jobs.",
+               "parts": [{"id": 910_001, "title": "Possible Heist", "release_date": "2021-03-05"}]}),
+    );
+    let tmdb = Arc::new(tmdb_client(&fake));
+    let progress = ImportProgress::start(&pool, "radarr", false, None, path.to_str().unwrap())
+        .await
+        .unwrap();
+    let run_id = progress.run_id().unwrap();
+    let report = run_radarr_import_with(&pool, Some(&tmdb), &path, "sqlite3", false, &progress)
+        .await
+        .unwrap();
+    assert_eq!(report.staged, 2, "{}", report.text());
+    assert!(
+        report.text().contains("Import list exclusions: 1 added"),
+        "{}",
+        report.text()
+    );
+    let titles: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM import_items WHERE run_id = $1 ORDER BY position")
+            .bind(run_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        titles,
+        ["Possible Heist (2021)", "Collection Heist Collection"],
+        "collections last"
+    );
+    assert!(
+        movies::movie_by_tmdb_id(&pool, 910_001)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let clients = LibraryClients {
+        tmdb: Some(tmdb),
+        musicbrainz: None,
+    };
+    let summary = run_library(&pool, &clients, run_id).await.unwrap();
+    assert_eq!(summary, "Added the import's 2 movies and collections");
+    let outcomes: Vec<String> =
+        sqlx::query_scalar("SELECT outcome FROM import_items WHERE run_id = $1 ORDER BY position")
+            .bind(run_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        outcomes,
+        [
+            "Possible Heist (2021): added with its file",
+            "Collection Heist Collection: added"
+        ]
+    );
+    let possible = movies::movie_by_tmdb_id(&pool, 910_001)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(possible.path, "/movies/Possible Heist (2021)");
+}

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO import_items (run_id, position, title, payload)\n         SELECT $1, position, title, payload\n         FROM unnest($2::integer[], $3::text[], $4::jsonb[]) AS i (position, title, payload)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "TextArray",
+        "JsonbArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2110962b04e47cfbca62a220804ee1e4c7e303fa33f1b38295dc268ef2531174"
+}

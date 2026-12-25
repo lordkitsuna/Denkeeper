@@ -1,17 +1,24 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>Import from {{ source.app }}</h1></div>
+<div class="toolbar"><h1>Import</h1></div>
 <div class="content">
   <section class="settings-section">
-    <p class="muted">Brings over {{ source.brings }} from a {{ source.app }} database.
-      {{ source.app }}'s database is only read. Run a dry run first to see what would happen; running the
-      import again later only adds what's new.</p>
+    <p class="muted">Brings over what Sonarr, Radarr or Lidarr has from its database, which is only read.
+      Run a dry run first to see what would happen; running the import again later only adds what's new.
+      The settings come at once; the library is added afterwards in the background, and this page shows how far it is.</p>
     <form class="form-page" action="{{ here }}" method="post">
       {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
       <div class="field">
-        <label for="path">{{ source.file }}</label>
-        <input id="path" type="text" name="path" value="{{ path }}" placeholder="{{ source.placeholder }}" required>
-        <span class="help">The path on this server. Stop {{ source.app }} first, or copy {{ source.file }} (and its -wal file) somewhere and give that. Needs the sqlite3 program here, and {{ source.needs }} to add {{ source.adds }}.</span>
+        <label for="program">From</label>
+        <select id="program" name="program">
+          {% for source in sources %}<option value="{{ source.value }}"{% if source.value == chosen.value %} selected{% endif %}>{{ source.app }} ({{ source.file }})</option>{% endfor %}
+        </select>
+        <span class="help">{{ chosen.app }} brings {{ chosen.brings }}. The database must be {{ chosen.app }}'s: another program's is refused.</span>
+      </div>
+      <div class="field">
+        <label for="path">Database</label>
+        <input id="path" type="text" name="path" value="{{ path }}" placeholder="{{ chosen.placeholder }}" required>
+        <span class="help">The path on this server. Stop the program first, or copy its database (and its -wal file) somewhere and give that. Needs the sqlite3 program here, and {{ chosen.needs }} to add {{ chosen.adds }}.</span>
       </div>
       <div class="form-actions">
         <button class="button" type="submit" name="action" value="dryRun">Dry Run</button>
@@ -20,11 +27,64 @@
     </form>
   </section>
 
-  {% if let Some(report) = report %}
-  <section class="settings-section"{% if report.running %} data-live="commands"{% endif %}>
-    <h2>{% if report.dry_run %}Dry run{% else %}Import{% endif %}: {{ report.status }}</h2>
-    {% if report.running %}<p class="muted" role="status">Working; this page updates when it's done.</p>{% endif %}
-    {% if let Some(text) = report.text %}<pre class="log-text">{{ text }}</pre>{% endif %}
+  {% if let Some(waiting) = waiting %}
+  <section class="settings-section" data-live="imports">
+    <h2>{% if waiting.dry_run %}Dry run{% else %}Import{% endif %} from {{ waiting.app }}: {{ waiting.status }}</h2>
+    {% if waiting.running %}<p class="muted" role="status">Waiting to start; this page updates as it goes.</p>{% endif %}
+    {% if let Some(text) = waiting.text %}<pre class="log-text">{{ text }}</pre>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if let Some(run) = run %}
+  <section class="settings-section" data-live="imports"{% if run.running %} data-live-every="20"{% endif %}>
+    <h2>{{ run.heading }}: {{ run.stage }}</h2>
+    {% if run.running %}
+    <p class="muted" role="status">{% if let Some(current) = run.current %}{{ current }}. {% endif %}Last progress {{ run.moved }}; this page updates as it goes.</p>
+    {% endif %}
+    {% if let Some(stalled) = run.stalled %}<div class="alert warning" role="alert">{{ stalled }}</div>{% endif %}
+    {% if let Some(library) = run.library %}
+    <div class="progress" title="{{ library.finished }} of {{ library.total }} {{ library.what }}">
+      <span class="bar primary" style="width: {{ library.percent }}%"></span>
+      <span class="label">{{ library.finished }} of {{ library.total }} {{ library.what }} ({{ library.percent }}%)</span>
+    </div>
+    {% if library.failed > 0 %}<p>{{ library.failed }} failed so far; they're listed below.</p>{% endif %}
+    {% if !library.working.is_empty() %}<p class="muted">Adding now: {{ library.working.join(", ") }}</p>{% endif %}
+    {% endif %}
+    {% if run.can_continue %}
+    <form action="{{ here }}" method="post">
+      <input type="hidden" name="run" value="{{ run.id }}">
+      <p class="muted">Nothing is adding this import's library now.
+        <button class="button" type="submit" name="action" value="continue">Continue</button></p>
+    </form>
+    {% endif %}
+    {% if !run.problems.is_empty() %}
+    <h3>Problems</h3>
+    <ul>
+      {% for problem in run.problems %}<li><strong>{{ problem.title }}</strong>: <pre class="log-text">{{ problem.text }}</pre></li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if let Some(report) = run.report %}
+    <details{% if !run.running && run.library.is_none() %} open{% endif %}>
+      <summary>Report</summary>
+      <pre class="log-text">{{ report }}</pre>
+    </details>
+    {% endif %}
+    {% if !run.outcomes.is_empty() %}
+    <details>
+      <summary>Each {% if let Some(library) = run.library %}of the {{ library.what }}{% else %}item{% endif %} ({{ run.outcomes.len() }})</summary>
+      <pre class="log-text">{% for outcome in run.outcomes %}{{ outcome.text }}
+{% endfor %}</pre>
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if !recent.is_empty() %}
+  <section class="settings-section">
+    <h2>Recent imports</h2>
+    <ul>
+      {% for item in recent %}<li><a href="{{ item.link }}">{{ item.heading }}</a> <span class="muted">{{ item.started }}: {{ item.stage }}</span></li>{% endfor %}
+    </ul>
   </section>
   {% endif %}
 </div>

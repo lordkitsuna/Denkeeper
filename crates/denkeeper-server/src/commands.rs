@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::downloads;
+use crate::import_job::import_progress::ImportProgress;
 use crate::import_lists;
 use crate::logs::log_files::LogFiles;
 use crate::search::{rss_sync, search_commands};
@@ -615,14 +616,16 @@ async fn queue_series_added(
 /// `ImportSonarr`'s arguments: `path` to `sonarr.db` and `dryRun`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ImportArguments {
-    path: String,
+pub(crate) struct ImportArguments {
+    pub(crate) path: String,
     #[serde(default)]
-    dry_run: bool,
+    pub(crate) dry_run: bool,
 }
 
 /// Runs the import (D35); its report is the command's message. A report
-/// with failed items is still a result: the report says which.
+/// with failed items is still a result: the report says which. The run's
+/// progress is recorded, and its series are added in the background
+/// (D194).
 async fn import_sonarr(
     pool: &PgPool,
     tmdb: Option<&TmdbClient>,
@@ -630,16 +633,18 @@ async fn import_sonarr(
 ) -> HandlerResult {
     let arguments: ImportArguments = serde_json::from_value(command.body.clone())
         .map_err(|error| CommandError::new(format!("ImportSonarr needs a path: {error}")))?;
-    let report = crate::sonarr_import::import_run::run_import(
+    let progress = start_import(pool, "sonarr", &arguments, command).await?;
+    let result = crate::sonarr_import::import_run::run_import_with(
         pool,
         tmdb,
         std::path::Path::new(&arguments.path),
         "sqlite3",
         arguments.dry_run,
+        &progress,
     )
     .await
-    .map_err(|error| CommandError::new(format!("Importing from Sonarr failed: {error}")))?;
-    Ok(Some(report.text()))
+    .map(|report| (report.text(), report.staged));
+    end_import(pool, &progress, "Sonarr", result).await
 }
 
 /// Runs the Radarr import (D176), as [`import_sonarr`]; same arguments.
@@ -650,16 +655,65 @@ async fn import_radarr(
 ) -> HandlerResult {
     let arguments: ImportArguments = serde_json::from_value(command.body.clone())
         .map_err(|error| CommandError::new(format!("ImportRadarr needs a path: {error}")))?;
-    let report = crate::radarr_import::radarr_run::run_radarr_import(
+    let progress = start_import(pool, "radarr", &arguments, command).await?;
+    let result = crate::radarr_import::radarr_run::run_radarr_import_with(
         pool,
         tmdb,
         std::path::Path::new(&arguments.path),
         "sqlite3",
         arguments.dry_run,
+        &progress,
     )
     .await
-    .map_err(|error| CommandError::new(format!("Importing from Radarr failed: {error}")))?;
-    Ok(Some(report.text()))
+    .map(|report| (report.text(), report.staged));
+    end_import(pool, &progress, "Radarr", result).await
+}
+
+/// An import command's run (D194); refused while an earlier import from
+/// the same program is still adding its library.
+pub(crate) async fn start_import(
+    pool: &PgPool,
+    program: &str,
+    arguments: &ImportArguments,
+    command: &Command,
+) -> Result<ImportProgress, CommandError> {
+    if !arguments.dry_run {
+        crate::import_job::library_job::refuse_while_adding(pool, program).await?;
+    }
+    ImportProgress::start(
+        pool,
+        program,
+        arguments.dry_run,
+        Some(command.id),
+        &arguments.path,
+    )
+    .await
+    .map_err(|error| CommandError::new(format!("Starting the import failed: {error}")))
+}
+
+/// Ends an import command: its report and staged count, or its error,
+/// into the run and the command's message.
+pub(crate) async fn end_import<E: std::fmt::Display>(
+    pool: &PgPool,
+    progress: &ImportProgress,
+    app: &str,
+    result: Result<(String, usize), E>,
+) -> HandlerResult {
+    match result {
+        Ok((report, staged)) => {
+            crate::import_job::library_job::after_import(pool, progress, &report, staged)
+                .await
+                .map_err(|error| {
+                    CommandError::new(format!("Queuing the library to add failed: {error}"))
+                })?;
+            Ok(Some(report))
+        }
+        Err(error) => {
+            let message = format!("Importing from {app} failed: {error}");
+            progress.finish(true, &message).await;
+            Err(CommandError::new(message))
+        }
+    }
 }
 
 /// `RefreshSeriesCommand`'s arguments: `seriesIds`, or the older single

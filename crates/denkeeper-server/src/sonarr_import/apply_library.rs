@@ -6,24 +6,46 @@
 //! longer has it, the series is found again by its TVDB, then IMDb, id.
 //!
 //! A series is one unit: if adding or refreshing it fails, the log says so
-//! and the next goes on.
+//! and the next goes on. An import from the page stages its series
+//! ([`stage_library`]) and the background job adds them ([`add_staged`],
+//! D194); the command line adds them there and then.
 
 use denkeeper_db::library::{
     self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries, SeriesChoices,
     SeriesType,
 };
+use std::collections::HashMap;
+
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::lookup_series;
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
 use denkeeper_parser::quality::{Quality, QualityModel, Revision};
+use serde_json::Value;
 
 use super::apply_settings::{IdMap, ImportLog};
 use super::dry_run::ImportError;
 use super::episode_match::match_episodes;
 use super::import_plan::{Action, ImportPlan};
-use super::sonarr_model::{SonarrData, SonarrEpisodeFile, SonarrSeries, SonarrSeriesType};
+use super::sonarr_model::{
+    SonarrData, SonarrEpisode, SonarrEpisodeFile, SonarrSeries, SonarrSeriesType,
+};
+use crate::import_job::library_job::ItemResult;
 
-/// Adds every series the plan creates. Without TMDB nothing can be added.
+/// One series staged for adding (D194, 22c): Sonarr's, the TMDB series it
+/// becomes, its quality profile here, its episodes and files as Sonarr
+/// has them, and Sonarr's tags as Denkeeper's.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StagedSeries {
+    pub series: SonarrSeries,
+    pub tmdb_id: i64,
+    pub quality_profile_id: i32,
+    pub episodes: Vec<SonarrEpisode>,
+    pub files: Vec<SonarrEpisodeFile>,
+    pub tags: HashMap<i32, i32>,
+}
+
+/// Adds every series the plan creates, one after another. Without TMDB
+/// nothing can be added.
 pub async fn apply_library(
     pool: &PgPool,
     tmdb: Option<&TmdbClient>,
@@ -32,25 +54,51 @@ pub async fn apply_library(
     ids: &IdMap,
     log: &mut ImportLog,
 ) -> Result<(), ImportError> {
+    let staged = stage_library(pool, tmdb.is_some(), data, plan, ids, log).await?;
+    let Some(tmdb) = tmdb else {
+        return Ok(());
+    };
+    for series in staged {
+        add_staged_series(pool, tmdb, series).await.into_log(log);
+    }
+    Ok(())
+}
+
+/// The series the plan creates, each with what adding it needs. Without
+/// TMDB (`has_tmdb` false) there are none, and the log says why; a
+/// series whose profile wasn't imported gets the first, and the log says
+/// so.
+///
+/// # Errors
+/// The database's.
+pub async fn stage_library(
+    pool: &PgPool,
+    has_tmdb: bool,
+    data: &SonarrData,
+    plan: &ImportPlan,
+    ids: &IdMap,
+    log: &mut ImportLog,
+) -> Result<Vec<StagedSeries>, ImportError> {
     let creates: Vec<_> = plan
         .series
         .iter()
         .filter(|series| series.item.action == Action::Create)
         .collect();
     if creates.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let Some(tmdb) = tmdb else {
+    if !has_tmdb {
         log.failed(format!(
             "{} series: adding needs a TMDB key ([metadata] tmdb_api_key)",
             creates.len()
         ));
-        return Ok(());
-    };
+        return Ok(Vec::new());
+    }
     let fallback_profile = denkeeper_db::profiles::quality_profiles(pool)
         .await?
         .first()
         .map(|profile| (profile.id, profile.name.clone()));
+    let mut staged = Vec::new();
     for planned in creates {
         let (Some(series), Some(tmdb_id)) = (
             data.series
@@ -79,16 +127,69 @@ pub async fn apply_library(
                 }
             },
         };
-        let target = SeriesToAdd {
-            series,
+        staged.push(StagedSeries {
+            series: series.clone(),
             tmdb_id,
             quality_profile_id: profile,
-        };
-        if let Err(reason) = add_series(pool, tmdb, data, ids, &target, log).await {
-            log.failed(format!("{}: {reason}", series.title));
-        }
+            episodes: data
+                .episodes
+                .iter()
+                .filter(|episode| episode.series_id == series.id)
+                .cloned()
+                .collect(),
+            files: data
+                .episode_files
+                .iter()
+                .filter(|file| file.series_id == series.id)
+                .cloned()
+                .collect(),
+            tags: ids.tags.clone(),
+        });
     }
-    Ok(())
+    Ok(staged)
+}
+
+/// Adds one series staged by [`stage_library`] and kept as JSON: the
+/// background job's unit. One an earlier try added already (a stop in
+/// the middle) is left as it is.
+pub async fn add_staged(pool: &PgPool, tmdb: &TmdbClient, payload: &Value) -> ItemResult {
+    let staged: StagedSeries = match serde_json::from_value(payload.clone()) {
+        Ok(staged) => staged,
+        Err(error) => return ItemResult::failed(format!("its staged data is unreadable: {error}")),
+    };
+    match library::series_by_external_id(pool, ExternalProvider::Tmdb, &staged.tmdb_id.to_string())
+        .await
+    {
+        Ok(Some(_)) => ItemResult::done(format!(
+            "{}: already in Denkeeper (an earlier try added it); rescan it for files it lacks",
+            staged.series.title
+        )),
+        Ok(None) => add_staged_series(pool, tmdb, staged).await,
+        Err(error) => ItemResult::failed(format!("{}: {error}", staged.series.title)),
+    }
+}
+
+/// Adds one staged series; its log lines and failures.
+async fn add_staged_series(pool: &PgPool, tmdb: &TmdbClient, staged: StagedSeries) -> ItemResult {
+    let data = SonarrData {
+        episodes: staged.episodes,
+        episode_files: staged.files,
+        ..SonarrData::default()
+    };
+    let ids = IdMap {
+        tags: staged.tags,
+        ..IdMap::default()
+    };
+    let target = SeriesToAdd {
+        series: &staged.series,
+        tmdb_id: staged.tmdb_id,
+        quality_profile_id: staged.quality_profile_id,
+    };
+    let mut log = ImportLog::default();
+    if let Err(reason) = add_series(pool, tmdb, &data, &ids, &target, &mut log).await {
+        log.failed(format!("{}: {reason}", staged.series.title));
+    }
+    ItemResult::from_log(log)
 }
 
 /// The TMDB series a Sonarr series' TVDB or IMDb id leads to, and which id

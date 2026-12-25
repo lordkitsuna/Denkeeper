@@ -37,16 +37,27 @@ finished downloads, renaming them by the naming settings.
 
 ## Importing from Sonarr, Radarr and Lidarr
 
-Settings > Import from Sonarr (`/settings/import`), Settings > Movies >
-Import from Radarr, Settings > Music > Import from Lidarr read the old
-program's database (`sonarr.db`, `radarr.db`, `lidarr.db`) and bring over
-the library, its files, tags, root folders, profiles, custom formats,
-indexers, download clients, connections, import lists and more. The old
-database is only read, never changed. Each page can first report what
-would be created, updated or skipped without changing anything (its dry
-run, unrelated to dry run mode below); import once that looks right.
+Settings > Import (`/settings/import`) reads the old program's database
+(`sonarr.db`, `radarr.db` or `lidarr.db`; say which program it's from)
+and brings over the library, its files, tags, root folders, profiles,
+custom formats, indexers, download clients, connections, import lists
+and more. The old database is only read, never changed, and one from
+another program than the one chosen is refused. Dry Run first reports
+what would be created, updated or skipped without changing anything
+(unrelated to dry run mode below); import once that looks right.
 
-The same from a shell, for a large library:
+The import writes the settings at once and then adds the library in the
+background, a few series, movies or artists at a time, each fetched from
+TMDB or MusicBrainz; they appear in the library as they're done. The page
+shows the stage, how many are added (as a bar), which ones are being
+added now and what failed, and updates itself; it says so if nothing has
+moved for a few minutes. Adding goes on after a restart; if it ever
+stops, the page's Continue starts it again. Another import of the same
+program waits until the library is in. Recent imports stay listed on the
+page for 30 days.
+
+The same from a shell (this adds the library before it returns, one item
+after another):
 
 ```sh
 denkeeper --config /etc/denkeeper/config.toml --import-sonarr /path/to/sonarr.db --dry-run

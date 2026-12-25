@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE import_runs SET stage = $2, current = $3, updated_at = now()\n         WHERE id = $1 AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "87b5bb90c1d6bac18894098ff0997eb74b810ceefc01f155b0b08aceb19e64bf"
+}

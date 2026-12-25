@@ -1387,21 +1387,18 @@ the list is complete.
 - 22c: the imports finish at once and fetch metadata afterwards. Today
   the Sonarr import fetches each series from TMDB, one after another,
   before the next (`sonarr_import/apply_library.rs`), so a large library
-  takes many minutes. Instead:
-  - Everything read from the old database is written in one go: the
-    settings and providers, each series with its path, profile, tags
-    and monitoring under Sonarr's title, and Sonarr's episodes and
-    files staged in PostgreSQL. The staging survives a restart (the
-    fixed decision on persistent state).
-  - A background job then fetches each series and matches the staged
-    episodes and files to TMDB's (`episode_match.rs`). Files must wait
-    for this, since they're linked to TMDB's episodes, not Sonarr's.
-    It resumes after a restart.
-  - Until its series is done, a series shows as waiting for metadata.
-    Disk scans, searches and RSS grabs leave it alone, so a scan can't
-    link its files before the staged mapping does.
-  - The import page shows the job's progress and what each series
-    became, as the import's report does now.
+  takes many minutes. Instead (as built; D194):
+  - The settings and providers are written at once. Each series, movie,
+    collection or artist is staged in PostgreSQL with everything the old
+    database knew of it (episodes, files, albums, tags, profile), so the
+    staging survives a restart (the fixed decision on persistent state),
+    and the import command finishes.
+  - A background job (`ImportLibrary`) adds the staged items a few at
+    a time through the inline import's own code, so each appears whole
+    or not at all and nothing else has to skip half-made items (the
+    first idea was placeholder series that scans and searches left
+    alone). It resumes after a restart.
+  - The import page shows the job's progress and what each item became.
   - Radarr's import (TMDB) and Lidarr's (MusicBrainz, one request a
     second) the same way; Lidarr's gains the most.
 - 22d: TMDB requests faster. The client spaces requests 50 ms apart

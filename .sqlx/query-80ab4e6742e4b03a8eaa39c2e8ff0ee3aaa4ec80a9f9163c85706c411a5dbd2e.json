@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM import_runs\n                          WHERE program = $1 AND stage = 'library' AND finished_at IS NULL)\n           AS \"running!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "running!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "80ab4e6742e4b03a8eaa39c2e8ff0ee3aaa4ec80a9f9163c85706c411a5dbd2e"
+}

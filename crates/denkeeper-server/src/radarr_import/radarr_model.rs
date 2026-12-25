@@ -73,7 +73,7 @@ pub struct RadarrQualityProfile {
 
 /// A movie with what Radarr knows of it (`Movies` and its
 /// `MovieMetadata`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RadarrMovie {
     pub id: i32,
     pub tmdb_id: i32,
@@ -84,13 +84,13 @@ pub struct RadarrMovie {
     pub monitored: bool,
     pub quality_profile_id: i32,
     /// The API's name (`released`).
-    pub minimum_availability: &'static str,
+    pub minimum_availability: String,
     pub tags: Vec<i32>,
     pub added: Option<DateTime<Utc>>,
 }
 
 /// A movie file, with Radarr's quality and language ids.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RadarrMovieFile {
     pub id: i32,
     pub movie_id: i32,
@@ -654,7 +654,7 @@ async fn read_movies(database: &SonarrDatabase) -> Result<Vec<RadarrMovie>, Read
             path: text(row, "Path").unwrap_or_default(),
             monitored: flag(row, "Monitored"),
             quality_profile_id: int(row, "QualityProfileId"),
-            minimum_availability: minimum_availability(row.get("MinimumAvailability")),
+            minimum_availability: minimum_availability(row.get("MinimumAvailability")).to_owned(),
             tags: ids(&json(row, "Tags")),
             added: text(row, "Added").and_then(|date| date_time(&date)),
         })

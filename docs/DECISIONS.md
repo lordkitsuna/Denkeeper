@@ -6720,3 +6720,44 @@ turned up, collected first and then worked through.
   documents (it was 50 ms, leaving room for other software behind the
   same address; the maintainer chose speed). A 429 is still retried
   after its wait.
+- **Imports finish at once; the library follows in the background
+  (22c).** The plan was placeholder series filled in later, which every
+  scan, search and RSS grab would have had to skip. Instead an import
+  from the page writes the settings and providers in its transaction
+  as before, and stages each series, movie, collection or artist, with
+  everything Sonarr, Radarr or Lidarr knew of it (episodes, files,
+  albums, tags, profile), as a row of `import_items`. The command then
+  finishes and queues `ImportLibrary`, which adds the items four at a
+  time through the same code the inline import uses (a shared TMDB or
+  MusicBrainz client keeps the spacing), so an item appears whole or not
+  at all. Nothing else has to know about half-made items. An item a
+  stop left half added is tried again; one an earlier try added is
+  reported as already there. Collections are staged after the movies,
+  so their movies are in, with Radarr's settings and files, before a
+  collection sync could add them. With four at once the last movies
+  can overlap the first collections; keeping a collection queues no
+  sync, so only a scheduled or manual sync landing just then could add
+  such a movie first, which then reports as already in Denkeeper. The
+  job resumes after a restart (the command's lease, and
+  every start queues it for an unfinished run), and the page offers
+  Continue when nothing is adding a run's library. A second import of
+  the same program is refused until the first has added its library,
+  since its plan would be read against a library still filling. The
+  CLI (`--import-sonarr` and the others) and the tests still add the
+  library inline, one item after another.
+- **One import page (22e).** Settings > Import asks which program the
+  database is from; the old Radarr and Lidarr pages lead there. Each
+  import checks the database's tables first (`Series` and `Episodes`
+  are Sonarr's, `Artists` and `Albums` Lidarr's, `Movies` Radarr's) and
+  refuses another program's, naming it.
+- **An import's progress (22f).** Each run from the page is a row of
+  `import_runs`: its stage (reading, planning, settings, library, done
+  or failed), what it's on (written at most once a second), its report
+  and, for the library, the items' counts and outcomes. Rows change
+  through `ui_notify('imports')`, so the page updates itself, at most
+  every half second; while a run is going it also reloads every 20
+  seconds, so "Nothing has moved for N min" appears after 3 minutes
+  without a change even when no event comes. The live script now
+  throttles instead of debouncing, so a steady stream of events still
+  shows. Runs are kept 30 days, and a command's run is replaced when
+  the same command runs again.
