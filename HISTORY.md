@@ -3594,3 +3594,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `AGENTS.md` rewritten for outside contributors and their agents, after Foxden's: fixed decisions, files and when to read them, upstream references, working notes in `.agent-tmp/`, making a change (issues, pull requests, checks, AI use stated), what never to do, style and project notes. The maintainer's own working arrangements are left out.
 - The code map moved to `docs/code-map.md`; the toolchain, test database, database suites, migrations and upstream clones to `docs/dev-environment.md`. README's contributor section points to them.
+
+## 2026-12-25: The dry run's sandbox proved (D194, 22a)
+
+- `write_sandbox::{prove, ProbeFolder}`: the supervisor's restricted thread tries a write it must refuse before starting the child; one that goes through makes the mode Unavailable.
+- Tests: `a_write_that_goes_through_disproves_the_sandbox`, `a_probe_folder_is_removed_with_what_was_written`, `a_probe_folder_isnt_made_in_the_log_folder`, and the restricted-thread test proving its sandbox.

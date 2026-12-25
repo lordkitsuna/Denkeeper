@@ -44,7 +44,8 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/dry_run.rs`: dry run mode (D178): on for the process, the
     planned actions kept, `writes_allowed` for the file helpers;
     `src/write_sandbox.rs`: Landlock refusing writes outside the log
-    and socket folders; `src/dry_run_supervisor.rs`: the unsandboxed
+    and socket folders, proved by a refused write (`prove`,
+    `ProbeFolder`); `src/dry_run_supervisor.rs`: the unsandboxed
     supervisor and its sandboxed child.
   - `src/client_cache.rs`: download clients and indexers kept per id until
     their settings change (D48).

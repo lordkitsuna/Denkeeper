@@ -6693,3 +6693,18 @@ the local test setup and its deployment, aren't in the repository.
   removes a module, test file or route file still updates its line.
 - The toolchain, test database, database suites, migrations and
   upstream clones are in `docs/dev-environment.md`.
+
+## D194. Findings from installing on a real server (2026-12-25)
+
+PLAN.md step 22: what the maintainer's first install on a real server
+turned up, collected first and then worked through.
+- **The dry run's sandbox is proved, not believed (22a).** Landlock's
+  answer to `restrict_self` said only what the kernel accepted. Now
+  the supervisor makes a fresh folder in the temporary folder, outside
+  the sandbox, and the restricted thread tries to make a file in it
+  before it starts the child, which inherits that thread's sandbox. A
+  refusal keeps the kernel's answer. A write that goes through, or
+  fails for another reason, makes the mode Unavailable, which the log
+  warns about and System > Dry Run shows. The folder and anything
+  written in it are removed once the child has started. If the folder
+  can't be made, the kernel's answer stands and stderr says why.

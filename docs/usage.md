@@ -87,6 +87,11 @@ System > Dry Run says which applies:
   files), Denkeeper's own checks cover the rest.
 - **Unavailable:** no Landlock; only Denkeeper's own checks.
 
+The kernel's answer isn't simply believed: before the server starts, the
+sandbox is made to try a write it must refuse (a file in a fresh folder
+in the temporary folder). If that write goes through, the mode counts as
+Unavailable and the log says why.
+
 ## The web UI
 
 - **Series, Movies, Music:** the libraries, each with its index, details

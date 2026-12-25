@@ -77,11 +77,28 @@ pub fn supervise(writable: &WritableFolders) -> io::Result<Supervised> {
         remove_stale_socket(path);
     }
     let socket_path = writable.socket_path.clone();
+    // Made here, outside the sandbox, for the restricted thread to fail
+    // to write in (step 22a); removed once the child has started.
+    let probe = match crate::write_sandbox::ProbeFolder::make(writable) {
+        Ok(probe) => Some(probe),
+        Err(error) => {
+            eprintln!(
+                "Denkeeper: the dry run's sandbox can't be test-written ({error}); going by \
+                 the kernel's answer"
+            );
+            None
+        }
+    };
+    let probe_path = probe.as_ref().map(|probe| probe.path().to_path_buf());
     let writable = writable.clone();
     // The sandbox is per thread: this one is restricted, starts the
     // child (which inherits it) and ends; the supervisor isn't.
     let child = std::thread::spawn(move || {
         let enforcement = crate::write_sandbox::restrict_writes(&writable);
+        let enforcement = match &probe_path {
+            Some(path) => crate::write_sandbox::prove(enforcement, path),
+            None => enforcement,
+        };
         std::process::Command::new(own_program())
             .args(std::env::args_os().skip(1))
             .env(SANDBOX_VARIABLE, enforcement.to_env())
@@ -90,6 +107,7 @@ pub fn supervise(writable: &WritableFolders) -> io::Result<Supervised> {
     })
     .join()
     .map_err(|_| io::Error::other("the sandboxed thread panicked"))??;
+    drop(probe);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
