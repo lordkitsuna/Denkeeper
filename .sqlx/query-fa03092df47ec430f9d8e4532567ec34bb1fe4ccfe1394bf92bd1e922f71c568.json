@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_folder_matches SET status = 'queued', message = NULL, updated_at = now()\n         WHERE root_folder_id = $1 AND status = 'confirmed'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fa03092df47ec430f9d8e4532567ec34bb1fe4ccfe1394bf92bd1e922f71c568"
+}

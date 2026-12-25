@@ -34,6 +34,7 @@ pub mod movie_select_pages;
 pub mod movie_version_pages;
 pub mod movie_wanted_pages;
 pub mod music_import_page;
+pub mod music_library_import_page;
 pub mod music_list_pages;
 pub mod music_naming_page;
 pub mod music_organize_page;

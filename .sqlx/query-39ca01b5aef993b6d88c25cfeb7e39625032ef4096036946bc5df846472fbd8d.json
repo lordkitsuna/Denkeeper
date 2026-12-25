@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT root_folder_id AS \"root_folder_id!\" FROM music_folder_matches\n           WHERE status = 'pending' ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "root_folder_id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_folder_matches",
+            "name": "root_folder_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "39ca01b5aef993b6d88c25cfeb7e39625032ef4096036946bc5df846472fbd8d"
+}

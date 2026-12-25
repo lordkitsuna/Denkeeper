@@ -2,7 +2,7 @@
 //! profiles, metadata profiles, delay and release profiles; artists,
 //! albums, releases and tracks; what matching and decisions read of them;
 //! downloads' history, blocklist and pending releases; track files and
-//! their extra files.
+//! their extra files; Music > Library Import's folders.
 
 mod music_album;
 mod music_artist;
@@ -11,6 +11,7 @@ mod music_candidates;
 mod music_delay_profile;
 mod music_exclusion;
 mod music_extra_file;
+mod music_folder_match;
 mod music_history;
 mod music_import_list;
 mod music_match_data;
@@ -61,6 +62,15 @@ pub use music_extra_file::{
     MusicExtraFile, NewMusicExtraFile, attach_music_extra_files, delete_music_extra_files,
     detach_music_extra_files, move_music_extra_file, music_extra_files,
     set_music_extra_file_extension,
+};
+pub use music_folder_match::{
+    FolderIdentification, FoundFolder, MusicFolderCounts, MusicFolderMatch, PendingFolder,
+    QueuedFolder, claim_queued_music_folder, confirm_music_folder, confirm_proposed_music_folders,
+    finish_music_folder_add, include_music_folder, music_folder_counts, music_folder_job_active,
+    music_folder_match, music_folder_matches, music_folders_queued, music_roots_identifying,
+    next_pending_folder, queue_confirmed_music_folders, replace_folder_candidates,
+    requeue_adding_music_folders, skip_music_folder, sync_music_folders,
+    write_folder_identification,
 };
 pub use music_history::{
     MusicHistoryFilter, MusicHistoryRow, MusicHistorySort, NewMusicHistory, album_history_of,

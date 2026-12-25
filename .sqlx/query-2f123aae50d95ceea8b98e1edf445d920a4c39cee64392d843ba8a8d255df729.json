@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_folder_matches\n         SET status = $2, basis = $3, term = $4, candidates = $5, chosen = $6, message = $7,\n             updated_at = now()\n         WHERE id = $1 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f123aae50d95ceea8b98e1edf445d920a4c39cee64392d843ba8a8d255df729"
+}

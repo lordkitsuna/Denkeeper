@@ -34,6 +34,7 @@ pub mod music_artists;
 pub mod music_covers;
 pub mod music_import;
 pub mod music_import_lists;
+pub mod music_library_import;
 pub mod music_search;
 pub mod naming;
 pub mod naming_inputs;

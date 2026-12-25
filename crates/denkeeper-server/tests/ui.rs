@@ -117,6 +117,8 @@ fn app_with_all(
         "ImportRadarr",
         "ImportLidarr",
         "ImportLibrary",
+        "IdentifyMusicFolders",
+        "AddMusicFolders",
         "RenameFiles",
         "RenameSeries",
         "RefreshMonitoredDownloads",
@@ -10110,5 +10112,273 @@ async fn the_recycle_bin_page_restores_deletes_and_empties(pool: PgPool) {
         page.body.contains("Removed 1 file(s)") && page.body.contains("The recycle bin is empty"),
         "{}",
         page.body
+    );
+}
+
+/// Music > Library Import (D196): a music root folder's unmapped folders
+/// listed with the artist each is taken for; a search, a confirmation
+/// and a folder left out written at once; a pick not offered refused;
+/// Add queues the confirmed artist, added with its folder as its path.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_music_library_import_page_reviews_folders_before_adding(pool: PgPool) {
+    use denkeeper_server::music_library_import::{add_job, identify_job};
+    const OTHER: &str = "66666666-2222-3333-4444-555555555555";
+    setup(&pool).await;
+    let fake = music_brainz::FakeMusicBrainz::start().await;
+    fake.serve(
+        &format!("/artist/{ARTIST}?inc=aliases+genres+ratings+url-rels"),
+        json!({"id": ARTIST, "name": "Made Up Band", "sort-name": "Band, Made Up"}),
+    );
+    fake.serve(
+        "/artist?limit=25&query=made up band",
+        json!({"artists": [{"id": ARTIST, "name": "Made Up Band", "type": "Group"}]}),
+    );
+    fake.serve(
+        "/artist?limit=25&query=someone else",
+        json!({"artists": [{"id": OTHER, "name": "Someone Else", "type": "Person"}]}),
+    );
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let app = app_with_musicbrainz(&pool, client.clone());
+    let cookie = sign_in(&app, false).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    std::fs::create_dir_all(disk.path().join("Made Up Band")).unwrap();
+    std::fs::create_dir_all(disk.path().join("Various Artists")).unwrap();
+    let settings = denkeeper_db::music::MusicRootFolderSettings {
+        name: "Music".to_owned(),
+        default_metadata_profile_id: denkeeper_db::music::music_metadata_profiles(&pool)
+            .await
+            .unwrap()[0]
+            .id,
+        default_quality_profile_id: denkeeper_db::music::music_quality_profiles(&pool)
+            .await
+            .unwrap()[0]
+            .id,
+        default_monitor_option: "all".to_owned(),
+        default_new_item_monitor_option: "all".to_owned(),
+        default_tags: Vec::new(),
+    };
+    let root_id = denkeeper_db::music::insert_music_root_folder(&pool, &root, &settings)
+        .await
+        .unwrap()
+        .id;
+
+    // The sidebar and the music index lead to the page, which lists the
+    // music root folders.
+    let index = signed_in(&app, "GET", "/music/libraryimport", &cookie, None).await;
+    assert_eq!(index.status, StatusCode::OK, "{}", index.body);
+    assert!(
+        index.body.contains(r#"href="/music/libraryimport""#)
+            && index
+                .body
+                .contains(&format!(r#"href="/music/libraryimport?root={root_id}""#)),
+        "{}",
+        index.body
+    );
+    let music = signed_in(&app, "GET", "/music", &cookie, None).await;
+    assert!(
+        music
+            .body
+            .contains(r#"class="tool-button" href="/music/libraryimport""#),
+        "{}",
+        music.body
+    );
+
+    // Looking at the folders queues their identification.
+    let looked = signed_in(
+        &app,
+        "POST",
+        "/music/libraryimport",
+        &cookie,
+        Some(&format!("root={root_id}&action=identify")),
+    )
+    .await;
+    assert_eq!(looked.status, StatusCode::SEE_OTHER, "{}", looked.body);
+    assert!(
+        looked
+            .location
+            .as_deref()
+            .is_some_and(|to| to.starts_with(&format!("/music/libraryimport?root={root_id}&"))),
+        "{:?}",
+        looked.location
+    );
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commands
+         WHERE name = 'IdentifyMusicFolders'
+           AND body = jsonb_build_object('rootFolderId', $1::integer)",
+    )
+    .bind(root_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(queued, 1, "the identification is queued");
+
+    // The stub registry runs nothing: the identification runs here.
+    identify_job::identify_root(&pool, Some(client.as_ref()), root_id)
+        .await
+        .unwrap();
+    let here = format!("/music/libraryimport?root={root_id}");
+    let shown = signed_in(&app, "GET", &here, &cookie, None).await;
+    assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
+    assert!(
+        shown.body.contains("Made Up Band")
+            && shown.body.contains("Various artists: pick the artist")
+            && shown
+                .body
+                .contains(r#"data-live="musicfolders" data-live-every="10""#)
+            && shown.body.contains("2 of 2 folders identified"),
+        "{}",
+        shown.body
+    );
+    let rows = denkeeper_db::music::music_folder_matches(&pool, root_id)
+        .await
+        .unwrap();
+    let band = rows.iter().find(|row| row.name == "Made Up Band").unwrap();
+    let various = rows
+        .iter()
+        .find(|row| row.name == "Various Artists")
+        .unwrap();
+    assert_eq!(
+        (band.status.as_str(), band.chosen.as_deref()),
+        ("proposed", Some(ARTIST)),
+        "found by the folder's name"
+    );
+    assert_eq!(
+        various.status, "unmatched",
+        "a compilation isn't guessed at"
+    );
+    assert!(
+        shown.body.contains("Confirm the 1 sure matches"),
+        "{}",
+        shown.body
+    );
+
+    // Enter in the compilation's search field searches for it.
+    let searched = signed_in(
+        &app,
+        "POST",
+        "/music/libraryimport",
+        &cookie,
+        Some(&format!(
+            "root={root_id}&page=1&action=search&term_{}=&term_{}=someone+else",
+            band.id, various.id
+        )),
+    )
+    .await;
+    assert_eq!(searched.status, StatusCode::SEE_OTHER, "{}", searched.body);
+    let found = denkeeper_db::music::music_folder_match(&pool, various.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            found.status.as_str(),
+            found.basis.as_deref(),
+            found.chosen.as_deref()
+        ),
+        ("guessed", Some("search"), Some(OTHER)),
+        "the search's best, to confirm"
+    );
+
+    // A pick that wasn't offered is refused; the band is confirmed, the
+    // compilation left out.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/music/libraryimport",
+        &cookie,
+        Some(&format!(
+            "root={root_id}&action=confirm%3A{id}&choice_{id}=nope",
+            id = band.id
+        )),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(
+        refused.body.contains("Pick one of the artists offered"),
+        "{}",
+        refused.body
+    );
+    for form in [
+        format!(
+            "root={root_id}&action=confirm%3A{id}&choice_{id}={ARTIST}",
+            id = band.id
+        ),
+        format!("root={root_id}&action=skip%3A{}", various.id),
+    ] {
+        let done = signed_in(&app, "POST", "/music/libraryimport", &cookie, Some(&form)).await;
+        assert_eq!(done.status, StatusCode::SEE_OTHER, "{form}: {}", done.body);
+    }
+    let statuses: Vec<(String, String)> = denkeeper_db::music::music_folder_matches(&pool, root_id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.name, row.status))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("Made Up Band".to_owned(), "confirmed".to_owned()),
+            ("Various Artists".to_owned(), "skipped".to_owned())
+        ],
+        "each choice written at once"
+    );
+    let any_artist: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM artists)")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!any_artist, "nothing is added before Add");
+
+    // Add queues the confirmed artist's add.
+    let added = signed_in(
+        &app,
+        "POST",
+        "/music/libraryimport",
+        &cookie,
+        Some(&format!("root={root_id}&action=add")),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    assert!(
+        added
+            .location
+            .as_deref()
+            .is_some_and(|to| to.contains("notice=adding&count=1")),
+        "{:?}",
+        added.location
+    );
+    let adds: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM commands WHERE name = 'AddMusicFolders'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(adds, 1, "the add is queued");
+    let waiting = signed_in(&app, "GET", &here, &cookie, None).await;
+    assert!(
+        waiting
+            .body
+            .contains("Adding the confirmed artists: 1 to go"),
+        "{}",
+        waiting.body
+    );
+
+    // The add (run here) adds the band with its folder as its path.
+    add_job::add_queued(&pool, &client).await.unwrap();
+    let artists = denkeeper_db::music::artist_views(&pool, None)
+        .await
+        .unwrap();
+    assert_eq!(artists.len(), 1, "{artists:?}");
+    assert_eq!(
+        artists[0].path,
+        format!("{root}/Made Up Band"),
+        "the folder as it is"
+    );
+    let after = signed_in(&app, "GET", &here, &cookie, None).await;
+    assert!(
+        after.body.contains(&format!(r#"href="/music/{ARTIST}""#))
+            && after.body.contains(">Added<"),
+        "{}",
+        after.body
     );
 }

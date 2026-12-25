@@ -13,17 +13,22 @@
     // Live sections: a `data-live` block is fetched again when the server
     // announces its topic on /events, at most every half second (so a
     // steady stream of changes still shows; skipped while a menu in it is
-    // open, so a half-filled form isn't swept away), and every
-    // `data-live-every` seconds as well, for a page whose words age (an
-    // import that stopped moving).
+    // open or one of its fields is in use, so a half-filled form isn't
+    // swept away), and every `data-live-every` seconds as well, for a page
+    // whose words age (an import that stopped moving).
     const live = document.querySelector("[data-live]");
     if (live && window.EventSource) {
       const topic = live.dataset.live;
       const base = document.body.dataset.base || "";
       let timer = null;
+      const editing = function () {
+        const field = document.activeElement;
+        return field !== null && live.contains(field) &&
+          field.matches("select, textarea, input:not([type=checkbox]):not([type=radio])");
+      };
       const refresh = function () {
         timer = null;
-        if (live.querySelector("details[open]")) {
+        if (live.querySelector("details[open]") || editing()) {
           timer = setTimeout(refresh, 2000);
           return;
         }

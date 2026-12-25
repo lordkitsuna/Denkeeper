@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_folder_matches\n         SET status = CASE WHEN chosen IS NOT NULL THEN 'guessed'\n                           WHEN basis IS NULL THEN 'pending'\n                           ELSE 'unmatched' END,\n             updated_at = now()\n         WHERE id = $1 AND status = 'skipped'\n         RETURNING status AS \"status!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_matches",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "54d676a5183f933bae581891f7ac785687bdc9de139f669cbae70f502fa38a2d"
+}

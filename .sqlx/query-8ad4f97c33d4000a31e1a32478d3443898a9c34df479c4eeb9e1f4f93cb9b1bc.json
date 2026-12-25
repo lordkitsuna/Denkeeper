@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO music_folder_matches (root_folder_id, name, path)\n         SELECT $1, name, path FROM unnest($2::text[], $3::text[]) AS f (name, path)\n         ON CONFLICT (path) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ad4f97c33d4000a31e1a32478d3443898a9c34df479c4eeb9e1f4f93cb9b1bc"
+}
