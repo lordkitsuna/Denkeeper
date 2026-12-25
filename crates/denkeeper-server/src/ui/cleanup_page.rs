@@ -30,12 +30,13 @@ const PAGE_SIZE: usize = 50;
 const CONFIRM_ROWS: usize = 200;
 
 /// Every reason, in the order the filter offers them.
-const REASONS: [CleanupReason; 5] = [
+const REASONS: [CleanupReason; 6] = [
     CleanupReason::Superseded,
     CleanupReason::RemovedFromLibrary,
     CleanupReason::NeverImported,
     CleanupReason::Unknown,
     CleanupReason::Leftover,
+    CleanupReason::BetterCopy,
 ];
 
 /// The reason's name in the page's `reason=`.
@@ -46,6 +47,7 @@ fn reason_slug(reason: CleanupReason) -> &'static str {
         CleanupReason::NeverImported => "neverImported",
         CleanupReason::Unknown => "unknown",
         CleanupReason::Leftover => "leftover",
+        CleanupReason::BetterCopy => "betterCopy",
     }
 }
 

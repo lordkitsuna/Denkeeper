@@ -256,11 +256,18 @@ pub async fn ensure_artist_covers(
     written
 }
 
+/// The albums' missing images fetched from the Cover Art Archive; how
+/// many were written. Local albums are left as they are.
 async fn ensure_album_covers(client: &CoverArtClient, root: &Path, albums: &[AlbumView]) -> usize {
     let mut written = 0;
     for album in albums {
-        let folder = album_root(root).join(album.id.to_string());
         let foreign = album.foreign_album_id.as_str();
+        // A local album's cover came from its folder (D198); the Cover
+        // Art Archive doesn't know it.
+        if denkeeper_db::music::is_local_id(foreign) {
+            continue;
+        }
+        let folder = album_root(root).join(album.id.to_string());
         written += keep_images(folder, &album.images, |_| async move {
             match client.album_cover(foreign).await {
                 Ok(bytes) => bytes,

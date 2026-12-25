@@ -4,13 +4,21 @@
   <form action="{{ here }}/refresh" method="post">
     <button class="tool-button" type="submit">Refresh</button>
   </form>
+  {% if !local %}
   <form action="{{ here }}/search" method="post">
     <button class="tool-button" type="submit">Search Monitored</button>
   </form>
+  {% endif %}
   <a class="tool-button" href="{{ import_link }}">Manual Import</a>
   <a class="tool-button" href="{{ here }}/rename">Preview Rename</a>
   <a class="tool-button" href="{{ here }}/retag">Preview Retag</a>
   <span class="toolbar-gap"></span>
+  <details class="row-menu">
+    <summary class="tool-button{% if with_files %} filtered{% endif %}">{% if with_files %}Albums with files{% else %}All albums{% endif %}</summary>
+    <div class="popover menu-list">
+      {% for item in album_filters %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
   <a class="tool-button" href="{{ here }}/edit">Edit</a>
   <a class="tool-button" href="{{ here }}/delete">Delete</a>
 </div>
@@ -27,7 +35,7 @@
         <form action="{{ here }}/monitor" method="post">
           <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor artist{% else %}Monitor artist{% endif %}"></button>
         </form>
-        <h1>{{ name }}{% if !disambiguation.is_empty() %} <span class="muted">({{ disambiguation }})</span>{% endif %}</h1>
+        <h1>{{ name }}{% if !disambiguation.is_empty() %} <span class="muted">({{ disambiguation }})</span>{% endif %}{% if local %} <span class="badge muted" title="Not from MusicBrainz: made from the files' own tags">Local</span>{% endif %}</h1>
       </div>
       <ul class="facts">
         {% if !artist_type.is_empty() %}<li>{{ artist_type }}</li>{% endif %}
@@ -39,12 +47,16 @@
         <div><dt>Quality Profile</dt><dd>{{ quality_profile }}</dd></div>
         <div><dt>Metadata Profile</dt><dd>{{ metadata_profile }}</dd></div>
         <div><dt>Monitor New Albums</dt><dd>{{ monitor_new }}</dd></div>
-        <div><dt>Links</dt><dd><a href="{{ musicbrainz_link }}" rel="noreferrer">MusicBrainz</a></dd></div>
+        {% if !local %}<div><dt>Links</dt><dd><a href="{{ musicbrainz_link }}" rel="noreferrer">MusicBrainz</a></dd></div>{% endif %}
       </dl>
     </div>
   </section>
   {% if groups.is_empty() %}
+  {% if with_files %}
+  <p class="muted">No album of this artist has files. <a href="{{ here }}">All albums</a></p>
+  {% else %}
   <p class="muted">No albums yet: they arrive with the artist's refresh, those its metadata profile wants.</p>
+  {% endif %}
   {% endif %}
   {% for group in groups %}
   <section class="settings-section">

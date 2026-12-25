@@ -126,6 +126,38 @@ impl FakeMusicBrainz {
     pub fn seen(&self) -> Vec<Seen> {
         self.state.lock().unwrap().seen.clone()
     }
+
+    /// Serves a release group (`group`, with its `id`) as a lookup
+    /// answers it, and `releases` as one page of its releases' browse.
+    pub fn serve_release_group(&self, group: Value, releases: Vec<Value>) {
+        let id = group["id"].as_str().unwrap().to_owned();
+        let count = releases.len();
+        self.serve(&format!("/release-group/{id}?inc=artist-credits"), group);
+        self.serve(
+            &format!(
+                "/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group={id}"
+            ),
+            serde_json::json!({"release-count": count, "release-offset": 0, "releases": releases}),
+        );
+    }
+
+    /// Serves a release (with its `id`) as a lookup by id answers it.
+    pub fn serve_release(&self, release: Value) {
+        let id = release["id"].as_str().unwrap().to_owned();
+        self.serve(
+            &format!("/release/{id}?inc=media+recordings+artist-credits+labels+release-groups"),
+            release,
+        );
+    }
+
+    /// Serves `groups` as the release group search for `query` (as the
+    /// client sends it, escaped).
+    pub fn serve_release_group_search(&self, query: &str, groups: Vec<Value>) {
+        self.serve(
+            &format!("/release-group?limit=25&query={query}"),
+            serde_json::json!({ "release-groups": groups }),
+        );
+    }
 }
 
 fn answer(state: &Mutex<State>, uri: &Uri, headers: &HeaderMap) -> Response {

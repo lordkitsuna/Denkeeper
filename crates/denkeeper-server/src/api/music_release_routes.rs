@@ -161,6 +161,14 @@ pub async fn grab(
             "Unable to parse albums in the release".to_owned(),
         ));
     }
+    // Local albums (D198) are never grabbed for.
+    for album_id in &decision.album_ids {
+        if music::is_local_album(&api.pool, *album_id).await? {
+            return Err(ApiError::Missing(format!(
+                "Album with ID {album_id} is a local album: there's nothing to grab for it"
+            )));
+        }
+    }
     decision.artist_id = Some(artist_id);
     let release_dates: Vec<_> = artist
         .albums

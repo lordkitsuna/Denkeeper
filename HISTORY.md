@@ -3645,3 +3645,13 @@ D180. The findings D179 left, fixed one commit each.
 - Activity > Cleanup: pages of 50 in a stable order, the reason filter with counts, Pick All on This Page, Clean All (every item the filter shows, through the confirmation, which shows 200 and names all).
 - Tests: `a_long_cleanup_list_pages_filters_and_cleans_all`; unit tests `reasons_are_named_both_ways`, `list_links_carry_the_filter_then_the_page` and the form's `all` and `reason`.
 
+## 2026-12-25: Step 23, album-first music (D198)
+
+- Library Import walks for album folders (disc folders, containers, copies split by format) and identifies each as a MusicBrainz release by Lidarr's distance, or proposes a local album; the review is paged and filtered.
+- Adding imports the best copy into the album (moved, renamed, tagged, cover embedded), carries scans, logs and cue sheets, leaves `cover.jpg`, removes the spent folder, and lists the other copies on Cleanup.
+- Local albums and artists: never refreshed from MusicBrainz, searched, grabbed or on Wanted; no MusicBrainz ids in their tags or NFOs.
+- The Everything metadata profile (migration 131); Various Artists gets None.
+- Music's Albums view and the artist page's "Albums with files".
+- Work split three ways in worktrees without builds, then merged and tested once (the owner's way).
+- Tests: `tests/music_library_import.rs` (rewritten for albums), `tests/music_library_add.rs`, `tests/music_albums_view.rs`, `library_import_leftovers_are_listed_and_removed` and the Library Import page's UI test; unit tests beside the code.
+

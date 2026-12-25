@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_folder_albums\n         SET status = 'confirmed', chosen = $2, message = NULL, updated_at = now()\n         WHERE id = $1 AND status NOT IN ('queued', 'adding', 'added')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eb28eb1b063a6038b4d25afb341db08522276355b4385df2636f189f8c9ee809"
+}

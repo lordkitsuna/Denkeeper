@@ -56,7 +56,9 @@ pub enum MusicSearchError {
     Database(#[from] sqlx::Error),
 }
 
-/// An artist with what deciding on its releases reads.
+/// An artist with what deciding on its releases reads. Its local albums
+/// (D198) aren't among its albums: nothing is searched for, grabbed or
+/// upgraded for them.
 pub struct LoadedArtist {
     pub row: ArtistJudgeRow,
     pub identity: MusicArtistIdentity,
@@ -211,7 +213,11 @@ pub async fn load_artist_in(
             minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
         })
     };
-    let albums = music::artist_album_matches(pool, artist_id).await?;
+    let albums: Vec<AlbumMatchRow> = music::artist_album_matches(pool, artist_id)
+        .await?
+        .into_iter()
+        .filter(|album| !album.local)
+        .collect();
     let blocklist = music::music_blocklist_of(pool, artist_id)
         .await?
         .into_iter()
@@ -452,7 +458,8 @@ pub async fn music_decision_settings(pool: &PgPool) -> Result<MusicDecisionSetti
 ///
 /// # Errors
 /// [`MusicSearchError::Failed`] for an album or artist that doesn't
-/// exist.
+/// exist, or a local album or artist (D198), which has nothing to search
+/// for.
 pub async fn interactive_music_search(
     pool: &PgPool,
     target: MusicTarget,
@@ -460,9 +467,13 @@ pub async fn interactive_music_search(
     let artist_id = match target {
         MusicTarget::Artist(id) => id,
         MusicTarget::Album(album_id) => {
-            music::album_artist(pool, album_id).await?.ok_or_else(|| {
+            let artist_id = music::album_artist(pool, album_id).await?.ok_or_else(|| {
                 MusicSearchError::Failed(format!("Album with ID {album_id} does not exist"))
-            })?
+            })?;
+            if music::is_local_album(pool, album_id).await? {
+                return Err(MusicSearchError::Failed(LOCAL_ALBUM.to_owned()));
+            }
+            artist_id
         }
     };
     let Some(artist) = load_artist(pool, artist_id).await? else {
@@ -470,10 +481,21 @@ pub async fn interactive_music_search(
             "Artist with ID {artist_id} does not exist"
         )));
     };
+    if artist.row.local {
+        return Err(MusicSearchError::Failed(LOCAL_ARTIST.to_owned()));
+    }
     let mut decisions = search_music(pool, artist, target, Mode::Interactive).await?;
     prioritize_music(&mut decisions, Utc::now());
     Ok(decisions)
 }
+
+/// What an interactive search of a local album (D198) says.
+pub const LOCAL_ALBUM: &str =
+    "This is a local album, not one of MusicBrainz's: there's nothing to search for.";
+
+/// What an interactive search of a local artist (D198) says.
+pub const LOCAL_ARTIST: &str =
+    "This is a local artist, not one of MusicBrainz's: there's nothing to search for.";
 
 /// Lidarr's `AlbumSearch` or `ArtistSearch`: the artist's music indexers
 /// (interactive ones for [`Mode::Interactive`], automatic ones otherwise)
@@ -536,7 +558,9 @@ impl MusicBulk {
     }
 }
 
-/// [`search_music`] with what a bulk search loaded once.
+/// [`search_music`] with what a bulk search loaded once. A local artist,
+/// or an album that isn't among the artist's searchable ones (a local
+/// album, D198), is searched for nowhere: no decisions.
 ///
 /// # Errors
 /// The database's.
@@ -547,6 +571,22 @@ pub async fn search_music_in(
     mode: Mode,
     bulk: &MusicBulk,
 ) -> Result<Vec<MusicDecision>, sqlx::Error> {
+    if artist.row.local {
+        tracing::debug!(
+            artist_id = artist.row.id,
+            "local artist: nothing to search for"
+        );
+        return Ok(Vec::new());
+    }
+    if let MusicTarget::Album(album_id) = target
+        && !artist
+            .albums
+            .iter()
+            .any(|album| album.identity.id == album_id)
+    {
+        tracing::debug!(album_id, "local album: nothing to search for");
+        return Ok(Vec::new());
+    }
     let interactive = mode == Mode::Interactive;
     let indexers = music_search_indexers(pool, &artist.row.tags, interactive).await?;
     let searched_albums: Vec<&AlbumMatchRow> = match target {

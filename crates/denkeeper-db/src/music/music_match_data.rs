@@ -15,6 +15,8 @@ pub struct AlbumMatchRow {
     /// ones, or any when any release will do), in milliseconds; 0 when
     /// none does.
     pub durations: (i64, i64),
+    /// A local album (D198): searches and release decisions leave it out.
+    pub local: bool,
 }
 
 /// What judging an artist's releases reads of its row.
@@ -27,6 +29,8 @@ pub struct ArtistJudgeRow {
     pub quality_profile_id: i32,
     /// Sorted.
     pub tags: Vec<i32>,
+    /// A local artist (D198): nothing of it is searched for.
+    pub local: bool,
 }
 
 /// Every artist as matching recognizes it, in one query.
@@ -66,7 +70,8 @@ pub async fn artist_judge_row(
         r#"
         SELECT a.id, m.name, a.path, a.monitored, a.quality_profile_id,
                array(SELECT t.tag_id FROM artist_tags t
-                     WHERE t.artist_id = a.id ORDER BY t.tag_id) AS "tags!"
+                     WHERE t.artist_id = a.id ORDER BY t.tag_id) AS "tags!",
+               m.local
         FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
         WHERE a.id = $1
         "#,
@@ -88,7 +93,7 @@ pub async fn artist_album_matches(
     let rows = sqlx::query!(
         r#"
         SELECT al.id, al.title, al.clean_title, al.disambiguation, al.release_date,
-               al.monitored, al.any_release_ok, al.secondary_types,
+               al.monitored, al.any_release_ok, al.secondary_types, al.local,
                array(SELECT r.release_date FROM album_releases r
                      WHERE r.album_id = al.id ORDER BY r.id)
                    AS "release_dates!: Vec<Option<NaiveDate>>",
@@ -132,6 +137,7 @@ pub async fn artist_album_matches(
             },
             disambiguation: row.disambiguation,
             durations: (row.shortest, row.longest),
+            local: row.local,
         })
         .collect())
 }
@@ -154,6 +160,20 @@ pub async fn album_artist(pool: &PgPool, album_id: i32) -> Result<Option<i32>, s
     .await
 }
 
+/// Whether `album_id` is a local album (D198); false when there's no
+/// such album.
+///
+/// # Errors
+/// The database's.
+pub async fn is_local_album(pool: &PgPool, album_id: i32) -> Result<bool, sqlx::Error> {
+    Ok(
+        sqlx::query_scalar!("SELECT local FROM albums WHERE id = $1", album_id)
+            .fetch_optional(pool)
+            .await?
+            .unwrap_or(false),
+    )
+}
+
 /// An album Lidarr's `MissingAlbumSearchCommand` searches for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingAlbum {
@@ -165,7 +185,7 @@ pub struct MissingAlbum {
 /// Lidarr's `AlbumsWithoutFiles` as its missing search filters it: the
 /// monitored albums of monitored artists (one artist's, when given),
 /// released by `today`, whose monitored release has a track without a
-/// file; by id.
+/// file; by id. Local albums (D198) are never searched for.
 ///
 /// # Errors
 /// The database's.
@@ -180,7 +200,7 @@ pub async fn missing_albums(
         SELECT al.id, a.id AS "artist_id!", al.last_search_time
         FROM albums al
         JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
-        WHERE al.monitored AND a.monitored
+        WHERE al.monitored AND a.monitored AND NOT al.local
           AND al.release_date <= $1
           AND ($2::integer IS NULL OR a.id = $2)
           AND EXISTS (
@@ -212,7 +232,8 @@ pub struct WantedAlbum {
 /// Lidarr's `AlbumsWithoutFiles` with the Wanted filter: albums released
 /// by `today` whose monitored release has a track without a file; the
 /// monitored ones of monitored artists, or with `monitored` false every
-/// other; by id.
+/// other; by id. Local albums (D198) aren't wanted: nothing can fetch
+/// them.
 ///
 /// # Errors
 /// The database's.
@@ -228,7 +249,7 @@ pub async fn wanted_missing_albums(
                al.album_type, al.release_date, al.last_search_time
         FROM albums al
         JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
-        WHERE (al.monitored AND a.monitored) = $1
+        WHERE (al.monitored AND a.monitored) = $1 AND NOT al.local
           AND al.release_date <= $2
           AND EXISTS (
               SELECT 1 FROM album_releases r
@@ -247,7 +268,8 @@ pub async fn wanted_missing_albums(
 /// Lidarr's `AlbumsWhereCutoffUnmet` with the Wanted filter: albums whose
 /// monitored release has a track file of a quality below its artist's
 /// profile's cutoff, `(profile id, quality id)` pairs given side by
-/// side; monitored as [`wanted_missing_albums`]; by id.
+/// side; monitored as [`wanted_missing_albums`]; by id. Local albums
+/// (D198) are left out: there's nothing to upgrade them from.
 ///
 /// # Errors
 /// The database's.
@@ -264,7 +286,7 @@ pub async fn cutoff_unmet_albums(
                al.album_type, al.release_date, al.last_search_time
         FROM albums al
         JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
-        WHERE (al.monitored AND a.monitored) = $1
+        WHERE (al.monitored AND a.monitored) = $1 AND NOT al.local
           AND EXISTS (
               SELECT 1 FROM album_releases r
               JOIN tracks t ON t.album_release_id = r.id

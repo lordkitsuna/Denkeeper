@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Music</h1>
+  <span class="count">{{ pager.total }}</span>
+  <span class="toolbar-gap"></span>
+  <a class="tool-button" href="{{ frame.base }}/music/add">Add New</a>
+  <a class="tool-button" href="{{ frame.base }}/music/libraryimport">Library Import</a>
+  <details class="row-menu">
+    <summary class="tool-button">View: Albums</summary>
+    <div class="popover menu-list">
+      {% for item in views %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
+  <details class="row-menu">
+    <summary class="tool-button{% if !filter.is_empty() %} filtered{% endif %}">Filter: {{ filter_label }}</summary>
+    <div class="popover menu-list">
+      {% for item in filters %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
+</div>
+<div class="content">
+  {% if total == 0 %}
+  <div class="empty">
+    <h2>No albums with files yet</h2>
+    <p>Albums show here once their tracks have files: import them, or add a folder of albums with Library Import.</p>
+    <p><a class="button primary" href="{{ frame.base }}/music/libraryimport">Library Import</a></p>
+  </div>
+  {% else %}
+  <form class="inline-form" action="{{ frame.base }}/music" method="get" role="search">
+    <input type="hidden" name="view" value="albums">
+    {% if !filter.is_empty() %}<input type="hidden" name="filter" value="{{ filter }}">{% endif %}
+    <div class="field grow">
+      <label for="album-search">Title or artist</label>
+      <input id="album-search" type="search" name="q" value="{{ search }}" autocomplete="off">
+    </div>
+    <button class="button" type="submit">Search</button>
+  </form>
+  {% if cards.is_empty() %}
+  <div class="empty"><p>No albums match{% if !search.is_empty() %} &ldquo;{{ search }}&rdquo;{% endif %}{% if !filter.is_empty() %} with the filter &ldquo;{{ filter_label }}&rdquo;{% endif %}.</p></div>
+  {% endif %}
+  <div class="poster-grid" id="album-grid">
+    {% for card in cards %}
+    <div class="poster-card" data-album="{{ card.title }}">
+      <a href="{{ card.link }}" aria-label="{{ card.title }}">
+        <div class="poster-frame" style="aspect-ratio: 1 / 1">
+          {% if let Some(cover) = card.cover %}<img src="{{ cover }}" alt="" loading="lazy" width="170" height="170">{% else %}<span class="poster-missing">{{ card.title }}</span>{% endif %}
+        </div>
+      </a>
+      <div class="progress" title="{{ card.tracks }} tracks with files">
+        <span class="bar {{ card.progress_kind }}" style="width: {{ card.progress_percent }}%"></span>
+        <span class="label">{{ card.tracks }}</span>
+      </div>
+      <div class="poster-title"><a href="{{ card.link }}">{{ card.title }}</a>{% if card.local %} <span class="badge muted" title="Not from MusicBrainz: made from the files' own tags">Local</span>{% endif %}</div>
+      <div class="poster-detail"><a href="{{ card.artist_link }}">{{ card.artist_name }}</a>{% if !card.year.is_empty() %} &middot; {{ card.year }}{% endif %}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% include "pager.html" %}
+  {% endif %}
+</div>
+{% endblock %}

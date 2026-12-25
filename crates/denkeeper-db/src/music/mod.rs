@@ -2,18 +2,22 @@
 //! profiles, metadata profiles, delay and release profiles; artists,
 //! albums, releases and tracks; what matching and decisions read of them;
 //! downloads' history, blocklist and pending releases; track files and
-//! their extra files; Music > Library Import's folders.
+//! their extra files; Music > Library Import's albums, local albums and
+//! the files it left behind.
 
 mod music_album;
+mod music_album_card;
 mod music_artist;
 mod music_blocklist;
 mod music_candidates;
 mod music_delay_profile;
 mod music_exclusion;
 mod music_extra_file;
-mod music_folder_match;
+mod music_folder_album;
 mod music_history;
 mod music_import_list;
+mod music_leftover;
+mod music_local_album;
 mod music_match_data;
 mod music_naming;
 mod music_pending;
@@ -27,17 +31,18 @@ pub use music_album::{
     album_ids, album_views, delete_album, next_and_last_albums, set_album_any_release_ok,
     set_album_last_search, set_album_monitoring, track_views, update_album,
 };
+pub use music_album_card::{AlbumCard, AlbumCardQuery, AlbumCards, AlbumOrigin, album_cards};
 pub use music_artist::{
     AlbumForRefresh, AlbumInput, ArtistBrief, ArtistEdit, ArtistForRefresh, ArtistMetadataInput,
-    ArtistView, NewArtist, ReleaseInput, StoredAlbum, TrackInput, add_artist, album_for_refresh,
-    album_id_by_foreign, artist_albums, artist_briefs, artist_for_refresh, artist_id_by_foreign,
-    artist_path_for_move, artist_views, artist_views_of, change_artist_tags,
+    ArtistView, LOCAL_ID_PREFIX, NewArtist, ReleaseInput, StoredAlbum, TrackInput, add_artist,
+    album_for_refresh, album_id_by_foreign, artist_albums, artist_briefs, artist_for_refresh,
+    artist_id_by_foreign, artist_path_for_move, artist_views, artist_views_of, change_artist_tags,
     clear_artist_add_options, delete_album_row, delete_albums_except, delete_artist,
-    finish_artist_move, finish_artist_refresh, insert_artist, kept_albums, mark_album_added,
-    note_credited_artist, removed_artists, repath_track_files, set_albums_monitored,
-    set_artist_added, set_artist_images, set_artist_metadata_status, set_artist_pending_path,
-    stored_albums, take_albums_to_search, update_artist, update_artist_metadata,
-    upsert_artist_metadata, write_album,
+    finish_artist_move, finish_artist_refresh, insert_artist, is_local_id, kept_albums,
+    mark_album_added, note_credited_artist, removed_artists, repath_track_files,
+    set_albums_monitored, set_artist_added, set_artist_images, set_artist_metadata_status,
+    set_artist_pending_path, stored_albums, take_albums_to_search, update_artist,
+    update_artist_metadata, upsert_artist_metadata, write_album,
 };
 pub use music_blocklist::{
     MusicBlocklistRow, MusicBlocklistSort, NewMusicBlocklist, delete_music_blocklist,
@@ -63,14 +68,16 @@ pub use music_extra_file::{
     detach_music_extra_files, move_music_extra_file, music_extra_files,
     set_music_extra_file_extension,
 };
-pub use music_folder_match::{
-    FolderIdentification, FoundFolder, MusicFolderCounts, MusicFolderMatch, PendingFolder,
-    QueuedFolder, claim_queued_music_folder, confirm_music_folder, confirm_proposed_music_folders,
-    finish_music_folder_add, include_music_folder, music_folder_counts, music_folder_job_active,
-    music_folder_match, music_folder_matches, music_folders_queued, music_roots_identifying,
-    next_pending_folder, queue_confirmed_music_folders, replace_folder_candidates,
-    requeue_adding_music_folders, skip_music_folder, sync_music_folders,
-    write_folder_identification,
+pub use music_folder_album::{
+    AddedAlbumLink, FolderAlbumIdentification, FolderAlbumStatusCount, FoundFolderAlbum,
+    MusicFolderAlbum, MusicFolderAlbumCounts, added_album_links, albums_in_library,
+    any_folder_albums_to_add, claim_next_folder_albums, confirm_folder_album,
+    confirm_folder_albums_with_status, finish_folder_album, folder_album, folder_album_counts,
+    folder_album_roots_identifying, folder_album_status_counts, folder_albums,
+    include_folder_album, music_folder_job_active, next_pending_folder_album,
+    queue_confirmed_folder_albums, requeue_adding_folder_albums, search_folder_album,
+    skip_folder_album, sync_folder_albums, track_file_paths_under,
+    write_folder_album_identification,
 };
 pub use music_history::{
     MusicHistoryFilter, MusicHistoryRow, MusicHistorySort, NewMusicHistory, album_history_of,
@@ -83,9 +90,16 @@ pub use music_import_list::{
     insert_music_import_list, music_import_list, music_import_lists, music_list_statuses,
     record_music_list_failure, record_music_list_synced, update_music_import_list,
 };
+pub use music_leftover::{
+    MusicLeftover, NewMusicLeftover, add_music_leftovers, delete_music_leftovers, music_leftovers,
+};
+pub use music_local_album::{
+    LocalAlbum, LocalAlbumArtist, LocalTrack, NewLocalArtist, StoredLocalAlbum, new_local_id,
+    set_album_images, store_local_album,
+};
 pub use music_match_data::{
     AlbumMatchRow, ArtistJudgeRow, MissingAlbum, WantedAlbum, album_artist, artist_album_matches,
-    artist_judge_row, cutoff_unmet_albums, missing_albums, music_artist_identities,
+    artist_judge_row, cutoff_unmet_albums, is_local_album, missing_albums, music_artist_identities,
     wanted_missing_albums,
 };
 pub use music_naming::{music_naming_config, save_music_naming_config};

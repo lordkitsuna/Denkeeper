@@ -1,7 +1,8 @@
-//! The Music pages (D177): the artist index, Add New from MusicBrainz
-//! and Settings > Music (music root folders with Lidarr's add defaults,
-//! the music profiles). Every change goes through Lidarr's `/api/v1` in
-//! process (D30).
+//! The Music pages (D177): the index's Artists and Albums views (D198),
+//! Add New from MusicBrainz and Settings > Music (music root folders with
+//! Lidarr's add defaults, the music profiles). Every change goes through
+//! Lidarr's `/api/v1` in process (D30); the Albums view, which has no API
+//! shape, reads the database.
 
 use askama::Template;
 use axum::Extension;
@@ -9,6 +10,7 @@ use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::music;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -125,6 +127,46 @@ struct MusicIndexPage {
     frame: PageFrame,
     total: usize,
     rows: Vec<ArtistRowView>,
+    views: Vec<MenuLink>,
+}
+
+/// A link of the index's View or Filter menu.
+struct MenuLink {
+    label: &'static str,
+    href: String,
+    active: bool,
+}
+
+/// The index's views: `?view=` names one, Artists when it names none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IndexView {
+    Artists,
+    Albums,
+}
+
+impl IndexView {
+    fn named(name: Option<&str>) -> Self {
+        match name {
+            Some(name) if name.eq_ignore_ascii_case("albums") => Self::Albums,
+            _ => Self::Artists,
+        }
+    }
+}
+
+/// The View menu, `view` active.
+fn view_links(base: &str, view: IndexView) -> Vec<MenuLink> {
+    vec![
+        MenuLink {
+            label: "Artists",
+            href: format!("{base}/music"),
+            active: view == IndexView::Artists,
+        },
+        MenuLink {
+            label: "Albums",
+            href: format!("{base}/music?view=albums"),
+            active: view == IndexView::Albums,
+        },
+    ]
 }
 
 struct ArtistRowView {
@@ -144,14 +186,23 @@ struct ArtistRowView {
 #[derive(Debug, Deserialize)]
 pub struct IndexQuery {
     q: Option<String>,
+    /// `albums` for the Albums view.
+    view: Option<String>,
+    /// The Albums view's `musicbrainz` or `local`.
+    filter: Option<String>,
+    page: Option<i64>,
 }
 
-/// `GET /music`, by sort name; `?q=` keeps names containing it.
+/// `GET /music`: the artists by sort name, `?q=` keeping names
+/// containing it; with `?view=albums`, the Albums view.
 pub async fn index(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<IndexQuery>,
 ) -> Response {
+    if IndexView::named(query.view.as_deref()) == IndexView::Albums {
+        return albums_index(&ui, &viewer, &query).await;
+    }
     let artists: Vec<ArtistSummary> = match ui.api().get("/api/v1/artist").await {
         Ok(artists) => artists,
         Err(error) => return page_frame::server_error(&error),
@@ -194,7 +245,207 @@ pub async fn index(
         .collect();
     let mut frame = PageFrame::new(&ui, &viewer, "Music", "/music");
     frame.search = search;
-    page_frame::render(&MusicIndexPage { frame, total, rows }, StatusCode::OK)
+    let views = view_links(&ui.url_base, IndexView::Artists);
+    page_frame::render(
+        &MusicIndexPage {
+            frame,
+            total,
+            rows,
+            views,
+        },
+        StatusCode::OK,
+    )
+}
+
+// ---- The Albums view (D198, 23f) ----
+
+/// Albums on a page of the Albums view, as `Pager` counts them.
+const ALBUMS_PER_PAGE: i64 = 50;
+
+#[derive(Template)]
+#[template(path = "music_albums.html")]
+struct MusicAlbumsPage {
+    frame: PageFrame,
+    /// Albums with files, before the filter and search.
+    total: i64,
+    cards: Vec<AlbumCardView>,
+    views: Vec<MenuLink>,
+    filters: Vec<MenuLink>,
+    filter_label: &'static str,
+    /// The filter's `filter=`, empty for All.
+    filter: &'static str,
+    search: String,
+    pager: crate::ui::activity_pages::Pager,
+}
+
+struct AlbumCardView {
+    title: String,
+    link: String,
+    artist_name: String,
+    artist_link: String,
+    /// Empty when undated.
+    year: String,
+    cover: Option<String>,
+    local: bool,
+    /// `12 / 12`: track files of the monitored release's tracks.
+    tracks: String,
+    progress_percent: i64,
+    progress_kind: &'static str,
+}
+
+/// The Albums view's filters: label, `filter=`, origin.
+const ALBUM_FILTERS: [(&str, &str, music::AlbumOrigin); 3] = [
+    ("All", "", music::AlbumOrigin::All),
+    (
+        "MusicBrainz",
+        "musicbrainz",
+        music::AlbumOrigin::MusicBrainz,
+    ),
+    ("Local", "local", music::AlbumOrigin::Local),
+];
+
+/// The filter `filter=` names; All for none or an unknown one.
+fn album_filter(name: Option<&str>) -> (&'static str, &'static str, music::AlbumOrigin) {
+    let name = name.unwrap_or_default();
+    ALBUM_FILTERS
+        .into_iter()
+        .find(|(_, key, _)| !key.is_empty() && key.eq_ignore_ascii_case(name))
+        .unwrap_or(ALBUM_FILTERS[0])
+}
+
+/// The Albums view's link with these choices, ready for a page number
+/// when `paged`.
+fn albums_link(base: &str, filter: &str, search: &str, paged: bool) -> String {
+    let mut link = format!("{base}/music?view=albums");
+    if !filter.is_empty() {
+        link.push_str(&format!("&filter={filter}"));
+    }
+    if !search.is_empty() {
+        link.push_str(&format!("&q={}", ui_access::percent_encode(search)));
+    }
+    if paged {
+        link.push_str("&page=");
+    }
+    link
+}
+
+/// A card's track count and its bar: full when every track has a file.
+fn album_progress(files: i64, tracks: i64) -> (String, i64, &'static str) {
+    let percent = if tracks > 0 {
+        (files * 100 / tracks).clamp(0, 100)
+    } else {
+        100
+    };
+    let kind = if files >= tracks {
+        "complete"
+    } else {
+        "partial"
+    };
+    (format!("{files} / {tracks}"), percent, kind)
+}
+
+/// The kept cover's address of each card's album, `None` where none is
+/// on disk. Blocking: each is looked for on disk.
+fn card_covers(base: &str, cards: &[music::AlbumCard]) -> Vec<Option<String>> {
+    let root = crate::music_covers::album_root(&crate::media_cover::root_folder());
+    let prefix = format!("{base}/MediaCover/Albums");
+    cards
+        .iter()
+        .map(|card| {
+            let mut images = card.images.clone();
+            crate::music_covers::add_local_urls(&mut images, &prefix, &root, card.id);
+            images
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|image| image["coverType"] == "cover")
+                .and_then(|image| image["url"].as_str())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// `GET /music?view=albums`: the albums with track files, as covers,
+/// filtered by where they come from, searched by title and artist, 50 a
+/// page.
+async fn albums_index(ui: &UiState, viewer: &Viewer, query: &IndexQuery) -> Response {
+    let (filter_label, filter, origin) = album_filter(query.filter.as_deref());
+    let search = query.q.as_deref().unwrap_or_default().trim().to_owned();
+    let all = music::AlbumCardQuery {
+        page_size: 1,
+        ..music::AlbumCardQuery::default()
+    };
+    let everything = match music::album_cards(&ui.pool, &all).await {
+        Ok(everything) => everything,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let chosen = music::AlbumCardQuery {
+        origin,
+        search: search.clone(),
+        page: query.page.unwrap_or(1),
+        page_size: ALBUMS_PER_PAGE,
+    };
+    let found = match music::album_cards(&ui.pool, &chosen).await {
+        Ok(found) => found,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let base = ui.url_base.to_string();
+    let covers = {
+        let (base, cards) = (base.clone(), found.cards.clone());
+        tokio::task::spawn_blocking(move || card_covers(&base, &cards))
+            .await
+            .unwrap_or_default()
+    };
+    let cards: Vec<AlbumCardView> = found
+        .cards
+        .iter()
+        .zip(covers.into_iter().chain(std::iter::repeat(None)))
+        .map(|(card, cover)| {
+            let (tracks, progress_percent, progress_kind) =
+                album_progress(card.track_file_count, card.track_count);
+            AlbumCardView {
+                title: card.title.clone(),
+                link: format!("{base}/music/album/{}", card.foreign_album_id),
+                artist_name: card.artist_name.clone(),
+                artist_link: format!("{base}/music/{}", card.foreign_artist_id),
+                year: card
+                    .release_date
+                    .map(|date| chrono::Datelike::year(&date).to_string())
+                    .unwrap_or_default(),
+                cover,
+                local: card.local,
+                tracks,
+                progress_percent,
+                progress_kind,
+            }
+        })
+        .collect();
+    let filters: Vec<MenuLink> = ALBUM_FILTERS
+        .into_iter()
+        .map(|(label, key, _)| MenuLink {
+            label,
+            href: albums_link(&base, key, &search, false),
+            active: key == filter,
+        })
+        .collect();
+    let total_records = i32::try_from(found.total).unwrap_or(i32::MAX);
+    let page = i32::try_from(found.page).unwrap_or(1);
+    let page_view = MusicAlbumsPage {
+        frame: PageFrame::new(ui, viewer, "Music", "/music"),
+        total: everything.total,
+        cards,
+        views: view_links(&base, IndexView::Albums),
+        filters,
+        filter_label,
+        filter,
+        pager: crate::ui::activity_pages::Pager::new(
+            page,
+            total_records,
+            albums_link(&base, filter, &search, true),
+        ),
+        search,
+    };
+    page_frame::render(&page_view, StatusCode::OK)
 }
 
 /// The artist with this MusicBrainz id, with its raw resource for a
@@ -240,6 +491,12 @@ struct ArtistDetailsPage {
     musicbrainz_link: String,
     notice: Option<&'static str>,
     groups: Vec<AlbumGroup>,
+    /// A local artist (D198): no MusicBrainz link, nothing to search.
+    local: bool,
+    /// "All albums" and "Albums with files".
+    album_filters: Vec<MenuLink>,
+    /// Only albums with files are listed.
+    with_files: bool,
 }
 
 struct AlbumGroup {
@@ -260,6 +517,22 @@ struct AlbumRow {
 #[derive(Debug, Deserialize)]
 pub struct DetailsQuery {
     notice: Option<String>,
+    /// The artist page's `withFiles`: only albums with track files.
+    albums: Option<String>,
+}
+
+/// Whether `?albums=` asks for the albums with files only (else all, as
+/// Lidarr's default).
+fn only_with_files(albums: Option<&str>) -> bool {
+    albums.is_some_and(|albums| albums.eq_ignore_ascii_case("withFiles"))
+}
+
+/// Whether an album resource has a track file: its monitored release's
+/// tracks, or any file of the album on disk.
+fn has_files(album: &Value) -> bool {
+    let statistics = &album["statistics"];
+    statistics["trackFileCount"].as_i64().unwrap_or(0) > 0
+        || statistics["sizeOnDisk"].as_i64().unwrap_or(0) > 0
 }
 
 fn notice(key: Option<&str>) -> Option<&'static str> {
@@ -360,9 +633,27 @@ pub async fn details(
         Ok(albums) => albums,
         Err(error) => return page_frame::server_error(&error),
     };
+    let with_files = only_with_files(query.albums.as_deref());
+    let albums: Vec<Value> = albums
+        .into_iter()
+        .filter(|album| !with_files || has_files(album))
+        .collect();
+    let here = format!("{}/music/{mbid}", ui.url_base);
+    let album_filters = vec![
+        MenuLink {
+            label: "All albums",
+            href: here.clone(),
+            active: !with_files,
+        },
+        MenuLink {
+            label: "Albums with files",
+            href: format!("{here}?albums=withFiles"),
+            active: with_files,
+        },
+    ];
     let page = ArtistDetailsPage {
         frame: PageFrame::new(&ui, &viewer, &artist.artist_name, "/music"),
-        here: format!("{}/music/{mbid}", ui.url_base),
+        here,
         poster: raw["images"]
             .as_array()
             .into_iter()
@@ -396,6 +687,9 @@ pub async fn details(
         ),
         notice: notice(query.notice.as_deref()),
         groups: album_groups(&ui.url_base, &albums),
+        local: music::is_local_id(&artist.foreign_artist_id),
+        album_filters,
+        with_files,
         disambiguation: artist.disambiguation,
         name: artist.artist_name,
     };
@@ -586,6 +880,8 @@ struct AlbumDetailsPage {
     files: Vec<AlbumFileRow>,
     /// Manual Import, opened on the artist's folder.
     import_link: String,
+    /// A local album (D198): a badge, no MusicBrainz link, no searches.
+    local: bool,
 }
 
 struct ReleaseRow {
@@ -850,6 +1146,7 @@ pub async fn album(
             ui.url_base,
             ui_access::percent_encode(artist_path)
         ),
+        local: music::is_local_id(album["foreignAlbumId"].as_str().unwrap_or_default()),
         title,
     };
     page_frame::render(&page, StatusCode::OK)
@@ -1923,5 +2220,77 @@ mod tests {
         assert_eq!(groups[0].albums[0].tracks, "0 / 12");
         assert_eq!(groups[0].albums[0].link, "/music/album/");
         assert!(groups[1].albums[0].monitored);
+    }
+
+    #[test]
+    fn the_albums_view_reads_its_choices() {
+        assert_eq!(
+            IndexView::named(Some("Albums")),
+            IndexView::Albums,
+            "any letter case"
+        );
+        assert_eq!(IndexView::named(None), IndexView::Artists, "the default");
+        assert_eq!(
+            IndexView::named(Some("posters")),
+            IndexView::Artists,
+            "an unknown view"
+        );
+        assert_eq!(
+            album_filter(Some("LOCAL")).2,
+            music::AlbumOrigin::Local,
+            "any letter case"
+        );
+        assert_eq!(
+            album_filter(Some("musicbrainz")).0,
+            "MusicBrainz",
+            "the label"
+        );
+        assert_eq!(album_filter(Some("other")).0, "All", "an unknown filter");
+        assert_eq!(album_filter(None).1, "", "All has no key");
+        assert_eq!(
+            albums_link("/base", "local", "a b&c", true),
+            "/base/music?view=albums&filter=local&q=a%20b%26c&page=",
+            "the search is encoded"
+        );
+        assert_eq!(
+            albums_link("", "", "", false),
+            "/music?view=albums",
+            "nothing chosen"
+        );
+        assert_eq!(
+            album_progress(3, 12),
+            ("3 / 12".to_owned(), 25, "partial"),
+            "some tracks have files"
+        );
+        assert_eq!(
+            album_progress(12, 12),
+            ("12 / 12".to_owned(), 100, "complete"),
+            "every track has a file"
+        );
+        assert_eq!(
+            album_progress(1, 0).1,
+            100,
+            "a file without a counted track"
+        );
+    }
+
+    #[test]
+    fn the_artist_page_can_keep_albums_with_files() {
+        assert!(!only_with_files(None), "all albums by default");
+        assert!(only_with_files(Some("withfiles")), "any letter case");
+        assert!(!only_with_files(Some("all")), "all albums");
+        assert!(
+            has_files(&json!({"statistics": {"trackFileCount": 2, "sizeOnDisk": 10}})),
+            "tracks with files"
+        );
+        assert!(
+            has_files(&json!({"statistics": {"trackFileCount": 0, "sizeOnDisk": 10}})),
+            "a file of another release"
+        );
+        assert!(
+            !has_files(&json!({"statistics": {"trackFileCount": 0, "sizeOnDisk": 0}})),
+            "none"
+        );
+        assert!(!has_files(&json!({})), "no statistics");
     }
 }

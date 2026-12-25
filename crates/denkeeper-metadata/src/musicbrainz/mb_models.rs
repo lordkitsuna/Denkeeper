@@ -142,6 +142,11 @@ pub struct MbRelease {
     pub label_info: Vec<MbLabelInfo>,
     pub media: Vec<MbMedium>,
     pub cover_art_archive: MbCoverArtArchive,
+    /// The release's credits: given by a lookup with `artist-credits`.
+    pub artist_credit: Vec<MbArtistCredit>,
+    /// The release group it is of: given by a lookup with
+    /// `release-groups` (with its credits when `artist-credits` too).
+    pub release_group: Option<MbReleaseGroup>,
 }
 
 /// Whether the Cover Art Archive has images of a release.
@@ -219,4 +224,14 @@ pub struct MbArtistCredit {
 #[serde(default)]
 pub struct MbArtistSearch {
     pub artists: Vec<MbArtist>,
+}
+
+/// `GET /recording/{mbid}?inc=releases`: a recording and the releases it
+/// is on (without their media).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MbRecordingReleases {
+    pub id: String,
+    pub title: String,
+    pub releases: Vec<MbRelease>,
 }

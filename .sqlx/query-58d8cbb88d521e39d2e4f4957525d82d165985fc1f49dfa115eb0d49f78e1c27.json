@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, folder, chosen AS \"chosen!\", tag_album, tag_artist\n           FROM music_folder_albums WHERE status = 'queued'\n           ORDER BY lower(name), id LIMIT 1\n           FOR UPDATE SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "folder",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "folder"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "chosen!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "chosen"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tag_album",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "tag_album"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tag_artist",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "tag_artist"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "58d8cbb88d521e39d2e4f4957525d82d165985fc1f49dfa115eb0d49f78e1c27"
+}

@@ -1450,7 +1450,7 @@ the list is complete.
   the artist it was taken for, the user confirms or corrects each match
   before anything is added, and nothing is added automatically.
 
-## Step 23: album-first music, as the files are (D198)
+## Step 23: album-first music, as the files are (D198) (done)
 The owner's music is one folder per album (some with disc subfolders,
 some inside a container folder), largely soundtracks, compilations and
 fan music. Library Import took each folder for an artist (D196), and the

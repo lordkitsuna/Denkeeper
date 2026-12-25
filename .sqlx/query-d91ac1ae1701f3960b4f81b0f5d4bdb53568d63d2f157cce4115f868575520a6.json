@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT m.id FROM artist_metadata m\n        WHERE lower(m.name) = lower($1)\n        ORDER BY EXISTS (SELECT 1 FROM artists a WHERE a.artist_metadata_id = m.id) DESC, m.id\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d91ac1ae1701f3960b4f81b0f5d4bdb53568d63d2f157cce4115f868575520a6"
+}

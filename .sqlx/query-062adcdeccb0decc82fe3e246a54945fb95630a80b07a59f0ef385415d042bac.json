@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO albums (artist_metadata_id, foreign_album_id, title, clean_title,\n            release_date, album_type, secondary_types, monitored, any_release_ok, images,\n            add_type, local)\n        VALUES ($1, $2, $3, $4, $5, 'Album', '{}', true, true, $6, 'manual', true)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Date",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "062adcdeccb0decc82fe3e246a54945fb95630a80b07a59f0ef385415d042bac"
+}

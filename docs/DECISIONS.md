@@ -6864,3 +6864,72 @@ reach all of them or to pick many at once.
   that joined the list after the confirmation isn't removed, and one no
   longer listed is skipped. Removal is unchanged.
 
+## D198. Album-first music, as the files are (2026-12-25)
+
+PLAN.md step 23. The owner's music is one folder per album, mostly
+soundtracks, compilations and fan music. D196's Library Import took each
+folder for an artist, and the Standard metadata profile keeps only
+studio albums, so Music showed artists and not the albums on disk. The
+owner chose local albums for what MusicBrainz doesn't know, moving
+matched albums into Artist/Album folders, and keeping the better of two
+copies with the other listed on Cleanup.
+- **The walk** (`folder_walk.rs`): a folder with audio files is an
+  album; a folder without, whose audio-holding folders all carry a disc
+  marker (`disc`, `disk` or `cd` and a number, arabic or roman), is one
+  album with discs; sibling folders equal but for their disc marker are
+  one album too; any other folder is a container and is looked inside. A
+  folder can be an album and a container at once. Hidden and NAS system
+  folders are skipped, and files already in the library are left out.
+  Each unit's files are grouped as an import groups them, and a group
+  holding the same tracks in two formats is split, one row per copy
+  (`music_folder_albums`, migration 131, replacing D196's
+  `music_folder_matches`; the artists it added stay).
+- **Identification** (`album_identity.rs`, `identify_job.rs`), one group
+  at a time under MusicBrainz's pace, resumable: the release (or release
+  group) id in the tags, else a search by the tags' album and album
+  artist, else by the folder's name (container folders give the artist),
+  else, with an AcoustID key, the fingerprints' recordings. The first
+  three release groups' releases are compared with the files by
+  Lidarr's distance, the import's own, and five candidates are kept.
+  **Match** ("proposed") when the closest passes the import's close
+  album match and has as many tracks as the files; **Check** ("guessed")
+  under 0.40; else **Local**. A search the user types is at best a
+  Check. Looking again keeps every row the user acted on.
+- **Local albums** are marked (`artist_metadata.local`, `albums.local`,
+  with `local-` ids; the schema checks each flag against its id's prefix). They are
+  made from the group's tags and names: title, artist (the library's
+  artist of that name, else a new local one, else Various Artists), year,
+  discs and tracks, the folder's front image as the cover. A refresh
+  never asks MusicBrainz about them, nor deletes or changes them (a
+  local artist's refresh only notes its time); the Cover Art Archive
+  isn't asked; searches, RSS, grabs (the API's release push included) and
+  the Wanted lists leave them out; their files get no MusicBrainz ids,
+  existing ones are removed, and Kodi's NFOs leave the ids out.
+- **Adding** (`add_job.rs`): the album from MusicBrainz as Lidarr's
+  `AddAlbum` adds one: a new artist with no other album monitored, the
+  root folder's quality profile and tags, the new **Everything** metadata
+  profile (every type and status) so the albums it has show, and a folder
+  by the naming settings; Various Artists gets the **None** profile, as
+  its whole catalogue would otherwise be fetched (albums added or with
+  files are kept either way). Nothing is searched for. The files are
+  imported as the manual import imports them to a named album and
+  release, moved and renamed whatever the renaming setting says (each
+  album gets its own folder), never replacing a track that has a file,
+  then tagged with the cover embedded whatever the tag-writing setting
+  says. The folder's images (a scans or artwork folder as it is), logs,
+  cue sheets, notes and PDFs go along; playlists and checksum files
+  (they name the old files) and Windows' `desktop.ini`, `Thumbs.db` and
+  Media Player thumbnails don't. A `cover.jpg` is left in the album's
+  folder. The old folder, and emptied disc and container folders up to
+  the root folder, are removed once only files that don't go are left.
+- **Copies**: the copies of an album are claimed together; the one
+  whose files rank best by quality (the quality definitions' order,
+  then bitrate) is imported, and the others' files are recorded in
+  `music_library_leftovers` and listed on Activity > Cleanup as "A
+  better copy is in the library" (keys `m:<id>`), with D197's pages,
+  filter and Clean All. Nothing is removed without the user; removing
+  one also removes its folder once only files that don't go are left.
+- **The Albums view** (`/music?view=albums`): the albums with files as
+  covers, by artist, date and title, filtered by origin, searchable,
+  50 a page. The artist page can show only the albums with files.
+

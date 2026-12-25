@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT count(*) AS \"count!\"\n        FROM albums al\n        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        JOIN artist_metadata m ON m.id = al.artist_metadata_id\n        WHERE EXISTS (SELECT 1 FROM track_files f WHERE f.album_id = al.id)\n          AND ($1::bool IS NULL OR al.local = $1)\n          AND ($2::text = '' OR strpos(lower(al.title), lower($2)) > 0\n               OR strpos(lower(m.name), lower($2)) > 0)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "08682159bf594383c3089eddc3a39d63518dfe5dddb1d495665b2bdfd53abb19"
+}

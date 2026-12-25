@@ -988,4 +988,48 @@ mod tests {
         );
         assert_eq!(escape_query("AC/DC (live)"), "AC\\/DC \\(live\\)");
     }
+
+    /// A release looked up by its id (D198) carries its release group and
+    /// credits, which a browse leaves out.
+    #[test]
+    fn a_looked_up_release_carries_its_release_group() {
+        let looked_up = release(json!({
+            "id": "r1", "title": "Possible Songs", "status": "Official", "date": "2001",
+            "artist-credit": [{"artist": {"id": "a1", "name": "Artist"}}],
+            "release-group": {
+                "id": "g1", "title": "Possible Songs", "primary-type": "Album",
+                "first-release-date": "2000-03",
+                "artist-credit": [{"artist": {"id": "a1", "name": "Artist"}}]
+            },
+            "media": [{"position": 1, "format": "CD", "tracks": [
+                {"id": "t1", "number": "1", "title": "First", "position": 1, "length": 1000,
+                 "recording": {"id": "rec1"}}
+            ]}]
+        }));
+        let group = looked_up.release_group.clone().unwrap_or_default();
+        assert_eq!(
+            (group.id.as_str(), group.artist_credit.len()),
+            ("g1", 1),
+            "the release group with its credits"
+        );
+        assert_eq!(
+            looked_up
+                .artist_credit
+                .first()
+                .map(|credit| credit.artist.name.as_str()),
+            Some("Artist"),
+            "the release's own credits"
+        );
+        let album = map_album(&group, map_release(&looked_up, "a1").into_iter().collect());
+        assert_eq!(
+            (album.releases.len(), album.release_date),
+            (1, NaiveDate::from_ymd_opt(2000, 3, 1)),
+            "mapped as an album of that one release"
+        );
+        let browsed = release(json!({"id": "r2", "title": "x"}));
+        assert!(
+            browsed.release_group.is_none() && browsed.artist_credit.is_empty(),
+            "a browse's release has neither"
+        );
+    }
 }

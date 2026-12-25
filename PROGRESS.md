@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 22 of `PLAN.md` are done (2026-12-25). Decisions D1 to D197,
+Steps 0 to 23 of `PLAN.md` are done (2026-12-25). Decisions D1 to D198,
 gotchas G1 to G5 (`docs/DECISIONS.md`); one `HISTORY.md` entry per finished
 step or fix.
 
@@ -37,8 +37,10 @@ proxy on a Unix socket or over TCP. What it does:
   and Webhook connections through a durable outbox (D37, D83, D84).
 - **Moving in.** Imports of Sonarr, Radarr and Lidarr databases on one page
   with their progress, the library added in the background (D35, D176,
-  D177, D194); Music > Library Import for music folders that were never in
-  Lidarr (D196); Series > Library Import for series folders (D65, D66).
+  D177, D194); Music > Library Import for music that was never in Lidarr,
+  album by album: MusicBrainz releases or local albums, moved, renamed,
+  tagged and given covers, copies listed on Cleanup; the Albums view
+  (D196, D198); Series > Library Import for series folders (D65, D66).
 - **The web UI**, rendered on the server (D29): every page of the three
   programs, live updates, themes (D125), custom filters (D110, D189),
   sign-in with lockout and trusted-proxy sign-in (D29, D180).

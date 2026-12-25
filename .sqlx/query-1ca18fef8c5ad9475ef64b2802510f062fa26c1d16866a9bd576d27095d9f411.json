@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO artists (artist_metadata_id, clean_name, sort_name, path, monitored,\n            monitor_new_items, quality_profile_id, metadata_profile_id)\n        VALUES ($1, $2, $3, $4, false, 'none', $5, $6)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1ca18fef8c5ad9475ef64b2802510f062fa26c1d16866a9bd576d27095d9f411"
+}

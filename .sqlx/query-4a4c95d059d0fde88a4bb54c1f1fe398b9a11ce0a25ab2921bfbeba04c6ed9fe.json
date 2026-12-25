@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT al.foreign_album_id FROM albums al\n        WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))\n          AND NOT al.local\n          AND (al.add_type = 'manual'\n               OR EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id))\n        ORDER BY al.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "foreign_album_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "foreign_album_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4a4c95d059d0fde88a4bb54c1f1fe398b9a11ce0a25ab2921bfbeba04c6ed9fe"
+}

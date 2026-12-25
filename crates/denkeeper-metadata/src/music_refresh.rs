@@ -6,8 +6,9 @@
 //! are refreshed one by one (as `RefreshAlbum` refreshes one); new ones
 //! are monitored by the artist's "monitor new items" rule
 //! (`MonitorNewAlbumService`); stored albums and releases keep their
-//! monitoring. Ported from Lidarr (GPLv3, Copyright Team
-//! Lidarr).
+//! monitoring. Local artists and albums (D198), made from their files'
+//! tags, are never looked up, changed or removed by a refresh. Ported
+//! from Lidarr (GPLv3, Copyright Team Lidarr).
 
 use chrono::{NaiveDate, Utc};
 use denkeeper_db::music::{
@@ -115,7 +116,10 @@ pub fn should_monitor_new_album(
 }
 
 /// Refreshes one library artist: its metadata, then its albums with their
-/// releases and tracks, filtered by its metadata profile.
+/// releases and tracks, filtered by its metadata profile. A local artist
+/// (D198) asks MusicBrainz nothing and keeps its albums: only its last
+/// refresh time is set. A MusicBrainz artist's local albums are neither
+/// looked up nor removed.
 ///
 /// # Errors
 /// A missing artist or profile, MusicBrainz's failure (nothing is
@@ -128,6 +132,16 @@ pub async fn refresh_artist(
     let artist = music::artist_for_refresh(pool, artist_id)
         .await?
         .ok_or(ArtistRefreshError::MissingArtist(artist_id))?;
+    if artist.local {
+        tracing::debug!(
+            artist_id,
+            name = %artist.name,
+            "local artist: nothing to refresh from MusicBrainz"
+        );
+        let mut connection = pool.acquire().await?;
+        music::finish_artist_refresh(&mut connection, artist_id, Utc::now()).await?;
+        return Ok(ArtistRefreshReport::default());
+    }
     let profile = music::music_metadata_profiles(pool)
         .await?
         .into_iter()
@@ -291,6 +305,8 @@ async fn kept_album_details(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlbumRefreshOutcome {
     Updated,
+    /// A local album (D198): nothing to ask MusicBrainz, left as it is.
+    Local,
     /// MusicBrainz doesn't have it (or has no releases for it); kept as
     /// it was added by hand or has files.
     Kept,
@@ -301,7 +317,8 @@ pub enum AlbumRefreshOutcome {
 /// Refreshes one album (Lidarr's `RefreshAlbumService.RefreshAlbumInfo`
 /// as `RefreshAlbum` runs it): its releases and tracks, under the artist
 /// it's stored with (Lidarr moves an album MusicBrainz credits to
-/// another artist; here it stays). Its monitoring is kept.
+/// another artist; here it stays). Its monitoring is kept. A local
+/// album (D198) is left as it is, with no request made.
 ///
 /// # Errors
 /// A missing album, MusicBrainz's failure (nothing is written) or the
@@ -314,6 +331,14 @@ pub async fn refresh_album(
     let album = music::album_for_refresh(pool, album_id)
         .await?
         .ok_or(ArtistRefreshError::MissingAlbum(album_id))?;
+    if album.local {
+        tracing::debug!(
+            album_id,
+            id = %album.foreign_album_id,
+            "local album: nothing to refresh from MusicBrainz"
+        );
+        return Ok(AlbumRefreshOutcome::Local);
+    }
     let Some(found) = kept_album_details(client, &album.foreign_album_id).await? else {
         if album.deletable {
             tracing::warn!(album_id, mbid = %album.foreign_album_id, "Album not found in metadata and is being deleted");

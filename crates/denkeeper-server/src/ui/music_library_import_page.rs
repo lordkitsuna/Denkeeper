@@ -1,14 +1,14 @@
-//! Music > Library Import (D196, 22h): a music root folder's folders no
-//! artist has, each with the artist Denkeeper takes it for, to confirm,
-//! correct (another candidate, or a search on MusicBrainz) or leave out
-//! before anything is added. Identifying the folders and adding the
-//! confirmed artists run in the background (`IdentifyMusicFolders`,
-//! `AddMusicFolders`, queued through the API, D30); the page shows how
-//! far they are and refreshes itself as the folders change (live topic
-//! `musicfolders`). Each choice is written at once, so a refresh keeps
+//! Music > Library Import (D198, step 23; D196 before it): a music root
+//! folder's albums as they are on disk, each with the MusicBrainz
+//! release Denkeeper takes it for or as a local album, to confirm,
+//! correct (another release, a search on MusicBrainz, a local album) or
+//! leave out before anything is added. Walking and identifying the
+//! folders and adding the confirmed albums run in the background
+//! (`IdentifyMusicFolders`, `AddMusicFolders`, queued through the API,
+//! D30); the page shows how far they are and refreshes itself as the
+//! albums change (live topic `musicfolders`). It pages (50 a page) and
+//! filters by status. Each choice is written at once, so a refresh keeps
 //! it.
-
-use std::collections::HashSet;
 
 use askama::Template;
 use axum::extract::{Query, State};
@@ -16,24 +16,38 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use denkeeper_db::music::{
-    self, FolderIdentification, MusicFolderMatch, MusicRootFolder, MusicRootFolderSettings,
+    self, AddedAlbumLink, FolderAlbumStatusCount, MusicFolderAlbum, MusicRootFolder,
+    MusicRootFolderSettings,
 };
 use denkeeper_db::sqlx;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
-use crate::music_library_import::folder_identity::{self, ArtistHit, Basis, Verdict};
+use crate::music_library_import::album_identity::{self, AlbumCandidate, LOCAL};
 use crate::music_library_import::{add_job, identify_job};
 use crate::ui::activity_pages::Pager;
 use crate::ui::music_pages::{MONITOR, MONITOR_NEW};
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::ui_access::{self, Viewer};
+use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
 const PATH: &str = "/music/libraryimport";
-/// Folders per page.
-const PAGE_SIZE: usize = 50;
+/// Albums per page.
+const PAGE_SIZE: i64 = 50;
+
+/// The status filter: its query value, label and the statuses it shows
+/// (all of them when empty).
+const FILTERS: [(&str, &str, &[&str]); 8] = [
+    ("all", "All", &[]),
+    ("match", "Match", &["proposed"]),
+    ("check", "Check", &["guessed"]),
+    ("local", "Local", &["local"]),
+    ("needs", "Needs you", &["error", "failed"]),
+    ("confirmed", "Confirmed", &["confirmed", "queued", "adding"]),
+    ("added", "Added", &["added"]),
+    ("skipped", "Skipped", &["skipped"]),
+];
 
 #[derive(Template)]
 #[template(path = "music_library_import.html")]
@@ -53,107 +67,91 @@ struct RootRow {
     href: String,
     name: String,
     path: String,
-    /// Folders listed so far.
+    /// Albums listed so far.
     total: i64,
     pending: i64,
     review: i64,
 }
 
-/// The chosen root folder and its folders.
+struct FilterLink {
+    label: &'static str,
+    count: i64,
+    href: String,
+    chosen: bool,
+}
+
+/// The chosen root folder and its albums.
 struct RootView {
     id: i32,
     name: String,
     path: String,
-    /// What its artists are added with, in words.
+    /// What new artists are added with, in words.
     defaults: String,
-    total: usize,
-    identified: usize,
-    percent: usize,
+    total: i64,
+    identified: i64,
+    percent: i64,
     identifying: bool,
-    /// Folders are still pending, and nothing is identifying them.
+    /// Albums are still pending, and nothing is identifying them.
     stopped: bool,
     adding: bool,
     /// Queued or being added.
-    queued: usize,
-    /// Folders are queued, and nothing is adding them.
+    queued: i64,
+    /// Albums are queued, and nothing is adding them.
     stranded: bool,
     /// Proposed: sure matches to confirm at once.
-    sure: usize,
+    sure: i64,
+    /// To be local albums, to confirm at once.
+    local: i64,
     /// What Add adds: the confirmed, and the stranded queued ones.
-    to_add: usize,
+    to_add: i64,
     /// Refresh on a timer too while something runs.
     running: bool,
-    page: usize,
-    folders: Vec<FolderRow>,
+    /// The filter's query value.
+    show: String,
+    filters: Vec<FilterLink>,
+    page: i32,
+    albums: Vec<AlbumRow>,
 }
 
-struct FolderRow {
+struct AlbumRow {
     id: i64,
     name: String,
+    /// `12 files, FLAC`.
+    files: String,
+    /// What the tags (else the folder's name) say: `Album · Artist · 2001`.
+    tags: String,
     /// The status in words, and its badge's class.
     status: &'static str,
     badge: &'static str,
-    /// Not identified yet.
-    pending: bool,
     /// How its candidates were found, in words; empty before.
     found_by: &'static str,
     term: String,
     message: Option<String>,
     choices: Vec<CandidateChoice>,
-    /// The chosen artist's label.
+    /// The chosen release's label, or the local album's.
     chosen: Option<String>,
-    /// No candidate chosen: the menu starts on "Pick the artist".
+    /// Nothing chosen: the menu starts on "Pick the release".
     none_chosen: bool,
     /// The user can still change it: confirm, search, leave out.
     open: bool,
     skipped: bool,
-    /// The artist's page, once added.
-    artist_link: Option<String>,
+    /// The album's page, once added.
+    album_link: Option<String>,
 }
 
 struct CandidateChoice {
     value: String,
     label: String,
     selected: bool,
-    /// In the library already: shown, not choosable.
-    existing: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub struct LibraryImportQuery {
     root: Option<i32>,
-    page: Option<usize>,
+    page: Option<i32>,
+    show: Option<String>,
     notice: Option<String>,
     count: Option<u64>,
-}
-
-/// The fields of the lookup's `ArtistResource` a search reads.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LookupArtist {
-    /// Above 0 when the library has the artist.
-    #[serde(default)]
-    id: i32,
-    #[serde(default)]
-    artist_name: String,
-    #[serde(default)]
-    foreign_artist_id: String,
-    #[serde(default)]
-    disambiguation: String,
-    #[serde(default)]
-    artist_type: Option<String>,
-}
-
-impl LookupArtist {
-    fn hit(&self) -> ArtistHit {
-        ArtistHit {
-            foreign_artist_id: self.foreign_artist_id.clone(),
-            name: self.artist_name.clone(),
-            disambiguation: self.disambiguation.clone(),
-            artist_type: self.artist_type.clone(),
-            ..ArtistHit::default()
-        }
-    }
 }
 
 fn option_label(options: &[(&'static str, &'static str)], value: &str) -> &'static str {
@@ -168,7 +166,7 @@ fn status_words(status: &str) -> (&'static str, &'static str) {
         "pending" => ("Waiting", "muted"),
         "proposed" => ("Match", "info"),
         "guessed" => ("Check", "warning"),
-        "unmatched" => ("Needs you", "warning"),
+        "local" => ("Local", "warning"),
         "error" => ("Lookup failed", "danger"),
         "confirmed" => ("Confirmed", "success"),
         "skipped" => ("Left out", "muted"),
@@ -185,71 +183,152 @@ fn found_by(basis: Option<&str>) -> &'static str {
         Some("tag-id") => "by the MusicBrainz id in its tags",
         Some("tags") => "by its tags",
         Some("folder") => "by the folder's name",
+        Some("fingerprint") => "by the files' fingerprints",
         Some("search") => "by your search",
+        Some("none") => "by nothing: no tags or name to search by",
         _ => "",
     }
+}
+
+/// The filter's statuses for its query value; `all`'s for any other.
+fn filter_statuses(show: &str) -> (&'static str, Vec<String>) {
+    let &(key, _, statuses) = FILTERS
+        .iter()
+        .find(|(key, _, _)| *key == show)
+        .unwrap_or(&FILTERS[0]);
+    (
+        key,
+        statuses.iter().map(|status| (*status).to_owned()).collect(),
+    )
 }
 
 fn notice_text(query: &LibraryImportQuery) -> Option<String> {
     let count = query.count.unwrap_or(0);
     let text = match query.notice.as_deref()? {
         "identifying" => {
-            "Identifying the folders in the background; they appear here as they're identified."
+            "Looking at the folders in the background; the albums appear here as they're identified."
                 .to_owned()
         }
         "confirmed" => "Confirmed.".to_owned(),
-        "confirmedAll" => format!("Confirmed {count} matches."),
+        "confirmedLocal" => "Confirmed as a local album.".to_owned(),
+        "confirmedSure" => format!("Confirmed {count} sure matches."),
+        "confirmedLocals" => format!("Confirmed {count} local albums."),
         "adding" => {
-            format!("Adding {count} artists in the background; each shows here once added.")
+            format!("Adding {count} albums in the background; each shows here once added.")
         }
         "skipped" => "Left out.".to_owned(),
         "included" => "Back for review.".to_owned(),
-        "searched" => "Searched MusicBrainz: check the artist, then confirm it.".to_owned(),
+        "searching" => {
+            "Searching MusicBrainz in the background; the releases it finds appear here.".to_owned()
+        }
         _ => return None,
     };
     Some(text)
 }
 
-fn folder_row(ui: &UiState, folder: &MusicFolderMatch) -> FolderRow {
-    let candidates = folder_identity::candidates_of(&folder.candidates);
-    let chosen = folder.chosen.as_deref();
-    let choices: Vec<CandidateChoice> = candidates
-        .iter()
-        .map(|candidate| CandidateChoice {
-            value: candidate.foreign_artist_id.clone(),
-            label: candidate.label(),
-            selected: Some(candidate.foreign_artist_id.as_str()) == chosen,
-            existing: candidate.existing,
-        })
-        .collect();
-    let (status, badge) = status_words(&folder.status);
-    FolderRow {
-        id: folder.id,
-        name: folder.name.clone(),
-        status,
-        badge,
-        pending: folder.status == "pending",
-        found_by: found_by(folder.basis.as_deref()),
-        term: folder.term.clone().unwrap_or_default(),
-        message: folder.message.clone(),
-        chosen: choices
-            .iter()
-            .find(|choice| choice.selected)
-            .map(|choice| choice.label.clone()),
-        none_chosen: !choices.iter().any(|choice| choice.selected),
-        choices,
-        open: matches!(
-            folder.status.as_str(),
-            "pending" | "proposed" | "guessed" | "unmatched" | "error" | "confirmed" | "failed"
-        ),
-        skipped: folder.status == "skipped",
-        artist_link: chosen
-            .filter(|_| folder.status == "added")
-            .map(|id| format!("{}/music/{id}", ui.url_base)),
+/// `12 files, FLAC and Opus`: how many, of which formats.
+fn files_text(files: &[String]) -> String {
+    let mut formats: Vec<String> = Vec::new();
+    for file in files {
+        let format = std::path::Path::new(file)
+            .extension()
+            .map(|extension| extension.to_string_lossy().to_uppercase())
+            .unwrap_or_default();
+        if !format.is_empty() && !formats.contains(&format) {
+            formats.push(format);
+        }
+    }
+    let count = match files.len() {
+        1 => "1 file".to_owned(),
+        count => format!("{count} files"),
+    };
+    if formats.is_empty() {
+        count
+    } else {
+        format!("{count}, {}", formats.join(", "))
     }
 }
 
-/// What the root folder's artists are added with, in words.
+/// `Album · Artist · 2001`, the parts known.
+fn tags_text(album: &MusicFolderAlbum) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    parts.extend(album.tag_album.clone());
+    parts.extend(album.tag_artist.clone());
+    parts.extend(album.tag_year.map(|year| year.to_string()));
+    parts.join(" \u{b7} ")
+}
+
+/// `Local album: Album by Artist`.
+fn local_label(album: &MusicFolderAlbum) -> String {
+    let title = album.tag_album.as_deref().unwrap_or(&album.name);
+    match album.tag_artist.as_deref() {
+        Some(artist) => format!("Local album: {title} by {artist}"),
+        None => format!("Local album: {title}"),
+    }
+}
+
+fn candidate_label(candidate: &AlbumCandidate) -> String {
+    let label = candidate.label();
+    if candidate.existing {
+        format!("{label} (in your library)")
+    } else {
+        label
+    }
+}
+
+fn album_row(ui: &UiState, album: &MusicFolderAlbum, links: &[AddedAlbumLink]) -> AlbumRow {
+    let candidates = album_identity::candidates_of(&album.candidates);
+    let chosen = album.chosen.as_deref();
+    let mut choices: Vec<CandidateChoice> = candidates
+        .iter()
+        .map(|candidate| CandidateChoice {
+            value: candidate.foreign_release_id.clone(),
+            label: candidate_label(candidate),
+            selected: Some(candidate.foreign_release_id.as_str()) == chosen,
+        })
+        .collect();
+    choices.push(CandidateChoice {
+        value: LOCAL.to_owned(),
+        label: local_label(album),
+        selected: chosen == Some(LOCAL),
+    });
+    let (status, badge) = status_words(&album.status);
+    let chosen_label = match chosen {
+        Some(LOCAL) => Some(local_label(album)),
+        Some(id) => Some(
+            choices
+                .iter()
+                .find(|choice| choice.value == id)
+                .map_or_else(|| id.to_owned(), |choice| choice.label.clone()),
+        ),
+        None => None,
+    };
+    AlbumRow {
+        id: album.id,
+        name: album.name.clone(),
+        files: files_text(&album.files),
+        tags: tags_text(album),
+        status,
+        badge,
+        found_by: found_by(album.basis.as_deref()),
+        term: album.term.clone().unwrap_or_default(),
+        message: album.message.clone(),
+        none_chosen: !choices.iter().any(|choice| choice.selected),
+        choices,
+        chosen: chosen_label,
+        open: matches!(
+            album.status.as_str(),
+            "pending" | "proposed" | "guessed" | "local" | "error" | "confirmed" | "failed"
+        ),
+        skipped: album.status == "skipped",
+        album_link: album
+            .album_id
+            .and_then(|id| links.iter().find(|link| link.id == id))
+            .map(|link| format!("{}/music/album/{}", ui.url_base, link.foreign_album_id)),
+    }
+}
+
+/// What the root folder's new artists are added with, in words.
 async fn defaults_text(
     ui: &UiState,
     settings: &MusicRootFolderSettings,
@@ -260,12 +339,6 @@ async fn defaults_text(
         .find(|profile| profile.id == settings.default_quality_profile_id)
         .map(|profile| profile.name)
         .unwrap_or_default();
-    let metadata = music::music_metadata_profiles(&ui.pool)
-        .await?
-        .into_iter()
-        .find(|profile| profile.id == settings.default_metadata_profile_id)
-        .map(|profile| profile.name)
-        .unwrap_or_default();
     let tags: Vec<String> = denkeeper_db::library::tags(&ui.pool)
         .await?
         .into_iter()
@@ -273,7 +346,7 @@ async fn defaults_text(
         .map(|tag| tag.label)
         .collect();
     let mut text = format!(
-        "quality profile {quality}, metadata profile {metadata}, monitoring {}, new albums {}",
+        "quality profile {quality}, monitoring {}, new albums {}",
         option_label(MONITOR, &settings.default_monitor_option),
         option_label(MONITOR_NEW, &settings.default_new_item_monitor_option),
     );
@@ -283,12 +356,20 @@ async fn defaults_text(
     Ok(text)
 }
 
+fn count_of(counts: &[FolderAlbumStatusCount], statuses: &[&str]) -> i64 {
+    counts
+        .iter()
+        .filter(|count| statuses.contains(&count.status.as_str()))
+        .map(|count| count.count)
+        .sum()
+}
+
 async fn root_view(
     ui: &UiState,
+    here: &str,
     root: &MusicRootFolder,
-    folders: &[MusicFolderMatch],
-    page: usize,
-) -> Result<RootView, sqlx::Error> {
+    query: &LibraryImportQuery,
+) -> Result<(RootView, Pager), sqlx::Error> {
     let identifying = music::music_folder_job_active(
         &ui.pool,
         identify_job::COMMAND,
@@ -298,18 +379,49 @@ async fn root_view(
     let adding =
         music::music_folder_job_active(&ui.pool, add_job::COMMAND, &add_job::command_body())
             .await?;
-    let count = |statuses: &[&str]| {
-        folders
-            .iter()
-            .filter(|folder| statuses.contains(&folder.status.as_str()))
-            .count()
+    let counts = music::folder_album_status_counts(&ui.pool, root.id).await?;
+    let (show, statuses) = filter_statuses(query.show.as_deref().unwrap_or_default());
+    let shown = if statuses.is_empty() {
+        counts.iter().map(|count| count.count).sum()
+    } else {
+        let wanted: Vec<&str> = statuses.iter().map(String::as_str).collect();
+        count_of(&counts, &wanted)
     };
-    let pending = count(&["pending"]);
-    let queued = count(&["queued", "adding"]);
+    let total_shown = i32::try_from(shown).unwrap_or(i32::MAX);
+    let pages = i32::try_from((shown + PAGE_SIZE - 1) / PAGE_SIZE)
+        .unwrap_or(i32::MAX)
+        .max(1);
+    let page = query.page.unwrap_or(1).clamp(1, pages);
+    let rows = music::folder_albums(
+        &ui.pool,
+        root.id,
+        &statuses,
+        i64::from(page - 1) * PAGE_SIZE,
+        PAGE_SIZE,
+    )
+    .await?;
+    let album_ids: Vec<i32> = rows.iter().filter_map(|row| row.album_id).collect();
+    let links = music::added_album_links(&ui.pool, &album_ids).await?;
+    let total: i64 = counts.iter().map(|count| count.count).sum();
+    let pending = count_of(&counts, &["pending"]);
+    let queued = count_of(&counts, &["queued", "adding"]);
     let stranded = queued > 0 && !adding;
-    let total = folders.len();
     let identified = total - pending;
-    Ok(RootView {
+    let link = format!("{here}?root={}&show={show}&page=", root.id);
+    let filters = FILTERS
+        .iter()
+        .map(|&(key, label, statuses)| FilterLink {
+            label,
+            count: if statuses.is_empty() {
+                total
+            } else {
+                count_of(&counts, statuses)
+            },
+            href: format!("{here}?root={}&show={key}", root.id),
+            chosen: key == show,
+        })
+        .collect();
+    let view = RootView {
         id: root.id,
         name: root.settings.name.clone(),
         path: root.path.clone(),
@@ -322,17 +434,16 @@ async fn root_view(
         adding,
         queued,
         stranded,
-        sure: count(&["proposed"]),
-        to_add: count(&["confirmed"]) + if stranded { queued } else { 0 },
+        sure: count_of(&counts, &["proposed"]),
+        local: count_of(&counts, &["local"]),
+        to_add: count_of(&counts, &["confirmed"]) + if stranded { queued } else { 0 },
         running: identifying || adding,
+        show: show.to_owned(),
+        filters,
         page,
-        folders: folders
-            .iter()
-            .skip((page - 1) * PAGE_SIZE)
-            .take(PAGE_SIZE)
-            .map(|folder| folder_row(ui, folder))
-            .collect(),
-    })
+        albums: rows.iter().map(|row| album_row(ui, row, &links)).collect(),
+    };
+    Ok((view, Pager::new(page, total_shown, link)))
 }
 
 async fn build(
@@ -343,7 +454,7 @@ async fn build(
 ) -> Result<LibraryImportPage, sqlx::Error> {
     let here = format!("{}{PATH}", ui.url_base);
     let roots = music::music_root_folders(&ui.pool).await?;
-    let counts = music::music_folder_counts(&ui.pool).await?;
+    let counts = music::folder_album_counts(&ui.pool).await?;
     let rows = roots
         .iter()
         .map(|root| {
@@ -368,16 +479,9 @@ async fn build(
         .root
         .and_then(|id| roots.iter().find(|root| root.id == id))
     {
-        let folders = music::music_folder_matches(&ui.pool, root.id).await?;
-        let pages = folders.len().div_ceil(PAGE_SIZE).max(1);
-        let page = query.page.unwrap_or(1).clamp(1, pages);
-        pager = Some(Pager {
-            page: i32::try_from(page).unwrap_or(1),
-            pages: i32::try_from(pages).unwrap_or(1),
-            total: i32::try_from(folders.len()).unwrap_or(i32::MAX),
-            link: format!("{here}?root={}&page=", root.id),
-        });
-        view = Some(root_view(ui, root, &folders, page).await?);
+        let (shown, paged) = root_view(ui, &here, root, query).await?;
+        view = Some(shown);
+        pager = Some(paged);
     }
     Ok(LibraryImportPage {
         frame: PageFrame::new(ui, viewer, "Library Import", PATH),
@@ -409,7 +513,8 @@ async fn render(
 }
 
 /// `GET /music/libraryimport`: the music root folders, and with `root`,
-/// its folders for review.
+/// its albums for review, `show` filtering them by status and `page`
+/// paging them.
 pub async fn page(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
@@ -446,8 +551,8 @@ impl Done {
     }
 }
 
-const BUSY: &str = "That folder can't be changed now: it's being added, or was.";
-const GONE: &str = "That folder is no longer listed.";
+const BUSY: &str = "That album can't be changed now: it's being added, or was.";
+const GONE: &str = "That album is no longer listed.";
 
 fn field(fields: &[(String, String)], name: &str) -> Option<String> {
     fields
@@ -457,10 +562,11 @@ fn field(fields: &[(String, String)], name: &str) -> Option<String> {
 }
 
 /// `POST /music/libraryimport`: one action, by the button pressed:
-/// `identify`, `confirmAll` and `add` for the root folder;
-/// `confirm:<id>`, `skip:<id>`, `include:<id>` and `search:<id>` for a
-/// folder. Enter in a search field searches for that folder. Back to the
-/// page, saying what was done.
+/// `identify`, `confirmSure`, `confirmLocal` and `add` for the root
+/// folder; `confirm:<id>` (with `choice_<id>`, a release or `local`),
+/// `local:<id>`, `skip:<id>`, `include:<id>` and `search:<id>` (with
+/// `term_<id>`) for an album. Enter in a search field searches for that
+/// album. Back to the same page and filter, saying what was done.
 pub async fn submit(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
@@ -468,8 +574,9 @@ pub async fn submit(
     Form(fields): Form<Vec<(String, String)>>,
 ) -> Response {
     let query = LibraryImportQuery {
-        root: field(&fields, "root").and_then(|root| root.parse().ok()),
-        page: field(&fields, "page").and_then(|page| page.parse().ok()),
+        root: field(&fields, "root").and_then(|root| root.parse::<i32>().ok()),
+        page: field(&fields, "page").and_then(|page| page.parse::<i32>().ok()),
+        show: field(&fields, "show"),
         ..LibraryImportQuery::default()
     };
     let Some(root_id) = query.root else {
@@ -483,8 +590,9 @@ pub async fn submit(
     };
     match act(&ui, &client, root_id, &fields).await {
         Ok(done) => {
+            let (show, _) = filter_statuses(query.show.as_deref().unwrap_or_default());
             let mut link = format!(
-                "{}{PATH}?root={root_id}&page={}&notice={}",
+                "{}{PATH}?root={root_id}&show={show}&page={}&notice={}",
                 ui.url_base,
                 query.page.unwrap_or(1),
                 done.notice
@@ -515,23 +623,33 @@ async fn act(
             queue(ui, client, identify_command(root_id)).await?;
             Ok(Done::said("identifying"))
         }
-        ("confirmAll", _) => {
-            let count = music::confirm_proposed_music_folders(&ui.pool, root_id).await?;
+        ("confirmSure", _) => {
+            let count =
+                music::confirm_folder_albums_with_status(&ui.pool, root_id, "proposed").await?;
             Ok(Done {
-                notice: "confirmedAll",
+                notice: "confirmedSure",
+                count: Some(count),
+            })
+        }
+        ("confirmLocal", _) => {
+            let count =
+                music::confirm_folder_albums_with_status(&ui.pool, root_id, "local").await?;
+            Ok(Done {
+                notice: "confirmedLocals",
                 count: Some(count),
             })
         }
         ("add", _) => add(ui, client, root_id).await,
         ("confirm", Some(id)) => confirm(ui, id, field(fields, &format!("choice_{id}"))).await,
+        ("local", Some(id)) => confirm(ui, id, Some(LOCAL.to_owned())).await,
         ("skip", Some(id)) => {
-            if music::skip_music_folder(&ui.pool, id).await? {
+            if music::skip_folder_album(&ui.pool, id).await? {
                 Ok(Done::said("skipped"))
             } else {
                 Err(Refusal::Said(BUSY.to_owned()))
             }
         }
-        ("include", Some(id)) => match music::include_music_folder(&ui.pool, id).await? {
+        ("include", Some(id)) => match music::include_folder_album(&ui.pool, id).await? {
             Some(status) => {
                 // Never identified: identifying goes on with it.
                 if status == "pending" {
@@ -539,18 +657,38 @@ async fn act(
                 }
                 Ok(Done::said("included"))
             }
-            None => Err(Refusal::Said("That folder isn't left out.".to_owned())),
+            None => Err(Refusal::Said("That album isn't left out.".to_owned())),
         },
-        ("search", Some(id)) => search(ui, id, field(fields, &format!("term_{id}"))).await,
-        // Enter in a search field: the folder whose field has text.
+        ("search", Some(id)) => {
+            search(
+                ui,
+                client,
+                root_id,
+                id,
+                field(fields, &format!("term_{id}")),
+            )
+            .await
+        }
+        // Enter in a search field: the album whose field has text.
         ("search" | "", None) => {
             let typed = fields.iter().find_map(|(key, value)| {
                 let id = key.strip_prefix("term_")?.parse::<i64>().ok()?;
                 (!value.trim().is_empty()).then_some(id)
             });
             match typed {
-                Some(id) => search(ui, id, field(fields, &format!("term_{id}"))).await,
-                None => Err(Refusal::Said("Type a name to search for.".to_owned())),
+                Some(id) => {
+                    search(
+                        ui,
+                        client,
+                        root_id,
+                        id,
+                        field(fields, &format!("term_{id}")),
+                    )
+                    .await
+                }
+                None => Err(Refusal::Said(
+                    "Type an album, or a MusicBrainz release's link, to search for.".to_owned(),
+                )),
             }
         }
         _ => Err(Refusal::Said(format!(
@@ -573,10 +711,10 @@ async fn queue(ui: &UiState, client: &ClientInfo, body: Value) -> Result<(), Ref
 }
 
 async fn add(ui: &UiState, client: &ClientInfo, root_id: i32) -> Result<Done, Refusal> {
-    let newly = music::queue_confirmed_music_folders(&ui.pool, root_id).await?;
-    if newly == 0 && !music::music_folders_queued(&ui.pool).await? {
+    let newly = music::queue_confirmed_folder_albums(&ui.pool, root_id).await?;
+    if newly == 0 && !music::any_folder_albums_to_add(&ui.pool).await? {
         return Err(Refusal::Said(
-            "Confirm at least one folder's artist first.".to_owned(),
+            "Confirm at least one album first.".to_owned(),
         ));
     }
     queue(ui, client, json!({ "name": add_job::COMMAND })).await?;
@@ -586,86 +724,61 @@ async fn add(ui: &UiState, client: &ClientInfo, root_id: i32) -> Result<Done, Re
     })
 }
 
+/// The user's choice for an album confirmed: one of the releases
+/// offered, or a local album.
 async fn confirm(ui: &UiState, id: i64, choice: Option<String>) -> Result<Done, Refusal> {
-    let Some(folder) = music::music_folder_match(&ui.pool, id).await? else {
+    let Some(album) = music::folder_album(&ui.pool, id).await? else {
         return Err(Refusal::Said(GONE.to_owned()));
     };
     let Some(chosen) = choice.filter(|chosen| !chosen.is_empty()) else {
         return Err(Refusal::Said(format!(
-            "Pick the artist for {} first.",
-            folder.name
+            "Pick the release for {} first.",
+            album.name
         )));
     };
-    let candidates = folder_identity::candidates_of(&folder.candidates);
-    match candidates
-        .iter()
-        .find(|candidate| candidate.foreign_artist_id == chosen)
-    {
-        None => {
-            return Err(Refusal::Said(format!(
-                "Pick one of the artists offered for {}.",
-                folder.name
-            )));
-        }
-        Some(candidate) if candidate.existing => {
-            return Err(Refusal::Said(format!(
-                "{} is already in the library.",
-                candidate.name
-            )));
-        }
-        Some(_) => {}
+    let offered = chosen == LOCAL
+        || album_identity::candidates_of(&album.candidates)
+            .iter()
+            .any(|candidate| candidate.foreign_release_id == chosen);
+    if !offered {
+        return Err(Refusal::Said(format!(
+            "Pick one of the releases offered for {}, or search for another.",
+            album.name
+        )));
     }
-    if !music::confirm_music_folder(&ui.pool, id, &chosen).await? {
+    if !music::confirm_folder_album(&ui.pool, id, &chosen).await? {
         return Err(Refusal::Said(BUSY.to_owned()));
     }
-    Ok(Done::said("confirmed"))
+    Ok(Done::said(if chosen == LOCAL {
+        "confirmedLocal"
+    } else {
+        "confirmed"
+    }))
 }
 
-/// The user's search for a folder's artist, through the API's lookup:
-/// its candidates replaced by what it found, ranked, the best chosen for
-/// the user to confirm.
-async fn search(ui: &UiState, id: i64, term: Option<String>) -> Result<Done, Refusal> {
+/// The user's search for an album's release: the album pending again
+/// with the term, and the identification queued, which searches
+/// MusicBrainz in the background; what it finds shows live.
+async fn search(
+    ui: &UiState,
+    client: &ClientInfo,
+    root_id: i32,
+    id: i64,
+    term: Option<String>,
+) -> Result<Done, Refusal> {
     let Some(term) = term.filter(|term| !term.is_empty()) else {
-        return Err(Refusal::Said("Type a name to search for.".to_owned()));
+        return Err(Refusal::Said(
+            "Type an album, or a MusicBrainz release's link, to search for.".to_owned(),
+        ));
     };
-    if music::music_folder_match(&ui.pool, id).await?.is_none() {
+    if music::folder_album(&ui.pool, id).await?.is_none() {
         return Err(Refusal::Said(GONE.to_owned()));
     }
-    let path = format!(
-        "/api/v1/artist/lookup?term={}",
-        ui_access::percent_encode(&term)
-    );
-    let found: Vec<LookupArtist> = ui
-        .api()
-        .get(&path)
-        .await
-        .map_err(|error| Refusal::Said(error.summary()))?;
-    let hits: Vec<ArtistHit> = found.iter().map(LookupArtist::hit).collect();
-    let library: HashSet<String> = found
-        .iter()
-        .filter(|artist| artist.id > 0)
-        .map(|artist| artist.foreign_artist_id.clone())
-        .collect();
-    let candidates = folder_identity::rank_candidates(&term, &hits, &library);
-    let proposal = folder_identity::propose(Basis::Search, &candidates);
-    // The user confirms what a search found, whatever its match.
-    let verdict = if proposal.chosen.is_some() {
-        Verdict::Guessed
-    } else {
-        Verdict::Unmatched
-    };
-    let identification = FolderIdentification {
-        status: verdict.as_str().to_owned(),
-        basis: Some(Basis::Search.as_str().to_owned()),
-        term: Some(term),
-        candidates: folder_identity::candidates_value(&candidates),
-        chosen: proposal.chosen,
-        message: proposal.message,
-    };
-    if !music::replace_folder_candidates(&ui.pool, id, &identification).await? {
+    if !music::search_folder_album(&ui.pool, id, &term).await? {
         return Err(Refusal::Said(BUSY.to_owned()));
     }
-    Ok(Done::said("searched"))
+    queue(ui, client, identify_command(root_id)).await?;
+    Ok(Done::said("searching"))
 }
 
 #[cfg(test)]
@@ -678,7 +791,7 @@ mod tests {
             "pending",
             "proposed",
             "guessed",
-            "unmatched",
+            "local",
             "error",
             "confirmed",
             "skipped",
@@ -688,7 +801,27 @@ mod tests {
             "failed",
         ] {
             assert_ne!(status_words(status).0, "Unknown", "{status} has words");
+            assert!(
+                FILTERS
+                    .iter()
+                    .any(|(_, _, statuses)| statuses.is_empty() || statuses.contains(&status)),
+                "{status} is under a filter"
+            );
         }
+    }
+
+    #[test]
+    fn filters_read_their_statuses() {
+        assert_eq!(
+            filter_statuses("needs"),
+            ("needs", vec!["error".to_owned(), "failed".to_owned()]),
+            "needs you"
+        );
+        assert_eq!(
+            filter_statuses("nope"),
+            ("all", Vec::new()),
+            "anything else is all"
+        );
     }
 
     #[test]
@@ -700,7 +833,7 @@ mod tests {
         };
         assert_eq!(
             notice_text(&query).as_deref(),
-            Some("Adding 3 artists in the background; each shows here once added."),
+            Some("Adding 3 albums in the background; each shows here once added."),
             "with the count"
         );
         let unknown = LibraryImportQuery {
@@ -711,6 +844,21 @@ mod tests {
             notice_text(&unknown),
             None,
             "an unknown notice says nothing"
+        );
+    }
+
+    #[test]
+    fn files_say_how_many_of_which_formats() {
+        let files = ["/m/a/01.flac", "/m/a/02.FLAC", "/m/a/03.opus"].map(str::to_owned);
+        assert_eq!(
+            files_text(&files),
+            "3 files, FLAC, OPUS",
+            "formats once each"
+        );
+        assert_eq!(
+            files_text(&["/m/a/01.wma".to_owned()]),
+            "1 file, WMA",
+            "one"
         );
     }
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM albums al\n        WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))\n          AND al.add_type = 'automatic' AND NOT al.local\n          AND NOT EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "53d68bdad048da3feb74c6f1387267921d04ca2686b031d93d3a8fd1966b46e7"
+}

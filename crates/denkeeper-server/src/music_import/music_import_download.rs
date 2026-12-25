@@ -200,6 +200,7 @@ pub async fn import_music_download(
                 .strict(crate::media_settings::hardlinks_only(pool).await?),
             folder: folder.as_ref(),
             cut_tracks: &cut_tracks,
+            always_rename: false,
         };
         import_approved_tracks(pool, decisions, &options).await
     }

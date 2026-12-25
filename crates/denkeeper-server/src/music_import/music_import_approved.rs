@@ -95,6 +95,9 @@ pub struct ImportOptions<'a> {
     /// (D192): a folder of the staging folders' name a download brings
     /// is imported by the mode like any other.
     pub cut_tracks: &'a [PathBuf],
+    /// Renamed by the naming settings' formats even when renaming is off:
+    /// Library Import puts each album in its own folder (D198).
+    pub always_rename: bool,
 }
 
 /// The import's mode for `source`; a track cut from a cue sheet image
@@ -118,7 +121,8 @@ pub async fn import_approved_tracks(
     options: &ImportOptions<'_>,
 ) -> Result<Vec<MusicImportResult>, sqlx::Error> {
     let settings = crate::media_settings::music_placing(pool).await?;
-    let naming = music::music_naming_config(pool).await?;
+    let mut naming = music::music_naming_config(pool).await?;
+    naming.rename_tracks |= options.always_rename;
     let roots = music::music_root_folders(pool).await?;
     let profiles = music::music_quality_profiles(pool).await?;
     let definitions = music::music_quality_definitions(pool).await?;
@@ -913,6 +917,7 @@ mod tests {
             mode: Mode::HardlinkOrCopy,
             folder: None,
             cut_tracks: &cut,
+            always_rename: false,
         };
         assert_eq!(transfer_mode(&options, &cut[0]), Mode::Move);
         let lookalike = Path::new("/dl/Album/.denkeeper-split/Album/01 - One.flac");

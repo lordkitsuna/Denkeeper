@@ -10,62 +10,70 @@
     <form method="post" action="{{ here }}">
       <button type="submit" name="action" value="search" hidden tabindex="-1" aria-hidden="true"></button>
       <input type="hidden" name="root" value="{{ root.id }}">
+      <input type="hidden" name="show" value="{{ root.show }}">
       <input type="hidden" name="page" value="{{ root.page }}">
-      <p class="muted">Artists are added with this root folder's settings: {{ root.defaults }}. Each keeps its folder as it is, and its refresh then finds the files in it. Nothing is added until you confirm it.</p>
+      <p class="muted">Each album is added with its files moved into its artist's folder, renamed and tagged by Settings &gt; Music &gt; Naming; an album MusicBrainz doesn't know is added as a local album, from its own tags and names. A copy of a track the library already has in a better copy stays where it is, listed on Activity &gt; Cleanup. New artists come with this root folder's settings: {{ root.defaults }}. Nothing is added until you confirm it.</p>
       {% if root.total > 0 %}
-      <div class="progress" title="{{ root.identified }} of {{ root.total }} folders identified">
+      <div class="progress" title="{{ root.identified }} of {{ root.total }} albums identified">
         <span class="bar primary" style="width: {{ root.percent }}%"></span>
-        <span class="label">{{ root.identified }} of {{ root.total }} folders identified ({{ root.percent }}%)</span>
+        <span class="label">{{ root.identified }} of {{ root.total }} albums identified ({{ root.percent }}%)</span>
       </div>
       {% endif %}
       {% if root.identifying %}
-      <p class="muted" role="status">Identifying the folders. MusicBrainz answers about once a second, so a large library takes a while; this page updates as they come.</p>
+      <p class="muted" role="status">Identifying the albums. MusicBrainz answers about once a second, so a large library takes a while; this page updates as they come.</p>
       {% else if root.stopped %}
-      <p class="muted">Identifying stopped before every folder was done. <button class="button" type="submit" name="action" value="identify">Go on</button></p>
+      <p class="muted">Identifying stopped before every album was done. <button class="button" type="submit" name="action" value="identify">Go on</button></p>
       {% endif %}
       {% if root.adding %}
-      <p class="muted" role="status">Adding the confirmed artists: {{ root.queued }} to go. Each shows here once added.</p>
+      <p class="muted" role="status">Adding the confirmed albums: {{ root.queued }} to go. Each shows here once added.</p>
       {% else if root.stranded %}
-      <p class="muted">{{ root.queued }} confirmed artists wait to be added, and nothing is adding them.</p>
+      <p class="muted">{{ root.queued }} confirmed albums wait to be added, and nothing is adding them.</p>
       {% endif %}
       <div class="form-actions">
         <button class="button" type="submit" name="action" value="identify">{% if root.total == 0 %}Look at the folders{% else %}Look again{% endif %}</button>
-        {% if root.sure > 0 %}<button class="button" type="submit" name="action" value="confirmAll">Confirm the {{ root.sure }} sure matches</button>{% endif %}
-        {% if root.to_add > 0 %}<button class="button primary" type="submit" name="action" value="add">Add {{ root.to_add }} confirmed artists</button>{% endif %}
+        {% if root.sure > 0 %}<button class="button" type="submit" name="action" value="confirmSure">Confirm the {{ root.sure }} sure matches</button>{% endif %}
+        {% if root.local > 0 %}<button class="button" type="submit" name="action" value="confirmLocal">Confirm the {{ root.local }} local albums</button>{% endif %}
+        {% if root.to_add > 0 %}<button class="button primary" type="submit" name="action" value="add">Add {{ root.to_add }} confirmed albums</button>{% endif %}
       </div>
-      {% if root.folders.is_empty() %}
-      {% if !root.identifying %}<div class="empty"><h2>No folders to review</h2><p>Every folder here belongs to an artist, or Denkeeper hasn't looked yet.</p></div>{% endif %}
+      {% if root.total > 0 %}
+      <nav aria-label="Status"><p>
+        {% for link in root.filters %}{% if link.chosen %}<strong>{{ link.label }} ({{ link.count }})</strong>{% else %}<a href="{{ link.href }}">{{ link.label }} ({{ link.count }})</a>{% endif %}{% if !loop.last %} &middot; {% endif %}{% endfor %}
+      </p></nav>
+      {% endif %}
+      {% if root.albums.is_empty() %}
+      {% if !root.identifying %}<div class="empty"><h2>No albums to review</h2><p>{% if root.total == 0 %}Every album here is in the library, or Denkeeper hasn't looked yet.{% else %}None has this status.{% endif %}</p></div>{% endif %}
       {% else %}
       <div class="table-scroll">
       <table class="list">
-        <thead><tr><th>Folder</th><th>Artist</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><th>Folder</th><th>Album</th><th>Status</th><th></th></tr></thead>
         <tbody>
-          {% for folder in root.folders %}
+          {% for album in root.albums %}
           <tr>
-            <td>{{ folder.name }}
-              {% if !folder.found_by.is_empty() %}<div class="row-message">Found {{ folder.found_by }}{% if !folder.term.is_empty() %}: {{ folder.term }}{% endif %}</div>{% endif %}
-              {% if let Some(message) = folder.message %}<div class="row-message">{{ message }}</div>{% endif %}
+            <td>{{ album.name }}
+              <div class="row-message">{{ album.files }}{% if !album.tags.is_empty() %} &middot; {{ album.tags }}{% endif %}</div>
+              {% if !album.found_by.is_empty() %}<div class="row-message">Found {{ album.found_by }}{% if !album.term.is_empty() %}: {{ album.term }}{% endif %}</div>{% endif %}
+              {% if let Some(message) = album.message %}<div class="row-message">{{ message }}</div>{% endif %}
             </td>
             <td>
-              {% if let Some(link) = folder.artist_link %}<a href="{{ link }}">{% if let Some(chosen) = folder.chosen %}{{ chosen }}{% else %}The artist{% endif %}</a>
-              {% else if folder.choices.is_empty() %}<span class="muted">{% if folder.pending %}Not identified yet{% else %}None offered{% endif %}</span>
-              {% else if folder.open %}
-              <select name="choice_{{ folder.id }}" aria-label="Artist for {{ folder.name }}">
-                {% if folder.none_chosen %}<option value="" selected>Pick the artist</option>{% endif %}
-                {% for choice in folder.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}{% if choice.existing %} disabled{% endif %}>{{ choice.label }}{% if choice.existing %} (already in your library){% endif %}</option>{% endfor %}
+              {% if let Some(link) = album.album_link %}<a href="{{ link }}">{% if let Some(chosen) = album.chosen %}{{ chosen }}{% else %}The album{% endif %}</a>
+              {% else if album.open %}
+              <select name="choice_{{ album.id }}" aria-label="Release for {{ album.name }}">
+                {% if album.none_chosen %}<option value="" selected>Pick the release</option>{% endif %}
+                {% for choice in album.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
               </select>
-              {% else if let Some(chosen) = folder.chosen %}{{ chosen }}
+              {% else if let Some(chosen) = album.chosen %}{{ chosen }}
               {% endif %}
             </td>
-            <td><span class="badge {{ folder.badge }}">{{ folder.status }}</span></td>
+            <td><span class="badge {{ album.badge }}">{{ album.status }}</span></td>
             <td class="nowrap">
-              {% if folder.open %}
-              {% if !folder.choices.is_empty() %}<button class="button" type="submit" name="action" value="confirm:{{ folder.id }}">Confirm</button>{% endif %}
-              <button class="button" type="submit" name="action" value="skip:{{ folder.id }}">Leave out</button>
-              <input type="text" name="term_{{ folder.id }}" placeholder="Search MusicBrainz" aria-label="Search for the artist of {{ folder.name }}">
-              <button class="button" type="submit" name="action" value="search:{{ folder.id }}">Search</button>
-              {% else if folder.skipped %}
-              <button class="button" type="submit" name="action" value="include:{{ folder.id }}">Include again</button>
+              {% if album.open %}
+              <button class="button" type="submit" name="action" value="confirm:{{ album.id }}">Confirm</button>
+              <button class="button" type="submit" name="action" value="local:{{ album.id }}">Add as a local album</button>
+              <button class="button" type="submit" name="action" value="skip:{{ album.id }}">Leave out</button>
+              <input type="text" name="term_{{ album.id }}" placeholder="Search MusicBrainz" aria-label="Search for the release of {{ album.name }}">
+              <button class="button" type="submit" name="action" value="search:{{ album.id }}">Search</button>
+              {% else if album.skipped %}
+              <button class="button" type="submit" name="action" value="include:{{ album.id }}">Include again</button>
               {% endif %}
             </td>
           </tr>
@@ -78,12 +86,12 @@
     </form>
   </section>
   {% else %}
-  <p class="help">Add the artists whose folders are already in a music root folder. Pick one: Denkeeper lists its folders no artist has, reads a few files' tags in each and asks MusicBrainz who they're by. You review every match, and only what you confirm is added.</p>
+  <p class="help">Add the albums already in a music root folder, as they are. Pick one: Denkeeper looks through its folders for albums (a folder of tracks, or of disc folders), reads their tags and asks MusicBrainz which release each is. You review every match, and only what you confirm is added.</p>
   {% if roots.is_empty() %}
   <div class="empty"><h2>No music root folders</h2><p>Add one in <a href="{{ settings }}">Settings &gt; Music</a>.</p></div>
   {% else %}
   <table class="list">
-    <thead><tr><th>Root folder</th><th class="numeric">Folders listed</th><th class="numeric">Waiting</th><th class="numeric">To review</th></tr></thead>
+    <thead><tr><th>Root folder</th><th class="numeric">Albums listed</th><th class="numeric">Waiting</th><th class="numeric">To review</th></tr></thead>
     <tbody>
       {% for row in roots %}
       <tr><td class="title"><a href="{{ row.href }}">{{ row.name }}</a> <span class="muted">{{ row.path }}</span></td><td class="numeric">{{ row.total }}</td><td class="numeric">{{ row.pending }}</td><td class="numeric">{{ row.review }}</td></tr>

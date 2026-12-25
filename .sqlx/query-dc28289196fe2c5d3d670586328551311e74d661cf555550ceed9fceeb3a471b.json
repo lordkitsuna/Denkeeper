@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO music_library_leftovers (path, size, album_id, reason)\n            VALUES ($1, $2, $3, $4)\n            ON CONFLICT (path) DO UPDATE\n            SET size = EXCLUDED.size, album_id = EXCLUDED.album_id, reason = EXCLUDED.reason\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dc28289196fe2c5d3d670586328551311e74d661cf555550ceed9fceeb3a471b"
+}

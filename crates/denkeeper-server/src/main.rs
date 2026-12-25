@@ -544,7 +544,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             &mut registry,
             database.pool().clone(),
             musicbrainz.clone(),
-            covers,
+            covers.clone(),
         );
         // The Lidarr import (D177).
         denkeeper_server::lidarr_import::lidarr_run::register(
@@ -567,18 +567,19 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             Ok(runs) => tracing::info!(runs, "imports: adding their libraries again"),
             Err(error) => tracing::warn!(%error, "imports: their libraries weren't resumed"),
         }
-        // Music > Library Import (D196): folders identified and the
-        // confirmed artists added in the background; what a stop
+        // Music > Library Import (D198): album folders identified and the
+        // confirmed albums added in the background; what a stop
         // interrupted goes on.
         denkeeper_server::music_library_import::identify_job::register(
             &mut registry,
             database.pool().clone(),
             musicbrainz.clone(),
         );
-        denkeeper_server::music_library_import::add_job::register(
+        denkeeper_server::music_library_import::add_job::register_with_covers(
             &mut registry,
             database.pool().clone(),
             musicbrainz.clone(),
+            covers,
         );
         match denkeeper_server::music_library_import::identify_job::resume(database.pool()).await {
             Ok(0) => {}

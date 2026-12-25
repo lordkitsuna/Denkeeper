@@ -119,13 +119,19 @@ file updates its line here. Decision numbers (`D186`) point into
     D27), `pending.rs` (the delay and pending releases; D38),
     `release_comparer.rs` (upstream's `ReleaseComparer` and
     `Blocklisted`, both libraries; D136).
-  - `src/music_library_import/`: Music > Library Import (D196):
-    `folder_identity.rs` (who a folder is by, from its tags and name;
-    candidate ranking and proposals; pure), `identify_job.rs`
-    (`IdentifyMusicFolders`: a root folder's unmapped folders listed and
+  - `src/music_library_import/`: Music > Library Import, album-first
+    (D198; D196 before it): `folder_walk.rs` (a root folder walked for
+    album folders, disc folders and containers; groups split by format;
+    blocking), `folder_names.rs` (disc markers, what a folder name says
+    of album, artist and year; pure), `album_identity.rs` (MusicBrainz's
+    releases as candidates, ranked by Lidarr's distance; verdicts; pure),
+    `identify_job.rs` (`IdentifyMusicFolders`: the groups listed and
     identified in the background), `add_job.rs` (`AddMusicFolders`: the
-    confirmed artists added with the root folder's defaults, their
-    folders as paths).
+    confirmed albums added, their best copy imported, moved, renamed and
+    tagged, copies left over), `local_album.rs` (local albums from tags
+    and file names), `folder_files.rs` (which of a folder's other files
+    go with the album, and removing a spent folder), `album_cover.rs`
+    (the album's cover kept and `cover.jpg` left in its folder).
   - `src/music_import/`: importing tracks (D177): `audio_tag.rs`
     (Lidarr's `AudioTag` read with `lofty`, TagLib's codec
     descriptions, the identification's track info),
@@ -253,7 +259,9 @@ file updates its line here. Decision numbers (`D186`) point into
     result, D191), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `music_pages.rs` (Music: index, Add New (artists and
-    albums), the artist's and album's pages with their searches, edit, delete, Settings > Music; D177, D183),
+    albums), the artist's and album's pages with their searches, edit, delete, Settings > Music; D177, D183;
+    the Albums view with `templates/music_albums.html` and the artist
+    page's albums filter, D198),
     `music_organize_page.rs` (the artist's Preview Rename and Preview
     Retag; D177),
     `music_profile_pages.rs` (Settings > Music's metadata profiles;
@@ -267,7 +275,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `music_naming_page.rs` (Settings > Music > Naming; D177),
     `music_import_page.rs` (Music > Manual Import; D177),
     `music_library_import_page.rs` with `templates/music_library_import.html`
-    (Music > Library Import at `/music/libraryimport`: the review; D196),
+    (Music > Library Import at `/music/libraryimport`: the albums'
+    review, paged and filtered; D198),
     `movie_collection_page.rs` (Movies > Collections; D158),
     `movie_discover_page.rs` (Movies > Discover; D164),
     `music_list_pages.rs` (Settings > Music > Import Lists' exclusions;
@@ -303,7 +312,8 @@ file updates its line here. Decision numbers (`D186`) point into
     Continue; the old `/settings/movies/import` and
     `/settings/music/import` lead there; D194),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15;
-    pages, the reason filter, a page picked at once, Clean All; D197),
+    pages, the reason filter, a page picked at once, Clean All; D197;
+    Library Import's leftover copies, D198),
     `dry_run_page.rs` (System > Dry Run and Settings > General's switch;
     D178),
     `field_form.rs` (controls from API field lists and reading them back,
@@ -485,8 +495,12 @@ file updates its line here. Decision numbers (`D186`) point into
     the fake TMDB (`db-tests`; needs `sqlite3`); `tests/radarr_import.rs`
     the same for the Radarr import (D176), `tests/lidarr_import.rs` for
     the Lidarr import (D177). `tests/music_library_import.rs`: Music >
-    Library Import's identification on the fake MusicBrainz and its
-    adds, against PostgreSQL (D196).
+    Library Import's walk and identification on the fake MusicBrainz;
+    `tests/music_library_add.rs`: its adds (albums from MusicBrainz and
+    local ones, files moved and tagged, copies left over);
+    `tests/music_albums_view.rs`: the Albums view, the artist page's
+    filter, and local albums left alone by refreshes and searches; all
+    against PostgreSQL (D198).
   - `tests/dry_run.rs`: dry run mode (D178), its own binary since the
     mode is on for the whole process.
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
@@ -749,8 +763,12 @@ file updates its line here. Decision numbers (`D186`) point into
     and history's links; D186).
   - `src/music/`: the music library (D177): `music_profile.rs` (Lidarr's
     quality definitions, quality and metadata profiles),
-    `music_folder_match.rs` (Music > Library Import's folders,
-    `music_folder_matches`, migration 130; D196),
+    `music_folder_album.rs` (Music > Library Import's album groups,
+    `music_folder_albums`, migration 131; D198),
+    `music_local_album.rs` (storing a local album with its artist,
+    release and tracks; D198), `music_leftover.rs` (the copies Library
+    Import left, for Cleanup; D198), `music_album_card.rs` (the Albums
+    view's cards; D198),
     `music_artist.rs` (artists, their metadata, albums, releases and
     tracks; what a refresh writes), `music_album.rs` (albums as the
     API shows and edits them), `music_root_folder.rs` (music root

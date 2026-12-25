@@ -47,7 +47,21 @@ async fn the_migration_seeds_lidarrs_defaults(pool: PgPool) {
     }
     let metadata = music::music_metadata_profiles(&pool).await.unwrap();
     let expected = metadata_default_profiles();
-    assert_eq!(metadata.len(), expected.len());
+    // Lidarr's, then Denkeeper's Everything for Library Import (D198).
+    assert_eq!(metadata.len(), expected.len() + 1);
+    let everything = &metadata[expected.len()];
+    assert_eq!(everything.name, "Everything");
+    for (list, count) in [
+        (&everything.primary_album_types, 5),
+        (&everything.secondary_album_types, 11),
+        (&everything.release_statuses, 8),
+    ] {
+        assert_eq!(list.len(), count, "every kind listed: {list:?}");
+        assert!(
+            list.iter().all(|item| item.allowed),
+            "every kind allowed: {list:?}"
+        );
+    }
     for (stored, expected) in metadata.iter().zip(&expected) {
         assert_eq!(
             (

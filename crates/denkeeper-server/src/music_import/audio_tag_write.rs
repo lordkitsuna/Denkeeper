@@ -54,8 +54,24 @@ fn joined(values: &[String]) -> Option<String> {
     (!values.is_empty()).then(|| values.join(" / "))
 }
 
+/// The MusicBrainz id fields a write sets: release, artist, album
+/// artist, release group, release track and recording.
+fn musicbrainz_ids(tag: &AudioTag) -> [&Option<String>; 6] {
+    [
+        &tag.musicbrainz_release_id,
+        &tag.musicbrainz_artist_id,
+        &tag.musicbrainz_release_artist_id,
+        &tag.musicbrainz_release_group_id,
+        &tag.musicbrainz_track_id,
+        &tag.musicbrainz_recording_id,
+    ]
+}
+
 /// Lidarr's `AudioTag.Diff`: the fields `new` changes, in Lidarr's
-/// order; nothing when either side couldn't be read.
+/// order; nothing when either side couldn't be read. Not Lidarr's: the
+/// MusicBrainz ids `new` leaves out but the file has (a local album's,
+/// D198) are a change too, `MusicBrainz Ids`, so the file is written
+/// without them.
 #[must_use]
 pub fn tag_diff(old: &AudioTag, new: &AudioTag) -> Vec<TagChange> {
     let mut changes = Vec::new();
@@ -132,6 +148,15 @@ pub fn tag_diff(old: &AudioTag, new: &AudioTag) -> Vec<TagChange> {
             Some(old.image_size.to_string()),
             Some(new.image_size.to_string()),
         ));
+    }
+    let dropped: Vec<&str> = musicbrainz_ids(old)
+        .into_iter()
+        .zip(musicbrainz_ids(new))
+        .filter(|(_, new)| new.is_none())
+        .filter_map(|(old, _)| old.as_deref())
+        .collect();
+    if !dropped.is_empty() {
+        changes.push(("MusicBrainz Ids", Some(dropped.join(" / ")), None));
     }
     changes
 }
@@ -665,5 +690,55 @@ mod tests {
         assert!(tag_diff(&year_only, &same_year).is_empty());
         let invalid = AudioTag::default();
         assert!(tag_diff(&invalid, &new).is_empty());
+    }
+
+    #[test]
+    fn ids_left_out_are_a_change_and_are_removed() {
+        let old = wanted();
+        let mut local = wanted();
+        local.musicbrainz_release_id = None;
+        local.musicbrainz_recording_id = None;
+        assert_eq!(
+            tag_diff(&old, &local),
+            vec![(
+                "MusicBrainz Ids",
+                Some("release-1 / recording-1".to_owned()),
+                None
+            )],
+            "a local album's file loses its ids"
+        );
+        assert!(
+            tag_diff(&local, &old).is_empty(),
+            "ids added are no change of Lidarr's"
+        );
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("one.flac");
+        flac(&path, 10);
+        write_audio_tag(&path, &old, None).unwrap();
+        assert_eq!(
+            read_audio_tag(&path).musicbrainz_release_id.as_deref(),
+            Some("release-1"),
+            "written first"
+        );
+        let mut none = wanted();
+        for id in [
+            &mut none.musicbrainz_release_id,
+            &mut none.musicbrainz_artist_id,
+            &mut none.musicbrainz_release_artist_id,
+            &mut none.musicbrainz_release_group_id,
+            &mut none.musicbrainz_track_id,
+            &mut none.musicbrainz_recording_id,
+        ] {
+            *id = None;
+        }
+        write_audio_tag(&path, &none, None).unwrap();
+        let read = read_audio_tag(&path);
+        assert!(
+            musicbrainz_ids(&read).iter().all(|id| id.is_none()),
+            "every id is gone: {read:?}"
+        );
+        assert_eq!(read.title, none.title, "the rest is written");
+        assert_eq!(read.album, none.album, "the rest is written");
     }
 }

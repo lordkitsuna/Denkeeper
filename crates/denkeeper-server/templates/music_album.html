@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="toolbar">
+  {% if !local %}
   <form action="{{ here }}/search" method="post">
     <button class="tool-button" type="submit">Search</button>
   </form>
   <a class="tool-button" href="{{ here }}/search">Interactive Search</a>
+  {% endif %}
   <a class="tool-button" href="{{ import_link }}">Manual Import</a>
   <span class="toolbar-gap"></span>
   <a class="tool-button" href="{{ artist_link }}">{{ artist_name }}</a>
@@ -22,15 +24,19 @@
         <form action="{{ here }}/monitor" method="post">
           <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor album{% else %}Monitor album{% endif %}"></button>
         </form>
-        <h1>{{ title }}{% if !disambiguation.is_empty() %} <span class="muted">({{ disambiguation }})</span>{% endif %}</h1>
+        <h1>{{ title }}{% if !disambiguation.is_empty() %} <span class="muted">({{ disambiguation }})</span>{% endif %}{% if local %} <span class="badge muted" title="Not from MusicBrainz: made from the files' own tags">Local</span>{% endif %}</h1>
       </div>
       <ul class="facts">
         <li><a href="{{ artist_link }}">{{ artist_name }}</a></li>
         {% for fact in facts %}{% if !fact.is_empty() %}<li>{{ fact }}</li>{% endif %}{% endfor %}
       </ul>
+      {% if local %}
+      <p class="help">A local album: made from its files' own tags, as MusicBrainz knows no album close enough. It is never refreshed, searched for or upgraded.</p>
+      {% else %}
       <dl class="labels">
         <div><dt>Links</dt><dd><a href="{{ musicbrainz_link }}" rel="noreferrer">MusicBrainz</a></dd></div>
       </dl>
+      {% endif %}
       {% if !releases.is_empty() %}
       <form class="inline-form" action="{{ here }}/release" method="post">
         <div class="field grow">

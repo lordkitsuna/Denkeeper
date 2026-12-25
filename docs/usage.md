@@ -118,8 +118,9 @@ Unavailable and the log says why.
   blocked downloads), history, the blocklist, and Cleanup, which lists
   every library's finished downloads Denkeeper is done with (superseded,
   removed from the library, never imported, not grabbed by Denkeeper)
-  and leftovers in the download folders, for you to pick and remove.
-  Anything with a file hardlinked into the library stays off it. The
+  and leftovers in the download folders, and the music copies Library
+  Import left because the library has a better one, for you to pick and
+  remove. Anything with a file hardlinked into the library stays off it. The
   list comes 50 to a page and can be narrowed to one reason; Pick All on
   This Page checks a page's items, and Clean All takes every item the
   list (or the chosen reason) shows, on every page, to the same
@@ -133,24 +134,48 @@ Unavailable and the log says why.
 
 ## Music already on disk
 
-Music > Library Import adds the artists whose folders are already in a
-music root folder. Pick the root folder and click "Look at the folders":
-Denkeeper lists the folders no artist has, reads a few files' tags in
-each and asks MusicBrainz who they're by. MusicBrainz allows about one
-request a second, so a large library takes a while; the page fills in as
-it goes, and the work goes on after a restart.
+Music > Library Import adds the albums already in a music root folder,
+as they are on disk. Pick the root folder and click "Look at the
+folders": Denkeeper walks it for album folders (a folder of tracks, or a
+folder of disc folders such as `Disc 1` and `Disc 2`; folders of albums,
+such as an artist's, are looked inside), reads the files' tags and asks
+MusicBrainz which release each album is, comparing the track list,
+durations and titles. With an AcoustID key it also tries the files'
+fingerprints. MusicBrainz allows about one request a second, so a large
+library takes a while; the page fills in as it goes, 50 albums a page,
+and the work goes on after a restart.
 
-Each folder shows the artist Denkeeper takes it for. "Match" means it is
-sure (MusicBrainz ids in the tags, as Picard writes them, or the only
-artist of that name); "Check" means look before confirming; "Needs you"
-covers compilations of various artists and folders where nothing was
-found. For each one you can confirm it, pick another candidate, search
-MusicBrainz yourself, or leave the folder out; "Confirm the sure
-matches" confirms all the sure ones at once. "Add confirmed artists"
-adds them in the background with the root folder's quality profile,
-metadata profile, monitoring and tags. Each artist keeps its folder as
-it is, and its refresh links the files already in it. Nothing you
-didn't confirm is added, and nothing is searched for.
+Each album shows the release Denkeeper takes it for and how well its
+tracks fit. "Match" means it is sure; "Check" means look before
+confirming; "Local" means MusicBrainz has nothing close, so it would be
+added as a local album, made from its own tags and file names with the
+folder's own cover. For each one you can confirm it, pick another
+release, search MusicBrainz yourself, add it as a local album, or leave
+it out. "Confirm the sure matches" and "Confirm the local albums"
+confirm those at once; "Add confirmed albums" adds them in the
+background:
+- The album is added with its artist (new artists have no other album
+  monitored and the Everything metadata profile, so their soundtracks,
+  compilations, EPs and singles show), and nothing is searched for.
+- Its files are moved into the artist's folder and renamed by Settings
+  > Music > Naming (even when renaming is off there), then tagged, with
+  the cover embedded.
+- The folder's scans, artwork, logs, cue sheets and notes go with them;
+  old playlists, checksum files and Windows' `desktop.ini` and
+  thumbnails don't. A `cover.jpg` is left in the album's folder, and the
+  old folder is removed once nothing else is left in it.
+- Where a folder holds an album twice (FLAC and Opus), the better copy
+  is imported and the other is listed on Activity > Cleanup as "A better
+  copy is in the library", for you to remove or keep.
+
+Local albums are never refreshed from MusicBrainz, searched for or
+upgraded. Music's View menu switches between Artists and Albums: Albums
+shows every album with files as a cover, searchable and paged, with
+local ones marked. An artist's page can show only the albums with files.
+
+Artists added by the earlier, artist-first Library Import keep their
+folders as their paths. To have their albums listed again, delete those
+artists without deleting their files, then look at the folders again.
 
 ## Season packs before episodes
 

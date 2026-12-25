@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
 use crate::musicbrainz::mb_models::{
-    MbArtist, MbArtistSearch, MbReleaseBrowse, MbReleaseGroup, MbReleaseGroupBrowse,
-    MbReleaseGroupSearch, MbSeries,
+    MbArtist, MbArtistSearch, MbRecordingReleases, MbRelease, MbReleaseBrowse, MbReleaseGroup,
+    MbReleaseGroupBrowse, MbReleaseGroupSearch, MbSeries,
 };
 use crate::tmdb::tmdb_client::install_ring_provider;
 
@@ -261,6 +261,35 @@ impl MusicBrainzClient {
     ) -> Result<MbReleaseGroupSearch, MusicBrainzError> {
         self.get("/release-group", &[("query", query), ("limit", "25")])
             .await
+    }
+
+    /// One release by its id, with what a release group's browse gives of
+    /// each (media, tracks, track artists, labels), its own credits and
+    /// its release group with that group's credits: what a file tagged
+    /// with a MusicBrainz Album Id (a release's, as Picard writes it) is
+    /// compared with (D198).
+    pub async fn release(&self, mbid: &str) -> Result<MbRelease, MusicBrainzError> {
+        self.get(
+            &format!("/release/{}", id_segment(mbid)),
+            &[(
+                "inc",
+                "media+recordings+artist-credits+labels+release-groups",
+            )],
+        )
+        .await
+    }
+
+    /// A recording with the releases it is on: what an AcoustID
+    /// fingerprint's recording leads to (D198).
+    pub async fn recording_releases(
+        &self,
+        mbid: &str,
+    ) -> Result<MbRecordingReleases, MusicBrainzError> {
+        self.get(
+            &format!("/recording/{}", id_segment(mbid)),
+            &[("inc", "releases")],
+        )
+        .await
     }
 
     /// Waits for this request's slot, so requests start at most once per

@@ -6,6 +6,12 @@
   <span class="toolbar-gap"></span>
   <a class="tool-button" href="{{ frame.base }}/music/add">Add New</a>
   <a class="tool-button" href="{{ frame.base }}/music/libraryimport">Library Import</a>
+  <details class="row-menu">
+    <summary class="tool-button">View: Artists</summary>
+    <div class="popover menu-list">
+      {% for item in views %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
 </div>
 <div class="content">
   {% if total == 0 %}

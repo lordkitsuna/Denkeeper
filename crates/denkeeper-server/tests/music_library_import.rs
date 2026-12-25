@@ -1,7 +1,9 @@
-//! Music > Library Import (D196, 22h) against PostgreSQL (`db-tests`): a
-//! music root folder's unmapped folders identified by their tags and
-//! names on a fake MusicBrainz, and the confirmed artists added with the
-//! root folder's defaults and their folders as their paths.
+//! Music > Library Import's identification (D198, step 23) against
+//! PostgreSQL (`db-tests`): a music root folder's album folders walked,
+//! each group of files identified on a fake MusicBrainz as a release
+//! (by the tags' id, by a search ranked by Lidarr's distance, by the
+//! user's search) or left a local album; looking again keeps the user's
+//! choices; queued groups claimed with their copies.
 //! Run: DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test music_library_import
 #![cfg(feature = "db-tests")]
 // Unwrapping is fine in tests; clippy's in-test allowance doesn't reach
@@ -11,75 +13,109 @@
 #[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
 mod music_brainz;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use denkeeper_db::commands::{CommandFlags, NewCommand, Priority, Trigger};
-use denkeeper_db::music::{self, MusicFolderMatch, MusicRootFolderSettings};
+use axum::http::StatusCode;
+use denkeeper_db::music::{self, FoundFolderAlbum, MusicFolderAlbum, MusicRootFolderSettings};
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
-use denkeeper_server::music_artists;
-use denkeeper_server::music_library_import::folder_identity::VARIOUS_ARTISTS_ID;
-use denkeeper_server::music_library_import::{add_job, identify_job};
+use denkeeper_server::music_library_import::album_identity::candidates_of;
+use denkeeper_server::music_library_import::identify_job;
 use music_brainz::FakeMusicBrainz;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-const TAGGED: &str = "11111111-2222-3333-4444-555555555555";
-const NAMED: &str = "22222222-2222-3333-4444-555555555555";
-const NAMESAKE: &str = "33333333-2222-3333-4444-555555555555";
-const KNOWN: &str = "44444444-2222-3333-4444-555555555555";
+const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
+const TAGGED_RELEASE: &str = "21111111-2222-3333-4444-555555555555";
+const TAGGED_GROUP: &str = "31111111-2222-3333-4444-555555555555";
+const SECOND_RELEASE: &str = "22222222-2222-3333-4444-555555555555";
+const SECOND_GROUP: &str = "32222222-2222-3333-4444-555555555555";
+const FAR_RELEASE: &str = "23333333-2222-3333-4444-555555555555";
+const FAR_GROUP: &str = "33333333-2222-3333-4444-555555555555";
 
-/// A minimal FLAC file (the marker and a STREAMINFO block) with Vorbis
-/// comments: album artist, artist and, as Picard writes it, the album
-/// artist's MusicBrainz id.
-fn tagged_flac(path: &Path, album_artist: &str, artist: &str, album_artist_id: Option<&str>) {
+/// What a test file's Vorbis comments say.
+struct Tagged<'a> {
+    album: &'a str,
+    artist: &'a str,
+    title: &'a str,
+    track: u32,
+    /// The MusicBrainz Album Id, a release's, as Picard writes it.
+    release_id: Option<&'a str>,
+}
+
+/// A minimal FLAC file of 200 seconds (the marker and a STREAMINFO
+/// block) with Vorbis comments.
+fn tagged_flac(path: &Path, tags: &Tagged<'_>) {
     use lofty::config::WriteOptions;
     use lofty::prelude::{Accessor, ItemKey, TagExt};
     use lofty::tag::{Tag, TagType};
+    std::fs::create_dir_all(path.parent().unwrap()).expect("the test folder is made");
     let mut bytes = b"fLaC".to_vec();
     bytes.extend([0x80, 0, 0, 34]);
     bytes.extend(4096u16.to_be_bytes());
     bytes.extend(4096u16.to_be_bytes());
     bytes.extend([0; 6]);
-    let packed: u64 = (44_100 << 44) | (1 << 41) | (15 << 36) | 44_100;
+    let samples: u64 = 44_100 * 200;
+    let packed: u64 = (44_100 << 44) | (1 << 41) | (15 << 36) | samples;
     bytes.extend(packed.to_be_bytes());
     bytes.extend([0; 16]);
     std::fs::write(path, bytes).expect("the test file is written");
     let mut tag = Tag::new(TagType::VorbisComments);
-    tag.set_title("One".to_owned());
-    tag.set_artist(artist.to_owned());
-    tag.insert_text(ItemKey::AlbumArtist, album_artist.to_owned());
-    tag.set_album("First".to_owned());
-    tag.set_track(1);
-    if let Some(id) = album_artist_id {
-        tag.insert_text(ItemKey::MusicBrainzReleaseArtistId, id.to_owned());
+    tag.set_title(tags.title.to_owned());
+    tag.set_artist(tags.artist.to_owned());
+    tag.insert_text(ItemKey::AlbumArtist, tags.artist.to_owned());
+    tag.set_album(tags.album.to_owned());
+    tag.set_track(tags.track);
+    tag.set_disk(1);
+    if let Some(id) = tags.release_id {
+        tag.insert_text(ItemKey::MusicBrainzReleaseId, id.to_owned());
     }
     tag.save_to_path(path, WriteOptions::default())
         .expect("the test file is tagged");
 }
 
-fn folder(root: &Path, name: &str) -> std::path::PathBuf {
-    let path = root.join(name);
-    std::fs::create_dir_all(&path).expect("the test folder is made");
-    path
+/// An album's tracks, tagged, in `folder` under the root.
+fn album(root: &Path, folder: &str, album: &str, titles: &[&str], release_id: Option<&str>) {
+    for (at, title) in titles.iter().enumerate() {
+        let track = u32::try_from(at + 1).unwrap();
+        tagged_flac(
+            &root.join(folder).join(format!("{track:02} - {title}.flac")),
+            &Tagged {
+                album,
+                artist: "Made Up Band",
+                title,
+                track,
+                release_id,
+            },
+        );
+    }
 }
 
-fn serve_artist(fake: &FakeMusicBrainz, id: &str, name: &str) {
-    fake.serve(
-        &format!("/artist/{id}?inc=aliases+genres+ratings+url-rels"),
-        json!({"id": id, "name": name, "sort-name": name, "type": "Group"}),
-    );
+fn group_json(id: &str, title: &str) -> Value {
+    json!({
+        "id": id, "title": title, "primary-type": "Album", "first-release-date": "2001",
+        "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]
+    })
 }
 
-fn serve_search(fake: &FakeMusicBrainz, query: &str, artists: &[(&str, &str)]) {
-    let artists: Vec<Value> = artists
+/// A release of 200-second tracks named `titles`.
+fn release_json(id: &str, title: &str, titles: &[&str]) -> Value {
+    let tracks: Vec<Value> = titles
         .iter()
-        .map(|(id, name)| json!({"id": id, "name": name, "type": "Group"}))
+        .enumerate()
+        .map(|(at, track)| {
+            json!({
+                "id": format!("{id}-t{}", at + 1), "number": (at + 1).to_string(),
+                "title": track, "position": at + 1, "length": 200_000,
+                "recording": {"id": format!("{id}-rec{}", at + 1)},
+                "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]
+            })
+        })
         .collect();
-    fake.serve(
-        &format!("/artist?limit=25&query={query}"),
-        json!({ "artists": artists }),
-    );
+    json!({
+        "id": id, "title": title, "status": "Official", "date": "2001", "country": "GB",
+        "media": [{"position": 1, "format": "CD", "tracks": tracks}]
+    })
 }
 
 fn client(fake: &FakeMusicBrainz) -> MusicBrainzClient {
@@ -87,135 +123,115 @@ fn client(fake: &FakeMusicBrainz) -> MusicBrainzClient {
         .expect("the client is set up")
 }
 
-/// A music root folder at `path` monitoring the first album, new albums
-/// as they come, tagged `found`; its id and settings.
-async fn music_root(pool: &PgPool, path: &str) -> (i32, MusicRootFolderSettings) {
-    let quality = music::music_quality_profiles(pool)
-        .await
-        .expect("quality profiles")[0]
-        .id;
-    let metadata = music::music_metadata_profiles(pool)
-        .await
-        .expect("metadata profiles")[0]
-        .id;
-    let tag = denkeeper_db::library::add_tag(pool, "found")
-        .await
-        .expect("the tag is added");
+/// A music root folder at `path`; its id.
+async fn music_root(pool: &PgPool, path: &str) -> i32 {
     let settings = MusicRootFolderSettings {
         name: "Music".to_owned(),
-        default_metadata_profile_id: metadata,
-        default_quality_profile_id: quality,
-        default_monitor_option: "first".to_owned(),
-        default_new_item_monitor_option: "new".to_owned(),
-        default_tags: vec![tag],
+        default_metadata_profile_id: music::music_metadata_profiles(pool)
+            .await
+            .expect("metadata profiles")[0]
+            .id,
+        default_quality_profile_id: music::music_quality_profiles(pool)
+            .await
+            .expect("quality profiles")[0]
+            .id,
+        default_monitor_option: "all".to_owned(),
+        default_new_item_monitor_option: "all".to_owned(),
+        default_tags: Vec::new(),
     };
-    let root = music::insert_music_root_folder(pool, path, &settings)
+    music::insert_music_root_folder(pool, path, &settings)
         .await
-        .expect("the root folder is added");
-    (root.id, settings)
+        .expect("the root folder is added")
+        .id
 }
 
-fn refresh_command() -> NewCommand {
-    NewCommand {
-        name: "RefreshArtist".to_owned(),
-        body: Value::Null,
-        priority: Priority::Normal,
-        trigger: Trigger::Unspecified,
-        flags: CommandFlags::default(),
-        send_updates_to_client: false,
-        update_scheduled_task: false,
-        client_user_agent: None,
-        max_attempts: 2,
-        suppress_messages: false,
-    }
+async fn rows(pool: &PgPool, root_id: i32) -> Vec<MusicFolderAlbum> {
+    music::folder_albums(pool, root_id, &[], 0, 100)
+        .await
+        .expect("the albums")
 }
 
-fn by_name<'a>(rows: &'a [MusicFolderMatch], name: &str) -> &'a MusicFolderMatch {
+fn by_name<'a>(rows: &'a [MusicFolderAlbum], name: &str) -> &'a MusicFolderAlbum {
     rows.iter()
         .find(|row| row.name == name)
         .unwrap_or_else(|| panic!("{name} is listed: {rows:?}"))
 }
 
-/// Picard's id finds its artist by lookup; an album artist tag and a
-/// folder's name are searched for; a compilation and a folder an artist
-/// has aren't guessed at. Identifying again keeps the user's choices,
-/// asks MusicBrainz nothing more and forgets folders gone from disk.
+/// The tags' release id is looked up; tags without one are searched for
+/// and the releases ranked by distance; a group MusicBrainz knows nothing
+/// like becomes a local album; files the library has are left out.
+/// Looking again keeps the user's choices and asks MusicBrainz nothing
+/// more; the user's search re-identifies its album; a MusicBrainz
+/// failure marks the album and stops, and the next look goes on.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
-async fn unmapped_folders_are_identified_by_their_tags_and_names(pool: PgPool) {
+async fn album_folders_are_identified_as_releases(pool: PgPool) {
     let disk = tempfile::tempdir().expect("a temporary folder");
-    let root = disk.path().to_str().expect("a UTF-8 path").to_owned();
-    let picard = folder(disk.path(), "Made Up Band");
-    for track in ["01.flac", "02.flac"] {
-        tagged_flac(
-            &picard.join(track),
-            "Made Up Band",
-            "Made Up Band",
-            Some(TAGGED),
-        );
-    }
-    let plain = folder(disk.path(), "misc rips");
-    tagged_flac(
-        &plain.join("01.flac"),
-        "Named Band",
-        "Named Band feat. Guest",
-        None,
+    let base = disk.path();
+    let root = base.to_str().expect("a UTF-8 path").to_owned();
+    album(
+        base,
+        "Made Up Band/First (2001)",
+        "First",
+        &["One", "Two"],
+        Some(TAGGED_RELEASE),
     );
-    folder(disk.path(), "Twin Name (2004)");
-    let compilation = folder(disk.path(), "Hits of the Year");
-    tagged_flac(
-        &compilation.join("01.flac"),
-        "Various Artists",
-        "Someone",
-        Some(VARIOUS_ARTISTS_ID),
-    );
-    let known = folder(disk.path(), "Known Band");
+    album(base, "Second Album", "Second", &["Uno", "Dos"], None);
+    album(base, "Mystery", "Unknown Thing", &["Something"], None);
+    album(base, "Owned Album", "Owned", &["Mine"], None);
+    let owned: PathBuf = base.join("Owned Album/01 - Mine.flac");
+    sqlx::query(
+        "INSERT INTO track_files (path, size, modified, quality_id)
+         VALUES ($1, 0, now(), (SELECT quality FROM music_quality_definitions ORDER BY quality LIMIT 1))",
+    )
+    .bind(owned.to_str().unwrap())
+    .execute(&pool)
+    .await
+    .expect("the library's file");
 
     let fake = FakeMusicBrainz::start().await;
-    serve_artist(&fake, TAGGED, "Made Up Band");
-    serve_artist(&fake, KNOWN, "Known Band");
-    serve_search(
-        &fake,
-        "named band",
-        &[(NAMED, "Named Band"), (NAMESAKE, "Named Band Tribute")],
+    let mut tagged = release_json(TAGGED_RELEASE, "First", &["One", "Two"]);
+    tagged["release-group"] = group_json(TAGGED_GROUP, "First");
+    fake.serve_release(tagged);
+    fake.serve_release_group_search(
+        "releasegroup:(second) AND artist:(made up band)",
+        vec![
+            group_json(FAR_GROUP, "Second Coming"),
+            group_json(SECOND_GROUP, "Second"),
+        ],
     );
-    serve_search(
-        &fake,
-        "twin name",
-        &[(NAMED, "Twin Name"), (NAMESAKE, "Twin Name")],
+    fake.serve_release_group(
+        group_json(FAR_GROUP, "Second Coming"),
+        vec![release_json(
+            FAR_RELEASE,
+            "Second Coming",
+            &["A", "B", "C", "D", "E"],
+        )],
     );
+    fake.serve_release_group(
+        group_json(SECOND_GROUP, "Second"),
+        vec![release_json(SECOND_RELEASE, "Second", &["Uno", "Dos"])],
+    );
+    fake.serve_release_group_search(
+        "releasegroup:(unknown thing) AND artist:(made up band)",
+        Vec::new(),
+    );
+    fake.serve_release_group_search("unknown thing", Vec::new());
     let client = client(&fake);
-    let (root_id, settings) = music_root(&pool, &root).await;
-    let known_path = known.to_str().expect("a UTF-8 path");
-    music_artists::add_artist(
-        &pool,
-        &client,
-        KNOWN,
-        &add_job::add_choices(&settings, known_path),
-        refresh_command(),
-    )
-    .await
-    .expect("the known artist is added");
+    let root_id = music_root(&pool, &root).await;
 
     let summary = identify_job::identify_root(&pool, Some(&client), root_id)
         .await
-        .expect("the folders are identified");
-    assert!(summary.starts_with("Identified 4 folders"), "{summary}");
-    let rows = music::music_folder_matches(&pool, root_id)
-        .await
-        .expect("the folders");
-    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+        .expect("the albums are identified");
+    assert!(summary.starts_with("Identified 3 albums"), "{summary}");
+    let listed = rows(&pool, root_id).await;
+    let names: Vec<&str> = listed.iter().map(|row| row.name.as_str()).collect();
     assert_eq!(
         names,
-        [
-            "Hits of the Year",
-            "Made Up Band",
-            "misc rips",
-            "Twin Name (2004)"
-        ],
-        "the known artist's folder isn't listed; by name, case ignored"
+        ["Made Up Band/First (2001)", "Mystery", "Second Album"],
+        "the library's files left out; by name, case ignored"
     );
 
-    let by_id = by_name(&rows, "Made Up Band");
+    let by_id = by_name(&listed, "Made Up Band/First (2001)");
     assert_eq!(
         (
             by_id.status.as_str(),
@@ -223,226 +239,358 @@ async fn unmapped_folders_are_identified_by_their_tags_and_names(pool: PgPool) {
             by_id.chosen.as_deref(),
             by_id.term.as_deref()
         ),
-        ("proposed", Some("tag-id"), Some(TAGGED), Some(TAGGED)),
+        (
+            "proposed",
+            Some("tag-id"),
+            Some(TAGGED_RELEASE),
+            Some(TAGGED_RELEASE)
+        ),
         "{by_id:?}"
     );
-    assert_eq!(by_id.candidates[0]["name"], "Made Up Band", "{by_id:?}");
-    assert_eq!(by_id.path, format!("{root}/Made Up Band"), "the full path");
-
-    let by_tags = by_name(&rows, "misc rips");
     assert_eq!(
         (
-            by_tags.status.as_str(),
-            by_tags.basis.as_deref(),
-            by_tags.chosen.as_deref(),
-            by_tags.term.as_deref()
+            by_id.folder.clone(),
+            by_id.files.len(),
+            by_id.group_key.as_str(),
+            by_id.tag_album.as_deref(),
+            by_id.tag_artist.as_deref()
         ),
-        ("proposed", Some("tags"), Some(NAMED), Some("Named Band")),
-        "the album artist, not the track's credit: {by_tags:?}"
+        (
+            format!("{root}/Made Up Band/First (2001)"),
+            2,
+            "",
+            Some("First"),
+            Some("Made Up Band")
+        ),
+        "the folder, its files and what its tags say"
     );
-    assert_eq!(
-        by_tags.candidates.as_array().map(Vec::len),
-        Some(2),
-        "the alternatives kept: {by_tags:?}"
-    );
-
-    let by_folder = by_name(&rows, "Twin Name (2004)");
+    let candidates = candidates_of(&by_id.candidates);
     assert_eq!(
         (
-            by_folder.status.as_str(),
-            by_folder.basis.as_deref(),
-            by_folder.chosen.as_deref(),
-            by_folder.term.as_deref()
+            candidates[0].foreign_album_id.as_str(),
+            candidates[0].matched,
+            candidates[0].track_count
         ),
-        ("guessed", Some("folder"), Some(NAMED), Some("Twin Name")),
-        "two artists of the name: the first chosen, to check: {by_folder:?}"
-    );
-    assert!(
-        by_folder
-            .message
-            .as_deref()
-            .is_some_and(|message| message.contains("Several artists")),
-        "{by_folder:?}"
+        (TAGGED_GROUP, 2, 2),
+        "{candidates:?}"
     );
 
-    let various = by_name(&rows, "Hits of the Year");
+    let searched = by_name(&listed, "Second Album");
     assert_eq!(
-        (various.status.as_str(), various.chosen.as_deref()),
-        ("unmatched", None),
-        "{various:?}"
+        (
+            searched.status.as_str(),
+            searched.basis.as_deref(),
+            searched.chosen.as_deref(),
+            searched.term.as_deref()
+        ),
+        (
+            "proposed",
+            Some("tags"),
+            Some(SECOND_RELEASE),
+            Some("Second by Made Up Band")
+        ),
+        "{searched:?}"
     );
-    assert!(
-        various
-            .message
-            .as_deref()
-            .is_some_and(|message| message.starts_with("Various artists")),
-        "{various:?}"
-    );
-    let seen: Vec<String> = fake.seen().into_iter().map(|seen| seen.key).collect();
-    assert!(
-        seen.contains(&format!(
-            "/artist/{TAGGED}?inc=aliases+genres+ratings+url-rels"
-        )),
-        "looked up by id: {seen:?}"
-    );
-    assert!(
-        !seen
-            .iter()
-            .any(|key| key.contains("hits") || key.contains("various")),
-        "the compilation isn't searched for: {seen:?}"
+    let ranked: Vec<String> = candidates_of(&searched.candidates)
+        .into_iter()
+        .map(|candidate| candidate.foreign_release_id)
+        .collect();
+    assert_eq!(
+        ranked,
+        [SECOND_RELEASE, FAR_RELEASE],
+        "the closest first, though MusicBrainz listed it second"
     );
 
-    // The user's choice stays; only new folders are asked about; a
-    // folder gone from disk goes.
+    let local = by_name(&listed, "Mystery");
+    assert_eq!(
+        (
+            local.status.as_str(),
+            local.chosen.as_deref(),
+            local.candidates.as_array().map(Vec::len)
+        ),
+        ("local", Some("local"), Some(0)),
+        "{local:?}"
+    );
     assert!(
-        music::confirm_music_folder(&pool, by_tags.id, NAMESAKE)
+        local
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("local album")),
+        "{local:?}"
+    );
+
+    // The user's choices stay, a folder gone from disk goes, and nothing
+    // more is asked of MusicBrainz.
+    assert!(
+        music::confirm_folder_album(&pool, searched.id, FAR_RELEASE)
             .await
             .expect("confirmed"),
-        "an identified folder takes the user's choice"
+        "an identified album takes the user's choice"
     );
-    std::fs::remove_dir(disk.path().join("Twin Name (2004)")).expect("the folder is removed");
+    assert!(
+        music::skip_folder_album(&pool, local.id)
+            .await
+            .expect("skipped"),
+        "left out"
+    );
+    std::fs::remove_dir_all(base.join("Made Up Band")).expect("the folder is removed");
     let asked = fake.seen().len();
     identify_job::identify_root(&pool, Some(&client), root_id)
         .await
         .expect("identified again");
     assert_eq!(fake.seen().len(), asked, "nothing new to ask MusicBrainz");
-    let again = music::music_folder_matches(&pool, root_id)
-        .await
-        .expect("the folders");
-    let names: Vec<&str> = again.iter().map(|row| row.name.as_str()).collect();
+    let again = rows(&pool, root_id).await;
+    let statuses: Vec<(&str, &str, Option<&str>)> = again
+        .iter()
+        .map(|row| {
+            (
+                row.name.as_str(),
+                row.status.as_str(),
+                row.chosen.as_deref(),
+            )
+        })
+        .collect();
     assert_eq!(
-        names,
-        ["Hits of the Year", "Made Up Band", "misc rips"],
-        "the gone one goes"
-    );
-    let kept = by_name(&again, "misc rips");
-    assert_eq!(
-        (kept.status.as_str(), kept.chosen.as_deref()),
-        ("confirmed", Some(NAMESAKE)),
-        "the user's choice stays"
+        statuses,
+        [
+            ("Mystery", "skipped", Some("local")),
+            ("Second Album", "confirmed", Some(FAR_RELEASE))
+        ],
+        "the user's choices kept, the gone folder gone"
     );
     assert_eq!(
         identify_job::resume(&pool).await.expect("resumed"),
         0,
         "nothing pending to go on with"
     );
-}
 
-/// Confirmed folders are added one after another, each with the root
-/// folder's defaults and its folder as its path, its refresh queued; one
-/// gone from disk meanwhile fails with why, and the rest go on.
-#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
-async fn confirmed_folders_are_added_with_the_root_folders_defaults(pool: PgPool) {
-    let disk = tempfile::tempdir().expect("a temporary folder");
-    let root = disk.path().to_str().expect("a UTF-8 path").to_owned();
-    let band = folder(disk.path(), "Made Up Band");
-    tagged_flac(
-        &band.join("01.flac"),
-        "Made Up Band",
-        "Made Up Band",
-        Some(TAGGED),
+    // The user's search re-identifies the album; what it finds is to
+    // check, however close.
+    assert!(
+        music::search_folder_album(&pool, searched.id, "Second")
+            .await
+            .expect("searched"),
+        "the search is written"
     );
-    let gone = folder(disk.path(), "Gone Band");
-    let fake = FakeMusicBrainz::start().await;
-    serve_artist(&fake, TAGGED, "Made Up Band");
-    serve_artist(&fake, NAMED, "Gone Band");
-    serve_search(&fake, "gone band", &[(NAMED, "Gone Band")]);
-    let client = client(&fake);
-    let (root_id, settings) = music_root(&pool, &root).await;
+    fake.serve_release_group_search("second", vec![group_json(SECOND_GROUP, "Second")]);
     identify_job::identify_root(&pool, Some(&client), root_id)
         .await
-        .expect("the folders are identified");
-
-    assert_eq!(
-        music::confirm_proposed_music_folders(&pool, root_id)
-            .await
-            .expect("confirmed"),
-        2,
-        "both were sure"
-    );
-    assert_eq!(
-        music::queue_confirmed_music_folders(&pool, root_id)
-            .await
-            .expect("queued"),
-        2,
-        "both queued"
-    );
-    assert!(
-        add_job::resume(&pool).await.expect("resumed"),
-        "queued folders are added after a restart"
-    );
-    std::fs::remove_dir(&gone).expect("the folder is removed");
-
-    let summary = add_job::add_queued(&pool, &client)
+        .expect("the search runs");
+    let found = music::folder_album(&pool, searched.id)
         .await
-        .expect("the artists are added");
-    assert!(
-        summary.contains("Added 1 artists") && summary.contains("1 failed"),
-        "{summary}"
-    );
-    let artists = music::artist_views(&pool, None).await.expect("artists");
-    assert_eq!(artists.len(), 1, "only the folder still there: {artists:?}");
-    let artist = &artists[0];
-    assert_eq!(artist.foreign_artist_id, TAGGED, "{artist:?}");
-    assert_eq!(
-        artist.path,
-        format!("{root}/Made Up Band"),
-        "its folder as it is"
-    );
+        .expect("the album")
+        .expect("still listed");
     assert_eq!(
         (
-            artist.quality_profile_id,
-            artist.metadata_profile_id,
-            artist.monitored,
-            artist.monitor_new_items.as_str(),
-            artist.tags.clone()
+            found.status.as_str(),
+            found.basis.as_deref(),
+            found.term.as_deref(),
+            found.chosen.as_deref()
         ),
         (
-            settings.default_quality_profile_id,
-            settings.default_metadata_profile_id,
-            true,
-            "new",
-            settings.default_tags.clone()
+            "guessed",
+            Some("search"),
+            Some("Second"),
+            Some(SECOND_RELEASE)
         ),
-        "the root folder's defaults"
-    );
-    let options = artist.add_options.clone().unwrap_or_default();
-    assert_eq!(
-        (&options["monitor"], &options["searchForMissingAlbums"]),
-        (&json!("first"), &json!(false)),
-        "monitored as the root folder says, nothing searched: {options}"
-    );
-    let refresh: Vec<Value> =
-        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'RefreshArtist'")
-            .fetch_all(&pool)
-            .await
-            .expect("the commands");
-    assert_eq!(
-        refresh,
-        [json!({"artistIds": [artist.id], "isNewArtist": true})],
-        "its refresh, which scans its folder, is queued"
+        "{found:?}"
     );
 
-    let rows = music::music_folder_matches(&pool, root_id)
-        .await
-        .expect("the folders");
-    let added = by_name(&rows, "Made Up Band");
-    assert_eq!(
-        (added.status.as_str(), added.artist_id),
-        ("added", Some(artist.id)),
-        "{added:?}"
-    );
-    let failed = by_name(&rows, "Gone Band");
-    assert_eq!(failed.status, "failed", "{failed:?}");
+    // MusicBrainz failing marks the album it was on and stops; looking
+    // again tries it once more.
+    album(base, "Zed Album", "Zed", &["Last"], None);
+    fake.fail_next(&[StatusCode::BAD_REQUEST]);
+    let failed = identify_job::identify_root(&pool, Some(&client), root_id).await;
     assert!(
-        failed
-            .message
-            .as_deref()
-            .is_some_and(|message| message.contains("no longer on disk")),
+        matches!(failed, Err(identify_job::IdentifyError::MusicBrainz(_))),
         "{failed:?}"
     );
+    let zed = by_name(&rows(&pool, root_id).await, "Zed Album").clone();
+    assert_eq!(zed.status, "error", "{zed:?}");
     assert!(
-        !music::music_folders_queued(&pool).await.expect("queued"),
-        "nothing left to add"
+        zed.message
+            .as_deref()
+            .is_some_and(|message| message.starts_with("MusicBrainz failed")),
+        "{zed:?}"
     );
+    fake.serve_release_group_search("releasegroup:(zed) AND artist:(made up band)", Vec::new());
+    fake.serve_release_group_search("zed", Vec::new());
+    identify_job::identify_root(&pool, Some(&client), root_id)
+        .await
+        .expect("identified at last");
+    let zed = music::folder_album(&pool, zed.id)
+        .await
+        .expect("the album")
+        .expect("still listed");
+    assert_eq!(zed.status, "local", "{zed:?}");
+}
+
+fn found(folder: &str, key: &str, album: &str, files: &[&str]) -> FoundFolderAlbum {
+    FoundFolderAlbum {
+        folder: folder.to_owned(),
+        name: folder.trim_start_matches("/music/").to_owned(),
+        group_key: key.to_owned(),
+        files: files.iter().map(|file| (*file).to_owned()).collect(),
+        tag_album: Some(album.to_owned()),
+        tag_artist: Some("Made Up Band".to_owned()),
+        tag_year: Some(2001),
+    }
+}
+
+/// Looking again refreshes the files of albums the user hasn't acted on
+/// (pending again when they changed) and keeps the others; a queued
+/// album is claimed with its copies (a local album's other format in the
+/// same folder), the picked one first, and a restart's adds go back to
+/// the queue.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn queued_albums_are_claimed_with_their_copies(pool: PgPool) {
+    let root_id = music_root(&pool, "/music").await;
+    let listed = [
+        found("/music/A", "a|flac", "A", &["/music/A/01.flac"]),
+        found("/music/A", "a|opus", "A", &["/music/A/01.opus"]),
+        found("/music/B", "", "B", &["/music/B/01.flac"]),
+        found("/music/C", "", "C", &["/music/C/01.flac"]),
+    ];
+    assert_eq!(
+        music::sync_folder_albums(&pool, root_id, &listed)
+            .await
+            .expect("listed"),
+        4,
+        "all pending"
+    );
+    let all = rows(&pool, root_id).await;
+    let id_of = |folder: &str, key: &str| {
+        all.iter()
+            .find(|row| row.folder == folder && row.group_key == key)
+            .map(|row| row.id)
+            .unwrap()
+    };
+    let (flac, opus, b, c) = (
+        id_of("/music/A", "a|flac"),
+        id_of("/music/A", "a|opus"),
+        id_of("/music/B", ""),
+        id_of("/music/C", ""),
+    );
+    for (id, chosen) in [(flac, "local"), (opus, "local"), (b, SECOND_RELEASE)] {
+        assert!(
+            music::confirm_folder_album(&pool, id, chosen)
+                .await
+                .expect("confirmed"),
+            "{id} confirmed"
+        );
+    }
+
+    // C's files changed: pending again with them; the confirmed keep
+    // theirs.
+    let relisted = [
+        found(
+            "/music/A",
+            "a|flac",
+            "A",
+            &["/music/A/01.flac", "/music/A/02.flac"],
+        ),
+        listed[1].clone(),
+        listed[2].clone(),
+        found(
+            "/music/C",
+            "",
+            "C",
+            &["/music/C/01.flac", "/music/C/02.flac"],
+        ),
+    ];
+    music::sync_folder_albums(&pool, root_id, &relisted)
+        .await
+        .expect("listed again");
+    let a = music::folder_album(&pool, flac).await.unwrap().unwrap();
+    assert_eq!(
+        (a.status.as_str(), a.files.len()),
+        ("confirmed", 1),
+        "the user's row as they set it"
+    );
+    let changed = music::folder_album(&pool, c).await.unwrap().unwrap();
+    assert_eq!(
+        (changed.status.as_str(), changed.files.len()),
+        ("pending", 2),
+        "the others take the files found"
+    );
+
+    assert_eq!(
+        music::queue_confirmed_folder_albums(&pool, root_id)
+            .await
+            .expect("queued"),
+        3,
+        "the confirmed queued"
+    );
+    assert!(
+        music::any_folder_albums_to_add(&pool)
+            .await
+            .expect("queued"),
+        "something to add"
+    );
+    let claimed: Vec<i64> = music::claim_next_folder_albums(&pool)
+        .await
+        .expect("claimed")
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(
+        claimed,
+        [flac, opus],
+        "the local album with its copy, the first first"
+    );
+    let next = music::claim_next_folder_albums(&pool)
+        .await
+        .expect("claimed");
+    assert_eq!(
+        next.iter()
+            .map(|row| (row.id, row.status.as_str()))
+            .collect::<Vec<_>>(),
+        [(b, "adding")],
+        "the next album, being added"
+    );
+    assert!(
+        music::claim_next_folder_albums(&pool)
+            .await
+            .expect("claimed")
+            .is_empty(),
+        "nothing left queued"
+    );
+
+    music::finish_folder_album(&pool, flac, "added", Some("Added"), None)
+        .await
+        .expect("finished");
+    music::finish_folder_album(&pool, opus, "failed", Some("A copy"), None)
+        .await
+        .expect("finished");
+    assert_eq!(
+        music::requeue_adding_folder_albums(&pool)
+            .await
+            .expect("requeued"),
+        1,
+        "the one a stop left being added"
+    );
+    let again: Vec<i64> = music::claim_next_folder_albums(&pool)
+        .await
+        .expect("claimed")
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(again, [b], "claimed again after the restart");
+    let added = music::folder_album(&pool, flac).await.unwrap().unwrap();
+    assert_eq!(
+        (added.status.as_str(), added.message.as_deref()),
+        ("added", Some("Added")),
+        "{added:?}"
+    );
+
+    // An added album stays when its files are gone; the rest go.
+    music::sync_folder_albums(&pool, root_id, &[])
+        .await
+        .expect("listed");
+    let left: Vec<i64> = rows(&pool, root_id)
+        .await
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(left, [flac, b], "the added and the one being added stay");
 }

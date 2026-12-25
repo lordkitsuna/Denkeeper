@@ -263,6 +263,7 @@ pub async fn scan(
         mode: Mode::Move,
         folder: None,
         cut_tracks: &[],
+        always_rename: false,
     };
     let results = import_approved_tracks(pool, decisions.clone(), &options).await?;
     // The album's files already recorded are recorded again with the

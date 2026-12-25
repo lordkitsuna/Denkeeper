@@ -590,6 +590,7 @@ pub async fn run_music_manual_import(pool: &PgPool, command: &Command) -> Handle
                 .strict(hardlinks_only),
             folder: None,
             cut_tracks: &[],
+            always_rename: false,
         };
         let results = import_approved_tracks(pool, decisions, &options)
             .await

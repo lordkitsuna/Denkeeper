@@ -1,8 +1,9 @@
 //! Lidarr's `AudioTagService` (D177): the tags a track file of the
 //! library should carry (`GetTrackMetadata`), written by the "write
 //! audio tags" setting after imports and refreshes (`WriteTags`,
-//! `SyncTags`), with a `trackFileRetagged` history row per track.
-//! Ported from Lidarr (GPLv3, Copyright Team Lidarr).
+//! `SyncTags`), with a `trackFileRetagged` history row per track. A
+//! local album's files (D198) get no MusicBrainz ids, and lose those
+//! they had. Ported from Lidarr (GPLv3, Copyright Team Lidarr).
 
 use std::path::PathBuf;
 
@@ -61,10 +62,28 @@ pub async fn tag_settings(pool: &PgPool) -> Result<TagSettings, sqlx::Error> {
     })
 }
 
+/// Whether `track` is of a local album (D198): its album, release or
+/// track has a local id rather than MusicBrainz's.
+fn is_local_track(track: &TrackTagFacts) -> bool {
+    [
+        &track.foreign_album_id,
+        &track.foreign_release_id,
+        &track.foreign_track_id,
+        &track.foreign_recording_id,
+    ]
+    .into_iter()
+    .any(|id| music::is_local_id(id))
+}
+
 /// Lidarr's `GetTrackMetadata` for a file holding `track`: the tag
-/// without its cover.
+/// without its cover. A local album's track (D198) has none of the
+/// MusicBrainz ids (they're left out, so a write removes those in the
+/// file), nor does a local artist's id stand in for one; everything else
+/// is as for any album.
 #[must_use]
 pub fn track_metadata(track: &TrackTagFacts) -> AudioTag {
+    let local = is_local_track(track);
+    let musicbrainz_id = |id: &str| (!local && !music::is_local_id(id)).then(|| id.to_owned());
     let medium_format = track
         .release_media
         .as_array()
@@ -104,12 +123,12 @@ pub fn track_metadata(track: &TrackTagFacts) -> AudioTag {
             .map(|country| country.two_letter_code.to_owned()),
         musicbrainz_release_status: some(&track.release_status.to_lowercase()),
         musicbrainz_release_type: some(&track.album_type.to_lowercase()),
-        musicbrainz_release_id: some(&track.foreign_release_id),
-        musicbrainz_artist_id: some(&track.track_artist_foreign_id),
-        musicbrainz_release_artist_id: some(&track.album_artist_foreign_id),
-        musicbrainz_release_group_id: some(&track.foreign_album_id),
-        musicbrainz_track_id: some(&track.foreign_track_id),
-        musicbrainz_recording_id: some(&track.foreign_recording_id),
+        musicbrainz_release_id: musicbrainz_id(&track.foreign_release_id),
+        musicbrainz_artist_id: musicbrainz_id(&track.track_artist_foreign_id),
+        musicbrainz_release_artist_id: musicbrainz_id(&track.album_artist_foreign_id),
+        musicbrainz_release_group_id: musicbrainz_id(&track.foreign_album_id),
+        musicbrainz_track_id: musicbrainz_id(&track.foreign_track_id),
+        musicbrainz_recording_id: musicbrainz_id(&track.foreign_recording_id),
         musicbrainz_album_comment: some(&track.album_disambiguation),
         is_valid: true,
         ..AudioTag::default()
@@ -558,6 +577,131 @@ pub async fn retag_artists(pool: &PgPool, command: &Command) -> HandlerResult {
 mod tests {
     use super::*;
     use crate::music_import::audio_tag::test_files::flac;
+
+    /// A track of a made-up album; nothing here is MusicBrainz's data.
+    fn facts() -> TrackTagFacts {
+        TrackTagFacts {
+            track_id: 1,
+            title: "One".to_owned(),
+            absolute_track_number: 1,
+            medium_number: 1,
+            foreign_track_id: "track-1".to_owned(),
+            foreign_recording_id: "recording-1".to_owned(),
+            track_artist: "Made Up Band".to_owned(),
+            track_artist_foreign_id: "artist-1".to_owned(),
+            track_artist_genres: Vec::new(),
+            medium_track_count: 9,
+            foreign_release_id: "release-1".to_owned(),
+            release_status: "Official".to_owned(),
+            release_labels: Vec::new(),
+            release_countries: Vec::new(),
+            release_date: None,
+            release_media: json!([{"mediumNumber": 1, "mediumFormat": "CD"}]),
+            album_id: 1,
+            album_title: "First".to_owned(),
+            album_release_date: chrono::NaiveDate::from_ymd_opt(2001, 3, 4),
+            album_type: "Album".to_owned(),
+            foreign_album_id: "group-1".to_owned(),
+            album_disambiguation: String::new(),
+            album_images: json!([]),
+            album_artist: "Made Up Band".to_owned(),
+            album_artist_foreign_id: "artist-1".to_owned(),
+        }
+    }
+
+    fn ids(tag: &AudioTag) -> [Option<&str>; 6] {
+        [
+            tag.musicbrainz_release_id.as_deref(),
+            tag.musicbrainz_artist_id.as_deref(),
+            tag.musicbrainz_release_artist_id.as_deref(),
+            tag.musicbrainz_release_group_id.as_deref(),
+            tag.musicbrainz_track_id.as_deref(),
+            tag.musicbrainz_recording_id.as_deref(),
+        ]
+    }
+
+    #[test]
+    fn a_local_albums_tracks_get_no_musicbrainz_ids() {
+        let known = track_metadata(&facts());
+        assert_eq!(
+            ids(&known),
+            [
+                Some("release-1"),
+                Some("artist-1"),
+                Some("artist-1"),
+                Some("group-1"),
+                Some("track-1"),
+                Some("recording-1")
+            ],
+            "a MusicBrainz album's are written"
+        );
+
+        // A local album under a MusicBrainz artist: no id at all.
+        let mut local = facts();
+        local.foreign_album_id = "local-00000000-0000-0000-0000-000000000001".to_owned();
+        local.foreign_release_id = "local-00000000-0000-0000-0000-000000000002".to_owned();
+        local.foreign_track_id = "local-00000000-0000-0000-0000-000000000003".to_owned();
+        local.foreign_recording_id = "local-00000000-0000-0000-0000-000000000004".to_owned();
+        let tag = track_metadata(&local);
+        assert_eq!(ids(&tag), [None; 6], "a local album's: {tag:?}");
+        assert_eq!(
+            (
+                tag.title.as_deref(),
+                tag.album.as_deref(),
+                tag.track,
+                tag.disc,
+                tag.year
+            ),
+            (Some("One"), Some("First"), 1, 1, 2001),
+            "the rest as for any album"
+        );
+        assert_eq!(tag.album_artists, ["Made Up Band"], "{tag:?}");
+
+        // A local artist's id is never written, whatever the album.
+        let mut artist = facts();
+        artist.track_artist_foreign_id = "local-00000000-0000-0000-0000-000000000005".to_owned();
+        let tag = track_metadata(&artist);
+        assert_eq!(tag.musicbrainz_artist_id, None, "{tag:?}");
+        assert_eq!(
+            tag.musicbrainz_release_id.as_deref(),
+            Some("release-1"),
+            "{tag:?}"
+        );
+    }
+
+    #[test]
+    fn a_local_albums_file_loses_the_ids_it_had() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("01 One.flac");
+        flac(&path, 10);
+        // Tagged as MusicBrainz's album, as Picard would.
+        let mut old = track_metadata(&facts());
+        old.image_size = 0;
+        assert!(
+            rewrite_file(&path, old.clone(), None, false).is_some(),
+            "the file is tagged first"
+        );
+        assert_eq!(
+            read_audio_tag(&path).musicbrainz_release_id.as_deref(),
+            Some("release-1"),
+            "the ids are in the file"
+        );
+        let mut local = old;
+        local.musicbrainz_release_id = None;
+        local.musicbrainz_artist_id = None;
+        local.musicbrainz_release_artist_id = None;
+        local.musicbrainz_release_group_id = None;
+        local.musicbrainz_track_id = None;
+        local.musicbrainz_recording_id = None;
+        let rewritten = rewrite_file(&path, local, None, false);
+        assert!(
+            rewritten.is_some(),
+            "only the ids differ, and that is a change"
+        );
+        let read = read_audio_tag(&path);
+        assert_eq!(ids(&read), [None; 6], "the ids are gone: {read:?}");
+        assert_eq!(read.title.as_deref(), Some("One"), "the rest stays");
+    }
 
     #[test]
     fn a_retag_writes_a_copy_and_leaves_a_hardlinked_one_alone() {

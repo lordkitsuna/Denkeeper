@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_folder_albums SET status = 'queued', updated_at = now()\n         WHERE status = 'adding'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f44cd09936cfbdf55505fb3e7e4d611d24b2ce53aa7d4359c5640caf847dcd23"
+}

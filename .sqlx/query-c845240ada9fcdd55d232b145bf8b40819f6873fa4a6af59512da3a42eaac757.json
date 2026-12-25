@@ -1,0 +1,224 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_folder_albums SET status = 'adding', updated_at = now()\n         WHERE status = 'queued'\n           AND (id = $1\n                OR ($2::text <> 'local' AND chosen = $2::text)\n                OR ($2::text = 'local' AND chosen = 'local' AND folder = $3\n                    AND lower(tag_album) IS NOT DISTINCT FROM lower($4::text)\n                    AND lower(tag_artist) IS NOT DISTINCT FROM lower($5::text)))\n         RETURNING id, root_folder_id, folder, name, group_key, files, tag_album, tag_artist,\n                   tag_year, status, basis, term, candidates, chosen, message, album_id,\n                   updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "root_folder_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "root_folder_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "folder",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "folder"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "group_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "group_key"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "files",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "files"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "tag_album",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "tag_album"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "tag_artist",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "tag_artist"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "tag_year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "tag_year"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "basis",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "basis"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "term",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "term"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "candidates",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "candidates"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "chosen",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "chosen"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "music_folder_albums",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "c845240ada9fcdd55d232b145bf8b40819f6873fa4a6af59512da3a42eaac757"
+}

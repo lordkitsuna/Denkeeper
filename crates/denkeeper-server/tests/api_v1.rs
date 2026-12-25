@@ -532,7 +532,8 @@ async fn status_says_lidarr_and_the_profiles_are_lidarrs(pool: PgPool) {
         metadata.status,
         &metadata.body,
     );
-    assert_eq!(names(&metadata.body), ["Standard", "None"]);
+    // Lidarr's two, then Denkeeper's for Library Import (D198).
+    assert_eq!(names(&metadata.body), ["Standard", "None", "Everything"]);
     let id = metadata.body[0]["id"].as_i64().unwrap();
     let standard = send(&app, "GET", &format!("/api/v1/metadataprofile/{id}"), None).await;
     spec.check(
@@ -7217,6 +7218,7 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         mode: Mode::Copy,
         folder: None,
         cut_tracks: &[],
+        always_rename: false,
     };
     let decide = || music_import_decisions(&pool, paths.clone(), &request, &settings, 2026);
     let results = import_approved_tracks(&pool, decide().await.unwrap(), &options)

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO music_folder_albums\n                 (root_folder_id, folder, name, group_key, files, tag_album, tag_artist, tag_year)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n             ON CONFLICT (folder, group_key) DO UPDATE\n             SET name = excluded.name, files = excluded.files, tag_album = excluded.tag_album,\n                 tag_artist = excluded.tag_artist, tag_year = excluded.tag_year,\n                 status = CASE WHEN music_folder_albums.files = excluded.files\n                               THEN music_folder_albums.status ELSE 'pending' END,\n                 updated_at = now()\n             WHERE music_folder_albums.status IN ('pending', 'proposed', 'guessed', 'local')\n               AND (music_folder_albums.files, music_folder_albums.name,\n                    music_folder_albums.tag_album, music_folder_albums.tag_artist,\n                    music_folder_albums.tag_year)\n                   IS DISTINCT FROM (excluded.files, excluded.name, excluded.tag_album,\n                                     excluded.tag_artist, excluded.tag_year)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "06ac91c39d6948b2993d29821fb081fa9d2ede1c1e72ac1647ced4c3a1d24a83"
+}

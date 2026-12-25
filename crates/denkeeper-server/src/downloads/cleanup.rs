@@ -8,18 +8,26 @@
 //! A download is left off the list while it downloads, while Denkeeper is
 //! still handling it, and whenever one of its files is hardlinked to a file
 //! in the library, whatever its history says.
+//!
+//! Music > Library Import's leftovers (D198) are listed too: the copies of
+//! an album it left where they were because the library has a better one.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use denkeeper_db::downloads::{self, DownloadOutcome};
+use denkeeper_db::music;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{ClientFolders, DownloadClientItem, RemoveData};
 
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 
 use crate::client_cache;
+use crate::music_library_import::folder_files::{self, KeptFolders};
+
+/// The client column's name for Music > Library Import's leftovers.
+const MUSIC_LIBRARY: &str = "Music library";
 
 /// Why an item is on the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +44,9 @@ pub enum CleanupReason {
     /// A file or folder in the download folders that no download in the
     /// client owns, such as a partial download left behind.
     Leftover,
+    /// A copy of an album Music > Library Import left where it was: the
+    /// library has a better copy, or the tracks, already (D198).
+    BetterCopy,
 }
 
 impl CleanupReason {
@@ -47,6 +58,7 @@ impl CleanupReason {
             Self::NeverImported => "Never imported",
             Self::Unknown => "Not grabbed by Denkeeper",
             Self::Leftover => "Leftover in the download folder",
+            Self::BetterCopy => "A better copy is in the library",
         }
     }
 }
@@ -68,16 +80,21 @@ pub struct CleanupItem {
     pub seed_ratio: Option<f64>,
     pub seeding_time: Option<Duration>,
     pub reason: CleanupReason,
+    /// A Music > Library Import leftover's row; `None` for the download
+    /// folders' items.
+    pub leftover_id: Option<i64>,
 }
 
 impl CleanupItem {
     /// What the page sends back for it: `d:<client>:<download id>` for a
-    /// download, `l:<client>:<path>` for a leftover.
+    /// download, `l:<client>:<path>` for a leftover, `m:<row>` for Music >
+    /// Library Import's.
     #[must_use]
     pub fn key(&self) -> String {
-        match &self.download_id {
-            Some(id) => format!("d:{}:{id}", self.client_id),
-            None => format!("l:{}:{}", self.client_id, self.path),
+        match (&self.download_id, self.leftover_id) {
+            (_, Some(id)) => format!("m:{id}"),
+            (Some(id), None) => format!("d:{}:{id}", self.client_id),
+            (None, None) => format!("l:{}:{}", self.client_id, self.path),
         }
     }
 }
@@ -192,6 +209,67 @@ impl DeletedItem {
 /// library's files for hardlinks only when a client still holds one of
 /// them (D192).
 async fn cleanup_list_for(
+    pool: &PgPool,
+    deleted: Option<&DeletedItem>,
+) -> Result<CleanupList, denkeeper_db::sqlx::Error> {
+    let mut list = download_list_for(pool, deleted).await?;
+    if deleted.is_none() {
+        list.items.extend(music_leftover_items(pool).await?);
+    }
+    Ok(list)
+}
+
+/// Music > Library Import's leftovers still on disk, by path; the rows
+/// of files no longer there are dropped.
+async fn music_leftover_items(
+    pool: &PgPool,
+) -> Result<Vec<CleanupItem>, denkeeper_db::sqlx::Error> {
+    let rows = music::music_leftovers(pool).await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let paths: Vec<String> = rows.iter().map(|row| row.path.clone()).collect();
+    let count = paths.len();
+    // A failed check keeps every row: a file is never dropped unseen.
+    let present: Vec<bool> = tokio::task::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|path| Path::new(path).is_file())
+            .collect::<Vec<bool>>()
+    })
+    .await
+    .unwrap_or_else(|_| vec![true; count]);
+    let (kept, gone): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .zip(present)
+        .partition(|(_, present)| *present);
+    if !gone.is_empty() {
+        let ids: Vec<i64> = gone.iter().map(|(row, _)| row.id).collect();
+        music::delete_music_leftovers(pool, &ids).await?;
+    }
+    Ok(kept
+        .into_iter()
+        .map(|(row, _)| CleanupItem {
+            client_id: 0,
+            client_name: MUSIC_LIBRARY.to_owned(),
+            download_id: None,
+            title: Path::new(&row.path).file_name().map_or_else(
+                || row.path.clone(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            path: row.path,
+            size: row.size,
+            added: Some(SystemTime::from(row.added)),
+            seed_ratio: None,
+            seeding_time: None,
+            reason: CleanupReason::BetterCopy,
+            leftover_id: Some(row.id),
+        })
+        .collect())
+}
+
+/// The download clients' part of [`cleanup_list_for`].
+async fn download_list_for(
     pool: &PgPool,
     deleted: Option<&DeletedItem>,
 ) -> Result<CleanupList, denkeeper_db::sqlx::Error> {
@@ -392,11 +470,15 @@ async fn remove_listed(
         .collect();
     report.skipped = keys.len().saturating_sub(chosen.len());
     let clients = all_clients(pool).await?;
+    let mut kept_folders: Option<KeptFolders> = None;
     for item in chosen {
-        let library = clients
-            .iter()
-            .find(|client| client.id == item.client_id)
-            .map(|client| client.library);
+        let library = match item.leftover_id {
+            Some(_) => Some(denkeeper_profiles::Library::Music),
+            None => clients
+                .iter()
+                .find(|client| client.id == item.client_id)
+                .map(|client| client.library),
+        };
         let planned = crate::dry_run::Planned {
             library,
             kind: match &item.download_id {
@@ -426,6 +508,18 @@ async fn remove_listed(
             Ok(()) => {
                 tracing::info!(title = %item.title, path = %item.path, reason = item.reason.label(), "removed in download cleanup");
                 report.removed.push(item.title.clone());
+                if let Some(id) = item.leftover_id {
+                    music::delete_music_leftovers(pool, &[id]).await?;
+                    let kept = match kept_folders.take() {
+                        Some(kept) => kept,
+                        None => KeptFolders::of_library(pool).await?,
+                    };
+                    // The copy's folder goes once nothing of value is left.
+                    if let Some(folder) = Path::new(&item.path).parent() {
+                        folder_files::remove_if_spent(pool, folder, &kept).await;
+                    }
+                    kept_folders = Some(kept);
+                }
             }
             Err(error) => {
                 tracing::warn!(title = %item.title, %error, "download cleanup removal failed");
@@ -590,6 +684,7 @@ fn check_on_disk(
                 seed_ratio: item.seed_ratio,
                 seeding_time: item.seeding_time,
                 reason,
+                leftover_id: None,
             });
         }
         if deleted.is_some() {
@@ -647,6 +742,7 @@ fn check_on_disk(
                     seed_ratio: None,
                     seeding_time: None,
                     reason: CleanupReason::Leftover,
+                    leftover_id: None,
                 });
             }
         }
@@ -876,10 +972,13 @@ mod tests {
             seed_ratio: None,
             seeding_time: None,
             reason: CleanupReason::Unknown,
+            leftover_id: None,
         };
         assert_eq!(item.key(), "d:2:ABC");
         item.download_id = None;
         assert_eq!(item.key(), "l:2:/d/x:y");
+        item.leftover_id = Some(7);
+        assert_eq!(item.key(), "m:7", "a library import leftover by its row");
     }
 
     #[cfg(unix)]

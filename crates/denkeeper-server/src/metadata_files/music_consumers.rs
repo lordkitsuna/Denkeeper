@@ -139,7 +139,10 @@ impl MusicConsumer {
             if let Some(rating) = &rating {
                 xml.element("rating", Some(rating));
             }
-            xml.element("musicbrainzartistid", Some(&artist.foreign_artist_id));
+            // A local artist's id is Denkeeper's own (D198).
+            if !denkeeper_db::music::is_local_id(&artist.foreign_artist_id) {
+                xml.element("musicbrainzartistid", Some(&artist.foreign_artist_id));
+            }
             xml.element("biography", None);
             xml.element("outline", None);
             xml.close("artist");
@@ -170,8 +173,11 @@ impl MusicConsumer {
         let text = document(|xml| {
             xml.open("album");
             xml.element("title", Some(&album.title));
-            xml.element("musicbrainzreleasegroupid", Some(&album.foreign_album_id));
-            xml.element("musicbrainzalbumid", Some(&album.foreign_release_id));
+            // A local album's ids are Denkeeper's own (D198).
+            if !denkeeper_db::music::is_local_id(&album.foreign_album_id) {
+                xml.element("musicbrainzreleasegroupid", Some(&album.foreign_album_id));
+                xml.element("musicbrainzalbumid", Some(&album.foreign_release_id));
+            }
             xml.element("artistdesc", None);
             if let Some(date) = album.release_date {
                 xml.element("releasedate", Some(&date.format("%Y-%m-%d").to_string()));

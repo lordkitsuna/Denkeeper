@@ -6,6 +6,18 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{PgConnection, PgPool};
 
+/// What local artists', albums', releases' and tracks' ids (D198) start
+/// with; the schema ties `artist_metadata.local` and `albums.local` to it.
+pub const LOCAL_ID_PREFIX: &str = "local-";
+
+/// Whether a stored MusicBrainz id field holds a local id (D198): an
+/// artist, album, release or track made from files' tags, not
+/// MusicBrainz's.
+#[must_use]
+pub fn is_local_id(foreign_id: &str) -> bool {
+    foreign_id.starts_with(LOCAL_ID_PREFIX)
+}
+
 /// What MusicBrainz says of an artist (Lidarr's `ArtistMetadata`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArtistMetadataInput {
@@ -50,6 +62,9 @@ pub struct ArtistForRefresh {
     pub name: String,
     pub monitor_new_items: String,
     pub metadata_profile_id: i32,
+    /// A local artist (D198): made from its files' tags, never looked up
+    /// on MusicBrainz.
+    pub local: bool,
 }
 
 /// An album as stored, as a refresh compares it.
@@ -302,6 +317,7 @@ pub async fn insert_artist(
     Ok(id)
 }
 
+/// A library artist as a refresh reads it; `None` when there's none.
 pub async fn artist_for_refresh(
     pool: &PgPool,
     artist_id: i32,
@@ -310,7 +326,7 @@ pub async fn artist_for_refresh(
         ArtistForRefresh,
         r#"
         SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, a.monitor_new_items,
-               a.metadata_profile_id
+               a.metadata_profile_id, m.local
         FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
         WHERE a.id = $1
         "#,
@@ -337,7 +353,8 @@ pub async fn stored_albums(
 
 /// Of an artist's stored albums not in `listed`, the MusicBrainz ids of
 /// those a refresh keeps (Lidarr's `RefreshAlbumService.ShouldDelete`
-/// false): added by hand or with track files.
+/// false): added by hand or with track files. Local albums (D198) aren't
+/// among them: they aren't MusicBrainz's to look up.
 pub async fn kept_albums(
     pool: &PgPool,
     artist_metadata_id: i32,
@@ -347,6 +364,7 @@ pub async fn kept_albums(
         r#"
         SELECT al.foreign_album_id FROM albums al
         WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))
+          AND NOT al.local
           AND (al.add_type = 'manual'
                OR EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id))
         ORDER BY al.id
@@ -371,8 +389,11 @@ pub struct AlbumForRefresh {
     pub artist_path: Option<String>,
     /// Neither added by hand nor with track files.
     pub deletable: bool,
+    /// A local album (D198): nothing of it is on MusicBrainz.
+    pub local: bool,
 }
 
+/// An album as `RefreshAlbum` reads it; `None` when there's none.
 pub async fn album_for_refresh(
     pool: &PgPool,
     album_id: i32,
@@ -384,7 +405,8 @@ pub async fn album_for_refresh(
                a.id AS "artist_id?", a.path AS "artist_path?",
                (al.add_type = 'automatic'
                 AND NOT EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id))
-                   AS "deletable!"
+                   AS "deletable!",
+               al.local
         FROM albums al
         JOIN artist_metadata m ON m.id = al.artist_metadata_id
         LEFT JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
@@ -424,7 +446,8 @@ pub async fn take_albums_to_search(
 
 /// Removes an artist's albums MusicBrainz no longer lists for it, with
 /// their releases and tracks, but for those added by hand or with track
-/// files (Lidarr's `ShouldDelete`).
+/// files (Lidarr's `ShouldDelete`) and local ones (D198), which
+/// MusicBrainz never lists.
 pub async fn delete_albums_except(
     connection: &mut PgConnection,
     artist_metadata_id: i32,
@@ -434,7 +457,7 @@ pub async fn delete_albums_except(
         r#"
         DELETE FROM albums al
         WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))
-          AND al.add_type = 'automatic'
+          AND al.add_type = 'automatic' AND NOT al.local
           AND NOT EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id)
         "#,
         artist_metadata_id,

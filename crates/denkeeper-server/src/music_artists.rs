@@ -758,7 +758,10 @@ async fn refresh_artists(
             {
                 tracing::warn!(artist_id = id, %error, "auto tags not applied");
             }
-            if let Some(covers) = covers {
+            // A local artist (D198) has nothing on fanart.tv or the Cover
+            // Art Archive: its covers are its folders' own.
+            if let Some(covers) = covers.filter(|_| !music::is_local_id(&artist.foreign_artist_id))
+            {
                 let root = crate::media_cover::root_folder();
                 let written =
                     music_covers::ensure_artist_covers(covers, pool, &root, &artist).await;
@@ -918,7 +921,7 @@ async fn refresh_one_album(
         if let Err(error) = search_after_refresh(pool, &artist, None).await {
             tracing::warn!(album_id, %error, "flagged albums not searched");
         }
-        if let Some(covers) = covers {
+        if let Some(covers) = covers.filter(|_| outcome != AlbumRefreshOutcome::Local) {
             let root = crate::media_cover::root_folder();
             music_covers::ensure_artist_covers(covers, pool, &root, &artist).await;
         }

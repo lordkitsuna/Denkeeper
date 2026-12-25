@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT al.id, a.id AS \"artist_id!\", al.last_search_time\n        FROM albums al\n        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE al.monitored AND a.monitored AND NOT al.local\n          AND al.release_date <= $1\n          AND ($2::integer IS NULL OR a.id = $2)\n          AND EXISTS (\n              SELECT 1 FROM album_releases r\n              JOIN tracks t ON t.album_release_id = r.id\n              WHERE r.album_id = al.id AND r.monitored AND t.track_file_id IS NULL\n          )\n        ORDER BY al.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "last_search_time",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "last_search_time"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b9812b0ffed1b7d7c281c2d031e6b0649fb23d1cfe7b57fa77c085f33291bb7c"
+}

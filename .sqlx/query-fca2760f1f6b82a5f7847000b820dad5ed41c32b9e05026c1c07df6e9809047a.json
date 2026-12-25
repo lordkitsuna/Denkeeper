@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM music_folder_albums\n         WHERE root_folder_id = $1 AND status NOT IN ('queued', 'adding', 'added')\n           AND (folder, group_key) NOT IN\n               (SELECT f, k FROM unnest($2::text[], $3::text[]) AS found (f, k))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fca2760f1f6b82a5f7847000b820dad5ed41c32b9e05026c1c07df6e9809047a"
+}
