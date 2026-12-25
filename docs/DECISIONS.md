@@ -6678,3 +6678,18 @@ Left as they were: only Transmission reports a hold (the other
 clients' checking states stall as before); version files are not in the
 cleanup's hardlink set (true before D192); `RescanMovie` reads a
 movie's versions per movie.
+
+## D193. Contributor documents for a public repository (2026-12-24)
+
+The repository is public. `AGENTS.md` follows Foxden's: it is written
+for any contributor and their agents, not for the maintainer's own
+sessions. It covers the fixed decisions, the files to read and when,
+the upstream references, the working notes in `.agent-tmp/`, how to make
+a change (an issue first for larger ones, a pull request that says how
+it was tested and how AI was used), what never to do, and the style.
+The maintainer's working arrangements, such as committing to `main`,
+the local test setup and its deployment, aren't in the repository.
+- The code map moved to `docs/code-map.md`. A change that adds, moves or
+  removes a module, test file or route file still updates its line.
+- The toolchain, test database, database suites, migrations and
+  upstream clones are in `docs/dev-environment.md`.

@@ -3589,3 +3589,8 @@ D180. The findings D179 left, fixed one commit each.
 ## 2026-12-24: The README's stuck-download entry
 
 - `README.md`: "No more 'already imported' downloads stuck in the queue" (D8, D28): each file's outcome kept, a download done once no file needs the user.
+
+## 2026-12-24: AGENTS.md for contributors
+
+- `AGENTS.md` rewritten for outside contributors and their agents, after Foxden's: fixed decisions, files and when to read them, upstream references, working notes in `.agent-tmp/`, making a change (issues, pull requests, checks, AI use stated), what never to do, style and project notes. The maintainer's own working arrangements are left out.
+- The code map moved to `docs/code-map.md`; the toolchain, test database, database suites, migrations and upstream clones to `docs/dev-environment.md`. README's contributor section points to them.

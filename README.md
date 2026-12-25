@@ -214,22 +214,19 @@ Be sure these are acceptable before you switch:
 
 ## For contributors
 
-The code is a Cargo workspace under `crates/`. The files at the top level
-are the project's working notes:
+Start with [AGENTS.md](AGENTS.md). It is written for coding agents and
+the people directing them, and its rules apply to human contributors too.
+It covers the fixed decisions, the files to read, how to make a change and
+the checks to run before each commit. Other useful files:
 
-- `AGENTS.md`: a map of the code, build and test commands, and
-  conventions.
-- `docs/DECISIONS.md`: every design decision and why it was made.
-- `PLAN.md`, `PROGRESS.md` and `HISTORY.md`: the roadmap, where it
-  stands, and what each step built.
-- `STYLE.md`: the Rust style guide. `FINDINGS.md`: upstream behaviour,
-  with references.
-
-Checks before a change: `cargo fmt --all --check`,
-`cargo clippy --workspace --all-targets --locked -- -D warnings`, and
-`cargo test --workspace --locked`. Use `SQLX_OFFLINE=true` without a
-database. The database suites need a PostgreSQL 19 server; see
-`AGENTS.md`.
+- [docs/code-map.md](docs/code-map.md): where everything is.
+- [docs/dev-environment.md](docs/dev-environment.md): the toolchain, the
+  test database and the upstream sources.
+- [docs/DECISIONS.md](docs/DECISIONS.md): every design decision and why it
+  was made.
+- `STYLE.md`: the Rust style guide.
+- `PLAN.md`, `PROGRESS.md` and `HISTORY.md`: the roadmap, where it stands,
+  and what each step built.
 
 ## License and credits
 

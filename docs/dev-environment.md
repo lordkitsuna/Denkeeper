@@ -1,0 +1,107 @@
+# Development environment
+
+What you need to build Denkeeper, run its tests and read the upstream code
+it follows. Running it for real is `docs/install.md`.
+
+## Toolchain
+
+- **Rust, the latest stable release.** Never nightly or unstable features
+  (D31). `clippy` and `rustfmt` from the same toolchain.
+- **No C libraries.** Everything builds from crates.io, so there's nothing
+  to install for TLS, compression or audio.
+- **Optional programs** that some tests use where installed (they skip
+  their checks without them):
+  - `sqlite3`: the Sonarr, Radarr and Lidarr imports' reader tests;
+  - `zstd`/`zstdcat`: the log archive's compatibility checks;
+  - `flac`: not needed by tests; handy to check cut cue sheet tracks
+    by hand (`flac -t`).
+
+## Building without a database
+
+The `sqlx` macros check every query against the committed `.sqlx/` data
+when `SQLX_OFFLINE=true` is set:
+
+```sh
+SQLX_OFFLINE=true cargo build --workspace --locked
+SQLX_OFFLINE=true cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+SQLX_OFFLINE=true cargo test --workspace --locked
+```
+
+## The test database
+
+The database suites (the `db-tests` features) need a PostgreSQL 19
+server and a role allowed to create databases: each `#[sqlx::test]`
+creates and drops its own database. A throwaway cluster is enough:
+
+```sh
+initdb -D /tmp/denkeeper-pg -A trust -U postgres
+pg_ctl -D /tmp/denkeeper-pg -l /tmp/denkeeper-pg.log -o "-p 54320 -k /tmp -c listen_addresses=127.0.0.1" start
+export DATABASE_URL=postgres://postgres@127.0.0.1:54320/postgres
+```
+
+Never commit connection details. Run the database suites on their own,
+not in parallel with another test run:
+
+```sh
+SQLX_OFFLINE=true cargo test --workspace --locked --features denkeeper-server/db-tests,denkeeper-db/db-tests
+SQLX_OFFLINE=true cargo test -p denkeeper-metadata --features db-tests --locked
+```
+
+One suite at a time, for example while working on one area:
+
+```sh
+cargo test -p denkeeper-db --features db-tests --locked
+cargo test -p denkeeper-server --features db-tests --test api_v5 --locked   # also api_v3, api_v1
+cargo test -p denkeeper-server --features db-tests --test ui --locked
+cargo test -p denkeeper-server --features db-tests --test dry_run --locked
+cargo test -p denkeeper-server --features db-tests --test sonarr_import --locked  # also radarr_import, lidarr_import
+cargo test -p denkeeper-metadata --features db-tests --test refresh --locked
+```
+
+`api_v5`'s backup restore test runs PostgreSQL's own `pg_dump`,
+`pg_restore` and `psql` from `PG_BIN` (default
+`/usr/lib/postgresql/19/bin`, since `PATH`'s may be an older major
+version), and is skipped without them.
+
+No test calls a real outside service. `tests/support` folders hold fakes:
+TMDB, XEM and MusicBrainz (denkeeper-metadata), Transmission and the
+other download clients (denkeeper-download), Newznab/Torznab
+(denkeeper-indexers) and a webhook receiver (denkeeper-notifications). The server's suites
+include them by path.
+
+## Migrations and the offline query data
+
+- A new migration goes in `crates/denkeeper-db/migrations/` with the next
+  number. Touch `crates/denkeeper-db/src/database.rs` afterwards, so the
+  embedded migrator is rebuilt (G5).
+- After changing any `sqlx::query!`/`query_as!` or a migration,
+  regenerate `.sqlx/` against a migrated database and commit it:
+
+```sh
+cargo install sqlx-cli --no-default-features --features rustls,postgres --locked
+export DATABASE_URL=postgres://postgres@127.0.0.1:54320/denkeeper_prepare
+sqlx database create && sqlx migrate run --source crates/denkeeper-db/migrations
+cargo sqlx prepare --workspace -- --all-targets --all-features
+```
+
+## Performance checks
+
+`tools/db-perf/` seeds a synthetic library and runs query budgets
+(`db-bench` feature; `docs/db-performance.md`). `tools/compare/` has
+the timing and memory scripts against upstream Sonarr
+(`docs/upstream-comparison.md`).
+
+## Upstream sources
+
+Behaviour follows upstream's `develop` branches at fixed reference
+commits (see `AGENTS.md`). Clone them read-only, outside this
+repository, and never vendor them:
+
+```sh
+git clone --depth 1 --branch develop https://github.com/Sonarr/Sonarr ../sonarr-ref
+git clone --depth 1 --branch develop https://github.com/Radarr/Radarr ../radarr-ref
+git clone --depth 1 --branch develop https://github.com/Lidarr/Lidarr ../lidarr-ref
+```
+
+`git -C ../sonarr-ref fetch --depth 1 origin <commit> && git -C ../sonarr-ref checkout <commit>`
+puts one at its reference commit.
