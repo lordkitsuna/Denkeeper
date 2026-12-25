@@ -18,9 +18,10 @@ pub const TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p";
 /// Images are a few hundred kB; anything far bigger isn't one.
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
-/// TMDB allows around 50 requests per second per IP; 20 leaves room for other
-/// software behind the same address.
-const DEFAULT_SPACING: Duration = Duration::from_millis(50);
+/// TMDB's documented limit "sits somewhere in the 40 requests per second
+/// range" (developer.themoviedb.org/docs/rate-limiting, 2025); about 36 a
+/// second stays just below it, and a 429 is still retried after its wait.
+const DEFAULT_SPACING: Duration = Duration::from_millis(28);
 /// Retries after the first attempt, for 429s, 5xx and network errors.
 const MAX_RETRIES: u32 = 3;
 /// Longest `Retry-After` honoured; longer ones are capped.

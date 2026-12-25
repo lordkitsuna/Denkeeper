@@ -3603,3 +3603,8 @@ D180. The findings D179 left, fixed one commit each.
 ## 2026-12-25: The install guide's gaps (D194, 22b)
 
 - `docs/install.md`: several PostgreSQL servers, socket URLs with a port and percent-encoded passwords, quoted `trusted_networks`, an absolute log folder. `docs/config.example.toml` says the same at each key; `docs/denkeeper.example.service` sets `StateDirectory=` and `WorkingDirectory=`.
+
+## 2026-12-25: TMDB just below its limit (D194, 22d)
+
+- `tmdb_client::DEFAULT_SPACING`: 28 ms (about 36 requests a second), from 50.
+

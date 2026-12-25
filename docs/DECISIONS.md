@@ -6715,3 +6715,8 @@ turned up, collected first and then worked through.
   folder, since a relative one is inside the working folder (`/` for
   a service). The example unit now sets `StateDirectory=` and
   `WorkingDirectory=/var/lib/denkeeper`, so the default `log` works.
+- **TMDB's pace (22d).** Requests start 28 ms apart, about 36 a second,
+  just below the "somewhere in the 40 requests per second range" TMDB
+  documents (it was 50 ms, leaving room for other software behind the
+  same address; the maintainer chose speed). A 429 is still retried
+  after its wait.
