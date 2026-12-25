@@ -378,7 +378,8 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `api_state.rs` (`ApiState`, what the
     handlers share), `api_info.rs` (`GET /api`), `router.rs` (route table, key check),
-    `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
+    `api_key.rs` (the key check, full or limited), `limited_key.rs` (what
+    the limited key may do, D199), `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
     query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup), `series_add.rs` (add, import, delete; D18, D65),
     `series_edit.rs` (series, season and episode PUTs; D19),
     `series_editor_routes.rs` (bulk edit and delete; D52),

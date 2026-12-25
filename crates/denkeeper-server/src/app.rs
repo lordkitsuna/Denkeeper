@@ -25,6 +25,7 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
     let api_client = ui::api_client::ApiClient::new(
         api::router(state.api.clone()),
         state.api.api_key.clone(),
+        state.api.limited_key.clone(),
         state.api.releases.clone(),
     );
     let log_files = state.api.log_files.clone();
@@ -141,6 +142,7 @@ mod tests {
             ui: UiState::new(pool.clone()),
             api: ApiState {
                 api_key: Arc::new(Secret::new("test-api-key".to_owned())),
+                limited_key: Default::default(),
                 pool,
                 registry: Arc::new(Registry::new()),
                 url_base: "".into(),

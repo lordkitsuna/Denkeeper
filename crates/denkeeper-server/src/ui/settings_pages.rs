@@ -32,6 +32,8 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "naming" => "Naming settings saved.",
         "security" => "Security settings saved.",
         "account" => "Account saved. Other browsers were signed out.",
+        "limitedKey" => "A new limited API key was made. The old one no longer works.",
+        "limitedKeyRemoved" => "The limited API key was removed.",
         _ => return None,
     })
 }
@@ -325,6 +327,8 @@ struct GeneralPage {
     api_key: String,
     /// The key comes from the configuration, not the database.
     api_key_configured: bool,
+    /// The limited key (D199), if one was made.
+    limited_key: Option<String>,
     /// Dry run mode (D178): chosen for the next start.
     dry_run_chosen: bool,
     /// Chosen unlike now: what the next restart changes.
@@ -376,6 +380,12 @@ async fn general_page(
         username: user.map(|user| user.username),
         api_key: api_key.expose().to_owned(),
         api_key_configured: stored_key.expose() != api_key.expose(),
+        limited_key: ui
+            .api()
+            .limited_key()
+            .current()
+            .await
+            .map(|key| key.expose().to_owned()),
         dry_run_chosen,
         dry_run_pending: crate::ui::dry_run_page::pending_change(dry_run_chosen),
     };
@@ -427,6 +437,42 @@ pub async fn save_security(
     }
     tracing::info!(method = %settings.method, required = %settings.required, "sign-in settings changed");
     Redirect::to(&format!("{}/settings/general?notice=security", ui.url_base)).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LimitedKeyForm {
+    action: String,
+}
+
+/// `POST /settings/general/limitedkey`: makes a new limited API key
+/// (`action=new`) or removes it (`action=remove`), in the database and
+/// then in the API's copy, so it applies at once (D199).
+pub async fn save_limited_key(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Form(form): Form<LimitedKeyForm>,
+) -> Response {
+    let (key, notice) = match form.action.as_str() {
+        "new" => match denkeeper_db::host_settings::new_limited_api_key(&ui.pool).await {
+            Ok(key) => (Some(key), "limitedKey"),
+            Err(error) => return page_frame::server_error(&error),
+        },
+        "remove" => match denkeeper_db::host_settings::remove_limited_api_key(&ui.pool).await {
+            Ok(()) => (None, "limitedKeyRemoved"),
+            Err(error) => return page_frame::server_error(&error),
+        },
+        _ => {
+            let errors = GeneralErrors {
+                security: Some("Unknown limited key action.".to_owned()),
+                ..GeneralErrors::default()
+            };
+            return general_page(&ui, &viewer, None, errors).await;
+        }
+    };
+    let made = key.is_some();
+    ui.api().limited_key().replace(key).await;
+    tracing::info!(made, "limited API key changed");
+    Redirect::to(&format!("{}/settings/general?notice={notice}", ui.url_base)).into_response()
 }
 
 #[derive(Debug, Deserialize)]

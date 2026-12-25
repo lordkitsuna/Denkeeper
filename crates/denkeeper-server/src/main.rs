@@ -331,6 +331,9 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         let stored_key = denkeeper_db::host_settings::api_key(database.pool())
             .await
             .context("reading the API key")?;
+        let limited_key = denkeeper_db::host_settings::limited_api_key(database.pool())
+            .await
+            .context("reading the limited API key")?;
         let api_key = match config.auth.api_key.clone() {
             Some(key) => {
                 tracing::info!("API key: set in the configuration");
@@ -605,6 +608,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             ui: UiState::new(database.pool().clone()),
             api: ApiState {
                 api_key: Arc::new(api_key),
+                limited_key: denkeeper_server::api::limited_key::LimitedKey::new(limited_key),
                 pool: database.pool().clone(),
                 registry: registry.clone(),
                 url_base: config.server.url_base.as_str().into(),

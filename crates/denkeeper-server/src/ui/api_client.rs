@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tower::ServiceExt;
 
+use crate::api::limited_key::LimitedKey;
 use crate::client_info::ClientInfo;
 use crate::search::release_cache::ReleaseCache;
 
@@ -21,6 +22,8 @@ const MAX_BODY: usize = 64 * 1024 * 1024;
 pub struct ApiClient {
     router: Router,
     key: Arc<Secret>,
+    /// The limited key (D199), which Settings > General shows and replaces.
+    limited_key: LimitedKey,
     /// The API's release cache: the pages that search for what the API
     /// doesn't show (a movie's extra versions, D186) keep their results
     /// where grabs look for them.
@@ -73,12 +76,22 @@ impl ApiCallError {
 }
 
 impl ApiClient {
-    pub fn new(router: Router, key: Arc<Secret>, releases: Arc<ReleaseCache>) -> Self {
+    pub fn new(
+        router: Router,
+        key: Arc<Secret>,
+        limited_key: LimitedKey,
+        releases: Arc<ReleaseCache>,
+    ) -> Self {
         Self {
             router,
             key,
+            limited_key,
             releases,
         }
+    }
+
+    pub fn limited_key(&self) -> &LimitedKey {
+        &self.limited_key
     }
 
     pub fn releases(&self) -> &ReleaseCache {

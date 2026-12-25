@@ -78,6 +78,21 @@
       <span class="help">Generated at first start and kept in the database. <code>denkeeper --print-api-key</code> prints it too.</span>
       {% endif %}
     </div>
+    <form class="form-page" action="{{ here }}/limitedkey" method="post">
+      <div class="field">
+        <label for="limitedApiKey">Limited API Key</label>
+        {% if let Some(key) = limited_key %}
+        <input id="limitedApiKey" type="text" value="{{ key }}" readonly>
+        {% else %}
+        <input id="limitedApiKey" type="text" value="" placeholder="None" readonly>
+        {% endif %}
+        <span class="help">For a media server such as Foxden: it reads series, episodes, movies, music, calendars and what's wanted, and can start searches, but can't see or change settings, providers, backups or logs. A new key stops the old one at once.</span>
+      </div>
+      <div class="form-actions">
+        <button class="button primary" type="submit" name="action" value="new">{% if limited_key.is_some() %}New Key{% else %}Make Key{% endif %}</button>
+        {% if limited_key.is_some() %}<button class="button" type="submit" name="action" value="remove">Remove</button>{% endif %}
+      </div>
+    </form>
   </section>
 </div>
 {% endblock %}

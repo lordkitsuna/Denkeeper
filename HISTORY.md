@@ -3655,3 +3655,9 @@ D180. The findings D179 left, fixed one commit each.
 - Work split three ways in worktrees without builds, then merged and tested once (the owner's way).
 - Tests: `tests/music_library_import.rs` (rewritten for albums), `tests/music_library_add.rs`, `tests/music_albums_view.rs`, `library_import_leftovers_are_listed_and_removed` and the Library Import page's UI test; unit tests beside the code.
 
+
+## 2026-12-25: Step 24, a limited API key (D199)
+
+- Settings > General makes, replaces or removes a limited API key (`host_settings.limited_api_key`, migration 132), for Foxden's gap check before autoplay: it reads the library in all three APIs and queues searches, and gets 403 elsewhere. Changes apply at once.
+- Agreed with the Foxden project's agent: Foxden pulls episode state with this key (optional on its side); Denkeeper's NFOs stay the id contract.
+- Tests: `the_limited_key_reads_the_library_and_queues_searches_only` (api_v5, every allowed route), `the_limited_api_key_is_made_replaced_and_removed_at_once` (ui), unit tests in `limited_key.rs` and `api_key.rs`.

@@ -1423,7 +1423,7 @@ pub fn router(state: ApiState) -> Router {
         .merge(radarr_router())
         .merge(lidarr_router())
         .route_layer(middleware::from_fn_with_state(
-            state.api_key.clone(),
+            state.clone(),
             api_key::require,
         ))
         .with_state(state)

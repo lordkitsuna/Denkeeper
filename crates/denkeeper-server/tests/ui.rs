@@ -163,6 +163,7 @@ fn app_with_all(
             ui,
             api: ApiState {
                 api_key: Arc::new(Secret::new("k".repeat(32))),
+                limited_key: Default::default(),
                 pool: pool.clone(),
                 registry: Arc::new(registry),
                 url_base: url_base.into(),
@@ -3638,6 +3639,109 @@ async fn media_management_adds_and_removes_root_folders(pool: PgPool) {
         Some("/settings/mediamanagement?notice=deleted")
     );
     assert_eq!(api_json(&app, "/api/v5/rootfolder").await, json!([]));
+}
+
+/// The status the API gives `key` for `GET uri`.
+async fn api_status_with(app: &Router, key: &str, uri: &str) -> StatusCode {
+    let request = Request::get(uri)
+        .header("X-Api-Key", key)
+        .body(Body::empty())
+        .unwrap();
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_limited_api_key_is_made_replaced_and_removed_at_once(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
+    assert!(
+        page.body.contains("Make Key"),
+        "no limited key yet: {}",
+        page.body
+    );
+
+    let made = signed_in(
+        &app,
+        "POST",
+        "/settings/general/limitedkey",
+        &cookie,
+        Some("action=new"),
+    )
+    .await;
+    assert_eq!(
+        made.location.as_deref(),
+        Some("/settings/general?notice=limitedKey")
+    );
+    let first = denkeeper_db::host_settings::limited_api_key(&pool)
+        .await
+        .unwrap()
+        .expect("a limited key was stored");
+    let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
+    assert!(
+        page.body.contains(first.expose()),
+        "the limited key is shown"
+    );
+    assert_eq!(
+        api_status_with(&app, first.expose(), "/api/v5/series").await,
+        StatusCode::OK,
+        "it reads at once"
+    );
+    assert_eq!(
+        api_status_with(&app, first.expose(), "/api/v5/settings/general").await,
+        StatusCode::FORBIDDEN,
+        "it can't read settings"
+    );
+
+    signed_in(
+        &app,
+        "POST",
+        "/settings/general/limitedkey",
+        &cookie,
+        Some("action=new"),
+    )
+    .await;
+    let second = denkeeper_db::host_settings::limited_api_key(&pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(first, second, "a new key replaces the old");
+    assert_eq!(
+        api_status_with(&app, first.expose(), "/api/v5/series").await,
+        StatusCode::UNAUTHORIZED,
+        "the old key stops"
+    );
+    assert_eq!(
+        api_status_with(&app, second.expose(), "/api/v5/series").await,
+        StatusCode::OK,
+        "the new key works"
+    );
+
+    let removed = signed_in(
+        &app,
+        "POST",
+        "/settings/general/limitedkey",
+        &cookie,
+        Some("action=remove"),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/general?notice=limitedKeyRemoved")
+    );
+    assert_eq!(
+        denkeeper_db::host_settings::limited_api_key(&pool)
+            .await
+            .unwrap(),
+        None,
+        "removed"
+    );
+    assert_eq!(
+        api_status_with(&app, second.expose(), "/api/v5/series").await,
+        StatusCode::UNAUTHORIZED,
+        "the removed key stops"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

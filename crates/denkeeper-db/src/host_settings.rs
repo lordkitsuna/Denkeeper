@@ -23,6 +23,37 @@ pub async fn api_key(pool: &PgPool) -> Result<Secret, sqlx::Error> {
     Ok(Secret::new(stored))
 }
 
+/// The limited API key (D199), `None` until one is made. It reads the
+/// library and queues searches; the API decides what that covers.
+pub async fn limited_api_key(pool: &PgPool) -> Result<Option<Secret>, sqlx::Error> {
+    let stored = sqlx::query_scalar!("SELECT limited_api_key FROM host_settings WHERE id = 1")
+        .fetch_optional(pool)
+        .await?;
+    Ok(stored.flatten().map(Secret::new))
+}
+
+/// A new limited API key in place of any old one, generated as
+/// [`api_key`]'s, and returned.
+pub async fn new_limited_api_key(pool: &PgPool) -> Result<Secret, sqlx::Error> {
+    api_key(pool).await?;
+    let generated = Uuid::new_v4().simple().to_string();
+    sqlx::query!(
+        "UPDATE host_settings SET limited_api_key = $1 WHERE id = 1",
+        generated,
+    )
+    .execute(pool)
+    .await?;
+    Ok(Secret::new(generated))
+}
+
+/// Removes the limited API key; a client that used it is refused from then.
+pub async fn remove_limited_api_key(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE host_settings SET limited_api_key = NULL WHERE id = 1")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Whether dry run mode is chosen (D178). The server reads it at start:
 /// a change takes effect at the next one.
 pub async fn dry_run(pool: &PgPool) -> Result<bool, sqlx::Error> {

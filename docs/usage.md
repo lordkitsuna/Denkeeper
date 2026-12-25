@@ -127,7 +127,7 @@ Unavailable and the log says why.
   confirmation before anything goes.
 - **Wanted:** missing and cutoff-unmet items, searched from there.
 - **Settings:** as above; Settings > General holds sign-in, the account,
-  the API key, the proxy, backups and dry run mode; Settings > UI the
+  the API key and the limited API key, the proxy, backups and dry run mode; Settings > UI the
   theme; Settings > Import the Sonarr, Radarr and Lidarr imports.
 - **System:** status and health, scheduled tasks, backups, the recycle
   bin, events, dry run's plans, log files.
@@ -308,6 +308,15 @@ its API key (`X-Api-Key` header or `?apikey=`):
 
 All three share one API key and one library database. With `url_base`
 set, the paths start with it.
+
+A **limited API key** (Settings > General, Make Key) is for a program
+that only needs to look, such as the Foxden media server: it reads
+series, episodes, movies, artists, albums, tracks, their files,
+calendars, Wanted, the queue and system status, and can start searches
+(for episodes, seasons, series, movies, albums and artists). It can't
+see or change settings, indexers, download clients, connections,
+backups or logs; those answer 403. New Key replaces it and Remove
+takes it away, both at once.
 
 ## Logs and troubleshooting
 

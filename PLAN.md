@@ -1503,3 +1503,22 @@ copies of a track the better is kept and the other listed on Cleanup.
 - 23f: the Music page's Albums view: the albums with files, as covers
   with title, artist and year, paged; and the review page shows albums
   (with their tracks' fit) rather than artists.
+
+## Step 24: a limited API key for Foxden (D199) (done)
+Foxden, the media server, stops autoplay at a gap in the episode numbers
+and warns that the episodes between are not in the library. It guesses
+from the numbers alone. With Denkeeper's episode list it could tell an
+episode that aired and is wanted but has no file (warn, offer a search)
+from one that hasn't aired, isn't wanted, or is numbered differently.
+The owner chose (2026-12-25) to let Foxden read Denkeeper, optionally.
+Foxden should not hold the full API key, which can change every setting
+and read every provider's secrets.
+- 24a: a second, limited API key, generated, replaced or removed on
+  Settings > General and kept in `host_settings`. It reads the library
+  (series, episodes, files, calendars, wanted, queue, command status,
+  covers, system status, in all three APIs) and queues searches
+  (`EpisodeSearch`, `SeasonSearch`, `SeriesSearch`, `MoviesSearch`,
+  `AlbumSearch`, `ArtistSearch`); anything else answers 403. A change
+  takes effect at once.
+- Foxden's side (its own project): the connection, the gap check's use
+  of it, and the search button.

@@ -44,6 +44,7 @@ fn state() -> AppState {
         ui: UiState::new(pool.clone()),
         api: ApiState {
             api_key: Arc::new(Secret::new("test-api-key".to_owned())),
+            limited_key: Default::default(),
             pool,
             registry: Arc::new(Registry::new()),
             url_base: "".into(),

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT limited_api_key FROM host_settings WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "limited_api_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "host_settings",
+            "name": "limited_api_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "7a88b1032d6a69e8506f15d98afa564061a606e0090ab8fb6ccf2d6ec2a1b8ed"
+}

@@ -8,6 +8,7 @@ use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
 
+use crate::api::limited_key::LimitedKey;
 use crate::lifecycle::Lifecycle;
 use crate::logs::log_files::LogFiles;
 use crate::search::release_cache::ReleaseCache;
@@ -16,6 +17,8 @@ use crate::search::release_cache::ReleaseCache;
 pub struct ApiState {
     /// The key clients must present (D11).
     pub api_key: Arc<Secret>,
+    /// The limited key (D199), which reads the library and queues searches.
+    pub limited_key: LimitedKey,
     pub pool: PgPool,
     /// Decides which command names `POST /api/v5/command` accepts.
     pub registry: Arc<Registry>,

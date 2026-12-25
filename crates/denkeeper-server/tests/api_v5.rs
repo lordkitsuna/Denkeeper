@@ -48,6 +48,7 @@ use denkeeper_db::library::{
 };
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::ApiState;
+use denkeeper_server::api::limited_key::{self, LimitedKey};
 use denkeeper_server::app_state::AppState;
 use denkeeper_server::config::Config;
 use denkeeper_server::lifecycle::Lifecycle;
@@ -60,6 +61,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const KEY: &str = "0123456789abcdef0123456789abcdef";
+/// The limited key (D199) every app here also accepts.
+const LIMITED: &str = "fedcba9876543210fedcba9876543210";
 
 /// The routes this build serves; each must exist in Sonarr's spec.
 const ROUTES: &[(&str, &str)] = &[
@@ -382,6 +385,9 @@ fn app_with(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, lifecycle: Lifecycle) -
     registry.register("ManualImport", CommandFlags::default(), |_| async {
         Ok(None)
     });
+    registry.register("EpisodeSearch", CommandFlags::default(), |_| async {
+        Ok(None)
+    });
     let config = Config::from_sources(None, |_| None).unwrap();
     denkeeper_server::app::router(
         &config.server,
@@ -390,6 +396,7 @@ fn app_with(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, lifecycle: Lifecycle) -
             ui: UiState::new(pool.clone()),
             api: ApiState {
                 api_key: Arc::new(Secret::new(KEY.to_owned())),
+                limited_key: LimitedKey::new(Some(Secret::new(LIMITED.to_owned()))),
                 pool,
                 registry: Arc::new(registry),
                 url_base: "".into(),
@@ -449,6 +456,89 @@ async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Rep
         location,
         body,
     }
+}
+
+/// The status `key` gets for `method uri`, with a JSON `body` if any.
+async fn status_with(
+    app: &Router,
+    key: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> StatusCode {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("X-Api-Key", key)
+        .header(header::CONTENT_TYPE, "application/json");
+    let body = body.map_or_else(Body::empty, |json| Body::from(json.to_string()));
+    app.clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap()
+        .status()
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_limited_key_reads_the_library_and_queues_searches_only(pool: PgPool) {
+    let app = app(pool);
+    for route in limited_key::READABLE {
+        let uri = [
+            "{series_id}",
+            "{movie_id}",
+            "{album_id}",
+            "{artist_id}",
+            "{id}",
+        ]
+        .iter()
+        .fold((*route).to_owned(), |uri, name| uri.replace(name, "1"))
+        .replace("{filename}", "poster.jpg");
+        let status = status_with(&app, LIMITED, "GET", &uri, None).await;
+        assert!(
+            status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN,
+            "limited key refused {uri}: {status}"
+        );
+        assert!(!status.is_server_error(), "{uri} failed: {status}");
+    }
+
+    let refused = [
+        ("GET", "/api/v5/settings/general", None),
+        ("GET", "/api/v5/indexer", None),
+        ("GET", "/api/v3/config/host", None),
+        ("GET", "/api/v5/system/backup", None),
+        ("GET", "/api/v5/log/file", None),
+        (
+            "PUT",
+            "/api/v5/episode/1",
+            Some(json!({"monitored": false})),
+        ),
+        ("DELETE", "/api/v5/series/1", None),
+        ("POST", "/api/v5/command", Some(json!({"name": "RssSync"}))),
+    ];
+    for (method, uri, body) in refused {
+        let status = status_with(&app, LIMITED, method, uri, body).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "limited key allowed {method} {uri}"
+        );
+    }
+    let full = status_with(&app, KEY, "GET", "/api/v5/settings/general", None).await;
+    assert_eq!(full, StatusCode::OK, "the full key still reads settings");
+    let wrong = status_with(&app, "wrong", "GET", "/api/v5/series", None).await;
+    assert_eq!(
+        wrong,
+        StatusCode::UNAUTHORIZED,
+        "a wrong key is still a 401"
+    );
+
+    let search = json!({"name": "EpisodeSearch", "episodeIds": [1]});
+    let queued = status_with(&app, LIMITED, "POST", "/api/v5/command", Some(search)).await;
+    assert_eq!(
+        queued,
+        StatusCode::CREATED,
+        "the limited key queues a search"
+    );
 }
 
 #[test]

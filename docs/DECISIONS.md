@@ -6933,3 +6933,36 @@ copies with the other listed on Cleanup.
   covers, by artist, date and title, filtered by origin, searchable,
   50 a page. The artist page can show only the albums with files.
 
+
+## D199. A limited API key, for a media server (2026-12-25)
+
+PLAN.md step 24. Foxden, the media server, stops autoplay at a gap in
+the episode numbers and warns; with Denkeeper's episode list it can
+tell an episode that aired and is wanted but has no file from one that
+hasn't aired, isn't wanted or is numbered differently, and offer a
+search. The owner chose to let Foxden read Denkeeper. The one API key
+can change every setting and read providers' secrets and backups, more
+than a media server should hold.
+- **One more key**, `host_settings.limited_api_key`: NULL until made on
+  Settings > General (New Key replaces it, Remove clears it). Generated
+  as the main key is. It can't equal the main key (a CHECK).
+- **What it may do** (`api/limited_key.rs`): `GET`/`HEAD` on a fixed
+  list of routes, by the router's route pattern: the library (series,
+  episodes, movies, artists, albums, tracks and their files), calendars
+  and the iCal feeds, Wanted, the queue, a command's status, covers and
+  system status, in all three APIs; and `POST` to the command routes
+  when the body's name is one of the searches (`EpisodeSearch`,
+  `SeasonSearch`, `SeriesSearch`, `MoviesSearch`, `AlbumSearch`,
+  `ArtistSearch`, any case). An allowlist, not a denylist: a route added
+  later is closed to it until listed. Lookups and release searches are
+  left out because they reach TMDB, MusicBrainz and the indexers.
+- **Answers**: a wrong key is still upstream's empty 401; the limited
+  key outside its list gets an empty 403. Upstream has no such key.
+- **At once**: the API keeps the key in memory (loaded at start), and
+  the settings page replaces it there after writing it, so neither a
+  restart nor a database read per request is needed.
+- **Agreed with Foxden's agent**: Foxden pulls (one cached episode list
+  per series) and stays usable without Denkeeper; Denkeeper's NFOs, with
+  `<uniqueid>` for tvdb, tmdb and Denkeeper's episode id, stay the
+  contract for ids. Later, if wanted: Denkeeper acting on Foxden's
+  watch-state webhooks, and a "moved from A to B" event.

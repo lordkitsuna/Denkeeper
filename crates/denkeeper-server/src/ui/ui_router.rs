@@ -1163,6 +1163,10 @@ pub fn router(ui: UiState) -> Router {
             routing::post(settings_pages::save_account),
         )
         .route(
+            "/settings/general/limitedkey",
+            routing::post(settings_pages::save_limited_key),
+        )
+        .route(
             "/settings/general/dryrun",
             routing::post(dry_run_page::save),
         )

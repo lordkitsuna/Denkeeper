@@ -387,6 +387,7 @@ fn app_with(pool: PgPool, musicbrainz: Option<Arc<MusicBrainzClient>>) -> Router
             ui: UiState::new(pool.clone()),
             api: ApiState {
                 api_key: Arc::new(Secret::new(KEY.to_owned())),
+                limited_key: Default::default(),
                 pool,
                 registry: Arc::new(registry),
                 url_base: "".into(),

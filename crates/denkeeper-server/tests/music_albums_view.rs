@@ -76,6 +76,7 @@ fn app(pool: &PgPool) -> Router {
             ui: UiState::new(pool.clone()),
             api: ApiState {
                 api_key: Arc::new(Secret::new("k".repeat(32))),
+                limited_key: Default::default(),
                 pool: pool.clone(),
                 registry: Arc::new(registry),
                 url_base: "".into(),

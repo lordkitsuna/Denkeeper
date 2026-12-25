@@ -1,25 +1,56 @@
 //! API key check for every `/api` route, as Sonarr's `ApiKeyAuthenticationHandler`.
 
-use std::sync::Arc;
-
-use axum::extract::{Request, State};
+use axum::body::{self, Body};
+use axum::extract::{MatchedPath, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
-use axum::response::Response;
-use denkeeper_db::Secret;
+use axum::response::{IntoResponse, Response};
 
-/// Lets the request through only with the right key; otherwise an empty 401,
-/// as upstream answers.
-pub async fn require(State(key): State<Arc<Secret>>, request: Request, next: Next) -> Response {
-    use axum::response::IntoResponse;
+use crate::api::api_state::ApiState;
+use crate::api::limited_key::{self, Allowance};
+
+/// The most of a command body read to see whether it names a search.
+const COMMAND_BODY_LIMIT: usize = 64 * 1024;
+
+/// Lets the request through with the API key, or with the limited key
+/// (D199) where that key may go; otherwise an empty 401, as upstream
+/// answers, or an empty 403 for the limited key outside its routes.
+pub async fn require(State(api): State<ApiState>, request: Request, next: Next) -> Response {
     use subtle::ConstantTimeEq;
 
-    let authorized = provided_key(&request)
-        .is_some_and(|given| bool::from(given.as_bytes().ct_eq(key.expose().as_bytes())));
-    if authorized {
-        next.run(request).await
-    } else {
-        StatusCode::UNAUTHORIZED.into_response()
+    let Some(given) = provided_key(&request) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if bool::from(given.as_bytes().ct_eq(api.api_key.expose().as_bytes())) {
+        return next.run(request).await;
+    }
+    if !api.limited_key.matches(&given).await {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let matched = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|path| path.as_str().to_owned())
+        .unwrap_or_default();
+    match limited_key::allowance(request.method(), &matched) {
+        Allowance::Allowed => next.run(request).await,
+        Allowance::IfSearch => {
+            let (parts, body) = request.into_parts();
+            let Ok(bytes) = body::to_bytes(body, COMMAND_BODY_LIMIT).await else {
+                return StatusCode::FORBIDDEN.into_response();
+            };
+            if limited_key::is_search(&bytes) {
+                next.run(Request::from_parts(parts, Body::from(bytes)))
+                    .await
+            } else {
+                tracing::debug!(route = %matched, "limited API key: not a search");
+                StatusCode::FORBIDDEN.into_response()
+            }
+        }
+        Allowance::Refused => {
+            tracing::debug!(method = %request.method(), route = %matched, "limited API key refused");
+            StatusCode::FORBIDDEN.into_response()
+        }
     }
 }
 
@@ -57,19 +88,23 @@ fn header_text(request: &Request, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::limited_key::LimitedKey;
     use crate::api::{ApiState, router};
-    use axum::body::{self, Body};
     use axum::http;
+    use denkeeper_db::Secret;
     use denkeeper_db::commands::Registry;
     use denkeeper_db::sqlx::postgres::PgPoolOptions;
+    use std::sync::Arc;
     use tower::ServiceExt;
 
     const KEY: &str = "0123456789abcdef0123456789abcdef";
+    const LIMITED: &str = "fedcba9876543210fedcba9876543210";
 
     /// Only `GET /api` is used, which never touches the database.
     fn api() -> axum::Router {
         router(ApiState {
             api_key: Arc::new(Secret::new(KEY.to_owned())),
+            limited_key: LimitedKey::new(Some(Secret::new(LIMITED.to_owned()))),
             pool: PgPoolOptions::new()
                 .connect_lazy("postgres://127.0.0.1:1/unused")
                 .unwrap(),
@@ -132,5 +167,44 @@ mod tests {
             assert_eq!(status, StatusCode::UNAUTHORIZED, "accepted: {shown}");
             assert_eq!(body, "", "401 body should be empty: {shown}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_limited_key_reads_but_is_refused_elsewhere() {
+        let (status, _) = status_of(
+            get("/api")
+                .header("X-Api-Key", LIMITED)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the limited key reads /api");
+
+        let refused = [
+            get("/api/v5/command").header("X-Api-Key", LIMITED),
+            get(&format!("/api/v3/config/host?apikey={LIMITED}")),
+            get("/api/v5/system/backup").header("Authorization", format!("Bearer {LIMITED}")),
+        ];
+        for request in refused {
+            let request = request.body(Body::empty()).unwrap();
+            let shown = format!("{:?}", request.uri());
+            let (status, body) = status_of(request).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "allowed: {shown}");
+            assert_eq!(body, "", "403 body should be empty: {shown}");
+        }
+
+        let rename = http::Request::builder()
+            .method("POST")
+            .uri("/api/v5/command")
+            .header("X-Api-Key", LIMITED)
+            .header("Content-Type", "application/json")
+            .body(Body::from(r#"{"name":"RenameFiles","seriesId":1}"#))
+            .unwrap();
+        let (status, _) = status_of(rename).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "the limited key queued a rename"
+        );
     }
 }
