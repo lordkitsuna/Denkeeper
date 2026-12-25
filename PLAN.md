@@ -1365,3 +1365,22 @@ In the owner's order, each its own commit:
   - 21e2: cutting an image into FLAC tracks, tagged from the sheet.
   - 21e3: the download import and DownloadedAlbumsScan cut images.
     Done; step 21 is done.
+
+## Step 22: findings from installing on a real server
+Collected while the owner installs on a real server, and started once
+the list is complete.
+- 22a: a dry run's sandbox proven at start. The sandboxed child tries
+  to make a file outside its writable folders and expects it refused.
+  If the write succeeds, it deletes the file and warns that the kernel
+  isn't enforcing the sandbox. Today the status comes only from
+  Landlock's answer to `restrict_self` (`write_sandbox.rs`), passed to
+  the child in its environment.
+- 22b: the install guide's gaps:
+  - `trusted_networks` shown as a list of quoted strings.
+  - a socket URL for a server on another port and socket folder
+    (`?host=...&port=...&user=...&password=...`) and percent-encoding
+    the password.
+  - the creation commands pointed at the right server
+    (`-h <socket folder> -p <port>`) when several are installed.
+  - why the log folder must be absolute under systemd: the default
+    `log` is relative to the working folder, `/` for a service.
