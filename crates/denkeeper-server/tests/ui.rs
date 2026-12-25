@@ -4896,6 +4896,205 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
     );
 }
 
+/// A long cleanup list (D197): pages of 50 in a stable order, the
+/// reason filter with counts, a page picked at once, and Clean All taking
+/// every item the filter shows, past the first page, to the confirmation,
+/// which names each one for the removal.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let folder = tempfile::tempdir().unwrap();
+    let downloads = folder.path().join("downloads");
+    std::fs::create_dir(&downloads).unwrap();
+    let dir = downloads.to_string_lossy().into_owned();
+    let fake = transmission_support::FakeTransmission::start().await;
+    let mut settings = fake.settings();
+    settings.insert("tvDirectory".to_owned(), json!(dir));
+    let client = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings,
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let unknown_hash = "c".repeat(40);
+    fake.with(|state| {
+        state.torrents = vec![json!({
+            "hashString": unknown_hash, "name": "Unknown.Show.S01E01", "downloadDir": dir,
+            "status": 6, "isFinished": true, "totalSize": 2048, "leftUntilDone": 0,
+            "labels": [], "eta": -1, "addedDate": 1_700_000_000, "secondsSeeding": 60,
+            "downloadedEver": 2048, "uploadedEver": 0})];
+    });
+    std::fs::write(downloads.join("Unknown.Show.S01E01"), b"x").unwrap();
+    for number in 0..60 {
+        std::fs::write(downloads.join(format!("stray-{number:02}.part")), b"1234").unwrap();
+    }
+
+    let first = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let boxes = |body: &str| body.matches(r#"type="checkbox" name="item""#).count();
+    assert_eq!(boxes(&first.body), 50, "a page holds 50");
+    assert!(first.body.contains("Page 1 of 2"), "{}", first.body);
+    assert!(
+        first.body.contains(r#"href="/activity/cleanup?page=2""#),
+        "{}",
+        first.body
+    );
+    for text in [
+        r#"<span class="count">61</span>"#,
+        "<strong>All (61)</strong>",
+        r#"href="/activity/cleanup?reason=leftover">Leftover in the download folder (60)</a>"#,
+        r#"href="/activity/cleanup?reason=unknown">Not grabbed by Denkeeper (1)</a>"#,
+        "Clean All 61",
+        r#"href="/activity/cleanup?pick=page">Pick All on This Page</a>"#,
+    ] {
+        assert!(first.body.contains(text), "{text}\n{}", first.body);
+    }
+    assert!(!first.body.contains(" checked"), "nothing picked yet");
+    // Leftovers rank after downloads not grabbed: page 1 opens with the
+    // unknown download, page 2 holds the last eleven strays.
+    assert!(first.body.contains("Unknown.Show.S01E01"), "{}", first.body);
+    let second = signed_in(&app, "GET", "/activity/cleanup?page=2", &cookie, None).await;
+    assert_eq!(boxes(&second.body), 11, "{}", second.body);
+    assert!(second.body.contains("stray-59.part") && !second.body.contains("stray-48.part"));
+    let beyond = signed_in(&app, "GET", "/activity/cleanup?page=9", &cookie, None).await;
+    assert!(
+        beyond.body.contains("Page 2 of 2"),
+        "a page past the end shows the last"
+    );
+
+    let picked = signed_in(
+        &app,
+        "GET",
+        "/activity/cleanup?page=2&pick=page",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(
+        picked.body.matches(" checked").count(),
+        11,
+        "{}",
+        picked.body
+    );
+    assert!(
+        picked
+            .body
+            .contains(r#"href="/activity/cleanup?page=2">Unpick This Page</a>"#),
+        "{}",
+        picked.body
+    );
+
+    let leftovers = signed_in(
+        &app,
+        "GET",
+        "/activity/cleanup?reason=leftover",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        leftovers.body.contains(r#"<span class="count">60</span>"#)
+            && leftovers.body.contains(r#"name="reason" value="leftover""#)
+            && leftovers
+                .body
+                .contains(r#"href="/activity/cleanup?reason=leftover&#38;page=2""#)
+            && !leftovers.body.contains("Unknown.Show.S01E01"),
+        "{}",
+        leftovers.body
+    );
+
+    // Clean All for the leftovers: every one of them, none of the rest.
+    let confirm = signed_in(
+        &app,
+        "POST",
+        "/activity/cleanup/confirm",
+        &cookie,
+        Some("all=yes&reason=leftover"),
+    )
+    .await;
+    assert_eq!(confirm.status, StatusCode::OK, "{}", confirm.body);
+    assert!(
+        confirm.body.contains("Remove 60 item(s)?"),
+        "{}",
+        confirm.body
+    );
+    assert_eq!(
+        confirm.body.matches(r#"type="hidden" name="item""#).count(),
+        60,
+        "the removal names each"
+    );
+    assert!(
+        !confirm.body.contains("Unknown.Show.S01E01"),
+        "not a leftover"
+    );
+    assert!(
+        fake.calls("torrent-remove").is_empty() && downloads.join("stray-00.part").exists(),
+        "nothing goes before the removal is confirmed"
+    );
+    let form: String = std::iter::once("confirm=yes".to_owned())
+        .chain((0..60).map(|number| {
+            let key = format!("l:{client}:{dir}/stray-{number:02}.part");
+            format!(
+                "item={}",
+                form_urlencoded::byte_serialize(key.as_bytes()).collect::<String>()
+            )
+        }))
+        .collect::<Vec<_>>()
+        .join("&");
+    let done = signed_in(
+        &app,
+        "POST",
+        "/activity/cleanup/remove",
+        &cookie,
+        Some(&form),
+    )
+    .await;
+    assert_eq!(
+        done.location.as_deref(),
+        Some("/activity/cleanup?removed=60&failed=0&skipped=0"),
+        "{}",
+        done.body
+    );
+    assert!(
+        !downloads.join("stray-59.part").exists(),
+        "the second page's went too"
+    );
+    assert!(
+        downloads.join("Unknown.Show.S01E01").exists(),
+        "outside the filter"
+    );
+    assert!(
+        fake.calls("torrent-remove").is_empty(),
+        "no download was removed"
+    );
+
+    // Clean All over every reason takes what's left.
+    let all = signed_in(
+        &app,
+        "POST",
+        "/activity/cleanup/confirm",
+        &cookie,
+        Some("all=yes&reason="),
+    )
+    .await;
+    assert!(all.body.contains("Remove 1 item(s)?"), "{}", all.body);
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn connections_are_added_through_the_connect_page(pool: PgPool) {
     setup(&pool).await;

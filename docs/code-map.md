@@ -302,7 +302,8 @@ file updates its line here. Decision numbers (`D186`) point into
     D35, D176, D177: the program chosen, a run's progress, recent runs,
     Continue; the old `/settings/movies/import` and
     `/settings/music/import` lead there; D194),
-    `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
+    `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15;
+    pages, the reason filter, a page picked at once, Clean All; D197),
     `dry_run_page.rs` (System > Dry Run and Settings > General's switch;
     D178),
     `field_form.rs` (controls from API field lists and reading them back,

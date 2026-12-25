@@ -3639,3 +3639,9 @@ D180. The findings D179 left, fixed one commit each.
 - `PLAN.md`: the crates as built in place of the first plan's list; steps 8, 10, 13, 14, 16 to 22 and the later steps marked done.
 - `docs/code-map.md`: every module, test file and tool named (the API resources, provider, download, indexer, import list and profile files, the database folders' files, XEM, the tools' scripts); checked both ways against the tree.
 - `README.md`: imports from one page in the background, season packs first, Music > Library Import, the dry run's proof. `docs/usage.md`: the page list.
+
+## 2026-12-25: Cleanup's long lists (D197)
+
+- Activity > Cleanup: pages of 50 in a stable order, the reason filter with counts, Pick All on This Page, Clean All (every item the filter shows, through the confirmation, which shows 200 and names all).
+- Tests: `a_long_cleanup_list_pages_filters_and_cleans_all`; unit tests `reasons_are_named_both_ways`, `list_links_carry_the_filter_then_the_page` and the form's `all` and `reason`.
+

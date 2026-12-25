@@ -119,7 +119,11 @@ Unavailable and the log says why.
   every library's finished downloads Denkeeper is done with (superseded,
   removed from the library, never imported, not grabbed by Denkeeper)
   and leftovers in the download folders, for you to pick and remove.
-  Anything with a file hardlinked into the library stays off it.
+  Anything with a file hardlinked into the library stays off it. The
+  list comes 50 to a page and can be narrowed to one reason; Pick All on
+  This Page checks a page's items, and Clean All takes every item the
+  list (or the chosen reason) shows, on every page, to the same
+  confirmation before anything goes.
 - **Wanted:** missing and cutoff-unmet items, searched from there.
 - **Settings:** as above; Settings > General holds sign-in, the account,
   the API key, the proxy, backups and dry run mode; Settings > UI the

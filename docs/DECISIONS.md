@@ -6843,3 +6843,24 @@ that proposes and lets the user confirm over adding by itself.
   refresh can't sweep away a half-typed search. There is no API route:
   Lidarr has none for this.
 
+## D197. Cleanup's long lists: pages, a reason filter, Clean All (2026-12-25)
+
+The owner's list held over 2,000 items, and the page offered no way to
+reach all of them or to pick many at once.
+- **Pages of 50**, in a stable order (by reason in the filter's order,
+  then title, then key), so the same items stay on a page between loads
+  while the list doesn't change. A page past the end shows the last.
+- **A reason filter** (`reason=`): All and each reason present, with
+  their counts.
+- **Pick All on This Page** reloads the page with its boxes checked, as
+  the series and movie indexes' Select All do: no script.
+- **Clean All** sends every item the filter shows, on every page, to the
+  confirmation. Picks don't carry from one page to the next: a pick
+  stored across pages would have to live on the server, and Clean All
+  with the filter covers what that would be for.
+- **The confirmation still names every item it removes**, as hidden
+  fields; it shows the first 200 and says how many more go with them.
+  So removal takes exactly what was confirmed, as before (D15): an item
+  that joined the list after the confirmation isn't removed, and one no
+  longer listed is skipped. Removal is unchanged.
+

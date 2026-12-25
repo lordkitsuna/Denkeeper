@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="toolbar">
-  <h1>Cleanup</h1><span class="count">{{ rows.len() }}</span>
+  <h1>Cleanup</h1><span class="count">{{ count }}</span>
 </div>
 <div class="content">
   {% if let Some(notice) = notice %}
@@ -11,10 +11,22 @@
   <div class="alert warning" role="alert">{{ problem }}</div>
   {% endfor %}
   <p class="muted">Downloads and files that no longer serve the library. Nothing is removed until you pick items and confirm. Anything still downloading, still being imported, or hardlinked to a file in the library isn't listed.</p>
+  {% if reasons.len() > 2 %}
+  <nav aria-label="Reason"><p>
+    {% for link in reasons %}{% if link.chosen %}<strong>{{ link.label }} ({{ link.count }})</strong>{% else %}<a href="{{ link.href }}">{{ link.label }} ({{ link.count }})</a>{% endif %}{% if !loop.last %} &middot; {% endif %}{% endfor %}
+  </p></nav>
+  {% endif %}
   {% if rows.is_empty() %}
   <div class="empty"><h2>Nothing to clean up</h2></div>
   {% else %}
+  <form action="{{ action }}/confirm" method="post"><p>
+    <input type="hidden" name="all" value="yes">
+    <input type="hidden" name="reason" value="{{ reason }}">
+    <button class="button danger" type="submit">Clean All {{ count }} ({{ total }})</button>
+    <span class="muted">Every item {% if reason.is_empty() %}on the list{% else %}listed for this reason{% endif %}, on every page; you'll see them before anything goes.</span>
+  </p></form>
   <form action="{{ action }}/confirm" method="post">
+  <p><a class="button" href="{{ pick_href }}">{% if picked %}Unpick This Page{% else %}Pick All on This Page{% endif %}</a></p>
   <div class="table-scroll">
   <table class="list">
     <thead>
@@ -23,7 +35,7 @@
     <tbody>
       {% for row in rows %}
       <tr>
-        <td class="narrow"><input type="checkbox" name="item" value="{{ row.key }}" aria-label="Pick {{ row.title }}"></td>
+        <td class="narrow"><input type="checkbox" name="item" value="{{ row.key }}" aria-label="Pick {{ row.title }}"{% if picked %} checked{% endif %}></td>
         <td class="release-title">{{ row.title }}<div class="row-message">{{ row.path }}</div></td>
         <td>{{ row.reason }}</td>
         <td class="nowrap">{{ row.size }}</td>
@@ -36,7 +48,8 @@
     </tbody>
   </table>
   </div>
-  <p class="muted">{{ total }} in all.</p>
+  {% include "pager.html" %}
+  <p class="muted">{{ count }} item(s), {{ total }} in all.</p>
   <button class="button primary" type="submit">Review the picked items</button>
   </form>
   {% endif %}

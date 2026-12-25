@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 22 of `PLAN.md` are done (2026-12-25). Decisions D1 to D196,
+Steps 0 to 22 of `PLAN.md` are done (2026-12-25). Decisions D1 to D197,
 gotchas G1 to G5 (`docs/DECISIONS.md`); one `HISTORY.md` entry per finished
 step or fix.
 
@@ -24,8 +24,9 @@ proxy on a Unix socket or over TCP. What it does:
 - **Downloads.** Transmission, qBittorrent, SABnzbd, NZBGet, Deluge,
   rTorrent and the blackholes, shared between the libraries (D22, D39,
   D80 to D82, D130); the queue, failed and stalled downloads (D187),
-  remote path mappings, cleanup of downloads a deleted item leaves
-  (D15, D188).
+  remote path mappings, Activity > Cleanup for what the library no longer
+  needs, paged with Clean All, and of downloads a deleted item leaves
+  (D15, D188, D197).
 - **Importing files.** Finished downloads, manual import and disk scans for
   every library; each program's naming, renames and moves; extra files,
   metadata consumers (Kodi, Emby, Plex and others), music tags written,

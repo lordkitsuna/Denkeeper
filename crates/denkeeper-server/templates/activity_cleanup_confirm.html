@@ -1,19 +1,20 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="toolbar">
-  <h1>Remove {{ rows.len() }} item(s)?</h1>
+  <h1>Remove {{ keys.len() }} item(s)?</h1>
 </div>
 <div class="content">
   <div class="alert danger" role="alert">Downloads are removed from their client together with their data; leftovers are deleted from disk. This can't be undone. {{ total }} in all.</div>
   <form action="{{ action }}/remove" method="post">
   <input type="hidden" name="confirm" value="yes">
+  {% for key in keys %}<input type="hidden" name="item" value="{{ key }}">{% endfor %}
   <div class="table-scroll">
   <table class="list">
     <thead><tr><th>Title</th><th>Reason</th><th>Size</th><th class="hide-small">Client</th></tr></thead>
     <tbody>
       {% for row in rows %}
       <tr>
-        <td class="release-title"><input type="hidden" name="item" value="{{ row.key }}">{{ row.title }}<div class="row-message">{{ row.path }}</div></td>
+        <td class="release-title">{{ row.title }}<div class="row-message">{{ row.path }}</div></td>
         <td>{{ row.reason }}</td>
         <td class="nowrap">{{ row.size }}</td>
         <td class="hide-small">{{ row.client }}</td>
@@ -22,7 +23,8 @@
     </tbody>
   </table>
   </div>
-  <button class="button danger" type="submit">Remove</button>
+  {% if more > 0 %}<p class="muted">And {{ more }} more, which go too.</p>{% endif %}
+  <button class="button danger" type="submit">Remove {{ keys.len() }}</button>
   <a class="button" href="{{ action }}">Cancel</a>
   </form>
 </div>
