@@ -1449,3 +1449,57 @@ the list is complete.
   matches first, as Series > Library Import: each unmatched folder with
   the artist it was taken for, the user confirms or corrects each match
   before anything is added, and nothing is added automatically.
+
+## Step 23: album-first music, as the files are (D198)
+The owner's music is one folder per album (some with disc subfolders,
+some inside a container folder), largely soundtracks, compilations and
+fan music. Library Import took each folder for an artist (D196), and the
+default metadata profile keeps only studio albums, so the Music page
+showed artists and not the albums on disk. The owner wants the albums
+as they are, named, tagged and with covers, for a media server to show.
+The owner's choices (2026-12-25): albums MusicBrainz doesn't know become
+local albums; matched albums are moved into Artist/Album folders; of two
+copies of a track the better is kept and the other listed on Cleanup.
+- 23a: the folders are albums. Library Import walks a root folder for
+  album folders: a folder with audio files, or one whose subfolders are
+  discs (`Disc 1`, `CD2`, `Disk I`, `Disc 2 - ...`); a folder without
+  audio files is a container and its folders are looked at in turn. A
+  folder with audio files and album folders too is both. Each album
+  folder's files are grouped (as an import groups them) and each group
+  is identified as a MusicBrainz release: its release or album ids in
+  the tags, else a search by album and album artist from the tags, else
+  the folder's name, else the files' fingerprints; the candidates'
+  releases are compared with the files by Lidarr's distance (tracks,
+  durations, titles, numbers), and the best are kept for the review.
+  WMA files, whose tags can't be read, go by their names.
+- 23b: local albums. A group nothing fits closely enough can be added
+  as a local album: its title, artist, year, discs and tracks from its
+  tags and file names, its cover from the folder's front image. Local
+  artists and albums are marked in the schema; a refresh never asks
+  MusicBrainz about them nor removes them; searches and upgrades leave
+  them out. A local album under an artist already in the library
+  belongs to that artist; otherwise a local artist is made, or Various
+  Artists for compilations.
+- 23c: adding moves the files. A confirmed album is added with its
+  artist (from MusicBrainz, or local); the artist is new with no other
+  album monitored, its folder named by Settings > Music > Naming under
+  the root folder; the album is monitored. Its files are imported into
+  the album through the import's own steps: moved, renamed by the
+  naming settings, tagged (MusicBrainz ids too) with the cover
+  embedded, whatever the tag-writing setting says. The folder's other
+  files go with them: images (a scans or artwork folder as it is), logs,
+  cue sheets, notes; playlists, checksum files and system files
+  (`desktop.ini`, `Thumbs.db`) don't, as they name the old files. A
+  `cover.jpg` is left in each album folder (the Cover Art Archive's, or
+  the folder's own front image). The old folder is removed once nothing
+  of value is left in it.
+- 23d: copies. Where a folder has a track twice (FLAC and Opus), the
+  import keeps the better by quality as the track; the other stays where
+  it was and is listed on Activity > Cleanup ("a better copy is in the
+  library") to remove or keep. Nothing is deleted without the user.
+- 23e: a metadata profile that keeps every type and status
+  ("Everything"), given to the artists Library Import adds, so their
+  soundtracks, compilations, EPs and singles show.
+- 23f: the Music page's Albums view: the albums with files, as covers
+  with title, artist and year, paged; and the review page shows albums
+  (with their tracks' fit) rather than artists.
