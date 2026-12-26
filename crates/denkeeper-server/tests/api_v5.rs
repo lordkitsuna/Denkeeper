@@ -3500,7 +3500,13 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
         "1000.0 B is smaller than minimum allowed 66.0 MB (for 22min)"
     );
 
-    assert_eq!(reasons("other"), ["wrongEpisode"]);
+    // Sonarr's `EpisodeRequestedSpecification` and
+    // `SingleEpisodeSearchMatchSpecification` both turn it down.
+    assert_eq!(
+        reasons("other"),
+        ["wrongEpisode", "wrongEpisode"],
+        "S01E02 in the search for S01E03"
+    );
     assert_eq!(
         by_guid("other")["downloadAllowed"],
         true,
@@ -4245,6 +4251,66 @@ async fn episode_search_grabs_and_records_the_search(pool: PgPool) {
             .await
             .unwrap();
     assert!(searched.is_some(), "last search time set");
+}
+
+/// Sonarr's `SingleEpisodeSearchMatchSpecification`: an episode search
+/// turns down a season pack, however good.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_episode_search_turns_down_season_packs(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("pack", "Possible.Agents.S01.1080p.WEB-DL-GRP", 1),
+            magnet_item("single", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 2),
+        ]);
+    });
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let pack = reply
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["release"]["guid"] == "pack")
+        .unwrap();
+    assert_eq!(
+        pack["decision"]["rejections"][0]["reason"], "fullSeason",
+        "{pack}"
+    );
+    assert_eq!(
+        pack["decision"]["rejections"][0]["message"], "Full season pack",
+        "{pack}"
+    );
+    let message = denkeeper_server::search::search_commands::episode_search(
+        &pool,
+        &command(
+            "EpisodeSearch",
+            json!({"episodeIds": [i32::try_from(episode).unwrap()]}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("1 episode(s) grabbed"),
+        "one release for the episode"
+    );
+    let added = transmission.calls("torrent-add");
+    assert_eq!(added.len(), 1, "{added:?}");
+    assert!(
+        added[0]["filename"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("{:040x}", 2)),
+        "the single, not the better pack: {added:?}"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

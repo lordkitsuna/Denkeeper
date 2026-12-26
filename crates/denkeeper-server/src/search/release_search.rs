@@ -842,6 +842,17 @@ pub fn decide(
                         .rejections
                         .push(Rejection::permanent(reason, message.to_owned()));
                 }
+                let mapped_season = decision
+                    .episode_ids
+                    .first()
+                    .and_then(|id| judge?.episodes.get(id))
+                    .map(search_season);
+                decision.rejections.extend(single_episode_match(
+                    &search.criteria.kind,
+                    search.season,
+                    &parsed,
+                    mapped_season,
+                ));
             }
         }
     }
@@ -885,6 +896,61 @@ fn disk_checks_run(rejections: &[Rejection]) -> bool {
     rejections
         .iter()
         .all(|rejection| rejection.reason == "minimumFreeSpace")
+}
+
+/// Upstream's `SingleEpisodeSearchMatchSpecification`, for a search of
+/// one episode (`kind`'s numbers are the scene's): the release must be of
+/// the searched season and hold the searched episode, and a full season
+/// pack is turned down; an anime episode search turns down full season
+/// packs alone. A query of a season search (`season_search` is its
+/// [`Search::season`]) keeps them all: upstream's `IsSeasonSearch` for
+/// anime, and D195's season searches for the rest. `mapped_season` stands
+/// for upstream's `MappedSeasonNumber`, read only when the title names no
+/// season: the scene season of the first episode the release was matched
+/// to.
+fn single_episode_match(
+    kind: &SearchKind,
+    season_search: Option<i32>,
+    parsed: &ParsedEpisodeInfo,
+    mapped_season: Option<i32>,
+) -> Option<Rejection> {
+    if season_search.is_some() {
+        return None;
+    }
+    match kind {
+        SearchKind::SingleEpisode { season, episode } => {
+            let season_matches = if parsed.season_numbers.is_empty() {
+                mapped_season == Some(*season)
+            } else {
+                parsed.season_numbers.contains(season)
+            };
+            if !season_matches {
+                return Some(Rejection::permanent(
+                    "wrongSeason",
+                    "Wrong season".to_owned(),
+                ));
+            }
+            if parsed.episode_numbers.is_empty() {
+                return Some(Rejection::permanent(
+                    "fullSeason",
+                    "Full season pack".to_owned(),
+                ));
+            }
+            if parsed.episode_numbers.contains(episode) {
+                None
+            } else {
+                Some(Rejection::permanent(
+                    "wrongEpisode",
+                    "Wrong episode".to_owned(),
+                ))
+            }
+        }
+        SearchKind::AnimeEpisode { .. } if parsed.full_season => Some(Rejection::permanent(
+            "fullSeason",
+            "Full season pack".to_owned(),
+        )),
+        _ => None,
+    }
 }
 
 /// Upstream's `DeDupeDecisions` for the shows ([`dedupe_by`]).
@@ -1421,6 +1487,156 @@ mod tests {
             guids(&ignored),
             ["plain", "proper"],
             "equal under do not prefer: the order they came in"
+        );
+    }
+
+    /// Upstream's `StandardEpisodeSearch` fixture: S05E01 parsed, mapped
+    /// to season 5.
+    fn parsed_s05e01() -> ParsedEpisodeInfo {
+        let mut parsed = ParsedEpisodeInfo::new("Show.S05E01.720p.HDTV.x264-Grp");
+        parsed.season_numbers = vec![5];
+        parsed.episode_numbers = vec![1];
+        parsed
+    }
+
+    fn single_episode(season: i32, episode: i32) -> SearchKind {
+        SearchKind::SingleEpisode { season, episode }
+    }
+
+    /// [`single_episode_match`] in a search for one standard episode.
+    fn standard(
+        season: i32,
+        episode: i32,
+        parsed: &ParsedEpisodeInfo,
+        mapped_season: Option<i32>,
+    ) -> Option<Rejection> {
+        single_episode_match(
+            &single_episode(season, episode),
+            None,
+            parsed,
+            mapped_season,
+        )
+    }
+
+    fn rejected(reason: &'static str, message: &str) -> Option<Rejection> {
+        Some(Rejection::permanent(reason, message.to_owned()))
+    }
+
+    /// Sonarr's `SingleEpisodeSearchMatchSpecificationTests.StandardEpisodeSearch`.
+    #[test]
+    fn a_single_episode_search_needs_its_season_and_episode() {
+        assert_eq!(
+            standard(5, 1, &parsed_s05e01(), Some(5)),
+            None,
+            "the searched episode is accepted"
+        );
+        let mut other_season = parsed_s05e01();
+        other_season.season_numbers = vec![10];
+        assert_eq!(
+            standard(5, 1, &other_season, Some(10)),
+            rejected("wrongSeason", "Wrong season"),
+            "season 10 isn't the searched season 5"
+        );
+        assert_eq!(
+            standard(10, 1, &other_season, Some(5)),
+            None,
+            "the title's season is the scene season searched"
+        );
+        assert_eq!(
+            standard(9, 1, &other_season, Some(6)),
+            rejected("wrongSeason", "Wrong season"),
+            "neither the title's nor the mapped season is the searched one"
+        );
+        let mut pack = parsed_s05e01();
+        pack.episode_numbers = Vec::new();
+        assert_eq!(
+            standard(5, 1, &pack, Some(5)),
+            rejected("fullSeason", "Full season pack"),
+            "a season pack in an episode search"
+        );
+        let mut other_episode = parsed_s05e01();
+        other_episode.episode_numbers = vec![2];
+        assert_eq!(
+            standard(5, 1, &other_episode, Some(5)),
+            rejected("wrongEpisode", "Wrong episode"),
+            "episode 2 isn't the searched episode 1"
+        );
+    }
+
+    #[test]
+    fn a_multi_season_pack_is_a_pack_or_the_wrong_season() {
+        let mut pack = ParsedEpisodeInfo::new("Show.S01-S05.720p.HDTV.x264-Grp");
+        pack.season_numbers = vec![1, 2, 3, 4, 5];
+        pack.full_season = true;
+        assert_eq!(
+            standard(3, 1, &pack, Some(1)),
+            rejected("fullSeason", "Full season pack"),
+            "season 3 is within the pack"
+        );
+        assert_eq!(
+            standard(7, 1, &pack, Some(1)),
+            rejected("wrongSeason", "Wrong season"),
+            "season 7 is outside it"
+        );
+    }
+
+    #[test]
+    fn a_title_without_a_season_is_judged_by_the_mapped_one() {
+        let mut absolute = ParsedEpisodeInfo::new("[Grp] Show - 01 [720p]");
+        absolute.episode_numbers = vec![1];
+        assert_eq!(
+            standard(5, 1, &absolute, Some(5)),
+            None,
+            "matched to season 5"
+        );
+        assert_eq!(
+            standard(5, 1, &absolute, None),
+            rejected("wrongSeason", "Wrong season"),
+            "no season at all"
+        );
+    }
+
+    /// Sonarr's `SingleEpisodeSearchMatchSpecificationTests.AnimeSearchFixture`.
+    #[test]
+    fn an_anime_episode_search_turns_down_full_season_packs() {
+        let searched = SearchKind::AnimeEpisode {
+            absolute: 1,
+            season: 1,
+            episode: 1,
+        };
+        let mut release = ParsedEpisodeInfo::new("[Grp] Show - 01 [720p]");
+        assert_eq!(
+            single_episode_match(&searched, None, &release, None),
+            None,
+            "not a full season"
+        );
+        release.full_season = true;
+        assert_eq!(
+            single_episode_match(&searched, None, &release, None),
+            rejected("fullSeason", "Full season pack"),
+            "a full season in an episode search"
+        );
+        assert_eq!(
+            single_episode_match(&searched, Some(1), &release, None),
+            None,
+            "the anime season search's episode queries keep packs (D10)"
+        );
+    }
+
+    #[test]
+    fn season_searches_keep_their_packs() {
+        let mut pack = parsed_s05e01();
+        pack.episode_numbers = Vec::new();
+        pack.full_season = true;
+        assert_eq!(
+            single_episode_match(&single_episode(5, 1), Some(5), &pack, Some(5)),
+            None,
+            "a one-episode group of a season search (D195)"
+        );
+        assert_eq!(
+            single_episode_match(&SearchKind::Season { season: 5 }, None, &pack, Some(5)),
+            None,
+            "not a single episode search"
         );
     }
 
