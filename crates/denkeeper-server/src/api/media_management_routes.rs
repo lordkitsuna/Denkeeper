@@ -17,6 +17,7 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::series_edit::read_body;
 use crate::disk;
+use crate::import::file_attributes;
 use crate::import::media_files::is_video;
 use crate::media_settings;
 
@@ -232,6 +233,17 @@ pub async fn update(
             "GreaterThanOrEqualValidator",
             "'Recycle Bin Cleanup Days' must be greater than or equal to '0'.".to_owned(),
             json!(request.recycle_bin_cleanup_days),
+        ));
+    }
+    // Checked whether or not Set Permissions is on, as upstream's.
+    if !request.chmod_folder.is_empty()
+        && !file_attributes::is_valid_folder_mask(request.chmod_folder.trim())
+    {
+        failures.push(rule(
+            "ChmodFolder",
+            "FolderChmodValidator",
+            "Must contain a valid Unix permissions octal".to_owned(),
+            json!(request.chmod_folder),
         ));
     }
     let bin = request.recycle_bin.trim().to_owned();

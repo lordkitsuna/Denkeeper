@@ -6744,6 +6744,25 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
             .unwrap(),
         "refused: nothing saved, and off by default"
     );
+    // A mask upstream's `FolderChmodValidator` refuses is shown by its field.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some("chmodFolder=75x&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(
+        refused
+            .body
+            .contains("Must contain a valid Unix permissions octal"),
+        "{}",
+        refused.body
+    );
+    let stored = api_json(&app, "/api/v5/settings/mediamanagement").await;
+    assert_eq!(stored["chmodFolder"], "755", "refused: the default kept");
     // Hardlinks Only (D191), kept beside upstream's options.
     let saved = signed_in(
         &app,

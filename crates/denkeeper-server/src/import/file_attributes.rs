@@ -27,16 +27,25 @@ pub struct Permissions {
 
 impl Permissions {
     /// The settings' permissions; `None` when they are off or the mask
-    /// doesn't read (the API checks it on saving).
+    /// isn't octal. The API refuses such a mask on saving
+    /// ([`is_valid_folder_mask`]); one saved before it did is logged and
+    /// left unapplied.
     #[must_use]
     pub fn from_settings(settings: &MediaManagementSettingsResource) -> Option<Self> {
         if !settings.set_permissions_linux {
             return None;
         }
         let mask = settings.chmod_folder.trim();
-        let mode = u32::from_str_radix(mask, 8)
+        let Some(mode) = u32::from_str_radix(mask, 8)
             .ok()
-            .filter(|mode| *mode <= 0o7777)?;
+            .filter(|mode| *mode <= 0o7777)
+        else {
+            tracing::warn!(
+                mask,
+                "chmod Folder is not an octal mask; permissions not applied"
+            );
+            return None;
+        };
         let group = match settings.chown_group.trim() {
             "" => None,
             name => {
@@ -77,6 +86,17 @@ impl Permissions {
         }
         Ok(())
     }
+}
+
+/// Upstream's `FolderChmodValidator` (`DiskProvider.IsValidFolderPermissionMask`):
+/// an octal mask with at least full owner permissions (`7xx`); a leading
+/// zero is allowed (`0775`). Upstream refuses setuid, setgid and sticky
+/// bits; here a four-digit mask may set them (D93), so `2775` passes.
+#[must_use]
+pub fn is_valid_folder_mask(mask: &str) -> bool {
+    mask.bytes().all(|digit| (b'0'..=b'7').contains(&digit))
+        && u32::from_str_radix(mask, 8)
+            .is_ok_and(|mode| mode & !0o7777 == 0 && mode & 0o700 == 0o700)
 }
 
 /// A group's id: a number as given, else its line in `/etc/group`.
@@ -269,6 +289,19 @@ mod tests {
             Some(1234)
         );
         assert_eq!(group_in("root:x:0:\n", "media"), None);
+    }
+
+    #[test]
+    fn folder_masks_are_checked_as_upstreams() {
+        for valid in ["755", "700", "777", "0775", "00750", "2775", "1777"] {
+            assert!(is_valid_folder_mask(valid), "{valid} is a folder mask");
+        }
+        for invalid in ["", "75x", "+755", "644", "2675", "17777", "-755", " 755"] {
+            assert!(
+                !is_valid_folder_mask(invalid),
+                "{invalid:?} is not a folder mask"
+            );
+        }
     }
 
     #[test]

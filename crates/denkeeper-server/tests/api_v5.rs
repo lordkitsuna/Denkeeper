@@ -9455,6 +9455,7 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
     assert_eq!(defaults.body["minimumFreeSpaceWhenImporting"], 100);
 
     let mut bad = defaults.body.clone();
+    bad["chmodFolder"] = json!("644");
     bad["recycleBin"] = json!("/nowhere/bin");
     bad["minimumFreeSpaceWhenImporting"] = json!(50);
     bad["userRejectedExtensions"] = json!("zip, .mkv, exe");
@@ -9471,6 +9472,7 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
     assert_eq!(
         messages,
         [
+            "Must contain a valid Unix permissions octal",
             "Path '/nowhere/bin' does not exist",
             "'Minimum Free Space When Importing' must be greater than or equal to '100'.",
             "Rejected extensions may not include valid archive extensions: .zip",
