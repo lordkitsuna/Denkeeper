@@ -26,7 +26,7 @@ use denkeeper_parser::upstream_regex::{Options, UpstreamRegex};
 use denkeeper_profiles::custom_format::FormatInput;
 use denkeeper_profiles::upgradable::ProperDownloadTypes;
 
-use crate::import::import_decision::Outcome;
+use crate::import::import_decision::{Outcome, unpacking};
 use crate::import::media_files::{FoundFile, is_sample};
 use crate::movie_search::movie_decision::{MovieJudge, file_formats};
 use crate::search::series_judge::formats_of;
@@ -302,19 +302,6 @@ pub fn is_movie_sample(file: &FoundFile) -> bool {
         file.relative_path.clone()
     };
     is_sample(&name, false)
-}
-
-/// Radarr's `NotUnpackingSpecification`: a folder holding the file starts
-/// with a working folder's name.
-fn unpacking(path: &Path, working_folders: &[String]) -> bool {
-    path.ancestors().skip(1).any(|folder| {
-        folder.file_name().is_some_and(|name| {
-            let name = name.to_string_lossy();
-            working_folders
-                .iter()
-                .any(|working| !working.is_empty() && name.starts_with(working.as_str()))
-        })
-    })
 }
 
 /// Radarr's `NotMultiPartSpecification`: another file of the folder reads

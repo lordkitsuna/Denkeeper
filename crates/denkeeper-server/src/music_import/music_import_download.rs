@@ -14,7 +14,7 @@ use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_parser::music_title_parser::{ParsedAlbumInfo, parse_album_title};
 use serde_json::{Map, Value};
 
-use crate::import::import_download::{block, download_mode};
+use crate::import::import_download::{block, cleaned_folder_name, download_mode};
 use crate::import::media_files::{FoundFile, list_downloaded_audio_files};
 use crate::music_import::cue_import::{self, CutImages};
 use crate::music_import::fingerprint::{AllowFingerprinting, Fingerprinting, acoustid_client};
@@ -81,11 +81,6 @@ pub(crate) async fn import_settings(pool: &PgPool) -> Result<MusicImportSettings
             .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),
         working_folders,
     })
-}
-
-/// Lidarr's `GetCleanedUpFolderName`.
-fn cleaned_folder_name(name: &str) -> String {
-    name.replace("_UNPACK_", "").replace("_FAILED_", "")
 }
 
 /// Imports one music download. True when it is done (`imported`).

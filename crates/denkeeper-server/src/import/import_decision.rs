@@ -79,8 +79,8 @@ pub struct ImportContext<'a> {
     pub working_folders: &'a [String],
 }
 
-/// Upstream's `NotUnpackingSpecification`: a folder holding the file
-/// starts with a working folder's name.
+/// Upstream's `NotUnpackingSpecification`, Radarr's and Lidarr's alike: a
+/// folder holding the file starts with a working folder's name.
 pub(crate) fn unpacking(path: &std::path::Path, working_folders: &[String]) -> bool {
     path.ancestors().skip(1).any(|folder| {
         folder.file_name().is_some_and(|name| {

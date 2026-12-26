@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 
 use crate::import::import_decision::Outcome;
 use crate::import::import_download::{
-    block, display_name, download_mode, free_space, handle_rejected_files_of,
+    block, cleaned_folder_name, display_name, download_mode, free_space, handle_rejected_files_of,
 };
 use crate::import::media_files::{FoundFile, list_downloaded_video_files};
 use crate::import::movie_import_decision::{
@@ -106,11 +106,6 @@ fn original_path(path: &Path, folder_name: Option<&str>) -> String {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default()
         })
-}
-
-/// Radarr's `GetCleanedUpFolderName`.
-fn cleaned_folder_name(name: &str) -> String {
-    name.replace("_UNPACK_", "").replace("_FAILED_", "")
 }
 
 /// The naming input of a stored movie, its translations included.

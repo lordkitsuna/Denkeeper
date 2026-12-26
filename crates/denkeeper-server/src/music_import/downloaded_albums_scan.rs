@@ -14,6 +14,7 @@ use denkeeper_matching::find_music::get_artist;
 use denkeeper_parser::music_title_parser::parse_album_title;
 use serde::Deserialize;
 
+use crate::import::import_download::cleaned_folder_name;
 use crate::import::transfer::Mode;
 use crate::music_import::cue_import::{self, CutImages};
 use crate::music_import::identification::IdentificationOverrides;
@@ -201,11 +202,6 @@ fn file_name(path: &str) -> String {
         || path.to_owned(),
         |name| name.to_string_lossy().into_owned(),
     )
-}
-
-/// Lidarr's `GetCleanedUpFolderName`.
-fn cleaned_folder_name(name: &str) -> String {
-    name.replace("_UNPACK_", "").replace("_FAILED_", "")
 }
 
 /// Lidarr's `ParsingService.GetArtist`: the artist a title names.

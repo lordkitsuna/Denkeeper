@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::import::import_decision::Outcome;
-use crate::import::import_download::{download_mode, free_space};
+use crate::import::import_download::{cleaned_folder_name, download_mode, free_space};
 use crate::import::manual_command::{
     DownloadedScan, database_error, import_mode, import_summary, scan_summary,
 };
@@ -627,9 +627,8 @@ impl<'a> MovieManualImport<'a> {
             .into_iter()
             .filter(|file| !filter_existing || stored.as_ref() != Some(&file.path))
             .collect();
-        let folder = folder_name.and_then(|name| {
-            parse_movie_title(&name.replace("_UNPACK_", "").replace("_FAILED_", ""), false)
-        });
+        let folder =
+            folder_name.and_then(|name| parse_movie_title(&cleaned_folder_name(name), false));
         let siblings: Vec<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
         let context = self.context(state, folder.as_ref(), download, &siblings, &movie_path);
         Ok(files

@@ -531,6 +531,12 @@ pub(crate) fn download_mode(tracked: &TrackedDownload, copy_using_hardlinks: boo
     }
 }
 
+/// Radarr's and Lidarr's `GetCleanedUpFolderName`: a download folder's
+/// name without the clients' `_UNPACK_` and `_FAILED_` markers.
+pub(crate) fn cleaned_folder_name(name: &str) -> String {
+    name.replace("_UNPACK_", "").replace("_FAILED_", "")
+}
+
 /// The files an import replaces or counts as present: the main
 /// version's, or an extra version's in the same shape (D186).
 pub(crate) async fn stored_files(
