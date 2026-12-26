@@ -296,7 +296,7 @@ pub fn decide_chosen(
 /// whether the rejection is temporary (`RejectionType`).
 #[must_use]
 pub fn rejection_reason(message: &str) -> (&'static str, bool) {
-    const REASONS: [(&str, &str, bool); 20] = [
+    const REASONS: [(&str, &str, bool); 21] = [
         (
             "Episode does not have a title and recently aired",
             "titleMissing",
@@ -305,6 +305,11 @@ pub fn rejection_reason(message: &str) -> (&'static str, bool) {
         (
             "Episode has a TBA title and recently aired",
             "titleTba",
+            true,
+        ),
+        (
+            "Episode does not have an absolute episode number and recently aired",
+            "missingAbsoluteEpisodeNumber",
             true,
         ),
         ("File is still being unpacked", "unpacking", true),
@@ -481,7 +486,13 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
             )]);
         }
     }
-    if let Some(reason) = episode_title_missing(judge, episode_ids, Utc::now()) {
+    let now = Utc::now();
+    if judge.absolute_number_required
+        && let Some(reason) = absolute_number_missing(judge.info.series_type, &episodes, now)
+    {
+        return Outcome::Rejected(vec![reason]);
+    }
+    if let Some(reason) = episode_title_missing(judge, episode_ids, now) {
         return Outcome::Rejected(vec![reason]);
     }
     if let Some(free) = context.free_space
@@ -572,6 +583,35 @@ fn folder_season(path: &Path) -> Option<i32> {
         }
         if parse_title(&name).is_some_and(|parsed| parsed.is_multi_season()) {
             return None;
+        }
+    }
+    None
+}
+
+/// Upstream's `AbsoluteEpisodeNumberSpecification`, once the anime naming
+/// format is known to number episodes absolutely: an anime episode that
+/// aired in the last day (or has no air date) without an absolute number
+/// isn't imported yet. Airing is [`EpisodeView::aired_at`] (D25), as TMDB
+/// gives dates without times; a temporary rejection, as a missing title's.
+fn absolute_number_missing(
+    series_type: SeriesType,
+    episodes: &[&EpisodeView],
+    now: DateTime<Utc>,
+) -> Option<String> {
+    if series_type != SeriesType::Anime {
+        return None;
+    }
+    for episode in episodes {
+        if episode
+            .aired_at()
+            .is_some_and(|aired| aired < now - chrono::Duration::days(1))
+        {
+            continue;
+        }
+        if episode.absolute_number.is_none() {
+            return Some(
+                "Episode does not have an absolute episode number and recently aired".to_owned(),
+            );
         }
     }
     None
@@ -822,6 +862,57 @@ mod tests {
             ),
             None,
             "the pack's own folder ends the search"
+        );
+    }
+
+    #[test]
+    fn a_recent_anime_episode_needs_an_absolute_number() {
+        let now = Utc::now();
+        let mut recent = episode(1, 1, 1);
+        recent.air_date_utc = Some(now);
+        let found = absolute_number_missing(SeriesType::Anime, &[&recent], now);
+        assert_eq!(
+            found.as_deref(),
+            Some("Episode does not have an absolute episode number and recently aired"),
+            "aired now without an absolute number"
+        );
+        assert_eq!(
+            found.as_deref().map(rejection_reason),
+            Some(("missingAbsoluteEpisodeNumber", true)),
+            "upstream's reason"
+        );
+        assert_eq!(
+            absolute_number_missing(SeriesType::Standard, &[&recent], now),
+            None,
+            "only anime is checked"
+        );
+        let undated = episode(2, 1, 2);
+        let found = absolute_number_missing(SeriesType::Anime, &[&undated], now);
+        assert!(found.is_some(), "no air date counts as recent");
+        recent.absolute_number = Some(1);
+        assert_eq!(
+            absolute_number_missing(SeriesType::Anime, &[&recent], now),
+            None,
+            "numbered"
+        );
+    }
+
+    #[test]
+    fn an_older_anime_episode_needs_no_absolute_number() {
+        let now = Utc::now();
+        let mut aired = episode(1, 1, 1);
+        aired.air_date_utc = Some(now - chrono::Duration::days(7));
+        assert_eq!(
+            absolute_number_missing(SeriesType::Anime, &[&aired], now),
+            None,
+            "aired a week ago"
+        );
+        let mut dated = episode(2, 1, 2);
+        dated.air_date = Some((now - chrono::Duration::days(7)).date_naive());
+        assert_eq!(
+            absolute_number_missing(SeriesType::Anime, &[&dated], now),
+            None,
+            "an air date without a time is the start of that day (D25)"
         );
     }
 

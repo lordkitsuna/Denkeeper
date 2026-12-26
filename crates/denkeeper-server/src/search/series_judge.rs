@@ -64,6 +64,9 @@ pub struct SeriesJudge {
     /// "Episode Title Required" with the naming settings it reads; `None`
     /// when it is "never" (D94).
     pub episode_title: Option<EpisodeTitleRule>,
+    /// The anime naming format has an absolute episode number (upstream's
+    /// `RequiresAbsoluteEpisodeNumber`).
+    pub absolute_number_required: bool,
     /// The extra version judged for (D186): its profile, files,
     /// downloads and history; `None` for the main version.
     pub version: Option<library::SeriesVersionRow>,
@@ -298,14 +301,18 @@ impl SeriesJudge {
             }
             None => None,
         };
+        let naming = denkeeper_db::naming_settings::naming_config(pool).await?;
+        let absolute_number_required =
+            denkeeper_organizer::file_name_builder::requires_absolute_episode_number(&naming);
         let episode_title = match media.episode_title_required.as_str() {
             "never" => None,
             required => Some(EpisodeTitleRule {
                 bulk_only: required == "bulkSeasonReleases",
-                naming: denkeeper_db::naming_settings::naming_config(pool).await?,
+                naming,
             }),
         };
         Ok(Some(Self {
+            absolute_number_required,
             episode_title,
             free_space,
             missing_files,
