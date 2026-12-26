@@ -18,6 +18,7 @@ use denkeeper_profiles::QualityProfile;
 use denkeeper_profiles::custom_format::CustomFormat;
 use serde_json::{Map, Value, json};
 
+use crate::import::rename_step::{RenameOutcome, RenameStep, SourceCheck};
 use crate::naming_inputs;
 use crate::notifications::notice_builder;
 use crate::search::languages::original_language;
@@ -341,54 +342,24 @@ pub async fn rename_series_files(
             continue;
         }
         let (from, to) = (root.join(&file.relative_path), root.join(&new_path));
-        if crate::dry_run::active() {
-            crate::dry_run::plan_paths(
-                pool,
-                denkeeper_profiles::Library::Series,
-                crate::dry_run::PlannedKind::Rename,
-                &series.info.title,
-                &from,
-                &to,
-            )
-            .await;
+        // Upstream's file date and permissions after the move (D93).
+        let step = RenameStep {
+            pool,
+            library: denkeeper_profiles::Library::Series,
+            title: &series.info.title,
+            root: &root,
+            from: &from,
+            to: &to,
+            source_check: SourceCheck::Unchecked,
+            settings: &media,
+            file_date: episodes.first().and_then(|episode| episode.air_date_utc),
+            not_renamed: "file not renamed",
+            not_moved_back: "renamed file not moved back",
+        };
+        let recorded = record(pool, &series, file, &episodes, &new_path);
+        if step.run(recorded).await? == RenameOutcome::Skipped {
             continue;
         }
-        let moved = {
-            let (from, to, root) = (from.clone(), to.clone(), root.clone());
-            tokio::task::spawn_blocking(move || {
-                let made = crate::import::file_attributes::missing_folders(&root, &to);
-                move_file(&from, &to).map(|()| made)
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-        };
-        let made_folders = match moved {
-            Ok(made) => made,
-            Err(error) => {
-                tracing::warn!(from = %from.display(), to = %to.display(), %error, "file not renamed");
-                continue;
-            }
-        };
-        if let Err(error) = record(pool, &series, file, &episodes, &new_path).await {
-            // The row still names the old path: put the file back.
-            if let Err(back) = std::fs::rename(&to, &from) {
-                tracing::error!(from = %to.display(), to = %from.display(), %back, "renamed file not moved back");
-            }
-            return Err(error);
-        }
-        // Upstream's file date and permissions after the move (D93).
-        let air_date_utc = episodes.first().and_then(|episode| episode.air_date_utc);
-        let settings = media.clone();
-        let placed = to.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            crate::import::file_attributes::after_placing(
-                &settings,
-                &placed,
-                air_date_utc,
-                &made_folders,
-            );
-        })
-        .await;
         // Its extras follow its new name (D69).
         crate::import::extra_files::move_extras_after_rename(pool, &root, file.id, &new_path)
             .await?;
@@ -418,56 +389,25 @@ pub async fn rename_series_files(
             continue;
         }
         let (from, to) = (root.join(&file.relative_path), root.join(&new_path));
-        if crate::dry_run::active() {
-            crate::dry_run::plan_paths(
-                pool,
-                denkeeper_profiles::Library::Series,
-                crate::dry_run::PlannedKind::Rename,
-                &series.info.title,
-                &from,
-                &to,
-            )
-            .await;
-            continue;
-        }
-        let moved = {
-            let (from, to, root) = (from.clone(), to.clone(), root.clone());
-            tokio::task::spawn_blocking(move || {
-                let made = crate::import::file_attributes::missing_folders(&root, &to);
-                move_file(&from, &to).map(|()| made)
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-        };
-        let made_folders = match moved {
-            Ok(made) => made,
-            Err(error) => {
-                tracing::warn!(from = %from.display(), to = %to.display(), %error, "version file not renamed");
-                continue;
-            }
-        };
-        if let Err(error) =
-            record_version(pool, &series, *version, file, &episodes, &new_path).await
-        {
-            if let Err(back) = std::fs::rename(&to, &from) {
-                tracing::error!(from = %to.display(), to = %from.display(), %back, "renamed file not moved back");
-            }
-            return Err(error);
-        }
         // The file date and permissions, as the main file's (D93) and a
         // movie version's.
-        let air_date_utc = episodes.first().and_then(|episode| episode.air_date_utc);
-        let settings = media.clone();
-        let placed = to.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            crate::import::file_attributes::after_placing(
-                &settings,
-                &placed,
-                air_date_utc,
-                &made_folders,
-            );
-        })
-        .await;
+        let step = RenameStep {
+            pool,
+            library: denkeeper_profiles::Library::Series,
+            title: &series.info.title,
+            root: &root,
+            from: &from,
+            to: &to,
+            source_check: SourceCheck::Unchecked,
+            settings: &media,
+            file_date: episodes.first().and_then(|episode| episode.air_date_utc),
+            not_renamed: "version file not renamed",
+            not_moved_back: "renamed file not moved back",
+        };
+        let recorded = record_version(pool, &series, *version, file, &episodes, &new_path);
+        if step.run(recorded).await? == RenameOutcome::Skipped {
+            continue;
+        }
         versions_renamed += 1;
     }
     if !renamed.is_empty() || versions_renamed > 0 {

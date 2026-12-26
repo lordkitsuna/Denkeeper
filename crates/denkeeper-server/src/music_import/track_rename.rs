@@ -19,7 +19,8 @@ use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::quality_profile::QualityProfile;
 use serde_json::{Map, Value};
 
-use crate::import::rename::{RenameResult, move_file, remove_empty_subfolders};
+use crate::import::rename::{RenameResult, remove_empty_subfolders};
+use crate::import::rename_step::{RenameOutcome, RenameStep, SourceCheck};
 use crate::music_import::track_naming::{TrackNaming, track_file_path};
 use crate::music_search::music_grab::music_flag_names;
 use crate::music_search::music_release_search::music_profile;
@@ -184,66 +185,30 @@ pub async fn rename_track_files(
             tracing::debug!(path = %file.path, "file not renamed, source and destination are the same");
             continue;
         }
-        if crate::dry_run::active() {
-            crate::dry_run::plan_paths(
-                pool,
-                Library::Music,
-                crate::dry_run::PlannedKind::Rename,
-                &naming.artist.name,
-                &from,
-                &to,
-            )
-            .await;
-            continue;
-        }
-        let moved = {
-            let (from, to, artist_path) = (from.clone(), to.clone(), artist_path.clone());
-            tokio::task::spawn_blocking(move || {
-                if !from.is_file() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::NotFound,
-                        "track file path does not exist",
-                    ));
-                }
-                let made = crate::import::file_attributes::missing_folders(&artist_path, &to);
-                move_file(&from, &to).map(|()| made)
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-        };
-        let made_folders = match moved {
-            Ok(made) => made,
-            Err(error) => {
-                tracing::warn!(from = %from.display(), to = %to.display(), %error, "track file not renamed");
-                continue;
-            }
-        };
         let new_path = to.to_string_lossy().into_owned();
-        if let Err(error) = record(pool, &file, &new_path).await {
-            // The row still names the old path: put the file back.
-            if let Err(back) = std::fs::rename(&to, &from) {
-                tracing::error!(from = %to.display(), to = %from.display(), %back, "renamed track file not moved back");
-            }
-            return Err(error);
+        // Lidarr's file date (the album's release) and permissions.
+        let step = RenameStep {
+            pool,
+            library: Library::Music,
+            title: &naming.artist.name,
+            root: &artist_path,
+            from: &from,
+            to: &to,
+            source_check: SourceCheck::MustBeFile,
+            settings: &media,
+            file_date: release
+                .release_date
+                .map(|date| date.and_time(NaiveTime::MIN).and_utc()),
+            not_renamed: "track file not renamed",
+            not_moved_back: "renamed track file not moved back",
+        };
+        if step.run(record(pool, &file, &new_path)).await? == RenameOutcome::Skipped {
+            continue;
         }
         let mut notice_file = notice_builder::track_notice_file(&file);
         notice_file.previous_path = Some(file.path.clone());
         notice_file.path.clone_from(&new_path);
         renamed_files.push(notice_file);
-        // Lidarr's file date (the album's release) and permissions.
-        let release_date = release
-            .release_date
-            .map(|date| date.and_time(NaiveTime::MIN).and_utc());
-        let settings = media.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            crate::import::file_attributes::after_placing(
-                &settings,
-                &to,
-                release_date,
-                &made_folders,
-            );
-        })
-        .await;
         renamed += 1;
     }
     if renamed > 0 {

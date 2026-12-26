@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 
 use crate::import::movie_import_download::{movie_quality_titles, naming_movie_of};
 use crate::import::rename::{RenameResult, move_file, remove_empty_subfolders};
+use crate::import::rename_step::{RenameOutcome, RenameStep, SourceCheck};
 use crate::movie_search::movie_decision::file_formats;
 use crate::movie_search::movie_release_search::{LoadedMovie, load_movie};
 use crate::movie_search::movie_specs::flag_names;
@@ -184,48 +185,25 @@ pub async fn rename_movie_files(
             continue;
         }
         let (from, to) = (root.join(&file.relative_path), root.join(&new_path));
-        if crate::dry_run::active() {
-            crate::dry_run::plan_paths(
-                pool,
-                denkeeper_profiles::Library::Movies,
-                crate::dry_run::PlannedKind::Rename,
-                &loaded.row.title,
-                &from,
-                &to,
-            )
-            .await;
-            continue;
-        }
-        let moved = {
-            let (from, to, root) = (from.clone(), to.clone(), root.clone());
-            tokio::task::spawn_blocking(move || {
-                let made = crate::import::file_attributes::missing_folders(&root, &to);
-                move_file(&from, &to).map(|()| made)
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-        };
-        let made_folders = match moved {
-            Ok(made) => made,
-            Err(error) => {
-                tracing::warn!(from = %from.display(), to = %to.display(), %error, "movie file not renamed");
-                continue;
-            }
-        };
-        if let Err(error) = record(pool, &root, &file, &new_path, version).await {
-            // The row still names the old path: put the file back.
-            if let Err(back) = std::fs::rename(&to, &from) {
-                tracing::error!(from = %to.display(), to = %from.display(), %back, "renamed file not moved back");
-            }
-            return Err(error);
-        }
         // Permissions after the move (D93); movie file dates aren't set
         // yet (D142).
-        let settings = media.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            crate::import::file_attributes::after_placing(&settings, &to, None, &made_folders);
-        })
-        .await;
+        let step = RenameStep {
+            pool,
+            library: denkeeper_profiles::Library::Movies,
+            title: &loaded.row.title,
+            root: &root,
+            from: &from,
+            to: &to,
+            source_check: SourceCheck::Unchecked,
+            settings: &media,
+            file_date: None,
+            not_renamed: "movie file not renamed",
+            not_moved_back: "renamed file not moved back",
+        };
+        let recorded = record(pool, &root, &file, &new_path, version);
+        if step.run(recorded).await? == RenameOutcome::Skipped {
+            continue;
+        }
         // Radarr's `MoveFilesAfterRename`: the extras follow (D146); a
         // version's file has none.
         if version.is_none() {
