@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use denkeeper_db::commands::{CommandError, HandlerResult};
 use denkeeper_db::downloads;
-use denkeeper_db::indexers::{self, RssSyncRelease};
+use denkeeper_db::indexers::{self, IndexerRow, RssSyncRelease};
 use denkeeper_db::library;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_indexers::{Indexer, IndexerError, ReleaseInfo, RssMark};
@@ -18,8 +18,8 @@ use denkeeper_profiles::Library;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
-use crate::client_cache;
 use crate::search::grab::ReleaseSource;
+use crate::search::indexer_dispatch::library_indexer;
 use crate::search::process::{Processed, process_decisions};
 use crate::search::release_search::{
     DecisionContext, DecisionOrder, Source, decide, release_series,
@@ -145,7 +145,9 @@ fn database(error: denkeeper_db::sqlx::Error) -> CommandError {
 /// the approved ones, best first.
 pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
     let _judging = pending_lock().lock().await;
-    let feeds = fetch_feeds(pool).await.map_err(database)?;
+    let feeds = fetch_library_feeds(pool, Library::Series, Source::of_indexer, FeedWording::Rss)
+        .await
+        .map_err(database)?;
     let mut releases = feeds.releases;
     // Upstream: the held releases are judged again with the feeds (D38).
     releases.extend(series_pending(pool).await.map_err(database)?);
@@ -276,48 +278,79 @@ async fn judge_and_process(
     Ok((found, processed))
 }
 
-/// Every RSS-enabled indexer at once; one failing is logged and skipped.
-async fn fetch_feeds(pool: &PgPool) -> Result<Feeds<Source>, denkeeper_db::sqlx::Error> {
-    let mut tasks = JoinSet::new();
-    let enabled = indexers::indexers(pool, Library::Series)
+/// How a library's feed fetches word their failures in the log: the
+/// shows' and the movies' as RSS feeds, the music's as indexer feeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeedWording {
+    Rss,
+    IndexerFeed,
+}
+
+impl FeedWording {
+    fn failed(self) -> &'static str {
+        match self {
+            Self::Rss => "RSS feed failed",
+            Self::IndexerFeed => "indexer feed failed",
+        }
+    }
+
+    fn task_failed(self) -> &'static str {
+        match self {
+            Self::Rss => "RSS task failed",
+            Self::IndexerFeed => "indexer feed task failed",
+        }
+    }
+}
+
+/// `library`'s RSS-enabled indexers not backing off.
+async fn rss_indexers(
+    pool: &PgPool,
+    library: Library,
+) -> Result<Vec<IndexerRow>, denkeeper_db::sqlx::Error> {
+    let enabled = indexers::indexers(pool, library)
         .await?
         .into_iter()
         .filter(|row| row.definition.enable_rss)
         .collect();
-    for row in crate::search::indexer_health::available(pool, enabled).await {
+    Ok(crate::search::indexer_health::available(pool, enabled).await)
+}
+
+/// Upstream's `FetchAndParseRssService.Fetch` for a sync: every
+/// RSS-enabled indexer of `library` at once, each feed paged back to its
+/// last sync's mark with [`fetch_rss_feed`] (D192); one that can't be
+/// built or fails is logged and skipped. `source_of` makes the releases'
+/// source from the row and its built indexer. The marks are the caller's
+/// to keep, with [`keep_marks`].
+///
+/// # Errors
+/// The database's.
+pub async fn fetch_library_feeds<S>(
+    pool: &PgPool,
+    library: Library,
+    source_of: fn(&IndexerRow, &Indexer) -> S,
+    wording: FeedWording,
+) -> Result<Feeds<S>, denkeeper_db::sqlx::Error>
+where
+    S: Clone + Send + 'static,
+{
+    let mut tasks = JoinSet::new();
+    for row in rss_indexers(pool, library).await? {
         let pool = pool.clone();
-        let source = Source::of(&row);
         tasks.spawn(async move {
-            let definition = row.definition;
-            let indexer = match client_cache::indexer(
-                row.id,
-                &definition.implementation,
-                &definition.settings,
-            ) {
+            let name = &row.definition.name;
+            let indexer = match library_indexer(library, &row) {
                 Ok(indexer) => indexer,
                 Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
-                    return (source, RssFeed::default());
+                    tracing::warn!(indexer = %name, %error, "indexer can't be built");
+                    return None;
                 }
             };
-            let source = Source {
-                minimum_seeders: (indexer.flavor() == denkeeper_indexers::Flavor::Torznab)
-                    .then(|| indexer.settings().minimum_seeders),
-                ..source
-            };
-            match fetch_rss_feed(
-                &pool,
-                &indexer,
-                Library::Series,
-                source.id,
-                &definition.name,
-            )
-            .await
-            {
-                Ok(feed) => (source, feed),
+            let source = source_of(&row, &indexer);
+            match fetch_rss_feed(&pool, &indexer, library, row.id, name).await {
+                Ok(feed) => Some((source, feed)),
                 Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "RSS feed failed");
-                    (source, RssFeed::default())
+                    tracing::warn!(indexer = %name, %error, "{}", wording.failed());
+                    None
                 }
             }
         });
@@ -328,9 +361,67 @@ async fn fetch_feeds(pool: &PgPool) -> Result<Feeds<Source>, denkeeper_db::sqlx:
     };
     while let Some(joined) = tasks.join_next().await {
         match joined {
-            Ok((source, feed)) => feeds.add(&source, feed),
-            Err(error) => tracing::error!(%error, "RSS task failed"),
+            Ok(Some((source, feed))) => feeds.add(&source, feed),
+            Ok(None) => {}
+            Err(error) => tracing::error!(%error, "{}", wording.task_failed()),
         }
     }
     Ok(feeds)
+}
+
+/// The first page of every RSS-enabled indexer of `library`'s feed, at
+/// once, for a look at the feeds: no paging back to a mark, no mark to
+/// keep (D192). One that can't be built or fails is logged and skipped;
+/// `source_of` makes the releases' source from the row and its built
+/// indexer.
+///
+/// # Errors
+/// The database's.
+pub async fn fetch_first_pages<S>(
+    pool: &PgPool,
+    library: Library,
+    source_of: fn(&IndexerRow, &Indexer) -> S,
+    wording: FeedWording,
+) -> Result<Vec<(S, ReleaseInfo)>, denkeeper_db::sqlx::Error>
+where
+    S: Clone + Send + 'static,
+{
+    let mut tasks = JoinSet::new();
+    for row in rss_indexers(pool, library).await? {
+        let pool = pool.clone();
+        tasks.spawn(async move {
+            let name = &row.definition.name;
+            let indexer = match library_indexer(library, &row) {
+                Ok(indexer) => indexer,
+                Err(error) => {
+                    tracing::warn!(indexer = %name, %error, "indexer can't be built");
+                    return Vec::new();
+                }
+            };
+            let source = source_of(&row, &indexer);
+            let outcome = indexer
+                .fetch_rss(library, None)
+                .await
+                .map(|recent| recent.releases);
+            crate::search::indexer_health::record(&pool, row.id, name, &outcome).await;
+            match outcome {
+                Ok(releases) => releases
+                    .into_iter()
+                    .map(|release| (source.clone(), release))
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(indexer = %name, %error, "{}", wording.failed());
+                    Vec::new()
+                }
+            }
+        });
+    }
+    let mut releases = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok(found) => releases.extend(found),
+            Err(error) => tracing::error!(%error, "{}", wording.task_failed()),
+        }
+    }
+    Ok(releases)
 }

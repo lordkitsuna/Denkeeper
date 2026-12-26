@@ -10,14 +10,14 @@ use std::collections::HashMap;
 use chrono::Utc;
 use denkeeper_db::client_settings::{self, IndexerSettings};
 use denkeeper_db::downloads::{self, TrackedDownload};
-use denkeeper_db::indexers::{self, IndexerRow};
+use denkeeper_db::indexers::IndexerRow;
 use denkeeper_db::music::{
     self, AlbumMatchRow, ArtistJudgeRow, MusicHistoryRow, MusicQualityDefinitionRow,
     MusicQualityProfileRow, TrackFileRow, TrackFileSelection,
 };
 use denkeeper_db::profiles::{self, DelayProfile};
 use denkeeper_db::sqlx::{self, PgPool};
-use denkeeper_indexers::{AlbumQuery, Flavor, MusicSearchCriteria, ReleaseInfo};
+use denkeeper_indexers::{AlbumQuery, Flavor, Indexer, MusicSearchCriteria, ReleaseInfo};
 use denkeeper_matching::find_music::{
     self, MusicAlbumIdentity, MusicArtistIdentity, MusicSearchCriteria as MatchCriteria,
 };
@@ -31,7 +31,6 @@ use denkeeper_profiles::Library;
 use denkeeper_profiles::music_profiles::{music_as_quality_profile, music_quality_model};
 use denkeeper_profiles::quality_profile::QualityProfile;
 use denkeeper_profiles::release_profile::ReleaseProfile;
-use tokio::task::JoinSet;
 
 use crate::client_cache;
 use crate::music_search::music_decision::{
@@ -44,8 +43,10 @@ use crate::music_search::music_specs::{
     ImportedAlbumGrab, LastAlbumEvent, MusicAlbumFacts, MusicArtistFacts, MusicDecisionSettings,
     QueuedAlbums, SearchedMusic, TrackFileFacts,
 };
-use crate::search::release_search::{SearchMemos, memos_for};
+use crate::search::indexer_dispatch::{self, IndexerQuery};
+use crate::search::release_search::{dedupe_by, memos_for};
 use crate::search::release_specs::{FreeSpace, Mode};
+use crate::search::rss_sync::{FeedWording, fetch_first_pages};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MusicSearchError {
@@ -588,7 +589,9 @@ pub async fn search_music_in(
         return Ok(Vec::new());
     }
     let interactive = mode == Mode::Interactive;
-    let indexers = music_search_indexers(pool, &artist.row.tags, interactive).await?;
+    let indexers =
+        indexer_dispatch::search_indexers(pool, Library::Music, &artist.row.tags, interactive)
+            .await?;
     let searched_albums: Vec<&AlbumMatchRow> = match target {
         MusicTarget::Album(album_id) => artist
             .albums
@@ -619,7 +622,14 @@ pub async fn search_music_in(
     criteria.aliases = searched_aliases(&criteria, bulk.aliases);
     tracing::info!(artist = %artist.row.name, indexers = indexers.len(), "searching indexers");
     let memos = memos_for(&indexers);
-    let releases = dispatch(pool, &indexers, &criteria, &memos).await;
+    let releases = indexer_dispatch::dispatch(
+        pool,
+        &indexers,
+        &IndexerQuery::Music(criteria),
+        &memos,
+        music_source_of,
+    )
+    .await;
     // Lidarr's `UpdateLastSearchTime`, once an indexer was asked.
     if !indexers.is_empty() {
         let album_ids: Vec<i32> = searched_albums
@@ -651,68 +661,20 @@ pub async fn search_music_in(
     Ok(dedupe(decisions))
 }
 
-/// Lidarr's `FetchAndParseRssService.Fetch`: every RSS-enabled music
-/// indexer not backing off, at once; one failing is logged and skipped.
-///
-/// # Errors
-/// The database's.
-pub async fn fetch_music_feeds(
-    pool: &PgPool,
-) -> Result<Vec<(MusicSource, ReleaseInfo)>, sqlx::Error> {
-    let rows: Vec<IndexerRow> = indexers::indexers(pool, Library::Music)
-        .await?
-        .into_iter()
-        .filter(|row| row.definition.enable_rss)
-        .collect();
-    let rows = crate::search::indexer_health::available(pool, rows).await;
-    let mut tasks = JoinSet::new();
-    for row in rows {
-        let pool = pool.clone();
-        tasks.spawn(async move {
-            let definition = &row.definition;
-            let indexer = match client_cache::music_indexer(
-                row.id,
-                &definition.implementation,
-                &definition.settings,
-            ) {
-                Ok(indexer) => indexer,
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
-                    return Vec::new();
-                }
-            };
-            let source = source_of(row.id, definition, &indexer);
-            let outcome = indexer.fetch_recent_music().await;
-            crate::search::indexer_health::record(&pool, row.id, &definition.name, &outcome).await;
-            match outcome {
-                Ok(releases) => releases
-                    .into_iter()
-                    .map(|release| (source.clone(), release))
-                    .collect(),
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer feed failed");
-                    Vec::new()
-                }
-            }
-        });
-    }
-    let mut releases = Vec::new();
-    while let Some(joined) = tasks.join_next().await {
-        match joined {
-            Ok(found) => releases.extend(found),
-            Err(error) => tracing::error!(%error, "indexer feed task failed"),
-        }
-    }
-    Ok(releases)
-}
-
 /// The RSS feeds of the music indexers with RSS on, decided as Lidarr's
 /// `GetRss` does for `/api/v1/release`, best first.
 ///
 /// # Errors
 /// The database's.
 pub async fn music_rss_decisions(pool: &PgPool) -> Result<Vec<MusicDecision>, sqlx::Error> {
-    let releases = fetch_music_feeds(pool).await?;
+    // Lidarr's `FetchAndParseRssService.Fetch`.
+    let releases = fetch_first_pages(
+        pool,
+        Library::Music,
+        music_source_of,
+        FeedWording::IndexerFeed,
+    )
+    .await?;
     let context = MusicContext {
         mode: Mode::Rss,
         searched: None,
@@ -927,52 +889,11 @@ pub(crate) fn map(
 /// Lidarr's `DeDupeDecisions`: one decision per guid, the one with the
 /// fewest rejections, then the indexer of the highest priority.
 fn dedupe(decisions: Vec<MusicDecision>) -> Vec<MusicDecision> {
-    let mut kept: Vec<MusicDecision> = Vec::new();
-    for decision in decisions {
-        match kept
-            .iter_mut()
-            .find(|known| known.release.guid == decision.release.guid)
-        {
-            Some(known) => {
-                let better = (decision.rejections.len(), decision.source.priority)
-                    < (known.rejections.len(), known.source.priority);
-                if better {
-                    *known = decision;
-                }
-            }
-            None => kept.push(decision),
-        }
-    }
-    kept
-}
-
-/// Music indexers enabled for the search kind that share a tag with the
-/// artist, or have none, and aren't backing off.
-async fn music_search_indexers(
-    pool: &PgPool,
-    artist_tags: &[i32],
-    interactive: bool,
-) -> Result<Vec<IndexerRow>, sqlx::Error> {
-    let rows: Vec<IndexerRow> = indexers::indexers(pool, Library::Music)
-        .await?
-        .into_iter()
-        .filter(|row| {
-            if interactive {
-                row.definition.enable_interactive_search
-            } else {
-                row.definition.enable_automatic_search
-            }
-        })
-        .filter(|row| {
-            row.definition.tags.is_empty()
-                || row
-                    .definition
-                    .tags
-                    .iter()
-                    .any(|tag| artist_tags.contains(tag))
-        })
-        .collect();
-    Ok(crate::search::indexer_health::available(pool, rows).await)
+    dedupe_by(
+        decisions,
+        |known, decision| known.release.guid == decision.release.guid,
+        |decision| (decision.rejections.len(), decision.source.priority),
+    )
 }
 
 /// A music indexer's row as the source of its releases; only its name
@@ -980,7 +901,7 @@ async fn music_search_indexers(
 pub(crate) fn music_source(row: &IndexerRow) -> MusicSource {
     let definition = &row.definition;
     match client_cache::music_indexer(row.id, &definition.implementation, &definition.settings) {
-        Ok(indexer) => source_of(row.id, definition, &indexer),
+        Ok(indexer) => music_source_of(row, &indexer),
         Err(_) => MusicSource {
             id: row.id,
             name: definition.name.clone(),
@@ -991,15 +912,14 @@ pub(crate) fn music_source(row: &IndexerRow) -> MusicSource {
     }
 }
 
-fn source_of(
-    id: i32,
-    definition: &denkeeper_db::indexers::IndexerDefinition,
-    indexer: &denkeeper_indexers::Indexer,
-) -> MusicSource {
+/// A music indexer row and its built indexer as a release's source.
+#[must_use]
+pub(crate) fn music_source_of(row: &IndexerRow, indexer: &Indexer) -> MusicSource {
+    let definition = &row.definition;
     let torznab = indexer.flavor() == Flavor::Torznab;
     let settings = indexer.settings();
     MusicSource {
-        id,
+        id: row.id,
         name: definition.name.clone(),
         priority: definition.priority,
         tags: definition.tags.clone(),
@@ -1007,60 +927,6 @@ fn source_of(
         early_release_limit: settings.early_release_limit,
         blocked_till: None,
     }
-}
-
-/// Every indexer at once; one failing is logged and contributes nothing.
-async fn dispatch(
-    pool: &PgPool,
-    indexers: &[IndexerRow],
-    criteria: &MusicSearchCriteria,
-    memos: &SearchMemos,
-) -> Vec<(MusicSource, ReleaseInfo)> {
-    let mut tasks = JoinSet::new();
-    for row in indexers {
-        let definition = row.definition.clone();
-        let indexer_id = row.id;
-        let criteria = criteria.clone();
-        let memos = std::sync::Arc::clone(memos);
-        let pool = pool.clone();
-        tasks.spawn(async move {
-            let indexer = match client_cache::music_indexer(
-                indexer_id,
-                &definition.implementation,
-                &definition.settings,
-            ) {
-                Ok(indexer) => indexer,
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
-                    return Vec::new();
-                }
-            };
-            let source = source_of(indexer_id, &definition, &indexer);
-            let outcome = indexer
-                .search_music(&criteria, memos.get(&indexer_id))
-                .await;
-            crate::search::indexer_health::record(&pool, indexer_id, &definition.name, &outcome)
-                .await;
-            match outcome {
-                Ok(releases) => releases
-                    .into_iter()
-                    .map(|release| (source.clone(), release))
-                    .collect(),
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer search failed");
-                    Vec::new()
-                }
-            }
-        });
-    }
-    let mut releases = Vec::new();
-    while let Some(joined) = tasks.join_next().await {
-        match joined {
-            Ok(found) => releases.extend(found),
-            Err(error) => tracing::error!(%error, "indexer search task failed"),
-        }
-    }
-    releases
 }
 
 /// What a queued music download reads besides the client's view.

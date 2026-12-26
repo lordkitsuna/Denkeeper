@@ -94,37 +94,57 @@ pub async fn pending_sources(
     pool: &PgPool,
     available: &[IndexerRow],
 ) -> Result<Vec<(Source, ReleaseInfo)>, sqlx::Error> {
-    let mut found = Vec::new();
-    for pending in downloads::pending_releases(pool).await? {
-        let Some(release) = release_from_json(&pending.release) else {
-            continue;
-        };
+    let held = downloads::pending_releases(pool).await?;
+    Ok(held_sources(
+        held.iter()
+            .map(|pending| (pending.indexer_id, &pending.release)),
+        available,
         // A pushed release from an indexer Sonarr doesn't have (D76).
-        let Some(indexer_id) = pending.indexer_id else {
-            let name = pending.release["indexer"].as_str().unwrap_or_default();
-            found.push((Source::pushed(name), release));
-            continue;
-        };
-        let Some(row) = available.iter().find(|row| row.id == indexer_id) else {
-            continue;
-        };
-        let minimum_seeders = client_cache::indexer(
-            row.id,
-            &row.definition.implementation,
-            &row.definition.settings,
-        )
-        .ok()
-        .filter(|indexer| indexer.flavor() == Flavor::Torznab)
-        .map(|indexer| indexer.settings().minimum_seeders);
-        found.push((
+        Source::pushed,
+        |row| {
+            let minimum_seeders = client_cache::indexer(
+                row.id,
+                &row.definition.implementation,
+                &row.definition.settings,
+            )
+            .ok()
+            .filter(|indexer| indexer.flavor() == Flavor::Torznab)
+            .map(|indexer| indexer.settings().minimum_seeders);
             Source {
                 minimum_seeders,
                 ..Source::of(row)
+            }
+        },
+    ))
+}
+
+/// Held releases with their indexer as a source, as each library's
+/// `GetPending` reads them; `held` gives each one's indexer id and stored
+/// release. One that doesn't read is skipped; those of indexers not in
+/// `available` (gone or backing off) are left out (upstream's
+/// `FilterBlockedIndexers`); a pushed one of no indexer is kept, its
+/// source made by `pushed` from the indexer name stored with it.
+pub fn held_sources<'a, S>(
+    held: impl IntoIterator<Item = (Option<i32>, &'a Value)>,
+    available: &[IndexerRow],
+    pushed: impl Fn(&str) -> S,
+    source: impl Fn(&IndexerRow) -> S,
+) -> Vec<(S, ReleaseInfo)> {
+    let mut found = Vec::new();
+    for (indexer_id, stored) in held {
+        let Some(release) = release_from_json(stored) else {
+            continue;
+        };
+        let source = match indexer_id {
+            None => pushed(stored["indexer"].as_str().unwrap_or_default()),
+            Some(id) => match available.iter().find(|row| row.id == id) {
+                Some(row) => source(row),
+                None => continue,
             },
-            release,
-        ));
+        };
+        found.push((source, release));
     }
-    Ok(found)
+    found
 }
 
 /// Upstream's `DelaySpecification`: `None` when the release may go now,

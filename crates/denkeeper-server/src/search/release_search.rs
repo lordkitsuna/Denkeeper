@@ -3,7 +3,7 @@
 //! indexer at once, each release matched (D21) and judged: matching and
 //! seeders first, then the specifications of the mode (D24, D25).
 
-use crate::client_cache;
+use crate::search::indexer_dispatch::{self, IndexerQuery};
 use crate::search::languages::{original_language, release_languages, unmatched_release_languages};
 use crate::search::series_judge::episode_titles;
 use denkeeper_parser::language::Language;
@@ -14,11 +14,11 @@ use std::sync::Arc;
 use chrono::Datelike;
 use denkeeper_db::client_settings::{self, IndexerSettings};
 use denkeeper_db::downloads;
-use denkeeper_db::indexers::{self, IndexerRow};
+use denkeeper_db::indexers::IndexerRow;
 use denkeeper_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo, SeriesType};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_indexers::{
-    ReleaseInfo, SearchCriteria, SearchKind, SearchMemo, SeriesIds, clean_scene_title,
+    Indexer, ReleaseInfo, SearchCriteria, SearchKind, SearchMemo, SeriesIds, clean_scene_title,
 };
 use denkeeper_matching::episode_match::match_episodes;
 use denkeeper_matching::find_series::{IndexerIds, SeriesMatch, find_series};
@@ -26,7 +26,6 @@ use denkeeper_matching::library::SeriesIdentity;
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::title_parser::parse_title;
 use denkeeper_profiles::QualityProfile;
-use tokio::task::JoinSet;
 
 use crate::search::profile_specs::{self, Subject};
 use crate::search::release_specs::{self, Mode, ReleaseFacts};
@@ -157,33 +156,20 @@ pub struct Search {
 /// (D10: an identical query is sent once).
 pub type SearchMemos = Arc<HashMap<i32, SearchMemo>>;
 
-/// Indexers enabled for the mode that share a tag with the series, or have
-/// none (upstream's `DispatchIndexer` filter).
+/// The shows' indexers enabled for the mode that share a tag with the
+/// series, or have none ([`indexer_dispatch::search_indexers`]).
 pub async fn search_indexers(
     pool: &PgPool,
     series_tags: &[i32],
     interactive: bool,
 ) -> Result<Vec<IndexerRow>, denkeeper_db::sqlx::Error> {
-    let rows: Vec<IndexerRow> = indexers::indexers(pool, denkeeper_profiles::Library::Series)
-        .await?
-        .into_iter()
-        .filter(|row| {
-            if interactive {
-                row.definition.enable_interactive_search
-            } else {
-                row.definition.enable_automatic_search
-            }
-        })
-        .filter(|row| {
-            row.definition.tags.is_empty()
-                || row
-                    .definition
-                    .tags
-                    .iter()
-                    .any(|tag| series_tags.contains(tag))
-        })
-        .collect();
-    Ok(crate::search::indexer_health::available(pool, rows).await)
+    indexer_dispatch::search_indexers(
+        pool,
+        denkeeper_profiles::Library::Series,
+        series_tags,
+        interactive,
+    )
+    .await
 }
 
 /// A fresh memo for each of `indexers`.
@@ -347,7 +333,14 @@ pub async fn run_search(
     mode: Mode,
     memos: &SearchMemos,
 ) -> Vec<ReleaseDecision> {
-    let releases = dispatch(pool, indexers, &search.criteria, memos).await;
+    let releases = indexer_dispatch::dispatch(
+        pool,
+        indexers,
+        &IndexerQuery::Series(search.criteria.clone()),
+        memos,
+        Source::of_indexer,
+    )
+    .await;
     let judges = HashMap::from([(judge.info.id, judge)]);
     let indexer_settings = match client_settings::indexer_settings(pool).await {
         Ok(settings) => settings,
@@ -681,6 +674,17 @@ impl Source {
         }
     }
 
+    /// [`Source::of`] once the indexer is built: Torznab's minimum seeders
+    /// filled.
+    #[must_use]
+    pub fn of_indexer(row: &IndexerRow, indexer: &Indexer) -> Self {
+        Self {
+            minimum_seeders: (indexer.flavor() == denkeeper_indexers::Flavor::Torznab)
+                .then(|| indexer.settings().minimum_seeders),
+            ..Self::of(row)
+        }
+    }
+
     /// A pushed release's source when its indexer isn't one Sonarr has
     /// (upstream's `IndexerId` 0): priority 0, as upstream's push leaves
     /// `IndexerPriority` and as the movie and music pushes do; no tags
@@ -696,66 +700,6 @@ impl Source {
             season_search_maximum_single_episode_age: 0,
         }
     }
-}
-
-/// Every indexer at once; one failing is logged and contributes nothing,
-/// as upstream's `DispatchIndexer`.
-async fn dispatch(
-    pool: &PgPool,
-    indexers: &[IndexerRow],
-    criteria: &SearchCriteria,
-    memos: &SearchMemos,
-) -> Vec<(Source, ReleaseInfo)> {
-    let mut tasks = JoinSet::new();
-    for row in indexers {
-        let definition = row.definition.clone();
-        let indexer_id = row.id;
-        let criteria = criteria.clone();
-        let source = Source::of(row);
-        let memos = Arc::clone(memos);
-        let pool = pool.clone();
-        tasks.spawn(async move {
-            let indexer = match client_cache::indexer(
-                indexer_id,
-                &definition.implementation,
-                &definition.settings,
-            ) {
-                Ok(indexer) => indexer,
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
-                    return Vec::new();
-                }
-            };
-            let source = Source {
-                minimum_seeders: (indexer.flavor() == denkeeper_indexers::Flavor::Torznab)
-                    .then(|| indexer.settings().minimum_seeders),
-                ..source
-            };
-            let outcome = indexer
-                .search_memoized(&criteria, memos.get(&source.id))
-                .await;
-            crate::search::indexer_health::record(&pool, source.id, &definition.name, &outcome)
-                .await;
-            match outcome {
-                Ok(releases) => releases
-                    .into_iter()
-                    .map(|release| (source.clone(), release))
-                    .collect(),
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer search failed");
-                    Vec::new()
-                }
-            }
-        });
-    }
-    let mut releases = Vec::new();
-    while let Some(joined) = tasks.join_next().await {
-        match joined {
-            Ok(found) => releases.extend(found),
-            Err(error) => tracing::error!(%error, "indexer search task failed"),
-        }
-    }
-    releases
 }
 
 /// What deciding on releases reads.
@@ -913,19 +857,28 @@ pub fn decide(
     decision
 }
 
-/// Upstream's `DeDupeDecisions`: one per guid, the one with the fewest
-/// rejections, then the higher priority indexer (lower number).
+/// Upstream's `DeDupeDecisions` for the shows ([`dedupe_by`]).
 pub fn dedupe(decisions: Vec<ReleaseDecision>) -> Vec<ReleaseDecision> {
-    let mut kept: Vec<ReleaseDecision> = Vec::with_capacity(decisions.len());
+    dedupe_by(
+        decisions,
+        |known, decision| known.release.guid == decision.release.guid,
+        |decision| (decision.rejections.len(), decision.indexer_priority),
+    )
+}
+
+/// Upstream's `DeDupeDecisions`, Radarr's and Lidarr's alike: one per guid
+/// (`same_guid`), the one with the fewest rejections, then the higher
+/// priority indexer (lower number); `rank` gives the two, in that order.
+pub(crate) fn dedupe_by<D>(
+    decisions: Vec<D>,
+    same_guid: impl Fn(&D, &D) -> bool,
+    rank: impl Fn(&D) -> (usize, i32),
+) -> Vec<D> {
+    let mut kept: Vec<D> = Vec::with_capacity(decisions.len());
     for decision in decisions {
-        match kept
-            .iter_mut()
-            .find(|known| known.release.guid == decision.release.guid)
-        {
+        match kept.iter_mut().find(|known| same_guid(known, &decision)) {
             Some(known) => {
-                let better = (decision.rejections.len(), decision.indexer_priority)
-                    < (known.rejections.len(), known.indexer_priority);
-                if better {
+                if rank(&decision) < rank(known) {
                     *known = decision;
                 }
             }
@@ -1242,7 +1195,8 @@ fn compare_decisions(a: &ReleaseDecision, b: &ReleaseDecision) -> Ordering {
         if torrent(a) || torrent(b) {
             return Ordering::Equal;
         }
-        age_score(a).cmp(&age_score(b))
+        age_score(a.release.publish_date, chrono::Utc::now())
+            .cmp(&age_score(b.release.publish_date, chrono::Utc::now()))
     };
     let size = |decision: &ReleaseDecision| {
         const STEP: i64 = 200 * 1024 * 1024;
@@ -1262,14 +1216,20 @@ fn compare_decisions(a: &ReleaseDecision, b: &ReleaseDecision) -> Ordering {
         .then_with(|| size(a).cmp(&size(b)))
 }
 
+/// The rounded log10 of a torrent's seeders or peers, as the comparers of
+/// the three libraries read them.
 #[expect(clippy::cast_possible_truncation, reason = "log10 of an i32")]
-fn log10_rounded(count: i32) -> i32 {
+pub(crate) fn log10_rounded(count: i32) -> i32 {
     f64::from(count).log10().round() as i32
 }
 
-/// Upstream's `CompareAgeIfUsenet` score: newer is better.
-fn age_score(decision: &ReleaseDecision) -> i64 {
-    let age = chrono::Utc::now() - decision.release.publish_date;
+/// Upstream's `CompareAgeIfUsenet` score (Radarr's and Lidarr's alike) of
+/// a release published at `publish_date`: newer is better.
+pub(crate) fn age_score(
+    publish_date: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> i64 {
+    let age = now - publish_date;
     if age.num_minutes() < 60 {
         1000
     } else if age.num_hours() <= 24 {

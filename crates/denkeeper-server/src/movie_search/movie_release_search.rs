@@ -4,20 +4,19 @@
 //! ordered.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use chrono::Utc;
 use denkeeper_api::MediaManagementSettingsResource;
 use denkeeper_db::client_settings::{self, IndexerSettings};
 use denkeeper_db::downloads::TrackedDownload;
-use denkeeper_db::indexers::{self, IndexerRow};
+use denkeeper_db::indexers::IndexerRow;
 use denkeeper_db::movies::{
     self, MovieFileRow, MovieHistoryRow, MovieQualityDefinitionRow, MovieQualityProfileRow,
     MovieRow,
 };
 use denkeeper_db::profiles;
 use denkeeper_db::sqlx::{self, PgPool};
-use denkeeper_indexers::{DownloadProtocol, Flavor, MovieSearchCriteria, ReleaseInfo};
+use denkeeper_indexers::{DownloadProtocol, Flavor, Indexer, MovieSearchCriteria, ReleaseInfo};
 use denkeeper_matching::find_movie::{MovieIdentity, MovieMatch, MovieMatchType, find_movie};
 use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
 use denkeeper_parser::movie_title_parser::parse_movie_title;
@@ -27,7 +26,6 @@ use denkeeper_profiles::custom_format::{Condition, CustomFormat};
 use denkeeper_profiles::movie_profiles::{as_quality_model, as_quality_profile};
 use denkeeper_profiles::quality_profile::QualityProfile;
 use denkeeper_profiles::release_profile::ReleaseProfile;
-use tokio::task::JoinSet;
 
 use crate::client_cache;
 use crate::movie_search::movie_decision::{
@@ -38,7 +36,8 @@ use crate::movie_search::movie_specs::{
     Availability, ImportedGrab, LastMovieEvent, MovieDecisionSettings, MovieFacts, MovieFileFacts,
     QueuedMovie, flag_bits,
 };
-use crate::search::release_search::{SearchMemos, memos_for};
+use crate::search::indexer_dispatch::{self, IndexerQuery};
+use crate::search::release_search::{dedupe_by, memos_for};
 use crate::search::release_specs::{FreeSpace, Mode};
 
 #[derive(Debug, thiserror::Error)]
@@ -665,35 +664,6 @@ async fn criteria(pool: &PgPool, movie: &LoadedMovie) -> Result<MovieSearchCrite
     })
 }
 
-/// Movie indexers enabled for the search kind that share a tag with the
-/// movie, or have none, and aren't backing off.
-pub async fn movie_search_indexers(
-    pool: &PgPool,
-    movie_tags: &[i32],
-    interactive: bool,
-) -> Result<Vec<IndexerRow>, sqlx::Error> {
-    let rows: Vec<IndexerRow> = indexers::indexers(pool, Library::Movies)
-        .await?
-        .into_iter()
-        .filter(|row| {
-            if interactive {
-                row.definition.enable_interactive_search
-            } else {
-                row.definition.enable_automatic_search
-            }
-        })
-        .filter(|row| {
-            row.definition.tags.is_empty()
-                || row
-                    .definition
-                    .tags
-                    .iter()
-                    .any(|tag| movie_tags.contains(tag))
-        })
-        .collect();
-    Ok(crate::search::indexer_health::available(pool, rows).await)
-}
-
 /// Radarr's decision settings: the shared indexer options, its own, and
 /// the propers setting (D54's, shared with the shows).
 ///
@@ -785,11 +755,20 @@ pub async fn search_movie_in(
 ) -> Result<(Vec<MovieDecision>, HashMap<i32, MovieJudge>), sqlx::Error> {
     let movie_id = movie.row.id;
     let interactive = mode == Mode::Interactive;
-    let indexers = movie_search_indexers(pool, &movie.row.tags, interactive).await?;
+    let indexers =
+        indexer_dispatch::search_indexers(pool, Library::Movies, &movie.row.tags, interactive)
+            .await?;
     tracing::info!(movie = %movie.row.title, indexers = indexers.len(), "searching indexers");
     let criteria = criteria(pool, &movie).await?;
     let memos = memos_for(&indexers);
-    let releases = dispatch(pool, &indexers, &criteria, &memos).await;
+    let releases = indexer_dispatch::dispatch(
+        pool,
+        &indexers,
+        &IndexerQuery::Movies(criteria),
+        &memos,
+        movie_source_of,
+    )
+    .await;
     if !indexers.is_empty() {
         movies::set_movie_last_search_time(pool, movie_id, Utc::now()).await?;
     }
@@ -916,23 +895,11 @@ fn match_release(
 /// Radarr's `DeDupeDecisions`: one decision per guid, the one with the
 /// fewest rejections, then the indexer of the highest priority.
 fn dedupe(decisions: Vec<MovieDecision>) -> Vec<MovieDecision> {
-    let mut kept: Vec<MovieDecision> = Vec::new();
-    for decision in decisions {
-        match kept
-            .iter_mut()
-            .find(|known| known.release.guid == decision.release.guid)
-        {
-            Some(known) => {
-                let better = (decision.rejections.len(), decision.source.priority)
-                    < (known.rejections.len(), known.source.priority);
-                if better {
-                    *known = decision;
-                }
-            }
-            None => kept.push(decision),
-        }
-    }
-    kept
+    dedupe_by(
+        decisions,
+        |known, decision| known.release.guid == decision.release.guid,
+        |decision| (decision.rejections.len(), decision.source.priority),
+    )
 }
 
 /// A movie indexer as a release's source; an indexer that can't be built
@@ -941,7 +908,7 @@ fn dedupe(decisions: Vec<MovieDecision>) -> Vec<MovieDecision> {
 pub fn movie_source(row: &IndexerRow) -> MovieSource {
     let definition = &row.definition;
     match client_cache::movie_indexer(row.id, &definition.implementation, &definition.settings) {
-        Ok(indexer) => source_of(row.id, definition, &indexer),
+        Ok(indexer) => movie_source_of(row, &indexer),
         Err(_) => MovieSource {
             id: row.id,
             name: definition.name.clone(),
@@ -952,15 +919,14 @@ pub fn movie_source(row: &IndexerRow) -> MovieSource {
     }
 }
 
-fn source_of(
-    id: i32,
-    definition: &denkeeper_db::indexers::IndexerDefinition,
-    indexer: &denkeeper_indexers::Indexer,
-) -> MovieSource {
+/// A movie indexer row and its built indexer as a release's source.
+#[must_use]
+pub(crate) fn movie_source_of(row: &IndexerRow, indexer: &Indexer) -> MovieSource {
+    let definition = &row.definition;
     let torznab = indexer.flavor() == Flavor::Torznab;
     let settings = indexer.settings();
     MovieSource {
-        id,
+        id: row.id,
         name: definition.name.clone(),
         priority: definition.priority,
         tags: definition.tags.clone(),
@@ -973,60 +939,6 @@ fn source_of(
         multi_languages: settings.multi_languages.clone(),
         blocked_till: None,
     }
-}
-
-/// Every indexer at once; one failing is logged and contributes nothing.
-async fn dispatch(
-    pool: &PgPool,
-    indexers: &[IndexerRow],
-    criteria: &MovieSearchCriteria,
-    memos: &SearchMemos,
-) -> Vec<(MovieSource, ReleaseInfo)> {
-    let mut tasks = JoinSet::new();
-    for row in indexers {
-        let definition = row.definition.clone();
-        let indexer_id = row.id;
-        let criteria = criteria.clone();
-        let memos = Arc::clone(memos);
-        let pool = pool.clone();
-        tasks.spawn(async move {
-            let indexer = match client_cache::movie_indexer(
-                indexer_id,
-                &definition.implementation,
-                &definition.settings,
-            ) {
-                Ok(indexer) => indexer,
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
-                    return Vec::new();
-                }
-            };
-            let source = source_of(indexer_id, &definition, &indexer);
-            let outcome = indexer
-                .search_movie(&criteria, memos.get(&indexer_id))
-                .await;
-            crate::search::indexer_health::record(&pool, indexer_id, &definition.name, &outcome)
-                .await;
-            match outcome {
-                Ok(releases) => releases
-                    .into_iter()
-                    .map(|release| (source.clone(), release))
-                    .collect(),
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer search failed");
-                    Vec::new()
-                }
-            }
-        });
-    }
-    let mut releases = Vec::new();
-    while let Some(joined) = tasks.join_next().await {
-        match joined {
-            Ok(found) => releases.extend(found),
-            Err(error) => tracing::error!(%error, "indexer search task failed"),
-        }
-    }
-    releases
 }
 
 #[cfg(test)]

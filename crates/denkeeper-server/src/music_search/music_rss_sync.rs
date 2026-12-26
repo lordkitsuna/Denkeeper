@@ -6,73 +6,21 @@
 //! Copyright Team Lidarr).
 
 use chrono::Utc;
-use denkeeper_db::indexers::{self, IndexerRow};
+use denkeeper_db::indexers;
 use denkeeper_db::music;
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_indexers::ReleaseInfo;
 use denkeeper_profiles::Library;
-use tokio::task::JoinSet;
 
-use crate::client_cache;
 use crate::music_search::music_decision::{MusicContext, MusicDecision, MusicSource};
 use crate::music_search::music_process::{MusicProcessed, process_music_decisions};
 use crate::music_search::music_release_search::{
-    decide_music_releases, music_decision_settings, music_source,
+    decide_music_releases, music_decision_settings, music_source, music_source_of,
 };
 use crate::search::grab::ReleaseSource;
-use crate::search::pending::release_from_json;
+use crate::search::pending::held_sources;
 use crate::search::release_specs::Mode;
-use crate::search::rss_sync::{Feeds, RssFeed, fetch_rss_feed, keep_marks};
-
-/// Lidarr's `FetchAndParseRssService.Fetch` for the sync: every
-/// RSS-enabled music indexer not backing off, at once, each feed paged
-/// back to its mark (D192); one failing is logged and skipped. The marks
-/// are the caller's to keep.
-async fn fetch_music_rss(pool: &PgPool) -> Result<Feeds<MusicSource>, sqlx::Error> {
-    let rows: Vec<IndexerRow> = indexers::indexers(pool, Library::Music)
-        .await?
-        .into_iter()
-        .filter(|row| row.definition.enable_rss)
-        .collect();
-    let rows = crate::search::indexer_health::available(pool, rows).await;
-    let mut tasks = JoinSet::new();
-    for row in rows {
-        let pool = pool.clone();
-        tasks.spawn(async move {
-            let definition = &row.definition;
-            let source = music_source(&row);
-            let indexer = match client_cache::music_indexer(
-                row.id,
-                &definition.implementation,
-                &definition.settings,
-            ) {
-                Ok(indexer) => indexer,
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
-                    return (source, RssFeed::default());
-                }
-            };
-            match fetch_rss_feed(&pool, &indexer, Library::Music, row.id, &definition.name).await {
-                Ok(feed) => (source, feed),
-                Err(error) => {
-                    tracing::warn!(indexer = %definition.name, %error, "indexer feed failed");
-                    (source, RssFeed::default())
-                }
-            }
-        });
-    }
-    let mut feeds = Feeds {
-        releases: Vec::new(),
-        marks: Vec::new(),
-    };
-    while let Some(joined) = tasks.join_next().await {
-        match joined {
-            Ok((source, feed)) => feeds.add(&source, feed),
-            Err(error) => tracing::error!(%error, "indexer feed task failed"),
-        }
-    }
-    Ok(feeds)
-}
+use crate::search::rss_sync::{FeedWording, fetch_library_feeds, keep_marks};
 
 /// Lidarr's `GetPending`: the held releases with their indexer as a
 /// source; those of indexers gone or backing off are left out
@@ -83,27 +31,17 @@ async fn pending_sources(pool: &PgPool) -> Result<Vec<(MusicSource, ReleaseInfo)
         indexers::indexers(pool, Library::Music).await?,
     )
     .await;
-    let mut found = Vec::new();
-    for pending in music::music_pending_releases(pool).await? {
-        let Some(release) = release_from_json(&pending.release) else {
-            continue;
-        };
-        let source = match pending.indexer_id {
-            None => MusicSource {
-                name: pending.release["indexer"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                ..MusicSource::default()
-            },
-            Some(id) => match available.iter().find(|row| row.id == id) {
-                Some(row) => music_source(row),
-                None => continue,
-            },
-        };
-        found.push((source, release));
-    }
-    Ok(found)
+    let held = music::music_pending_releases(pool).await?;
+    Ok(held_sources(
+        held.iter()
+            .map(|pending| (pending.indexer_id, &pending.release)),
+        &available,
+        |name| MusicSource {
+            name: name.to_owned(),
+            ..MusicSource::default()
+        },
+        music_source,
+    ))
 }
 
 /// Judges releases as RSS (Lidarr's `GetRssDecision`).
@@ -135,7 +73,14 @@ pub struct MusicRssSynced {
 /// # Errors
 /// The database's.
 pub async fn music_rss_sync(pool: &PgPool) -> Result<MusicRssSynced, sqlx::Error> {
-    let feeds = fetch_music_rss(pool).await?;
+    // Lidarr's `FetchAndParseRssService.Fetch` for the sync.
+    let feeds = fetch_library_feeds(
+        pool,
+        Library::Music,
+        music_source_of,
+        FeedWording::IndexerFeed,
+    )
+    .await?;
     let mut releases = feeds.releases;
     releases.extend(pending_sources(pool).await?);
     let found = releases.len();

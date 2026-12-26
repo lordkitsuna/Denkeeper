@@ -3,6 +3,7 @@
 
 pub mod common_specs;
 pub mod grab;
+pub mod indexer_dispatch;
 pub mod indexer_health;
 pub mod languages;
 pub mod pending;

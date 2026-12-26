@@ -25,7 +25,7 @@ use crate::movie_search::movie_specs::{
     MovieSourceFacts, MovieSubject, QueuedMovie, movie_rejections,
 };
 use crate::search::release_comparer::{Recorded, blocklisted};
-use crate::search::release_search::Rejection;
+use crate::search::release_search::{Rejection, age_score, log10_rounded};
 use crate::search::release_specs::{FreeSpace, Mode};
 use crate::search::series_judge::formats_of;
 
@@ -629,7 +629,7 @@ fn compare_movie_decisions(a: &MovieDecision, b: &MovieDecision, now: DateTime<U
         if !(usenet(a) && usenet(b)) {
             return Ordering::Equal;
         }
-        age_score(a, now).cmp(&age_score(b, now))
+        age_score(a.release.publish_date, now).cmp(&age_score(b.release.publish_date, now))
     };
     let size = |decision: &MovieDecision| {
         const STEP: i64 = 200 * 1024 * 1024;
@@ -646,31 +646,6 @@ fn compare_movie_decisions(a: &MovieDecision, b: &MovieDecision, now: DateTime<U
         .then_with(peers)
         .then_with(age)
         .then_with(|| size(a).cmp(&size(b)))
-}
-
-#[expect(clippy::cast_possible_truncation, reason = "log10 of an i32")]
-fn log10_rounded(count: i32) -> i32 {
-    f64::from(count).log10().round() as i32
-}
-
-/// Radarr's `CompareAgeIfUsenet` score: newer is better.
-fn age_score(decision: &MovieDecision, now: DateTime<Utc>) -> i64 {
-    let age = now - decision.release.publish_date;
-    if age.num_minutes() < 60 {
-        1000
-    } else if age.num_hours() <= 24 {
-        100
-    } else if age.num_days() <= 7 {
-        10
-    } else {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_precision_loss,
-            reason = "days"
-        )]
-        let score = -((age.num_days() as f64).log10().round() as i64);
-        score
-    }
 }
 
 #[cfg(test)]
