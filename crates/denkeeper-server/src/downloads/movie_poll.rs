@@ -11,7 +11,9 @@ use denkeeper_matching::find_movie::{MovieIdentity, MovieMatch, find_movie};
 use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_profiles::Library;
 
-use crate::downloads::monitor::{PollError, client_view, record_folders, remove_imported};
+use crate::downloads::monitor::{
+    PollError, client_view, mark_imported, record_folders, remove_imported,
+};
 use crate::downloads::tracked_state::{Known, MovieTrack, evaluate_movie};
 use crate::search::grab::connect;
 
@@ -131,6 +133,7 @@ pub(crate) async fn poll_movie_client(
         &client.definition.implementation,
     )
     .await?;
+    mark_imported(pool, Library::Movies, client.id, &connection).await?;
     if client.definition.remove_completed_downloads {
         remove_imported(pool, Library::Movies, client.id, &connection).await?;
     }

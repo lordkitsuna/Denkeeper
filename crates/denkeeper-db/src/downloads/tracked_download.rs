@@ -915,6 +915,37 @@ pub async fn claim_manual_interaction_notice(
         == 1)
 }
 
+/// A download to mark imported in its client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedMark {
+    pub download_id: String,
+    pub title: String,
+}
+
+/// One client's imported downloads, still in it, not marked imported in it
+/// yet, now recorded as marked: upstream marks a download (its post-import
+/// category) once, when its import completes, whichever import that was.
+/// Recorded before the client is asked, so a failure isn't retried every
+/// poll, as upstream's event isn't.
+///
+/// # Errors
+/// A database error.
+pub async fn claim_imported_marks(
+    pool: &PgPool,
+    download_client_id: i32,
+) -> Result<Vec<ImportedMark>, sqlx::Error> {
+    sqlx::query_as!(
+        ImportedMark,
+        "UPDATE tracked_downloads SET client_marked_imported = true
+         WHERE download_client_id = $1 AND gone_at IS NULL AND state = 'imported'
+           AND NOT client_marked_imported
+         RETURNING download_id, title",
+        download_client_id
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// An import's outcome: the state, status and the messages the queue shows
 /// (upstream's `TrackedDownloadStatusMessage` list).
 pub async fn set_import_outcome(

@@ -15,7 +15,9 @@ use denkeeper_matching::find_music::{MusicAlbumIdentity, MusicArtistIdentity, ma
 use denkeeper_parser::music_title_parser::parse_album_title;
 use denkeeper_profiles::Library;
 
-use crate::downloads::monitor::{PollError, client_view, record_folders, remove_imported};
+use crate::downloads::monitor::{
+    PollError, client_view, mark_imported, record_folders, remove_imported,
+};
 use crate::downloads::tracked_state::{Known, evaluate_music};
 use crate::search::grab::connect;
 
@@ -140,6 +142,7 @@ pub(crate) async fn poll_music_client(
     {
         crate::music_import::music_import_download::process_music_imports(pool, client.id).await?;
     }
+    mark_imported(pool, Library::Music, client.id, &connection).await?;
     if client.definition.remove_completed_downloads {
         remove_imported(pool, Library::Music, client.id, &connection).await?;
     }

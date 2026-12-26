@@ -221,6 +221,7 @@ async fn poll_client(
         &definition.implementation,
     )
     .await?;
+    mark_imported(pool, Library::Series, client.id, &connection).await?;
     if definition.remove_completed_downloads {
         remove_imported(
             pool,
@@ -231,6 +232,38 @@ async fn poll_client(
         .await?;
     }
     record_folders(pool, client.id, &connection).await?;
+    Ok(())
+}
+
+/// Upstream's `DownloadEventHub.Handle(DownloadCompletedEvent)` first
+/// step, `MarkItemAsImported`: each download whose import completed since
+/// the last poll (here or by a manual import) is moved to the client's
+/// post-import category, once, whether or not completed downloads are
+/// removed. `connection` is the library's copy of the client, so the
+/// library's own category is used. The client decides what marking means
+/// (nothing without a post-import category); a failure is only logged.
+pub(crate) async fn mark_imported(
+    pool: &PgPool,
+    library: denkeeper_profiles::Library,
+    client_id: i32,
+    connection: &DownloadClient,
+) -> Result<(), PollError> {
+    for mark in downloads::claim_imported_marks(pool, client_id).await? {
+        tracing::debug!(title = %mark.title, client_id, "marking download as imported");
+        let planned = crate::dry_run::Planned {
+            library: Some(library),
+            kind: crate::dry_run::PlannedKind::MarkImported,
+            subject: &mark.title,
+            source: "",
+            target: "",
+        };
+        if crate::dry_run::instead(pool, &planned).await {
+            continue;
+        }
+        if let Err(error) = connection.mark_imported(&mark.download_id).await {
+            tracing::warn!(title = %mark.title, %error, "couldn't mark the download as imported");
+        }
+    }
     Ok(())
 }
 

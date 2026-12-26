@@ -5583,6 +5583,67 @@ async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_imported_download_moves_to_the_post_import_category_once(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let clients = send(&app, "GET", "/api/v5/downloadclient", None).await;
+    let mut client = clients.body[0].clone();
+    for field in client["fields"].as_array_mut().unwrap() {
+        if field["name"] == "tvImportedCategory" {
+            field["value"] = json!("tv-imported");
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/downloadclient/{}?skipTesting=true", client["id"]),
+        Some(client),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let folders = import_folders(&pool, show.series).await;
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 5)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    write_file(
+        &folders.downloads.join(name).join(format!("{name}.mkv")),
+        2048,
+    );
+    let hash = format!("{:040x}", 5);
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(&hash, name, &folders.downloads)];
+    });
+    let marks = || {
+        transmission
+            .calls("torrent-set")
+            .into_iter()
+            .filter(|arguments| arguments.get("labels").is_some())
+            .collect::<Vec<Value>>()
+    };
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "imported", "the poll imports the download");
+    assert_eq!(
+        marks(),
+        [json!({"ids": [hash], "labels": ["tv-imported"]})],
+        "the import moves the torrent to the post-import category"
+    );
+
+    // The fake keeps listing it in its category: the next poll doesn't
+    // mark it again.
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    assert_eq!(marks().len(), 1, "marked once: {:?}", marks());
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn imports_are_named_by_the_naming_settings(pool: PgPool) {
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;
