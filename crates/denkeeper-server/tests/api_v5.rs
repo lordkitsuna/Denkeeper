@@ -12628,6 +12628,53 @@ async fn a_pushed_release_waits_while_its_episodes_file_is_missing(pool: PgPool)
     assert_eq!(transmission.calls("torrent-add").len(), 1);
 }
 
+/// Sonarr's `BlockedIndexerSpecification`: a release pushed from an
+/// indexer that is backing off waits, held.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_push_from_a_backed_off_indexer_waits(pool: PgPool) {
+    let (_show, app, transmission, _fake) = automatic_setup(&pool).await;
+    sqlx::query(
+        "INSERT INTO indexer_status (indexer_id, escalation_level, disabled_till)
+         SELECT id, 1, '2099-01-01T12:00:00Z' FROM indexers
+         ON CONFLICT (indexer_id) DO UPDATE SET escalation_level = 1,
+                                                disabled_till = EXCLUDED.disabled_till",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let pushed = json!({
+        "title": "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+        "magnetUrl": format!("magnet:?xt=urn:btih:{:040x}&dn=x", 2),
+        "protocol": "torrent",
+        "publishDate": "2026-12-15T09:00:00Z",
+        "seeders": 20,
+        "leechers": 3,
+        "indexer": "Jackett tracker",
+    });
+    let judged = send(&app, "POST", "/api/v5/release/push", Some(pushed)).await;
+    assert_eq!(judged.status, StatusCode::OK, "{}", judged.body);
+    assert_eq!(
+        judged.body["decision"]["rejections"],
+        json!([{
+            "message": "Indexer Jackett tracker is blocked till 1/1/2099 12:00:00 PM due to failures, cannot grab release.",
+            "reason": "indexerDisabled",
+            "type": "temporary"
+        }]),
+        "{}",
+        judged.body
+    );
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "not grabbed: {:?}",
+        transmission.calls("torrent-add")
+    );
+    let held: Vec<String> = sqlx::query_scalar("SELECT reason FROM pending_releases")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(held, ["delay"], "held until the indexer is back");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn xem_names_are_the_series_alternate_titles(pool: PgPool) {
     let spec = Spec::load();

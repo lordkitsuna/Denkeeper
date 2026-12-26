@@ -29,6 +29,7 @@ use crate::movie_search::movie_release_search::{
     decide_movie_releases, movie_decision_settings, movie_source,
 };
 use crate::search::grab::ReleaseSource;
+use crate::search::indexer_health;
 use crate::search::release_specs::Mode;
 
 /// Radarr's `PushLock`: one pushed release judged and grabbed at a time.
@@ -126,7 +127,7 @@ async fn source(pool: &PgPool, push: &MoviePush) -> Result<MovieSource, ApiError
     if found.is_none() && (id != 0 || name.is_some()) {
         tracing::debug!(indexer = name, id, "a pushed release's indexer isn't known");
     }
-    Ok(found.map_or_else(
+    let mut source = found.map_or_else(
         || MovieSource {
             name: name.unwrap_or_default().to_owned(),
             ..MovieSource::default()
@@ -141,7 +142,11 @@ async fn source(pool: &PgPool, push: &MoviePush) -> Result<MovieSource, ApiError
             }
             source
         },
-    ))
+    );
+    // Radarr's `BlockedIndexerSpecification` reads the indexer's back-off
+    // for a pushed release too.
+    source.blocked_till = indexer_health::blocked_till(pool, source.id).await;
+    Ok(source)
 }
 
 /// Radarr's `ResolveDownloadClientId`: the id given, else the movies'

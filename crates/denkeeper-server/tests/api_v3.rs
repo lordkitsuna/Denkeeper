@@ -7009,6 +7009,45 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     )
     .await;
     assert_eq!(unparsed.status, StatusCode::BAD_REQUEST);
+    // Radarr's BlockedIndexerSpecification: a push from the indexer while
+    // it backs off waits.
+    sqlx::query(
+        "INSERT INTO indexer_status (indexer_id, escalation_level, disabled_till)
+         VALUES ($1, 1, '2099-01-01T12:00:00Z')
+         ON CONFLICT (indexer_id) DO UPDATE SET escalation_level = 1,
+                                                disabled_till = EXCLUDED.disabled_till",
+    )
+    .bind(i32::try_from(best["indexerId"].as_i64().unwrap()).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let blocked = send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(pushed("Possible.Heist.2021.1080p.WEB-DL.DD5.1.H.264-PUSH")),
+    )
+    .await;
+    assert_eq!(blocked.status, StatusCode::OK, "{}", blocked.body);
+    let message = "Indexer Usenet films is blocked till 1/1/2099 12:00:00 PM due to failures, \
+                   cannot grab release.";
+    assert!(
+        blocked.body[0]["rejections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rejection| rejection == message),
+        "{}",
+        blocked.body
+    );
+    sqlx::query("DELETE FROM indexer_status")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM movie_pending_releases")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // The movie client's poll: a download in the watch folder is matched to
     // the movie by its title and shown in the movie queue, not the shows'.

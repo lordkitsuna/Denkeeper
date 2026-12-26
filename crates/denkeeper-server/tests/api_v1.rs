@@ -4920,6 +4920,45 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         .execute(&pool)
         .await
         .unwrap();
+    // Lidarr's BlockedIndexerSpecification: a push from the indexer while
+    // it backs off waits.
+    sqlx::query(
+        "INSERT INTO indexer_status (indexer_id, escalation_level, disabled_till)
+         VALUES ($1, 1, '2099-01-01T12:00:00Z')
+         ON CONFLICT (indexer_id) DO UPDATE SET escalation_level = 1,
+                                                disabled_till = EXCLUDED.disabled_till",
+    )
+    .bind(i32::try_from(best["indexerId"].as_i64().unwrap()).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let blocked = send(
+        &app,
+        "POST",
+        "/api/v1/release/push",
+        Some(pushed("Made Up Band - First (2001) [MP3 320]")),
+    )
+    .await;
+    assert_eq!(blocked.status, StatusCode::OK, "{}", blocked.body);
+    let message = "Indexer Usenet music is blocked till 1/1/2099 12:00:00 PM due to failures, \
+                   cannot grab release.";
+    assert!(
+        blocked.body["rejections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rejection| rejection == message),
+        "{}",
+        blocked.body
+    );
+    sqlx::query("DELETE FROM indexer_status")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM music_pending_releases")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // Lidarr's MissingAlbumSearch: with the queue cleared, every missing
     // album of the artist is searched, least recently searched first;

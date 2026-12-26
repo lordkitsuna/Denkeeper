@@ -27,6 +27,7 @@ use crate::music_search::music_release_search::{
     decide_music_releases, music_decision_settings, music_source,
 };
 use crate::search::grab::ReleaseSource;
+use crate::search::indexer_health;
 use crate::search::release_specs::Mode;
 
 /// Lidarr's `PushLock`: one pushed release judged and grabbed at a time.
@@ -126,7 +127,7 @@ async fn source(pool: &PgPool, push: &MusicPush) -> Result<MusicSource, ApiError
     if found.is_none() && (id != 0 || name.is_some()) {
         tracing::debug!(indexer = name, id, "a pushed release's indexer isn't known");
     }
-    Ok(found.map_or_else(
+    let mut source = found.map_or_else(
         || MusicSource {
             name: name.unwrap_or_default().to_owned(),
             ..MusicSource::default()
@@ -140,7 +141,11 @@ async fn source(pool: &PgPool, push: &MusicPush) -> Result<MusicSource, ApiError
             }
             source
         },
-    ))
+    );
+    // Lidarr's `BlockedIndexerSpecification` reads the indexer's back-off
+    // for a pushed release too.
+    source.blocked_till = indexer_health::blocked_till(pool, source.id).await;
+    Ok(source)
 }
 
 /// Lidarr's `ResolveDownloadClientId`: the id given, else the music

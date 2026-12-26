@@ -27,6 +27,7 @@ use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::title_parser::parse_title;
 use denkeeper_profiles::{ProperDownloadTypes, QualityProfile};
 
+use crate::search::common_specs;
 use crate::search::profile_specs::{self, Subject};
 use crate::search::release_specs::{self, Mode, ReleaseFacts};
 use crate::search::series_judge::SeriesJudge;
@@ -659,6 +660,11 @@ pub struct Source {
     pub tags: Vec<i32>,
     /// Days; 0 for no limit.
     pub season_search_maximum_single_episode_age: i32,
+    /// Set while the indexer is backed off (upstream's blocked indexer).
+    /// Filled for a pushed release only: searches and RSS ask only
+    /// indexers that aren't, and leave out pending releases of those that
+    /// are.
+    pub blocked_till: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl Source {
@@ -675,6 +681,7 @@ impl Source {
             season_search_maximum_single_episode_age: row
                 .definition
                 .season_search_maximum_single_episode_age,
+            blocked_till: None,
         }
     }
 
@@ -702,6 +709,7 @@ impl Source {
             minimum_seeders: None,
             tags: Vec::new(),
             season_search_maximum_single_episode_age: 0,
+            blocked_till: None,
         }
     }
 }
@@ -1112,6 +1120,16 @@ fn judge_release(
     };
     decision.custom_formats = custom_formats;
     decision.custom_format_score = custom_format_score;
+    // Upstream's `BlockedIndexerSpecification`, temporary.
+    if let Some((reason, message)) =
+        common_specs::blocked_indexer(&source.name, source.blocked_till, context.now)
+    {
+        decision.rejections.push(Rejection {
+            reason,
+            message,
+            temporary: true,
+        });
+    }
     // Upstream's `MinimumAgeSpecification` (D53): usenet, temporary.
     if let Some(message) = release_specs::minimum_age(&release_facts) {
         decision.rejections.push(Rejection {

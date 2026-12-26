@@ -24,6 +24,7 @@ use crate::api::release_routes::resource;
 use crate::api::series_edit::read_body;
 use crate::client_cache;
 use crate::search::grab::ReleaseSource;
+use crate::search::indexer_health;
 use crate::search::process::process_decisions;
 use crate::search::release_search::{
     DecisionContext, ReleaseDecision, Source, decide, release_series,
@@ -207,7 +208,14 @@ async fn source(pool: &PgPool, push: &ReleasePushResource) -> Result<Source, Api
             "indexer of a pushed release could not be found"
         );
     }
-    Ok(found.map_or_else(|| Source::pushed(name.unwrap_or_default()), indexer_source))
+    let mut source = match found {
+        Some(row) => indexer_source(row),
+        None => Source::pushed(name.unwrap_or_default()),
+    };
+    // Upstream's `BlockedIndexerSpecification` reads the indexer's
+    // back-off for a pushed release too.
+    source.blocked_till = indexer_health::blocked_till(pool, source.id).await;
+    Ok(source)
 }
 
 /// A known indexer's source, as RSS sync builds it: Torznab's minimum

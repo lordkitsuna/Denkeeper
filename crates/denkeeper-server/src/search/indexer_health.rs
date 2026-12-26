@@ -52,6 +52,29 @@ pub async fn available(pool: &PgPool, rows: Vec<IndexerRow>) -> Vec<IndexerRow> 
         .collect()
 }
 
+/// When the indexer `indexer_id` rests till, while it rests (upstream's
+/// `GetBlockedProviders`, which a pushed release's
+/// `BlockedIndexerSpecification` reads); `None` for no indexer (id 0) or
+/// a status that can't be read (logged).
+pub async fn blocked_till(pool: &PgPool, indexer_id: i32) -> Option<DateTime<Utc>> {
+    if indexer_id <= 0 {
+        return None;
+    }
+    let now = Utc::now();
+    let statuses = match indexers::indexer_statuses(pool).await {
+        Ok(statuses) => statuses,
+        Err(error) => {
+            tracing::warn!(%error, "indexer statuses unreadable");
+            return None;
+        }
+    };
+    statuses
+        .into_iter()
+        .find(|status| status.indexer_id == indexer_id)
+        .filter(|status| !status.available(now))
+        .and_then(|status| status.disabled_till)
+}
+
 /// How a failed request counts: request limits rest an hour at least;
 /// a settings problem isn't the indexer's failure, and a failure a search
 /// run remembered was counted when it happened (D192).
