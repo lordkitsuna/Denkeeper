@@ -16,6 +16,7 @@ use denkeeper_profiles::{FormatItem, ProfileItem, QualityProfile};
 use super::dry_run::ImportError;
 use super::import_plan::{Action, ImportPlan, PlanItem};
 use super::sonarr_model::{SonarrCustomFormat, SonarrData, SonarrQualityProfile};
+use crate::upstream_import;
 
 /// What applying did, a line per item, in order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -178,31 +179,7 @@ pub async fn apply_settings(
         if item.action == Action::Skip {
             continue;
         }
-        let mut tags: Vec<i32> = profile
-            .tags
-            .iter()
-            .filter_map(|tag| ids.tags.get(tag).copied())
-            .collect();
-        tags.sort_unstable();
-        tags.dedup();
-        let ours = profiles::DelayProfile {
-            id: if profile.id == 1 {
-                profiles::DEFAULT_DELAY_PROFILE
-            } else {
-                0
-            },
-            // Sonarr requires one; a row with neither keeps usenet on.
-            enable_usenet: profile.enable_usenet || !profile.enable_torrent,
-            enable_torrent: profile.enable_torrent,
-            preferred_protocol: profile.preferred_protocol.to_owned(),
-            usenet_delay: profile.usenet_delay,
-            torrent_delay: profile.torrent_delay,
-            order: 0,
-            bypass_if_highest_quality: profile.bypass_if_highest_quality,
-            bypass_if_above_custom_format_score: profile.bypass_if_above_custom_format_score,
-            minimum_custom_format_score: profile.minimum_custom_format_score,
-            tags: if profile.id == 1 { Vec::new() } else { tags },
-        };
+        let ours = upstream_import::delay_profile(profile, &ids.tags);
         let saved = if profile.id == 1 {
             profiles::update_delay_profile(pool, &ours)
                 .await

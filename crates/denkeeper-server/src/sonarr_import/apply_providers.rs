@@ -21,6 +21,7 @@ use super::apply_settings::{IdMap, ImportLog};
 use super::dry_run::ImportError;
 use super::import_plan::{Action, ImportPlan};
 use super::sonarr_model::{SonarrData, SonarrProvider, SonarrReleaseProfile};
+use crate::upstream_import;
 
 /// Adds the download clients, then the indexers (which may name a client).
 pub async fn apply_providers(
@@ -297,15 +298,9 @@ fn release_profile(
     ids: &IdMap,
     indexer_ids: &HashMap<i32, i32>,
 ) -> denkeeper_profiles::release_profile::ReleaseProfile {
-    let map = |sonarr: &[i32], to: &HashMap<i32, i32>| {
-        let mut ours: Vec<i32> = sonarr.iter().filter_map(|id| to.get(id).copied()).collect();
-        ours.sort_unstable();
-        ours.dedup();
-        ours
-    };
-    let indexers = map(&profile.indexer_ids, indexer_ids);
-    let tags = map(&profile.tags, &ids.tags);
-    let excluded_tags: Vec<i32> = map(&profile.excluded_tags, &ids.tags)
+    let indexers = upstream_import::mapped_ids(&profile.indexer_ids, indexer_ids);
+    let tags = upstream_import::mapped_ids(&profile.tags, &ids.tags);
+    let excluded_tags: Vec<i32> = upstream_import::mapped_ids(&profile.excluded_tags, &ids.tags)
         .into_iter()
         .filter(|tag| !tags.contains(tag))
         .collect();
@@ -389,14 +384,7 @@ async fn apply_connections(
 }
 
 fn tags(provider: &SonarrProvider, ids: &IdMap) -> Vec<i32> {
-    let mut tags: Vec<i32> = provider
-        .tags
-        .iter()
-        .filter_map(|tag| ids.tags.get(tag).copied())
-        .collect();
-    tags.sort_unstable();
-    tags.dedup();
-    tags
+    upstream_import::mapped_ids(&provider.tags, &ids.tags)
 }
 
 /// Sonarr's settings as the API would store them, or the first problem.

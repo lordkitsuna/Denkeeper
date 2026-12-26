@@ -29,6 +29,7 @@ use crate::music_artists::{self, ArtistAddChoices, ArtistAddError, ArtistFolder}
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
 use crate::sonarr_import::import_plan::Action;
+use crate::upstream_import;
 
 /// An artist staged for adding (D194, 22c): Lidarr's, its albums and
 /// track files as Lidarr has them, Lidarr's ids as Denkeeper's, and the
@@ -222,13 +223,7 @@ async fn add_artist(
         .copied()
         .or(first_metadata)
         .ok_or("there is no metadata profile")?;
-    let mut tags: Vec<i32> = artist
-        .tags
-        .iter()
-        .filter_map(|tag| ids.tags.get(tag).copied())
-        .collect();
-    tags.sort_unstable();
-    tags.dedup();
+    let tags = upstream_import::mapped_ids(&artist.tags, &ids.tags);
     let choices = ArtistAddChoices {
         folder: ArtistFolder::Path(disk::clean_path(&artist.path)),
         monitored: artist.monitored,

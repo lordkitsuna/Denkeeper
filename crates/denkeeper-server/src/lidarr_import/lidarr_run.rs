@@ -9,15 +9,14 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use denkeeper_db::library;
 use denkeeper_db::music::{
     self, MusicMetadataProfileInput, MusicQualityDefinitionInput, MusicQualityProfileInput,
     MusicReleaseProfile, MusicRootFolderSettings,
 };
-use denkeeper_db::profiles::{self, SaveFormatError};
+use denkeeper_db::profiles;
 use denkeeper_db::sqlx::PgPool;
-use denkeeper_db::{library, profiles::DelayProfile};
 use denkeeper_profiles::Library;
-use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::music_profiles::{add_missing_qualities, validate_music_profile};
 
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, Registry};
@@ -32,8 +31,8 @@ use crate::import_job::import_progress::ImportProgress;
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
 use crate::sonarr_import::import_plan::{Action, release_profile_key, remote_path_key};
-use crate::sonarr_import::sonarr_model::SonarrCustomFormat;
 use crate::sonarr_import::sqlite_reader::{Program, SonarrDatabase};
+use crate::upstream_import;
 
 /// What an import found and did.
 #[derive(Debug, Clone)]
@@ -394,7 +393,7 @@ pub async fn apply_music_settings(
             }
             continue;
         }
-        match save_format(pool, format, existing).await {
+        match upstream_import::save_format(pool, Library::Music, format, existing).await {
             Ok(id) => {
                 ids.custom_formats.insert(format.id, id);
                 log.done(format!(
@@ -502,34 +501,6 @@ async fn apply_definitions(
         }
     }
     Ok(())
-}
-
-async fn save_format(
-    pool: &PgPool,
-    format: &SonarrCustomFormat,
-    existing: Option<i32>,
-) -> Result<i32, String> {
-    let specifications = format
-        .specifications
-        .iter()
-        .map(|specification| specification.to_specification_in(Library::Music))
-        .collect::<Result<Vec<_>, _>>()?;
-    let ours = CustomFormat {
-        id: existing.unwrap_or(0),
-        name: format.name.clone(),
-        include_when_renaming: format.include_when_renaming,
-        specifications,
-    };
-    let saved = match existing {
-        Some(id) => profiles::update_format_in(pool, Library::Music, &ours)
-            .await
-            .map(|_| id),
-        None => profiles::insert_format_in(pool, Library::Music, &ours).await,
-    };
-    saved.map_err(|error| match error {
-        SaveFormatError::NameTaken => "a format with this name already exists".to_owned(),
-        SaveFormatError::Database(error) => error.to_string(),
-    })
 }
 
 async fn save_profile(
@@ -662,13 +633,7 @@ async fn apply_root_folders(
         if item.action != Action::Create {
             continue;
         }
-        let mut default_tags: Vec<i32> = folder
-            .default_tags
-            .iter()
-            .filter_map(|tag| ids.tags.get(tag).copied())
-            .collect();
-        default_tags.sort_unstable();
-        default_tags.dedup();
+        let default_tags = upstream_import::mapped_ids(&folder.default_tags, &ids.tags);
         let settings = MusicRootFolderSettings {
             name: folder.name.trim().to_owned(),
             default_metadata_profile_id: ids
@@ -709,31 +674,7 @@ async fn apply_delay_profiles(
             continue;
         }
         let default = profile.id == 1;
-        let mut tags: Vec<i32> = profile
-            .tags
-            .iter()
-            .filter_map(|tag| ids.tags.get(tag).copied())
-            .collect();
-        tags.sort_unstable();
-        tags.dedup();
-        let ours = DelayProfile {
-            id: if default {
-                profiles::DEFAULT_DELAY_PROFILE
-            } else {
-                0
-            },
-            // Lidarr requires one; a row with neither keeps usenet on.
-            enable_usenet: profile.enable_usenet || !profile.enable_torrent,
-            enable_torrent: profile.enable_torrent,
-            preferred_protocol: profile.preferred_protocol.to_owned(),
-            usenet_delay: profile.usenet_delay,
-            torrent_delay: profile.torrent_delay,
-            order: 0,
-            bypass_if_highest_quality: profile.bypass_if_highest_quality,
-            bypass_if_above_custom_format_score: profile.bypass_if_above_custom_format_score,
-            minimum_custom_format_score: profile.minimum_custom_format_score,
-            tags: if default { Vec::new() } else { tags },
-        };
+        let ours = upstream_import::delay_profile(profile, &ids.tags);
         let saved = if default {
             music::update_music_delay_profile(pool, &ours)
                 .await
@@ -768,13 +709,7 @@ async fn apply_release_profiles(
         if item.action != Action::Create {
             continue;
         }
-        let mut tags: Vec<i32> = profile
-            .tags
-            .iter()
-            .filter_map(|tag| ids.tags.get(tag).copied())
-            .collect();
-        tags.sort_unstable();
-        tags.dedup();
+        let tags = upstream_import::mapped_ids(&profile.tags, &ids.tags);
         // `Some(0)` is any indexer; `None` one that didn't come.
         let indexer = if profile.indexer_id > 0 {
             indexer_ids.get(&profile.indexer_id).copied()

@@ -50,4 +50,5 @@ pub mod server;
 pub mod sonarr_import;
 pub mod ui;
 pub mod upstream_hash;
+pub(crate) mod upstream_import;
 pub mod write_sandbox;

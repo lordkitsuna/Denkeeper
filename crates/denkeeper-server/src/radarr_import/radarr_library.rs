@@ -26,6 +26,7 @@ use crate::movie_collections::queued;
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
 use crate::sonarr_import::import_plan::Action;
+use crate::upstream_import;
 
 /// A movie or collection staged for adding (D194, 22c), with Radarr's
 /// settings as Denkeeper's ids.
@@ -125,16 +126,6 @@ pub async fn stage_movie_library(
                 Some(*id)
             }
         };
-    let tags_of = |radarr: &[i32]| -> Vec<i32> {
-        let mut tags: Vec<i32> = radarr
-            .iter()
-            .filter_map(|tag| ids.tags.get(tag).copied())
-            .collect();
-        tags.sort_unstable();
-        tags.dedup();
-        tags
-    };
-
     let collections: Vec<_> = data
         .collections
         .iter()
@@ -182,7 +173,7 @@ pub async fn stage_movie_library(
             name: planned.item.name.clone(),
             movie: movie.clone(),
             quality_profile_id,
-            tags: tags_of(&movie.tags),
+            tags: upstream_import::mapped_ids(&movie.tags, &ids.tags),
             file: data
                 .movie_files
                 .iter()
@@ -208,7 +199,7 @@ pub async fn stage_movie_library(
             quality_profile_id,
             minimum_availability: collection.minimum_availability.to_owned(),
             root_folder_path: disk::clean_path(&collection.root_folder_path),
-            tags: tags_of(&collection.tags),
+            tags: upstream_import::mapped_ids(&collection.tags, &ids.tags),
         }));
     }
     Ok(staged)
