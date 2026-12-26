@@ -24,9 +24,9 @@ use denkeeper_profiles::music_profiles::music_quality_model;
 use denkeeper_profiles::quality_profile::QualityProfile;
 use serde_json::{Map, Value};
 
-use crate::import::file_attributes::{after_placing, missing_folders};
+use crate::import::file_attributes::after_placing;
 use crate::import::recycle_bin::recycle_file;
-use crate::import::transfer::{self, Mode};
+use crate::import::transfer::{self, Mode, Staged};
 use crate::music_import::music_extras::{
     TrackExtrasSource, import_track_extras, recycle_extras_of_deleted, recycle_music_extras,
 };
@@ -493,19 +493,15 @@ async fn import_one(
         )
         .await));
     }
-    let placed = {
-        let (source, destination, artist_path) =
-            (source.clone(), destination.clone(), artist_path.clone());
-        let mode = transfer_mode(context.options, &source);
-        tokio::task::spawn_blocking(move || {
-            let made = missing_folders(&artist_path, &destination);
-            transfer::place(&source, &destination, mode).map(|temporary| (temporary, made))
-        })
-        .await
-        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-    };
-    let (temporary, made_folders) = match placed {
-        Ok(placed) => placed,
+    let placed = Staged::stage(
+        &artist_path,
+        &source,
+        &destination,
+        transfer_mode(context.options, &source),
+    )
+    .await;
+    let staged = match placed {
+        Ok(staged) => staged,
         Err(error) => {
             tracing::warn!(path = %source.display(), %error, "couldn't import track");
             return Ok(Err(
@@ -530,14 +526,9 @@ async fn import_one(
             .map(|info| info.release_title.as_str()),
         &file.path,
     ));
-    let (file_id, old_extras, transaction) =
-        match record_import(pool, context, decision, &record, &old_files).await {
-            Ok(recorded) => recorded,
-            Err(error) => {
-                transfer::abandon(&temporary);
-                return Err(error);
-            }
-        };
+    let (file_id, old_extras, transaction) = staged
+        .recorded(record_import(pool, context, decision, &record, &old_files))
+        .await?;
     let bin = context.settings.recycle_bin.clone();
     let (same_name, old_paths): (Vec<PathBuf>, Vec<PathBuf>) = old_files
         .iter()
@@ -548,19 +539,16 @@ async fn import_one(
     // import is never recorded without its file in place. One of the same
     // name is set aside first, so it isn't overwritten, and recycled after
     // the commit (D181).
-    let named = {
-        let destination = destination.clone();
-        let set_aside = !same_name.is_empty();
-        tokio::task::spawn_blocking(move || {
-            transfer::take_name(&temporary, &destination, set_aside)
-        })
-        .await
-        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-    };
+    let named = staged
+        .name_and_commit(
+            !same_name.is_empty(),
+            transaction,
+            "imported track file in place but not recorded",
+        )
+        .await?;
     let aside = match named {
         Ok(aside) => aside,
         Err(error) => {
-            drop(transaction);
             tracing::warn!(path = %destination.display(), %error, "couldn't name imported track");
             return Ok(Err(
                 if error.kind() == std::io::ErrorKind::PermissionDenied {
@@ -571,13 +559,7 @@ async fn import_one(
             ));
         }
     };
-    if let Err(error) = transaction.commit().await {
-        tracing::error!(path = %destination.display(), %error, "imported track file in place but not recorded");
-        if let Some(aside) = aside {
-            let _ = tokio::task::spawn_blocking(move || aside.restore()).await;
-        }
-        return Err(error);
-    }
+    let made_folders = staged.made_folders;
     loaded
         .replaced
         .entry(album_id)

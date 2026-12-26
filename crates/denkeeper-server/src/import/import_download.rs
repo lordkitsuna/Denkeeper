@@ -25,7 +25,7 @@ use crate::import::media_files::{FoundFile, list_downloaded_video_files, list_ot
 use crate::import::rejected_files;
 use crate::import::scene_name;
 use crate::import::script_import::{self, ScriptDecision, ScriptOutput};
-use crate::import::transfer::{self, Mode};
+use crate::import::transfer::{self, Mode, Staged};
 use crate::naming_inputs;
 use crate::notifications::notice_builder;
 use crate::search::series_judge::SeriesJudge;
@@ -667,20 +667,9 @@ impl Placement<'_> {
                 .import_scripted(pool, decision, output, &relative_path, &replaced)
                 .await;
         }
-        let placed = {
-            let (source, destination) = (source.clone(), destination.clone());
-            let series_folder = series_folder.clone();
-            tokio::task::spawn_blocking(move || {
-                // The folders this import makes get the permissions (D93).
-                let made =
-                    crate::import::file_attributes::missing_folders(&series_folder, &destination);
-                transfer::place(&source, &destination, mode).map(|temporary| (temporary, made))
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-        };
-        let (temporary, made_folders) = match placed {
-            Ok(placed) => placed,
+        // The folders this import makes get the permissions (D93).
+        let staged = match Staged::stage(&series_folder, &source, &destination, mode).await {
+            Ok(staged) => staged,
             Err(error) => {
                 return Ok(Err(format!(
                     "Couldn't place the file in {}: {error}",
@@ -696,14 +685,9 @@ impl Placement<'_> {
         } else {
             library::episode_files_extras(pool, &replaced_ids).await?
         };
-        let recorded = self.record(pool, decision, &relative_path, &replaced).await;
-        let (file_id, transaction) = match recorded {
-            Ok(recorded) => recorded,
-            Err(error) => {
-                transfer::abandon(&temporary);
-                return Err(error);
-            }
-        };
+        let (file_id, transaction) = staged
+            .recorded(self.record(pool, decision, &relative_path, &replaced))
+            .await?;
         let extras_bin = media.recycle_bin.clone();
         let old_series_folder = PathBuf::from(&self.series_path);
         let (same_name, old): (Vec<PathBuf>, Vec<PathBuf>) = replaced
@@ -712,32 +696,23 @@ impl Placement<'_> {
             .partition(|path| *path == destination);
         // The file takes its name before the record is committed, so an
         // import is never recorded without its file in place.
-        let named = {
-            let destination = destination.clone();
-            let set_aside = !same_name.is_empty();
-            tokio::task::spawn_blocking(move || {
-                transfer::take_name(&temporary, &destination, set_aside)
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-        };
+        let named = staged
+            .name_and_commit(
+                !same_name.is_empty(),
+                transaction,
+                "imported file in place but not recorded",
+            )
+            .await?;
         let aside = match named {
             Ok(aside) => aside,
             Err(error) => {
-                drop(transaction);
                 return Ok(Err(format!(
                     "Couldn't name the file {}: {error}",
                     destination.display()
                 )));
             }
         };
-        if let Err(error) = transaction.commit().await {
-            tracing::error!(path = %destination.display(), %error, "imported file in place but not recorded");
-            if let Some(aside) = aside {
-                let _ = tokio::task::spawn_blocking(move || aside.restore()).await;
-            }
-            return Err(error);
-        }
+        let made_folders = staged.made_folders;
         let finished = tokio::task::spawn_blocking(move || {
             transfer::remove_moved_source(&source, &destination, mode);
             // The replaced file of the same name to the recycle bin, now

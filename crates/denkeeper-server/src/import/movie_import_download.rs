@@ -28,7 +28,7 @@ use crate::import::media_files::{FoundFile, list_downloaded_video_files};
 use crate::import::movie_import_decision::{
     MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
 };
-use crate::import::transfer;
+use crate::import::transfer::{self, Staged};
 use crate::movie_search::movie_release_search::{LoadedMovie, load_movie, load_movie_version};
 use crate::movie_search::movie_specs::flag_names;
 use crate::notifications::notice_builder;
@@ -524,26 +524,17 @@ impl Placement<'_> {
             .await));
         }
         let media = crate::media_settings::media_management(pool).await?;
-        let placed = {
-            let (source, destination) = (decision.file.path.clone(), destination.clone());
-            let (folder, mode) = (movie_path.clone(), self.mode);
-            tokio::task::spawn_blocking(move || {
-                // The folders this import makes get the permissions (D93).
-                let made = crate::import::file_attributes::missing_folders(&folder, &destination);
-                transfer::place(&source, &destination, mode).map(|temporary| (temporary, made))
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-        };
-        let (temporary, made_folders) = match placed {
-            Ok(placed) => placed,
-            Err(error) => {
-                return Ok(Err(format!(
-                    "Failed to import movie: {} ({error})",
-                    destination.display()
-                )));
-            }
-        };
+        // The folders this import makes get the permissions (D93).
+        let staged =
+            match Staged::stage(&movie_path, &decision.file.path, &destination, self.mode).await {
+                Ok(staged) => staged,
+                Err(error) => {
+                    return Ok(Err(format!(
+                        "Failed to import movie: {} ({error})",
+                        destination.display()
+                    )));
+                }
+            };
         // The replaced file's extras go to the recycle bin with it; their
         // rows go with its row.
         // A version's file has no extras of its own (D186).
@@ -553,16 +544,9 @@ impl Placement<'_> {
             .map(|old| old.id)
             .collect();
         let old_extras = crate::import::movie_extras::extras_to_recycle(pool, &old_ids).await?;
-        let (file_id, transaction) = match self
-            .record(pool, decision, &relative_path, old.as_ref())
-            .await
-        {
-            Ok(recorded) => recorded,
-            Err(error) => {
-                transfer::abandon(&temporary);
-                return Err(error);
-            }
-        };
+        let (file_id, transaction) = staged
+            .recorded(self.record(pool, decision, &relative_path, old.as_ref()))
+            .await?;
         let source = decision.file.path.clone();
         let mode = self.mode;
         let old_path = old.as_ref().map(|old| movie_path.join(&old.relative_path));
@@ -570,38 +554,30 @@ impl Placement<'_> {
         let old_subfolder = crate::import::recycle_bin::subfolder(&movie_path, &old_relative);
         let extras_folder = movie_path.clone();
         // Radarr's `MovieFolderCreatedEvent`: the import made the folder.
-        let made_movie_folder = made_folders.contains(&movie_path);
+        let made_movie_folder = staged.made_folders.contains(&movie_path);
         // The file takes its name before the record is committed, so an
         // import is never recorded without its file in place. Radarr's
         // `UpgradeMovieFile` recycles the old file (D54): one of the same
         // name is set aside before the rename, so it isn't overwritten,
         // and recycled after the commit (D181).
         let same_name = old_path.as_ref() == Some(&destination);
-        let named = {
-            let destination = destination.clone();
-            tokio::task::spawn_blocking(move || {
-                transfer::take_name(&temporary, &destination, same_name)
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
-        };
+        let named = staged
+            .name_and_commit(
+                same_name,
+                transaction,
+                "imported movie file in place but not recorded",
+            )
+            .await?;
         let aside = match named {
             Ok(aside) => aside,
             Err(error) => {
-                drop(transaction);
                 return Ok(Err(format!(
                     "Failed to import movie: {} ({error})",
                     destination.display()
                 )));
             }
         };
-        if let Err(error) = transaction.commit().await {
-            tracing::error!(path = %destination.display(), %error, "imported movie file in place but not recorded");
-            if let Some(aside) = aside {
-                let _ = tokio::task::spawn_blocking(move || aside.restore()).await;
-            }
-            return Err(error);
-        }
+        let made_folders = staged.made_folders;
         let _ = tokio::task::spawn_blocking(move || {
             transfer::remove_moved_source(&source, &destination, mode);
             if let Some(aside) = aside {

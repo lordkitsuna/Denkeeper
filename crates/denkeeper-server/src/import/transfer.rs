@@ -1,10 +1,14 @@
 //! Putting a file in the library (upstream's `EpisodeFileMovingService` and
 //! `DiskTransferService`; D28): placed under a temporary name first, given
-//! its name once the database has recorded it. Blocking functions.
+//! its name once the database has recorded it. Blocking functions, but
+//! for [`Staged`], whose steps run them on the blocking pool.
 
 use std::fs;
+use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use denkeeper_db::sqlx;
 
 /// How the file reaches the library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,6 +233,102 @@ pub fn remove_moved_source(source: &Path, destination: &Path, mode: Mode) {
 pub fn abandon(temporary: &Path) {
     if let Err(error) = fs::remove_file(temporary) {
         tracing::warn!(path = %temporary.display(), %error, "temporary import file not removed");
+    }
+}
+
+/// An import's file placed under its temporary name, the steps the
+/// series', movies' and music imports share up to the commit: placed,
+/// recorded (abandoned if the record fails), then named and committed
+/// together (D181).
+pub(crate) struct Staged {
+    temporary: PathBuf,
+    destination: PathBuf,
+    /// The folders from the root down to the destination's that placing
+    /// the file made; they get the permissions after (D93).
+    pub made_folders: Vec<PathBuf>,
+}
+
+impl Staged {
+    /// [`place`] on the blocking pool, the folders it makes under `root`
+    /// counted first.
+    ///
+    /// # Errors
+    /// [`place`]'s, or the blocking task's.
+    pub(crate) async fn stage(
+        root: &Path,
+        source: &Path,
+        destination: &Path,
+        mode: Mode,
+    ) -> io::Result<Self> {
+        let (root, source, destination) = (
+            root.to_path_buf(),
+            source.to_path_buf(),
+            destination.to_path_buf(),
+        );
+        tokio::task::spawn_blocking(move || {
+            let made_folders = crate::import::file_attributes::missing_folders(&root, &destination);
+            place(&source, &destination, mode).map(|temporary| Self {
+                temporary,
+                destination,
+                made_folders,
+            })
+        })
+        .await
+        .unwrap_or_else(|error| Err(io::Error::other(error)))
+    }
+
+    /// Awaits the import's record; when it fails, the placed file is
+    /// abandoned.
+    ///
+    /// # Errors
+    /// The record's.
+    pub(crate) async fn recorded<T, F>(&self, record: F) -> Result<T, sqlx::Error>
+    where
+        F: Future<Output = Result<T, sqlx::Error>>,
+    {
+        let recorded = record.await;
+        if recorded.is_err() {
+            abandon(&self.temporary);
+        }
+        recorded
+    }
+
+    /// The file takes its name ([`take_name`], setting aside one there
+    /// with `set_aside_old`), then the record commits. `Ok(Err(..))` when
+    /// the name couldn't be taken: the transaction is rolled back and
+    /// nothing of the import is left. The set-aside file, if any, is the
+    /// caller's to recycle.
+    ///
+    /// # Errors
+    /// The commit's, logged with `not_recorded` after the set-aside file
+    /// is put back.
+    pub(crate) async fn name_and_commit(
+        &self,
+        set_aside_old: bool,
+        transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+        not_recorded: &'static str,
+    ) -> Result<io::Result<Option<SetAside>>, sqlx::Error> {
+        let named = {
+            let (temporary, destination) = (self.temporary.clone(), self.destination.clone());
+            tokio::task::spawn_blocking(move || take_name(&temporary, &destination, set_aside_old))
+                .await
+                .unwrap_or_else(|error| Err(io::Error::other(error)))
+        };
+        let aside = match named {
+            Ok(aside) => aside,
+            Err(error) => {
+                drop(transaction);
+                return Ok(Err(error));
+            }
+        };
+        if let Err(error) = transaction.commit().await {
+            tracing::error!(path = %self.destination.display(), %error, "{not_recorded}");
+            if let Some(aside) = aside {
+                let _ = tokio::task::spawn_blocking(move || aside.restore()).await;
+            }
+            return Err(error);
+        }
+        Ok(Ok(aside))
     }
 }
 
