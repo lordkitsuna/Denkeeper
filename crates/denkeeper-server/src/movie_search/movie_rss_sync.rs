@@ -217,7 +217,54 @@ async fn judge_and_process(
 /// # Errors
 /// The database's.
 pub async fn movie_rss_releases(pool: &PgPool) -> Result<Vec<MovieDecision>, sqlx::Error> {
-    let feeds = fetch_movie_feeds(pool).await?;
-    let (decisions, _) = rss_decisions(pool, feeds.releases).await?;
+    let releases = fetch_movie_first_pages(pool).await?;
+    let (decisions, _) = rss_decisions(pool, releases).await?;
     Ok(decisions)
+}
+
+/// The first page of every RSS-enabled movie indexer's feed, at once, for
+/// a look at the feeds: no paging back to a mark (D192), as music's
+/// `fetch_music_feeds`. One failing is logged and skipped.
+async fn fetch_movie_first_pages(
+    pool: &PgPool,
+) -> Result<Vec<(MovieSource, ReleaseInfo)>, sqlx::Error> {
+    let mut tasks = JoinSet::new();
+    for row in rss_indexers(pool).await? {
+        let pool = pool.clone();
+        tasks.spawn(async move {
+            let definition = &row.definition;
+            let source = movie_source(&row);
+            let indexer = match client_cache::movie_indexer(
+                row.id,
+                &definition.implementation,
+                &definition.settings,
+            ) {
+                Ok(indexer) => indexer,
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
+                    return Vec::new();
+                }
+            };
+            let outcome = indexer.fetch_recent_movies().await;
+            crate::search::indexer_health::record(&pool, row.id, &definition.name, &outcome).await;
+            match outcome {
+                Ok(releases) => releases
+                    .into_iter()
+                    .map(|release| (source.clone(), release))
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "RSS feed failed");
+                    Vec::new()
+                }
+            }
+        });
+    }
+    let mut releases = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok(found) => releases.extend(found),
+            Err(error) => tracing::error!(%error, "RSS task failed"),
+        }
+    }
+    Ok(releases)
 }

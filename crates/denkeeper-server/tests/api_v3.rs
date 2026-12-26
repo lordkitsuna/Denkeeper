@@ -6211,6 +6211,65 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_look_at_the_movie_feeds_fetches_one_page(pool: PgPool) {
+    let app = app(pool.clone(), None);
+    let fake = indexer_support::FakeIndexer::start().await;
+    fake.with(|state| {
+        // Pages of two: the four-item feed is a full page, so a sync with
+        // an old mark would page on.
+        state.caps = MOVIE_CAPS.replace(r#"max="100" default="100""#, r#"max="2" default="2""#);
+        state.feed = MOVIE_FEED.to_owned();
+    });
+    let settings = json!({"baseUrl": fake.base_url(), "apiPath": "/api", "apiKey": "movie-key",
+                          "categories": [2000]});
+    let indexer = denkeeper_db::indexers::insert_indexer(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::indexers::IndexerDefinition {
+            name: "Usenet films".to_owned(),
+            implementation: "Newznab".to_owned(),
+            config_contract: "NewznabSettings".to_owned(),
+            settings: settings.as_object().unwrap().clone(),
+            enable_rss: true,
+            enable_automatic_search: true,
+            enable_interactive_search: true,
+            protocol: "usenet".to_owned(),
+            priority: 25,
+            season_search_maximum_single_episode_age: 0,
+            download_client_id: None,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let old = denkeeper_db::indexers::RssSyncRelease {
+        // Whole seconds: PostgreSQL keeps microseconds.
+        publish_date: chrono::DateTime::from_timestamp(1_451_606_400, 0).unwrap(),
+        guid: "long-ago".to_owned(),
+    };
+    denkeeper_db::indexers::record_rss_release(&pool, indexer, &old)
+        .await
+        .unwrap();
+
+    let feeds = send(&app, "GET", "/api/v3/release", None).await;
+    assert_eq!(feeds.status, StatusCode::OK, "{}", feeds.body);
+    let pages = fake
+        .requests()
+        .into_iter()
+        .filter(|query| !query.contains("t=caps"))
+        .count();
+    assert_eq!(
+        pages, 1,
+        "a look at the feeds pages back to the mark (D192)"
+    );
+    let kept = denkeeper_db::indexers::last_rss_release(&pool, indexer)
+        .await
+        .unwrap();
+    assert_eq!(kept, Some(old), "a look at the feeds moves no mark");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     let spec = Spec::load();
     let tmdb = FakeTmdb::start().await;
