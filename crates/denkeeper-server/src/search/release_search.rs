@@ -856,8 +856,35 @@ pub fn decide(
             format!("Not enough seeders: {seeders}. Minimum seeders: {minimum}"),
         ));
     }
+    if let Some(judge) = judge.filter(|_| decision.download_allowed)
+        && disk_checks_run(&decision.rejections)
+    {
+        let episodes: Vec<&EpisodeView> = decision
+            .episode_ids
+            .iter()
+            .filter_map(|id| judge.episodes.get(id))
+            .collect();
+        let missing = judge.missing_files.as_ref();
+        let deleted = release_specs::deleted_episode_file(context.mode, &episodes, missing);
+        if let Some((reason, message)) = deleted {
+            decision.rejections.push(Rejection {
+                reason,
+                message,
+                temporary: true,
+            });
+        }
+    }
     decision.parsed = Some(parsed);
     decision
+}
+
+/// Upstream runs its disk specifications only when no other rejected the
+/// release. Free space, one of them, runs with the others here, so its
+/// rejection doesn't count.
+fn disk_checks_run(rejections: &[Rejection]) -> bool {
+    rejections
+        .iter()
+        .all(|rejection| rejection.reason == "minimumFreeSpace")
 }
 
 /// Upstream's `DeDupeDecisions` for the shows ([`dedupe_by`]).
@@ -1394,6 +1421,21 @@ mod tests {
             guids(&ignored),
             ["plain", "proper"],
             "equal under do not prefer: the order they came in"
+        );
+    }
+
+    #[test]
+    fn disk_checks_run_only_when_nothing_else_rejects() {
+        assert!(disk_checks_run(&[]), "nothing rejected");
+        let space = Rejection::permanent("minimumFreeSpace", String::new());
+        assert!(
+            disk_checks_run(std::slice::from_ref(&space)),
+            "free space is a disk check too"
+        );
+        let blocked = Rejection::permanent("blocklisted", String::new());
+        assert!(
+            !disk_checks_run(&[space, blocked]),
+            "another check rejected"
         );
     }
 

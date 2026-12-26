@@ -12404,6 +12404,69 @@ async fn a_pushed_torrent_needs_its_indexers_minimum_seeders(pool: PgPool) {
     );
 }
 
+/// Upstream's `RssSync/DeletedEpisodeFileSpecification`: with deleted
+/// episodes unmonitored, a release for an episode whose file is recorded
+/// but gone from disk waits for the disk scan.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_pushed_release_waits_while_its_episodes_file_is_missing(pool: PgPool) {
+    let (show, app, transmission, _fake) = automatic_setup(&pool).await;
+    let disk = tempfile::tempdir().unwrap();
+    let folder = disk.path().join("Possible Agents");
+    std::fs::create_dir_all(folder.join("Season 1")).unwrap();
+    sqlx::query("UPDATE series SET path = $1 WHERE id = $2")
+        .bind(folder.to_str().unwrap())
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"autoUnmonitorPreviouslyDownloadedEpisodes": true}),
+    )
+    .await
+    .unwrap();
+    let push = |hash: u32| {
+        json!({
+            "title": "Possible.Agents.S01E01.1080p.WEB-DL-GRP",
+            "magnetUrl": format!("magnet:?xt=urn:btih:{hash:040x}&dn=x"),
+            "protocol": "torrent",
+            "publishDate": "2026-12-15T09:00:00Z",
+            "seeders": 20,
+            "leechers": 3,
+            "indexer": "Jackett tracker",
+        })
+    };
+
+    let waiting = send(&app, "POST", "/api/v5/release/push", Some(push(1))).await;
+    assert_eq!(waiting.status, StatusCode::OK, "{}", waiting.body);
+    let decision = &waiting.body["decision"];
+    assert_eq!(decision["temporarilyRejected"], true, "{}", waiting.body);
+    assert_eq!(
+        decision["rejections"][0]["reason"], "episodeNotMonitored",
+        "{}",
+        waiting.body
+    );
+    assert_eq!(
+        decision["rejections"][0]["message"],
+        "Episode is not monitored"
+    );
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "not grabbed: {:?}",
+        transmission.calls("torrent-add")
+    );
+
+    std::fs::write(folder.join("Season 1/s01e01.mkv"), b"video").unwrap();
+    let grabbed = send(&app, "POST", "/api/v5/release/push", Some(push(2))).await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    assert_eq!(
+        grabbed.body["decision"]["approved"], true,
+        "the file is back: {}",
+        grabbed.body
+    );
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn xem_names_are_the_series_alternate_titles(pool: PgPool) {
     let spec = Spec::load();

@@ -2,9 +2,9 @@
 //! loaded once per search or RSS sync (D24, D25).
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
-
 use denkeeper_db::blocklist::BlocklistEntry;
 use denkeeper_db::downloads::TrackedDownload;
 use denkeeper_db::history;
@@ -57,6 +57,10 @@ pub struct SeriesJudge {
     /// The series folder's free space and the minimum to keep, unless the
     /// check is skipped or the space unknown (D94).
     pub free_space: Option<crate::search::release_specs::FreeSpace>,
+    /// The ids of the version's files recorded but not on disk, looked for
+    /// only with "Unmonitor Deleted Episodes" on; `None` otherwise
+    /// (upstream's `RssSync/DeletedEpisodeFileSpecification`).
+    pub missing_files: Option<HashSet<i32>>,
     /// "Episode Title Required" with the naming settings it reads; `None`
     /// when it is "never" (D94).
     pub episode_title: Option<EpisodeTitleRule>,
@@ -173,6 +177,7 @@ impl SeriesJudge {
         let mut file_release_groups = HashMap::new();
         let mut file_scores = HashMap::new();
         let mut file_dates = HashMap::new();
+        let mut paths = Vec::new();
         for file in files {
             file_dates.insert(file.id, file.date_added);
             let quality = profile_specs::file_quality(&file.quality);
@@ -184,6 +189,7 @@ impl SeriesJudge {
             if let Some(group) = file.release_group {
                 file_release_groups.insert(file.id, group);
             }
+            paths.push((file.id, file.relative_path));
         }
         let own_queue: Vec<i32> = queue
             .iter()
@@ -279,6 +285,19 @@ impl SeriesJudge {
         } else {
             None
         };
+        // Upstream's `RssSync/DeletedEpisodeFileSpecification` asks the disk.
+        let location = if media.auto_unmonitor_previously_downloaded_episodes {
+            library::series_location(pool, series_id).await?
+        } else {
+            None
+        };
+        let missing_files = match location {
+            Some((folder, _)) => {
+                let task = tokio::task::spawn_blocking(move || gone_files(&folder, &paths));
+                Some(task.await.unwrap_or_default())
+            }
+            None => None,
+        };
         let episode_title = match media.episode_title_required.as_str() {
             "never" => None,
             required => Some(EpisodeTitleRule {
@@ -289,6 +308,7 @@ impl SeriesJudge {
         Ok(Some(Self {
             episode_title,
             free_space,
+            missing_files,
             propers,
             season_pack_upgrade,
             pending,
@@ -510,6 +530,17 @@ pub fn indexer_flags_of(text: &str) -> Option<i32> {
         .try_fold(0, |flags, bit| bit.map(|bit| flags | bit))
 }
 
+/// The ids of `files` (id, path relative to `folder`) that aren't on
+/// disk. Blocking: call it off the runtime.
+fn gone_files(folder: &str, files: &[(i32, String)]) -> HashSet<i32> {
+    let folder = Path::new(folder);
+    files
+        .iter()
+        .filter(|(_, relative)| !folder.join(relative).is_file())
+        .map(|(id, _)| *id)
+        .collect()
+}
+
 /// The titles of `ids` among the series' episodes.
 pub fn episode_titles<'a>(episodes: &'a HashMap<i32, EpisodeView>, ids: &[i32]) -> Vec<&'a str> {
     ids.iter()
@@ -580,6 +611,24 @@ mod tests {
             seeders: None,
             peers: None,
         }
+    }
+
+    #[test]
+    fn gone_files_are_the_ones_not_on_disk() {
+        let disk = tempfile::tempdir().unwrap();
+        let folder = disk.path().to_str().unwrap().to_owned();
+        std::fs::create_dir(disk.path().join("Season 1")).unwrap();
+        std::fs::write(disk.path().join("Season 1/s01e01.mkv"), b"video").unwrap();
+        let files = [
+            (1, "Season 1/s01e01.mkv".to_owned()),
+            (2, "Season 1/s01e02.mkv".to_owned()),
+            (3, "Season 1".to_owned()),
+        ];
+        assert_eq!(
+            gone_files(&folder, &files),
+            HashSet::from([2, 3]),
+            "a folder isn't the file"
+        );
     }
 
     #[test]

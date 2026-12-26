@@ -1,8 +1,10 @@
 //! The decision engine's specifications that need no quality profile
 //! (upstream's `FullSeason`, `RawDisk`, `NotSample`, `MultiSeason`,
-//! `SeasonPackOnly`, `RssSync/MonitoredEpisode` and `RssSync/IndexerTag`;
-//! D25), and the
+//! `SeasonPackOnly`, `RssSync/MonitoredEpisode`, `RssSync/IndexerTag` and
+//! `RssSync/DeletedEpisodeFile`; D25), and the
 //! release profiles' `ReleaseRestrictions` and `AirDate` (D40).
+
+use std::collections::HashSet;
 
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::client_settings::IndexerSettings;
@@ -222,6 +224,28 @@ pub fn minimum_age(facts: &ReleaseFacts<'_>) -> Option<String> {
         facts.indexer_settings.minimum_age,
         facts.now - facts.publish_date,
     )
+}
+
+/// Upstream's `RssSync/DeletedEpisodeFileSpecification` (temporary, one
+/// of the disk checks): in RSS, with "Unmonitor Deleted Episodes" on, a
+/// release waits while one of its episodes' files is recorded but gone
+/// from disk; the next disk scan unmonitors the episode. `missing` holds
+/// the ids of the series' files not on disk, `None` with the setting off.
+#[must_use]
+pub fn deleted_episode_file(
+    mode: Mode,
+    episodes: &[&EpisodeView],
+    missing: Option<&HashSet<i32>>,
+) -> Option<Failure> {
+    let missing = missing?;
+    if mode != Mode::Rss {
+        return None;
+    }
+    episodes
+        .iter()
+        .filter_map(|episode| episode.episode_file_id)
+        .any(|file| missing.contains(&file))
+        .then(|| ("episodeNotMonitored", "Episode is not monitored".to_owned()))
 }
 
 /// Upstream's `SizeSuffix` (binary units, one decimal).
@@ -455,6 +479,59 @@ mod tests {
         assert_eq!(reasons(&release), ["mustContainMissing"]);
         release.title = "Show.S01E01.720p.WEB-GRP";
         assert!(reasons(&release).is_empty());
+    }
+
+    #[test]
+    fn rss_waits_for_files_missing_from_disk() {
+        // Upstream's RssSync/DeletedEpisodeFileSpecificationFixture.
+        let mut first = episode(1, true, Some(3));
+        first.episode_file_id = Some(1);
+        let mut second = episode(2, true, Some(3));
+        second.episode_file_id = Some(2);
+        let single = [&first];
+        let double = [&first, &second];
+        let none_missing = HashSet::new();
+        let first_missing = HashSet::from([1]);
+        let second_missing = HashSet::from([2]);
+        assert_eq!(
+            deleted_episode_file(Mode::Rss, &single, None),
+            None,
+            "unmonitoring deleted episodes is off"
+        );
+        let search = Mode::Search {
+            monitored_only: true,
+            user_invoked: false,
+        };
+        assert_eq!(
+            deleted_episode_file(search, &single, Some(&first_missing)),
+            None,
+            "searches don't check"
+        );
+        assert_eq!(
+            deleted_episode_file(Mode::Interactive, &single, Some(&first_missing)),
+            None,
+            "interactive searches don't check"
+        );
+        assert_eq!(
+            deleted_episode_file(Mode::Rss, &single, Some(&none_missing)),
+            None,
+            "the file exists"
+        );
+        assert_eq!(
+            deleted_episode_file(Mode::Rss, &single, Some(&first_missing)),
+            Some(("episodeNotMonitored", "Episode is not monitored".to_owned()))
+        );
+        assert_eq!(
+            deleted_episode_file(Mode::Rss, &double, Some(&none_missing)),
+            None,
+            "both files exist"
+        );
+        assert_eq!(
+            deleted_episode_file(Mode::Rss, &double, Some(&second_missing))
+                .map(|(reason, _)| reason),
+            Some("episodeNotMonitored"),
+            "one of the files is missing"
+        );
     }
 
     #[test]
