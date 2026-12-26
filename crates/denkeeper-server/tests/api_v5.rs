@@ -4449,6 +4449,67 @@ async fn anime_seasons_fall_back_to_uncovered_episodes(pool: PgPool) {
     );
 }
 
+/// Upstream's `CutoffNotMet` reads the file's custom format score: a file
+/// at the cutoff quality whose score meets the cutoff score isn't wanted,
+/// so the anime season search leaves its episode out.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_file_meeting_the_cutoff_score_isnt_searched_again(pool: PgPool) {
+    let (show, app, _transmission, fake) = automatic_setup(&pool).await;
+    make_anime(&pool, show.series).await;
+    // S01E01's file is HDTV-720p from GRP: the cutoff quality, and a
+    // format scoring the cutoff score.
+    sqlx::query("UPDATE episode_files SET quality = $2 WHERE id = $1")
+        .bind(show.file)
+        .bind(json!({"quality": {"id": 4}, "revision": {"version": 1, "real": 0}}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let format = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(group_format("Ours", "^GRP$")),
+    )
+    .await;
+    assert_eq!(format.status, StatusCode::CREATED, "{}", format.body);
+    let mut profile = send(&app, "GET", "/api/v5/qualityprofile/1", None)
+        .await
+        .body;
+    for item in profile["formatItems"].as_array_mut().unwrap() {
+        item["score"] = json!(10);
+    }
+    profile["upgradeAllowed"] = json!(true);
+    profile["cutoff"] = json!(4);
+    profile["cutoffFormatScore"] = json!(10);
+    let saved = send(&app, "PUT", "/api/v5/qualityprofile/1", Some(profile)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item("two", "[GRP] Possible Agents - 02 [1080p]", 9)]);
+    });
+    denkeeper_server::search::search_commands::season_search(
+        &pool,
+        &command(
+            "SeasonSearch",
+            json!({"seriesId": show.series, "seasonNumber": 1}),
+        ),
+    )
+    .await
+    .unwrap();
+    let queries: Vec<String> = fake
+        .requests()
+        .into_iter()
+        .filter(|query| !query.contains("t=caps"))
+        .collect();
+    assert!(
+        queries.iter().any(|query| query.contains("q=03")),
+        "episode 3 is still wanted: {queries:?}"
+    );
+    assert!(
+        !queries.iter().any(|query| query.contains("q=01")),
+        "episode 1's file meets the cutoff and its score: {queries:?}"
+    );
+}
+
 /// The show as anime, with the indexer searching an anime category.
 async fn make_anime(pool: &PgPool, series: i32) {
     sqlx::query("UPDATE series SET series_type = 'anime' WHERE id = $1")

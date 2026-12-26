@@ -368,20 +368,22 @@ impl SeriesJudge {
         release_hash(release).is_some_and(|hash| self.queued_elsewhere.contains(&hash))
     }
 
-    /// The file's quality is below the profile's cutoff, or there is no
-    /// file: the episode is still wanted.
+    /// The episode is still wanted: it has no file, or its file doesn't
+    /// meet the profile's cutoff (upstream's `CutoffNotMet`: the quality
+    /// below the cutoff, or the custom format score below the cutoff
+    /// score). A file whose quality can't be read isn't wanted again.
     #[must_use]
     pub fn wants(&self, episode: &EpisodeView) -> bool {
-        let Some(file) = episode
-            .episode_file_id
-            .and_then(|id| self.file_qualities.get(&id))
-        else {
-            return episode.episode_file_id.is_none();
+        let Some(file_id) = episode.episode_file_id else {
+            return true;
+        };
+        let Some(file) = self.file_qualities.get(&file_id) else {
+            return false;
         };
         self.profile.cutoff_not_met(
             denkeeper_profiles::upgradable::Scored {
                 quality: file,
-                format_score: 0,
+                format_score: self.file_score(file_id),
             },
             None,
         )
