@@ -3,6 +3,7 @@
 //! (it doesn't hold the download back) or rejected (it needs the user).
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -10,6 +11,7 @@ use chrono::{DateTime, Utc};
 use denkeeper_db::library::SeriesType;
 use denkeeper_db::library::{EpisodeView, StoredFile};
 use denkeeper_matching::episode_match::{MatchedEpisode, match_episodes};
+use denkeeper_matching::library::SeriesLibrary;
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::quality::{Quality, QualityModel};
 use denkeeper_parser::title_parser::parse_path;
@@ -364,6 +366,11 @@ pub fn rejection_reason(message: &str) -> (&'static str, bool) {
     {
         return ("episodeNotFoundInRelease", false);
     }
+    if message.contains("was unexpected considering the")
+        || message.contains("were unexpected considering the")
+    {
+        return ("episodeUnexpected", false);
+    }
     REASONS
         .iter()
         .find(|(prefix, _, _)| message.starts_with(prefix))
@@ -415,6 +422,12 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
         && in_multi_season_pack(context.download, context.folder)
         && let Some(reason) =
             multi_season_rejection(file_info, judge.info.series_type, &file.path, &episodes)
+    {
+        return rejected(reason);
+    }
+    if let Some(library) = judge.library.as_ref()
+        && let Some(reason) =
+            unexpected_for_folder(library, &judge.episodes, file_info, context.folder)
     {
         return rejected(reason);
     }
@@ -502,6 +515,44 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
         return rejected("Not enough free space".to_owned());
     }
     Outcome::Approved
+}
+
+/// Upstream's `MatchesFolderSpecification`: when the name of the folder
+/// the file is in maps to episodes, every episode the file's own name
+/// maps to must be one of them. Both are matched as a release is, so a
+/// season's episode 0 is found by title (upstream's
+/// `ParseSpecialEpisodeTitle`).
+fn unexpected_for_folder(
+    library: &SeriesLibrary,
+    episodes: &HashMap<i32, EpisodeView>,
+    file_info: Option<&ParsedEpisodeInfo>,
+    folder_info: Option<&ParsedEpisodeInfo>,
+) -> Option<String> {
+    let folder_info = folder_info?;
+    let file_info = file_info?;
+    let folder_ids = match_episodes(library, folder_info).episode_ids();
+    if folder_ids.is_empty() {
+        return None;
+    }
+    let file_ids = match_episodes(library, file_info).episode_ids();
+    let unexpected: Vec<String> = file_ids
+        .iter()
+        .filter(|id| !folder_ids.contains(id))
+        .filter_map(|id| episodes.get(id))
+        .map(|episode| format!("{}x{:02}", episode.season_number, episode.episode_number))
+        .collect();
+    match unexpected.as_slice() {
+        [] => None,
+        [one] => Some(format!(
+            "Episode {one} was unexpected considering the {} folder name",
+            folder_info.release_title
+        )),
+        many => Some(format!(
+            "Episodes {} were unexpected considering the {} folder name",
+            many.join(", "),
+            folder_info.release_title
+        )),
+    }
 }
 
 /// Upstream's `MultiSeasonPackSpecification.MaxFolderDepth`: how many
@@ -681,6 +732,10 @@ fn episode_title_missing(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use denkeeper_matching::library::Entry;
+    use denkeeper_matching::library::EpisodeContent;
+    use denkeeper_matching::library::OrderingData;
+    use denkeeper_matching::library::SeriesKind;
 
     /// Upstream's fixtures' multi-season pack.
     const PACK: &str = "Series.Title.S01-S03.1080p.BluRay.x264-RlsGrp";
@@ -863,6 +918,146 @@ mod tests {
             None,
             "the pack's own folder ends the search"
         );
+    }
+
+    /// Season 1 of six episodes and season 2 of two, ids `season * 10 +
+    /// episode`, in one aired ordering without absolute numbers (matching
+    /// counts those in aired order).
+    fn two_seasons() -> (SeriesLibrary, HashMap<i32, EpisodeView>) {
+        let numbers: Vec<(i32, i32)> = (1..=6)
+            .map(|number| (1, number))
+            .chain((1..=2).map(|number| (2, number)))
+            .collect();
+        let entries: Vec<Entry> = numbers
+            .iter()
+            .map(|&(season, number)| Entry {
+                episode_id: season * 10 + number,
+                part: 0,
+                season,
+                episode: number,
+                absolute: None,
+            })
+            .collect();
+        let library = SeriesLibrary {
+            series_id: 1,
+            kind: SeriesKind::Standard,
+            episodes: entries
+                .iter()
+                .map(|entry| EpisodeContent {
+                    id: entry.episode_id,
+                    title: None,
+                    air_date: None,
+                })
+                .collect(),
+            orderings: vec![OrderingData {
+                id: 1,
+                kind: "official".to_owned(),
+                provider: "tmdb".to_owned(),
+                name: "Aired".to_owned(),
+                is_display: true,
+                seasons: vec![(1, None), (2, None)],
+                entries,
+            }],
+        };
+        let views: HashMap<i32, EpisodeView> = numbers
+            .iter()
+            .map(|&(season, number)| {
+                let id = season * 10 + number;
+                (id, episode(id, season, number))
+            })
+            .collect();
+        (library, views)
+    }
+
+    /// The folder check for a file and a folder named so, in
+    /// [`two_seasons`].
+    fn folder_check(file: Option<&str>, folder: Option<&str>) -> Option<String> {
+        let (library, views) = two_seasons();
+        let file = file.map(parsed);
+        let folder = folder.map(parsed);
+        unexpected_for_folder(&library, &views, file.as_ref(), folder.as_ref())
+    }
+
+    #[test]
+    fn a_file_may_hold_what_its_folder_names() {
+        let file = "Series.Title.S01E01.720p.HDTV-Sonarr";
+        for folder in [
+            "Series.Title.S01E01.720p.HDTV-Sonarr",
+            "Series.Title.S01E01E02.720p.HDTV-Sonarr",
+            "Series.Title.S01.720p.HDTV-Sonarr",
+        ] {
+            assert_eq!(folder_check(Some(file), Some(folder)), None, "{folder}");
+        }
+        assert_eq!(
+            folder_check(
+                Some("[RlsGrp] Series Title - 01 [1080p]"),
+                Some("Series.Title.S01E01E02.720p.HDTV-Sonarr"),
+            ),
+            None,
+            "an absolute number maps into a standard-numbered folder"
+        );
+        assert_eq!(
+            folder_check(None, Some("Series.Title.S01E01.720p.HDTV-Sonarr")),
+            None,
+            "the file's name doesn't parse"
+        );
+        assert_eq!(
+            folder_check(Some(file), None),
+            None,
+            "the folder's name doesn't parse"
+        );
+        assert_eq!(
+            folder_check(Some(file), Some("Series.Title.S05.720p.HDTV-Sonarr")),
+            None,
+            "the folder's name maps to no episode"
+        );
+    }
+
+    #[test]
+    fn a_file_may_not_hold_what_its_folder_doesnt_name() {
+        let folder = "Series.Title.S01E01.720p.HDTV-Sonarr";
+        let found = folder_check(Some("Series.Title.S01E05.720p.HDTV-Sonarr"), Some(folder));
+        assert_eq!(
+            found,
+            Some(format!(
+                "Episode 1x05 was unexpected considering the {} folder name",
+                parsed(folder).release_title
+            )),
+            "another episode"
+        );
+        assert_eq!(
+            found.as_deref().map(rejection_reason),
+            Some(("episodeUnexpected", false)),
+            "upstream's reason"
+        );
+        let folder = "Series.Title.S01E01E02.720p.HDTV-Sonarr";
+        let found = folder_check(
+            Some("Series.Title.S01E05E06.720p.HDTV-Sonarr"),
+            Some(folder),
+        );
+        assert_eq!(
+            found,
+            Some(format!(
+                "Episodes 1x05, 1x06 were unexpected considering the {} folder name",
+                parsed(folder).release_title
+            )),
+            "other episodes"
+        );
+        assert_eq!(
+            found.as_deref().map(rejection_reason),
+            Some(("episodeUnexpected", false)),
+            "upstream's reason"
+        );
+        let other_season = Some("Series.Title.S02E01.720p.HDTV-Sonarr");
+        for folder in [
+            "Series.Title.S01.720p.HDTV-Sonarr",
+            "Series.Title.S01E01E02.720p.HDTV-Sonarr",
+        ] {
+            assert!(
+                folder_check(other_season, Some(folder)).is_some(),
+                "an episode of another season than {folder}'s"
+            );
+        }
     }
 
     #[test]
