@@ -11078,6 +11078,114 @@ async fn manual_import_places_what_was_picked(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn manual_import_stores_the_chosen_release_type(pool: PgPool) {
+    use denkeeper_server::import::manual_import::run_manual_import;
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(&library_folder).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let episodes = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let episode_id = |season: i64, number: i64| {
+        episodes
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|episode| episode["seasonNumber"] == season && episode["episodeNumber"] == number)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    std::fs::create_dir_all(format!("{root}/downloads")).unwrap();
+    let chosen = format!("{root}/downloads/Possible.Agents.S02E01.720p.HDTV.x264-GRP.mkv");
+    let parsed = format!("{root}/downloads/Possible.Agents.S02E02.720p.HDTV.x264-GRP.mkv");
+    std::fs::write(&chosen, b"video one").unwrap();
+    std::fs::write(&parsed, b"another video").unwrap();
+
+    // Upstream's `ManualImportFile.ReleaseType`: the chosen one is stored;
+    // `unknown` keeps the parsed one.
+    run_manual_import(
+        &pool,
+        &command(
+            "ManualImport",
+            json!({"files": [
+                {
+                    "path": chosen,
+                    "seriesId": show.series,
+                    "episodeIds": [episode_id(2, 1)],
+                    "releaseType": "seasonPack",
+                },
+                {
+                    "path": parsed,
+                    "seriesId": show.series,
+                    "episodeIds": [episode_id(2, 2)],
+                    "releaseType": "unknown",
+                },
+            ]}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let release_type_of = |size: usize| {
+        files
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["size"] == size)
+            .unwrap_or_else(|| panic!("no file of {size} bytes: {}", files.body))["releaseType"]
+            .clone()
+    };
+    assert_eq!(
+        release_type_of(b"video one".len()),
+        "seasonPack",
+        "the chosen release type is stored"
+    );
+    assert_eq!(
+        release_type_of(b"another video".len()),
+        "singleEpisode",
+        "unknown keeps the parsed release type"
+    );
+    let history = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/episode?episodeId={}&eventType=downloadFolderImported",
+            episode_id(2, 1)
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(
+        history.body[0]["data"]["releaseType"], "seasonPack",
+        "{}",
+        history.body
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
     use denkeeper_server::import::manual_import::run_manual_import;
     let show = library_with_show(&pool).await;

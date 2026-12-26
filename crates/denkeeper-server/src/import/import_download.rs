@@ -360,6 +360,7 @@ pub async fn import_download(
                     single_file,
                     extras_recursive: Path::new(&tracked.view.output_path).is_dir(),
                     version: version.as_ref(),
+                    release_type: None,
                 };
                 if crate::dry_run::active() {
                     let _ = place.import(pool, &decision, &stored).await?;
@@ -587,6 +588,11 @@ pub(crate) struct Placement<'a> {
     /// main ones with its ending, without extras, metadata files, the
     /// import script or connections' notices; `None` for the main one.
     pub version: Option<&'a library::SeriesVersionRow>,
+    /// The release type the user chose in a manual import (upstream's
+    /// `ManualImportFile.ReleaseType`), one of [`release_type_name`]'s
+    /// names; `None` keeps the parsed one, as upstream's
+    /// `LocalEpisode.ToEpisodeFile` does for `Unknown`.
+    pub release_type: Option<&'static str>,
 }
 
 impl Placement<'_> {
@@ -1282,8 +1288,9 @@ impl Placement<'_> {
             json!(decision.languages)
         };
         let release_group = parsed.and_then(|parsed| parsed.release_group.clone());
-        let release_type =
-            parsed.map_or("unknown", |parsed| release_type_name(parsed.release_type()));
+        let release_type = self.release_type.unwrap_or_else(|| {
+            parsed.map_or("unknown", |parsed| release_type_name(parsed.release_type()))
+        });
         let scene_name = self.scene_name(decision);
         let new = ImportedFile {
             series_id: self.judge.info.id,

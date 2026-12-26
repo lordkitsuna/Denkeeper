@@ -771,7 +771,23 @@ struct ImportFile {
     languages: Option<Vec<Value>>,
     release_group: Option<String>,
     indexer_flags: i32,
+    /// Upstream's `ReleaseType` name; a value that isn't one, or
+    /// `unknown`, keeps the parsed type.
+    release_type: Option<Value>,
     download_id: Option<String>,
+}
+
+impl ImportFile {
+    /// The release type chosen (upstream's `ManualImportFile.ReleaseType`);
+    /// `None` for none or `unknown`, which keep the parsed one (upstream's
+    /// `LocalEpisode.ToEpisodeFile`).
+    fn chosen_release_type(&self) -> Option<&'static str> {
+        self.release_type
+            .as_ref()
+            .and_then(Value::as_str)
+            .map(|name| release_type_static(name.trim()))
+            .filter(|name| *name != "unknown")
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -961,6 +977,7 @@ impl ManualImport<'_> {
                 .as_deref()
                 .is_some_and(|name| !name.trim().is_empty()),
             version: version.as_ref(),
+            release_type: file.chosen_release_type(),
         };
         let stored = stored_now.to_vec();
         placement.import(pool, &decision, &stored).await
@@ -1108,6 +1125,7 @@ pub async fn run_downloaded_episodes_scan(pool: &PgPool, command: &Command) -> H
                     ),
                     release_group: item.release_group,
                     indexer_flags: item.indexer_flags,
+                    release_type: None,
                     download_id: scan.download_id(),
                 });
             }
@@ -1306,5 +1324,29 @@ mod tests {
         assert_eq!(release_type_static("seasonPack"), "seasonPack");
         assert_eq!(release_type_static("SINGLEEPISODE"), "singleEpisode");
         assert_eq!(release_type_static("weird"), "unknown");
+    }
+
+    #[test]
+    fn a_chosen_release_type_unless_unknown() {
+        let file = |release_type: Option<Value>| ImportFile {
+            release_type,
+            ..ImportFile::default()
+        };
+        assert_eq!(
+            file(Some(Value::from("multiSeasonPack"))).chosen_release_type(),
+            Some("multiSeasonPack"),
+            "a known name is chosen"
+        );
+        assert_eq!(
+            file(Some(Value::from("unknown"))).chosen_release_type(),
+            None,
+            "unknown keeps the parsed type"
+        );
+        assert_eq!(
+            file(Some(Value::from(3))).chosen_release_type(),
+            None,
+            "not a name"
+        );
+        assert_eq!(file(None).chosen_release_type(), None, "none sent");
     }
 }
