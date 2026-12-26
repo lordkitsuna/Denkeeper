@@ -12714,9 +12714,22 @@ async fn a_tba_episode_title_holds_the_import_while_the_name_needs_it(pool: PgPo
     );
 }
 
-#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
-async fn a_torrent_holding_an_executable_is_blocklisted_at_grab(pool: PgPool) {
-    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+/// An interactive search's grab of a torrent file holding `setup.exe`,
+/// the indexer's "Reject Torrent Files with Blocked Extensions" ticked or
+/// not.
+async fn grab_an_executable(
+    pool: &PgPool,
+    check_files: bool,
+) -> (Reply, transmission_support::FakeTransmission) {
+    let (show, app, transmission, fake) = automatic_setup(pool).await;
+    sqlx::query(
+        "UPDATE indexers SET settings = settings || jsonb_build_object(
+             'rejectTorrentFilesWithBlockedExtensionsWhileGrabbing', $1::boolean)",
+    )
+    .bind(check_files)
+    .execute(pool)
+    .await
+    .unwrap();
     let torrent: &[u8] = b"d8:announce5:dummy4:infod5:filesld6:lengthi1e4:pathl5:a.mkveed6:lengthi1e4:pathl9:setup.exeeee4:name4:Show12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
     let item = format!(
         r#"<item><title>Possible.Agents.S01E03.720p.HDTV.x264-GRP</title><guid>file</guid>
@@ -12730,7 +12743,7 @@ async fn a_torrent_holding_an_executable_is_blocklisted_at_grab(pool: PgPool) {
         state.files = vec![("a.torrent".to_owned(), torrent.to_vec())];
     });
     let indexer: i64 = sqlx::query_scalar("SELECT id::bigint FROM indexers")
-        .fetch_one(&pool)
+        .fetch_one(pool)
         .await
         .unwrap();
     let episode = episode_id(&app, show.series, 1, 3).await;
@@ -12743,7 +12756,13 @@ async fn a_torrent_holding_an_executable_is_blocklisted_at_grab(pool: PgPool) {
     .await;
     assert_eq!(search.status, StatusCode::OK, "{}", search.body);
     let body = json!({"guid": "file", "indexerId": indexer, "searchInfo": {"episodeId": episode}});
-    let refused = send(&app, "POST", "/api/v5/release", Some(body)).await;
+    let reply = send(&app, "POST", "/api/v5/release", Some(body)).await;
+    (reply, transmission)
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_torrent_holding_an_executable_is_blocklisted_at_grab(pool: PgPool) {
+    let (refused, transmission) = grab_an_executable(&pool, true).await;
     assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
     assert!(
         refused.body["message"].as_str().is_some_and(
@@ -12760,6 +12779,18 @@ async fn a_torrent_holding_an_executable_is_blocklisted_at_grab(pool: PgPool) {
             .unwrap();
     assert_eq!(source, "TorrentFileValidation");
     assert_eq!(message, "Caution:\nFound executables with extensions: .exe");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_executable_in_a_torrent_is_sent_unless_the_indexer_checks_files(pool: PgPool) {
+    let (grabbed, transmission) = grab_an_executable(&pool, false).await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    assert_eq!(transmission.calls("torrent-add").len(), 1, "sent");
+    let blocked: i64 = sqlx::query_scalar("SELECT count(*) FROM blocklist")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(blocked, 0, "nothing blocklisted");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

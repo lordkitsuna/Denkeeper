@@ -370,10 +370,11 @@ fn turn_key(library: Library, protocol: &str) -> String {
     }
 }
 
-/// Upstream's `ValidateTorrentFileExtensions` (D95): a torrent file whose
-/// files the indexer's `failDownloads` rejects is blocklisted (source
-/// `TorrentFileValidation`) and not sent. A torrent whose file list
-/// doesn't read goes on, as upstream.
+/// Upstream's `EnsureTorrentDoesNotContainRejectedFiles` (D95): when the
+/// indexer's "Reject Torrent Files with Blocked Extensions" is ticked, a
+/// torrent file whose files the indexer's `failDownloads` rejects is
+/// blocklisted (source `TorrentFileValidation`) and not sent. A torrent
+/// whose file list doesn't read goes on, as upstream.
 async fn check_torrent_files(
     pool: &PgPool,
     request: &GrabRequest,
@@ -381,6 +382,13 @@ async fn check_torrent_files(
     hash: &str,
 ) -> Result<(), GrabError> {
     let decision = &request.decision;
+    let Some(built) = library_indexer(pool, Library::Series, decision.indexer_id).await? else {
+        return Ok(());
+    };
+    let settings = built.settings();
+    if !settings.reject_torrent_files_with_blocked_extensions_while_grabbing {
+        return Ok(());
+    }
     let Some(indexer) = indexers::indexer(
         pool,
         denkeeper_profiles::Library::Series,

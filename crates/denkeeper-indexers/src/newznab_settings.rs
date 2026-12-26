@@ -112,6 +112,11 @@ pub struct NewznabSettings {
     /// `EnsureReleaseIsNotBlocklisted`).
     #[serde(default)]
     pub reject_blocklisted_torrent_hashes_while_grabbing: bool,
+    /// The shows' Torznab only: `failDownloads` also checks a grabbed
+    /// torrent file's list (upstream's
+    /// `EnsureTorrentDoesNotContainRejectedFiles`).
+    #[serde(default)]
+    pub reject_torrent_files_with_blocked_extensions_while_grabbing: bool,
 }
 
 impl std::fmt::Debug for NewznabSettings {
@@ -741,5 +746,23 @@ mod tests {
                 "{library:?}: the stored box is read"
             );
         }
+    }
+
+    #[test]
+    fn the_grab_time_file_check_is_read_off_by_default() {
+        let off = NewznabSettings::from_stored(Flavor::Torznab, &stored(json!({}))).expect("valid");
+        assert!(
+            !off.reject_torrent_files_with_blocked_extensions_while_grabbing,
+            "upstream's default"
+        );
+        let on = NewznabSettings::from_stored(
+            Flavor::Torznab,
+            &stored(json!({"rejectTorrentFilesWithBlockedExtensionsWhileGrabbing": true})),
+        )
+        .expect("valid");
+        assert!(
+            on.reject_torrent_files_with_blocked_extensions_while_grabbing,
+            "the stored box is read"
+        );
     }
 }
