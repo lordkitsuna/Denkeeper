@@ -3688,3 +3688,13 @@ A duplication audit compared each library's copy of shared logic against the oth
 - Import: one file's rename step, the staged place-record-commit (`transfer::Staged`), the extras' rename and recycle plan, the downloaded-files scans' shared steps, `unpacking` and `cleaned_folder_name` once.
 - Parser, organizer and profiles: revision, resolution and extension helpers, custom format and original-name tokens, title dedupe, stored and default profiles.
 - About 320 lines fewer (about 1,000 across both rounds), no behaviour changed.
+
+## 2026-12-26: Behaviour audit, first fixes (D201)
+
+An audit checked that settings and functions do what they say and are called where they should be. These were bugs:
+- Downloads: torrents moved to the client's post-import category after an import only from the queue's "change category" removal; now once per imported download in every library. Torznab's "Reject Blocklisted Torrent Hashes While Grabbing" was never read, and "Reject Torrent Files with Blocked Extensions" was ignored while TV always checked; music's Discography Seed Time was unused; a pushed TV torrent skipped its indexer's minimum seeders.
+- Settings: movies and music skipped the grab's free-space check on the shows' "when grabbing" switch, hidden from their APIs, instead of the importing one; chmod Folder wasn't checked on saving, and a bad mask turned permissions off silently; `allowedHosts` was stored but never applied.
+- Decisions: propers set to Do Not Prefer still counted as upgrades, and TV ranked them above a better custom format score; the movie comparer read only one side's revision setting.
+- Manual import: the v5 command dropped each file's release type; the UI pages dropped the grab's indexer flags; a series file already in its folder was imported as a new download, with import history and a Download notice; `POST /api/v5/release` ignored the override's quality and languages.
+- Side effects: ClearBlocklist from Radarr's or Lidarr's API cleared the shows' blocklist; the SeriesDelete notice always said the files were kept; a series scan wrote no history for files found gone; ignoring a v5 queue item wrote no history; series from a Sonarr import skipped an added series' refresh (covers, XEM, auto tags, metadata files); a movie file gone from disk left its extras; a music rescan didn't re-date files; `RescanFolders` with artists alone scanned every root folder.
+- Written by five worktree agents without builds, merged and tested once. Each fix has a test; the 23 HTTP and database tests changed or added were run against the old source and fail there on the behaviour fixed (the rest are unit tests of new or changed functions). Still open from the audit: the unported Sonarr checks and the ignored API inputs.

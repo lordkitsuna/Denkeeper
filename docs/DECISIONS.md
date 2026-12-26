@@ -1788,8 +1788,8 @@ From the owner's review, with the owner's choice of option B
 (2026-12-09). Upstream's v5 `HostConfigController`.
 - Config file fields: `bindAddress` and `port` (`[server] tcp_bind`; port
   0 means no TCP listener, the Unix socket only), `urlBase`,
-  `trustedNetworks` (comma-separated) and `logLevel` (trace, debug, info,
-  warn, error). A `PUT` that changes them rewrites the `--config` file
+  `trustedNetworks` (comma-separated), `allowedHosts` (comma-separated,
+  D201) and `logLevel` (trace, debug, info, warn, error). A `PUT` that changes them rewrites the `--config` file
   through `toml_edit`, keeping comments and other keys, via a temporary
   file; they apply after a restart, as upstream's. `GET` shows what runs;
   the `PUT` answer shows what was saved. Without a config file the change
@@ -2583,7 +2583,9 @@ and folders, as upstream uses them.
   renamed files get the mask without execute bits, the folders an import
   or rename makes (and a created series folder) the mask itself; a
   three-digit mask keeps setuid/setgid/sticky bits already there, a
-  four-digit one sets them. The group is a gid or a name from
+  four-digit one sets them. Saving checks the mask as upstream's
+  `FolderChmodValidator` does, except that the four-digit masks pass
+  (D201). The group is a gid or a name from
   `/etc/group` (std's `chown`, no libc).
 - `rescanAfterRefresh`: `never` skips the scan after a refresh, and
   `afterManual` scans only after a refresh a user started; a new series is
@@ -7000,3 +7002,37 @@ upstream's).
 - **Moved, no behaviour changed**: every message, key, status code and
   order is as before; the drift the audit found was fixed first, as its
   own changes, so the refactor chose no side.
+
+## D201. Behaviour audit fixes (2026-12-26)
+
+A behaviour audit checked that settings, flags and functions do what
+they say and are called where they should be. The fixes follow upstream;
+where they couldn't, or upstream's way doesn't fit, this records why.
+- **Post-import category**: upstream's `DownloadEventHub` marks a
+  download imported in its client once, when its import completes.
+  Here `tracked_downloads.client_marked_imported` records the mark before
+  the client is asked (migration 133), so a later poll or a restart
+  doesn't ask again; a failure is logged and not retried. Downloads
+  imported before the migration count as marked.
+- **ClearBlocklist** empties the blocklist of the API it was sent to:
+  Radarr's and Lidarr's command routes add a `library` argument; without
+  one (v5, the UI) the shows'. Commands are otherwise library-blind.
+- **chmod Folder** is checked on saving, as upstream's
+  `FolderChmodValidator`, but a four-digit mask may set setuid, setgid or
+  sticky bits (D93), which upstream refuses: a working setting shouldn't
+  start failing.
+- **allowedHosts** is a config file setting, as `trustedNetworks` (D56):
+  a `PUT` that changes it rewrites the file and it applies after a
+  restart. Upstream's `*.` wildcards are refused, since the sign-in gate
+  matches names exactly.
+- **A series manual import of a file already in the series folder**, with
+  no download behind it, is recorded where it is (upstream's
+  `newDownload = false`): no move, rename, extras, import history or
+  Download notice. A row covering the same episodes elsewhere loses its
+  whole row (one file per episode), where upstream unlinks only the
+  overlapping episodes.
+- **Lidarr's `RescanFolders` with `artistIds` and no folders** scans those
+  artists' folders; Lidarr scans every root folder then, but none of its
+  callers sends that, and the recycle bin restore here does.
+- **Do Not Prefer** propers: the upgrade check compares qualities alone
+  first, as upstream; music's comparer already followed Lidarr's.
