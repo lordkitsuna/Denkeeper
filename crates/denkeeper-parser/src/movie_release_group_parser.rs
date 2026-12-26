@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 use crate::movie_quality_parser::is_movie_media_extension;
 use crate::patterns;
+use crate::release_group_parser::remove_extension_where;
 use crate::text::parse_dotnet_int;
 use crate::upstream_regex::{Options, UpstreamRegex};
 
@@ -44,13 +45,9 @@ static CLEAN_RELEASE_GROUP: LazyLock<UpstreamRegex> = LazyLock::new(|| {
 /// `.nzb` extension; other extensions stay.
 #[must_use]
 pub fn remove_movie_file_extension(title: &str) -> String {
-    patterns::FILE_EXTENSION.replace_with(title, |found| {
-        let extension = found.whole().as_str().to_lowercase();
-        if is_movie_media_extension(&extension) || extension == ".par2" || extension == ".nzb" {
-            String::new()
-        } else {
-            found.whole().as_str().to_owned()
-        }
+    remove_extension_where(title, &patterns::FILE_EXTENSION, |extension| {
+        let extension = extension.to_lowercase();
+        is_movie_media_extension(&extension) || extension == ".par2" || extension == ".nzb"
     })
 }
 

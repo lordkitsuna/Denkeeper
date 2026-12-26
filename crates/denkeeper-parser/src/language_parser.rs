@@ -124,13 +124,19 @@ pub fn parse_languages(title: &str) -> Vec<Language> {
             languages.push(Language::ENGLISH);
         }
     }
-    let mut distinct = Vec::with_capacity(languages.len());
+    distinct(languages)
+}
+
+/// The languages without repeats, each where it first appears (upstream's
+/// `Distinct()`); Radarr's parser ends the same way.
+pub(crate) fn distinct<L: PartialEq>(languages: Vec<L>) -> Vec<L> {
+    let mut unique = Vec::with_capacity(languages.len());
     for language in languages {
-        if !distinct.contains(&language) {
-            distinct.push(language);
+        if !unique.contains(&language) {
+            unique.push(language);
         }
     }
-    distinct
+    unique
 }
 
 fn regex_languages(title: &str) -> Vec<Language> {

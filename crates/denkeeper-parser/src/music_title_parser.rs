@@ -11,6 +11,7 @@ use chrono::Datelike;
 
 use crate::music_quality_parser::{MusicQualityModel, is_music_extension, parse_music_quality};
 use crate::music_title::clean_artist_name;
+use crate::release_group_parser::remove_extension_where;
 use crate::text::{parse_dotnet_int, remove_accent};
 use crate::upstream_regex::{Captures, Options, UpstreamRegex};
 
@@ -380,16 +381,10 @@ pub fn parse_release_group(title: &str) -> Option<String> {
 /// extension dropped; any other kept.
 #[must_use]
 pub fn remove_file_extension(title: &str) -> String {
-    FILE_EXTENSION.replace_with(title, |found| {
-        let extension = found.whole().as_str();
-        if is_music_extension(extension)
+    remove_extension_where(title, &FILE_EXTENSION, |extension| {
+        is_music_extension(extension)
             || extension.eq_ignore_ascii_case(".par2")
             || extension.eq_ignore_ascii_case(".nzb")
-        {
-            String::new()
-        } else {
-            extension.to_owned()
-        }
     })
 }
 

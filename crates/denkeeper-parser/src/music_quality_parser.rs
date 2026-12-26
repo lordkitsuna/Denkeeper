@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 
 use crate::music_quality::MusicQuality;
 use crate::quality::{DetectionSource, Revision};
+use crate::quality_parser::{RevisionPatterns, revision_from};
+use crate::text::get_path_extension;
 use crate::upstream_regex::{Options, UpstreamRegex};
 
 const IGNORE_CASE: Options = Options::IGNORE_CASE;
@@ -326,25 +328,14 @@ fn find_quality(codec: Codec, bitrate: i32, sample_size: i32) -> MusicQuality {
 /// Upstream's `ParseQualityModifiers`: version, proper, repack and real.
 fn quality_modifiers(name: &str, normalized: &str) -> MusicQualityModel {
     let mut result = MusicQualityModel::default();
-    let version = VERSION
-        .captures(normalized)
-        .and_then(|found| found.value("version").parse::<i32>().ok());
-    if let Some(version) = version {
-        result.revision.version = version;
-        result.revision_detection_source = DetectionSource::Name;
-    }
-    if PROPER.is_match(normalized) {
-        result.revision.version = version.map_or(2, |version| version + 1);
-        result.revision_detection_source = DetectionSource::Name;
-    }
-    if REPACK.is_match(normalized) {
-        result.revision.version = version.map_or(2, |version| version + 1);
-        result.revision.is_repack = true;
-        result.revision_detection_source = DetectionSource::Name;
-    }
-    let real = REAL.captures_all(name).len();
-    if real > 0 {
-        result.revision.real = i32::try_from(real).unwrap_or(i32::MAX);
+    let patterns = RevisionPatterns {
+        version: &VERSION,
+        proper: &PROPER,
+        repack: &REPACK,
+        real: &REAL,
+    };
+    if let Some(revision) = revision_from(name, normalized, &patterns) {
+        result.revision = revision;
         result.revision_detection_source = DetectionSource::Name;
     }
     result
@@ -390,14 +381,6 @@ pub fn is_music_extension(extension: &str) -> bool {
     EXTENSIONS
         .iter()
         .any(|(known, _)| known.eq_ignore_ascii_case(extension))
-}
-
-/// Upstream's `GetPathExtension`: from the last `.` in the whole string.
-fn get_path_extension(name: &str) -> String {
-    match name.rfind('.') {
-        Some(index) if index + 1 < name.len() => name[index..].to_owned(),
-        _ => String::new(),
-    }
 }
 
 #[cfg(test)]

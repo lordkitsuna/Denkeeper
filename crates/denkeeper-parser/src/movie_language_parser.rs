@@ -9,7 +9,8 @@
 use std::sync::LazyLock;
 
 use crate::language_parser::{
-    SubtitleTitleInfo, file_stem, parse_language_tags, subtitle_information, subtitle_iso_code,
+    SubtitleTitleInfo, distinct, file_stem, parse_language_tags, subtitle_information,
+    subtitle_iso_code,
 };
 use crate::movie_language::{MovieIsoLanguage, MovieLanguage};
 use crate::upstream_regex::{Options, UpstreamRegex};
@@ -153,13 +154,7 @@ pub fn parse_movie_languages(title: &str) -> Vec<MovieLanguage> {
             languages.push(MovieLanguage::ENGLISH);
         }
     }
-    let mut distinct = Vec::with_capacity(languages.len());
-    for language in languages {
-        if !distinct.contains(&language) {
-            distinct.push(language);
-        }
-    }
-    distinct
+    distinct(languages)
 }
 
 /// The language of a subtitle file from its ISO code or language name

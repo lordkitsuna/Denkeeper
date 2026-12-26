@@ -1,5 +1,5 @@
 //! .NET string behaviours the parser depends on: UTF-16 indices, number
-//! parsing with Unicode digits, and diacritic removal.
+//! parsing with Unicode digits, path extensions and diacritic removal.
 
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
@@ -98,6 +98,24 @@ pub(crate) fn byte_index_of_utf16(text: &str, index: usize) -> Option<usize> {
         units += c.len_utf16();
     }
     (units >= index).then_some(text.len())
+}
+
+/// .NET `Path.GetExtension`: the last `.` part of the last path segment,
+/// with the dot; empty when there is none or the name ends in `.`.
+pub(crate) fn path_extension(name: &str) -> String {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    match file.rfind('.') {
+        Some(index) if index + 1 < file.len() => file[index..].to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// Upstream's `GetPathExtension`: from the last `.` in the whole string.
+pub(crate) fn get_path_extension(name: &str) -> String {
+    match name.rfind('.') {
+        Some(index) if index + 1 < name.len() => name[index..].to_owned(),
+        _ => String::new(),
+    }
 }
 
 /// Letters without their diacritics (`é` -> `e`, `ø` -> `o`), as upstream's

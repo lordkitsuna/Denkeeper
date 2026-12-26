@@ -4,7 +4,8 @@
 
 use std::sync::LazyLock;
 
-use crate::quality::{DetectionSource, Quality, QualityModel, QualitySource};
+use crate::quality::{DetectionSource, Quality, QualityModel, QualitySource, Revision};
+use crate::text::{get_path_extension, path_extension};
 use crate::upstream_regex::{Options, UpstreamRegex};
 
 const IGNORE_CASE: Options = Options::IGNORE_CASE;
@@ -398,9 +399,18 @@ fn with(result: QualityModel, quality: Quality) -> QualityModel {
 }
 
 fn parse_resolution(name: &str) -> Resolution {
-    let found = RESOLUTION.captures(name);
-    let alternative = ALTERNATIVE_RESOLUTION.captures(name);
-    if let Some(found) = &found {
+    resolution_from(name, &RESOLUTION, &ALTERNATIVE_RESOLUTION)
+}
+
+/// Upstream's `ParseResolution` over a library's own patterns (Sonarr's
+/// and Radarr's differ): the first `R...` group of `pattern` that
+/// matched, else 2160p when `alternative` finds `UHD` or `[4K]`.
+pub(crate) fn resolution_from(
+    name: &str,
+    pattern: &UpstreamRegex,
+    alternative: &UpstreamRegex,
+) -> Resolution {
+    if let Some(found) = &pattern.captures(name) {
         for (group, resolution) in [
             ("R360p", Resolution::R360p),
             ("R480p", Resolution::R480p),
@@ -415,7 +425,10 @@ fn parse_resolution(name: &str) -> Resolution {
             }
         }
     }
-    if alternative.is_some_and(|alternative| alternative.success("R2160p")) {
+    if alternative
+        .captures(name)
+        .is_some_and(|alternative| alternative.success("R2160p"))
+    {
         return Resolution::R2160p;
     }
     Resolution::Unknown
@@ -424,28 +437,63 @@ fn parse_resolution(name: &str) -> Resolution {
 /// Version, proper, repack and `REAL` (upstream's `ParseQualityModifiers`).
 fn parse_modifiers(name: &str, normalized: &str) -> QualityModel {
     let mut result = QualityModel::default();
-    let version = VERSION
-        .captures(normalized)
-        .and_then(|found| found.value("version").parse::<i32>().ok());
-    if let Some(version) = version {
-        result.revision.version = version;
-        result.revision_detection_source = DetectionSource::Name;
-    }
-    if PROPER.is_match(normalized) {
-        result.revision.version = version.map_or(2, |version| version + 1);
-        result.revision_detection_source = DetectionSource::Name;
-    }
-    if REPACK.is_match(normalized) {
-        result.revision.version = version.map_or(2, |version| version + 1);
-        result.revision.is_repack = true;
-        result.revision_detection_source = DetectionSource::Name;
-    }
-    let reals = REAL.captures_all(name).len();
-    if reals > 0 {
-        result.revision.real = i32::try_from(reals).unwrap_or(i32::MAX);
+    let patterns = RevisionPatterns {
+        version: &VERSION,
+        proper: &PROPER,
+        repack: &REPACK,
+        real: &REAL,
+    };
+    if let Some(revision) = revision_from(name, normalized, &patterns) {
+        result.revision = revision;
         result.revision_detection_source = DetectionSource::Name;
     }
     result
+}
+
+/// The patterns upstream's `ParseQualityModifiers` reads, a library's
+/// own (Lidarr's `VERSION` skips `MP3`, Sonarr's reads `720p.v2`).
+pub(crate) struct RevisionPatterns<'a> {
+    pub(crate) version: &'a UpstreamRegex,
+    pub(crate) proper: &'a UpstreamRegex,
+    pub(crate) repack: &'a UpstreamRegex,
+    pub(crate) real: &'a UpstreamRegex,
+}
+
+/// Upstream's `ParseQualityModifiers`: the version (`v2`, `repack2`), one
+/// more for a proper or repack (2 without a version), and how many `REAL`
+/// tags `name` holds; the others read `normalized`. `None` when none of
+/// them is there, so the caller keeps its default revision and detection
+/// source (when one is, upstream sets the source to `Name`).
+pub(crate) fn revision_from(
+    name: &str,
+    normalized: &str,
+    patterns: &RevisionPatterns<'_>,
+) -> Option<Revision> {
+    let mut revision = Revision::default();
+    let mut named = false;
+    let version = patterns
+        .version
+        .captures(normalized)
+        .and_then(|found| found.value("version").parse::<i32>().ok());
+    if let Some(version) = version {
+        revision.version = version;
+        named = true;
+    }
+    if patterns.proper.is_match(normalized) {
+        revision.version = version.map_or(2, |version| version + 1);
+        named = true;
+    }
+    if patterns.repack.is_match(normalized) {
+        revision.version = version.map_or(2, |version| version + 1);
+        revision.is_repack = true;
+        named = true;
+    }
+    let reals = patterns.real.captures_all(name).len();
+    if reals > 0 {
+        revision.real = i32::try_from(reals).unwrap_or(i32::MAX);
+        named = true;
+    }
+    named.then_some(revision)
 }
 
 /// Upstream's `MediaFileExtensions`: the quality a bare extension implies.
@@ -468,22 +516,4 @@ pub fn quality_for_extension(extension: &str) -> Quality {
 #[must_use]
 pub fn is_media_extension(extension: &str) -> bool {
     quality_for_extension(extension) != Quality::UNKNOWN || extension.eq_ignore_ascii_case(".webm")
-}
-
-/// .NET `Path.GetExtension`: the last `.` part of the last path segment,
-/// with the dot; empty when there is none or the name ends in `.`.
-fn path_extension(name: &str) -> String {
-    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    match file.rfind('.') {
-        Some(index) if index + 1 < file.len() => file[index..].to_owned(),
-        _ => String::new(),
-    }
-}
-
-/// Upstream's `GetPathExtension`: from the last `.` in the whole string.
-fn get_path_extension(name: &str) -> String {
-    match name.rfind('.') {
-        Some(index) if index + 1 < name.len() => name[index..].to_owned(),
-        _ => String::new(),
-    }
 }

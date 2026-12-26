@@ -5,17 +5,32 @@
 use crate::patterns;
 use crate::quality_parser::is_media_extension;
 use crate::text::parse_dotnet_int;
+use crate::upstream_regex::UpstreamRegex;
 
 /// The title without a trailing video, `.par2` or `.nzb` extension; other
 /// extensions stay (upstream's `RemoveFileExtension`).
 #[must_use]
 pub fn remove_file_extension(title: &str) -> String {
-    patterns::FILE_EXTENSION.replace_with(title, |found| {
-        let extension = found.whole().as_str().to_lowercase();
-        if is_media_extension(&extension) || extension == ".par2" || extension == ".nzb" {
+    remove_extension_where(title, &patterns::FILE_EXTENSION, |extension| {
+        let extension = extension.to_lowercase();
+        is_media_extension(&extension) || extension == ".par2" || extension == ".nzb"
+    })
+}
+
+/// Upstream's `RemoveFileExtension` over a library's own extension
+/// pattern and list: each match of `pattern` (the extension, with its
+/// dot, as written) is dropped when `remove` says so and kept otherwise.
+pub(crate) fn remove_extension_where(
+    title: &str,
+    pattern: &UpstreamRegex,
+    remove: impl Fn(&str) -> bool,
+) -> String {
+    pattern.replace_with(title, |found| {
+        let extension = found.whole().as_str();
+        if remove(extension) {
             String::new()
         } else {
-            found.whole().as_str().to_owned()
+            extension.to_owned()
         }
     })
 }

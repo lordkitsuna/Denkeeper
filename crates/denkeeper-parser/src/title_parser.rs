@@ -18,7 +18,7 @@ use crate::text::{
     byte_index_of_utf16, parse_decimal, parse_dotnet_int, parse_number, remove_diacritics,
     utf16_index,
 };
-use crate::upstream_regex::Captures;
+use crate::upstream_regex::{Captures, UpstreamRegex};
 
 /// Why a matched title was given up (upstream throws, then returns null).
 #[derive(Debug)]
@@ -108,10 +108,21 @@ pub fn parse_title_on(title: &str, today: NaiveDate) -> Option<ParsedEpisodeInfo
 
 /// A title written backwards (`p027.50E10S...`) turned around, extension kept.
 fn unreverse(title: &str) -> String {
-    if !patterns::REVERSED_TITLE.is_match(title) {
+    unreverse_with(title, &patterns::REVERSED_TITLE, remove_file_extension)
+}
+
+/// A title `reversed_title` finds written backwards turned around, the
+/// extension `remove_extension` drops kept at the end; any other title as
+/// it is. Each library passes its own pattern and extension list.
+pub(crate) fn unreverse_with(
+    title: &str,
+    reversed_title: &UpstreamRegex,
+    remove_extension: impl Fn(&str) -> String,
+) -> String {
+    if !reversed_title.is_match(title) {
         return title.to_owned();
     }
-    let without_extension = remove_file_extension(title);
+    let without_extension = remove_extension(title);
     let reversed: String = without_extension.chars().rev().collect();
     let rest = title.get(without_extension.len()..).unwrap_or_default();
     format!("{reversed}{rest}")

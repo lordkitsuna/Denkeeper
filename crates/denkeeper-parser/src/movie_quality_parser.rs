@@ -10,7 +10,8 @@ use std::sync::LazyLock;
 
 use crate::movie_quality::{Modifier, MovieQuality, MovieQualitySource};
 use crate::quality::{DetectionSource, Revision};
-use crate::quality_parser::Resolution;
+use crate::quality_parser::{Resolution, RevisionPatterns, resolution_from, revision_from};
+use crate::text::{get_path_extension, path_extension};
 use crate::upstream_regex::{Options, UpstreamRegex};
 
 const IGNORE_CASE: Options = Options::IGNORE_CASE;
@@ -474,53 +475,20 @@ fn lines(resolution: Resolution) -> i32 {
 }
 
 fn parse_resolution(name: &str) -> Resolution {
-    let found = RESOLUTION.captures(name);
-    if let Some(found) = &found {
-        for (group, resolution) in [
-            ("R360p", Resolution::R360p),
-            ("R480p", Resolution::R480p),
-            ("R540p", Resolution::R540p),
-            ("R576p", Resolution::R576p),
-            ("R720p", Resolution::R720p),
-            ("R1080p", Resolution::R1080p),
-            ("R2160p", Resolution::R2160p),
-        ] {
-            if found.success(group) {
-                return resolution;
-            }
-        }
-    }
-    if ALTERNATIVE_RESOLUTION
-        .captures(name)
-        .is_some_and(|alternative| alternative.success("R2160p"))
-    {
-        return Resolution::R2160p;
-    }
-    Resolution::Unknown
+    resolution_from(name, &RESOLUTION, &ALTERNATIVE_RESOLUTION)
 }
 
 /// Version, proper, repack and `REAL` (upstream's `ParseQualityModifiers`).
 fn parse_modifiers(name: &str, normalized: &str) -> MovieQualityModel {
     let mut result = MovieQualityModel::default();
-    let version = VERSION
-        .captures(normalized)
-        .and_then(|found| found.value("version").parse::<i32>().ok());
-    if let Some(version) = version {
-        result.revision.version = version;
-        result.revision_detection_source = DetectionSource::Name;
-    }
-    if PROPER.is_match(normalized) {
-        result.revision.version = version.map_or(2, |version| version + 1);
-        result.revision_detection_source = DetectionSource::Name;
-    }
-    if REPACK.is_match(normalized) {
-        result.revision.version = version.map_or(2, |version| version + 1);
-        result.revision.is_repack = true;
-        result.revision_detection_source = DetectionSource::Name;
-    }
-    let reals = REAL.captures_all(name).len();
-    if reals > 0 {
-        result.revision.real = i32::try_from(reals).unwrap_or(i32::MAX);
+    let patterns = RevisionPatterns {
+        version: &VERSION,
+        proper: &PROPER,
+        repack: &REPACK,
+        real: &REAL,
+    };
+    if let Some(revision) = revision_from(name, normalized, &patterns) {
+        result.revision = revision;
         result.revision_detection_source = DetectionSource::Name;
     }
     result
@@ -595,24 +563,6 @@ pub fn movie_quality_for_extension(extension: &str) -> MovieQuality {
 pub fn is_movie_media_extension(extension: &str) -> bool {
     movie_quality_for_extension(extension) != MovieQuality::UNKNOWN
         || extension.eq_ignore_ascii_case(".webm")
-}
-
-/// .NET `Path.GetExtension`: the last `.` part of the last path segment,
-/// with the dot; empty when there is none or the name ends in `.`.
-fn path_extension(name: &str) -> String {
-    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    match file.rfind('.') {
-        Some(index) if index + 1 < file.len() => file[index..].to_owned(),
-        _ => String::new(),
-    }
-}
-
-/// Upstream's `GetPathExtension`: from the last `.` in the whole string.
-fn get_path_extension(name: &str) -> String {
-    match name.rfind('.') {
-        Some(index) if index + 1 < name.len() => name[index..].to_owned(),
-        _ => String::new(),
-    }
 }
 
 #[cfg(test)]

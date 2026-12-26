@@ -19,6 +19,7 @@ use crate::movie_release_group_parser::{parse_movie_release_group, remove_movie_
 use crate::parsed_movie_info::ParsedMovieInfo;
 use crate::patterns;
 use crate::text::{byte_index_of_utf16, parse_dotnet_int, remove_accent, utf16_index};
+use crate::title_parser::unreverse_with;
 use crate::upstream_regex::{Captures, Options, UpstreamRegex};
 
 /// Upstream's `EditionRegex`, a literal so the title patterns can embed it
@@ -564,13 +565,7 @@ fn validate_before_parsing(title: &str) -> bool {
 /// Upstream means to do this but formats the reversed `char[]` itself
 /// (`System.Char[]`), which no pattern reads; this reverses (D107).
 fn unreverse(title: &str) -> String {
-    if !REVERSED_TITLE.is_match(title) {
-        return title.to_owned();
-    }
-    let without_extension = remove_movie_file_extension(title);
-    let reversed: String = without_extension.chars().rev().collect();
-    let rest = title.get(without_extension.len()..).unwrap_or_default();
-    format!("{reversed}{rest}")
+    unreverse_with(title, &REVERSED_TITLE, remove_movie_file_extension)
 }
 
 /// The hash group without its brackets; empty when absent or the
