@@ -935,7 +935,8 @@ impl ManualImport<'_> {
         decision.outcome = Outcome::Approved;
         decision.indexer_flags = file.indexer_flags;
         // Upstream's `ImportMode.Auto`: a download's own way, else a move;
-        // a file already in the series folder always moves (a rename).
+        // a download's file already in the series folder moves (a rename);
+        // one no download holds is recorded in place below.
         let mode = if existing_file {
             Mode::Move
         } else {
@@ -980,6 +981,11 @@ impl ManualImport<'_> {
             release_type: file.chosen_release_type(),
         };
         let stored = stored_now.to_vec();
+        // Upstream's `newDownload = !existingFile` for a file no download
+        // holds: recorded where it is, not imported anew.
+        if existing_file && tracked.is_none() {
+            return placement.record_in_place(pool, &decision, &stored).await;
+        }
         placement.import(pool, &decision, &stored).await
     }
 }

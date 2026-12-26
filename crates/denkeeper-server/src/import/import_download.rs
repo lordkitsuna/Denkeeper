@@ -1205,6 +1205,102 @@ impl Placement<'_> {
         scene_name::scene_name(&decision.file.path, self.download, self.single_file)
     }
 
+    /// The file's row as the decision gives it (upstream's
+    /// `LocalEpisode.ToEpisodeFile`), at `relative_path`.
+    fn imported_file(&self, decision: &FileDecision, relative_path: &str) -> ImportedFile {
+        let parsed = decision.parsed.as_ref();
+        let languages = if decision.languages.is_empty() {
+            json!([Language::UNKNOWN])
+        } else {
+            json!(decision.languages)
+        };
+        let release_type = self.release_type.unwrap_or_else(|| {
+            parsed.map_or("unknown", |parsed| release_type_name(parsed.release_type()))
+        });
+        ImportedFile {
+            series_id: self.judge.info.id,
+            relative_path: relative_path.to_owned(),
+            size: decision.file.size,
+            scene_name: self.scene_name(decision),
+            release_group: parsed.and_then(|parsed| parsed.release_group.clone()),
+            original_file_path: Some(decision.file.path.to_string_lossy().into_owned()),
+            release_type: release_type.to_owned(),
+            indexer_flags: decision.indexer_flags,
+            indexer: self.tracked.and_then(|tracked| tracked.indexer.clone()),
+            quality: json!(decision.quality),
+            languages,
+            coverage: decision
+                .episodes
+                .iter()
+                .map(|held| Coverage {
+                    episode_id: held.episode_id,
+                    part: held.part,
+                })
+                .collect(),
+        }
+    }
+
+    /// Upstream's `ImportApprovedEpisodes.Import` with `newDownload` false,
+    /// as `ManualImportService.Execute` imports a file already in the
+    /// series folder that no download holds: recorded where it is, not
+    /// moved or renamed, without extras, metadata files, an import history
+    /// event or a Download notice (`HistoryService` and
+    /// `NotificationService` skip what isn't a new download). The rows of
+    /// the files at its path go as `ManualOverride`: no history, an
+    /// `EpisodeFileDelete` notice for each that held episodes. The files
+    /// elsewhere that held its episodes lose their rows too (an episode has
+    /// one file here) but stay on disk, as upstream leaves them unlinked.
+    /// `Ok(Err(reason))` when the file isn't inside the series folder.
+    pub(crate) async fn record_in_place(
+        &self,
+        pool: &PgPool,
+        decision: &FileDecision,
+        stored: &[StoredFile],
+    ) -> Result<Result<i32, String>, sqlx::Error> {
+        let Ok(relative) = decision.file.path.strip_prefix(self.series_path) else {
+            return Ok(Err(format!(
+                "{} is outside the series folder",
+                decision.file.path.display()
+            )));
+        };
+        let relative_path = relative.to_string_lossy().into_owned();
+        let episode_ids = decision.episode_ids();
+        let replaced_ids: Vec<i32> = stored
+            .iter()
+            .filter(|file| {
+                file.relative_path == relative_path
+                    || file.episode_ids.iter().any(|id| episode_ids.contains(id))
+            })
+            .map(|file| file.id)
+            .collect();
+        let new = self.imported_file(decision, &relative_path);
+        let mut transaction = pool.begin().await?;
+        let file_id = library::replace_episode_files(&mut transaction, &replaced_ids, &new).await?;
+        let series_path = Path::new(self.series_path);
+        for old in stored
+            .iter()
+            .filter(|old| old.relative_path == relative_path && !old.episode_ids.is_empty())
+        {
+            let mut deleted = notice_builder::series_notice(
+                &mut transaction,
+                Event::EpisodeFileDelete,
+                self.judge.info.id,
+                &old.episode_ids,
+            )
+            .await?;
+            deleted.file = Some(notice_builder::stored_notice_file(series_path, old));
+            deleted.delete_reason = Some("ManualOverride".to_owned());
+            notice_builder::queue(&mut transaction, &deleted).await?;
+        }
+        transaction.commit().await?;
+        tracing::info!(
+            series_id = self.judge.info.id,
+            file = %relative_path,
+            "episode file recorded in place"
+        );
+        Ok(Ok(file_id))
+    }
+
     /// Upstream's `BuildFilePath` under the series folder: the naming
     /// settings' name and season folder (D43).
     fn relative_path(
@@ -1280,39 +1376,11 @@ impl Placement<'_> {
         replaced: &[&StoredFile],
     ) -> Result<(i32, sqlx::Transaction<'static, sqlx::Postgres>), sqlx::Error> {
         let tracked = self.tracked;
-        let parsed = decision.parsed.as_ref();
-        let quality = json!(decision.quality);
-        let languages = if decision.languages.is_empty() {
-            json!([Language::UNKNOWN])
-        } else {
-            json!(decision.languages)
-        };
-        let release_group = parsed.and_then(|parsed| parsed.release_group.clone());
-        let release_type = self.release_type.unwrap_or_else(|| {
-            parsed.map_or("unknown", |parsed| release_type_name(parsed.release_type()))
-        });
-        let scene_name = self.scene_name(decision);
-        let new = ImportedFile {
-            series_id: self.judge.info.id,
-            relative_path: relative_path.to_owned(),
-            size: decision.file.size,
-            scene_name,
-            release_group: release_group.clone(),
-            original_file_path: Some(decision.file.path.to_string_lossy().into_owned()),
-            release_type: release_type.to_owned(),
-            indexer_flags: decision.indexer_flags,
-            indexer: self.tracked.and_then(|tracked| tracked.indexer.clone()),
-            quality: quality.clone(),
-            languages: languages.clone(),
-            coverage: decision
-                .episodes
-                .iter()
-                .map(|held| Coverage {
-                    episode_id: held.episode_id,
-                    part: held.part,
-                })
-                .collect(),
-        };
+        let new = self.imported_file(decision, relative_path);
+        let quality = new.quality.clone();
+        let languages = new.languages.clone();
+        let release_group = new.release_group.clone();
+        let release_type = new.release_type.clone();
         let client = match tracked {
             Some(tracked) => downloads::download_client(pool, tracked.download_client_id)
                 .await?
@@ -1389,7 +1457,7 @@ impl Placement<'_> {
         put("customFormatScore", Some(decision.format_score.to_string()));
         put("size", Some(decision.file.size.to_string()));
         put("indexerFlags", Some(decision.indexer_flags.to_string()));
-        put("releaseType", Some(release_type.to_owned()));
+        put("releaseType", Some(release_type));
         let imported = NewHistory {
             series_id: self.judge.info.id,
             episode_ids: decision.episode_ids(),

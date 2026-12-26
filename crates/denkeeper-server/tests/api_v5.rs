@@ -11186,6 +11186,156 @@ async fn manual_import_stores_the_chosen_release_type(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn manual_import_records_a_file_in_the_series_folder_in_place(pool: PgPool) {
+    use denkeeper_server::import::manual_import::run_manual_import;
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let _receiver = hear_everything(&app).await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let episodes = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let second_season_first = episodes
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|episode| episode["seasonNumber"] == 2 && episode["episodeNumber"] == 1)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    // The recorded S01E01 file, and one in the folder nothing records.
+    let recorded = format!("{library_folder}/Season 1/s01e01.mkv");
+    let unrecorded = format!("{library_folder}/Season 2/mine.mkv");
+    write_file(std::path::Path::new(&recorded), 32);
+    write_file(std::path::Path::new(&unrecorded), 64);
+
+    // Upstream's `newDownload = !existingFile`: recorded where they are.
+    run_manual_import(
+        &pool,
+        &command(
+            "ManualImport",
+            json!({"files": [
+                {
+                    "path": recorded,
+                    "seriesId": show.series,
+                    "episodeIds": [show.first],
+                    "quality": {"quality": {"id": 6}, "revision": {"version": 1, "real": 0}},
+                },
+                {
+                    "path": unrecorded,
+                    "seriesId": show.series,
+                    "episodeIds": [second_season_first],
+                },
+            ]}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let mut paths: Vec<&str> = files
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["relativePath"].as_str().unwrap())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        ["Season 1/s01e01.mkv", "Season 2/mine.mkv"],
+        "recorded at their paths, not renamed: {}",
+        files.body
+    );
+    let first = files
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["relativePath"] == "Season 1/s01e01.mkv")
+        .unwrap();
+    assert_ne!(first["id"], show.file, "the old row is replaced: {first}");
+    assert_eq!(
+        first["quality"]["quality"]["id"], 6,
+        "the chosen quality: {first}"
+    );
+    assert!(
+        std::path::Path::new(&recorded).exists() && std::path::Path::new(&unrecorded).exists(),
+        "the files stay where they are"
+    );
+    // No import history (upstream's `HistoryService` skips what isn't a
+    // new download) and none for the `ManualOverride` delete.
+    for episode in [i64::from(show.first), second_season_first] {
+        let history = send(
+            &app,
+            "GET",
+            &format!("/api/v5/history/episode?episodeId={episode}"),
+            None,
+        )
+        .await;
+        let events: Vec<&Value> = history
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| &event["eventType"])
+            .collect();
+        assert!(
+            events
+                .iter()
+                .all(|event| *event != "downloadFolderImported" && *event != "episodeFileDeleted"),
+            "episode {episode}: {}",
+            history.body
+        );
+    }
+    // No Download notice; the replaced row's delete, as `ManualOverride`.
+    let notices = queued_notices(&pool).await;
+    assert!(
+        notices.iter().all(|(event, _)| event != "Download"),
+        "{notices:?}"
+    );
+    let deletes: Vec<(&str, &Value, &Value)> = notices
+        .iter()
+        .filter(|(event, _)| event.starts_with("EpisodeFileDelete"))
+        .map(|(event, notice)| {
+            (
+                event.as_str(),
+                &notice["deleteReason"],
+                &notice["file"]["relativePath"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        deletes,
+        [(
+            "EpisodeFileDelete",
+            &json!("ManualOverride"),
+            &json!("Season 1/s01e01.mkv")
+        )],
+        "{notices:?}"
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
     use denkeeper_server::import::manual_import::run_manual_import;
     let show = library_with_show(&pool).await;
