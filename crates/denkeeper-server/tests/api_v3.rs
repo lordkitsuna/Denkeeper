@@ -6820,6 +6820,38 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     let empty = send(&app, "GET", "/api/v3/blocklist", None).await;
     assert_eq!(empty.body["totalRecords"], 0);
 
+    // `ClearBlocklist` empties the movies' when sent to /api/v3/command
+    // (its `library` argument), and only the shows' without one.
+    let mut transaction = pool.begin().await.unwrap();
+    blocked.insert(&mut transaction).await.unwrap();
+    transaction.commit().await.unwrap();
+    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let clear = registry.get("ClearBlocklist").unwrap();
+    let shows = clear
+        .start(command("ClearBlocklist", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(
+        shows.as_deref(),
+        Some("0 blocklist item(s) removed"),
+        "the shows' blocklist alone"
+    );
+    let cleared = clear
+        .start(command("ClearBlocklist", json!({"library": "movies"})))
+        .await
+        .unwrap();
+    assert_eq!(
+        cleared.as_deref(),
+        Some("1 blocklist item(s) removed"),
+        "the movie's row is counted"
+    );
+    let cleared = send(&app, "GET", "/api/v3/blocklist", None).await;
+    assert_eq!(
+        cleared.body["totalRecords"], 0,
+        "the movie blocklist is empty: {}",
+        cleared.body
+    );
+
     // Pushed releases: judged as RSS, held by the delay, grabbed once free.
     sqlx::query("DELETE FROM movie_history")
         .execute(&pool)

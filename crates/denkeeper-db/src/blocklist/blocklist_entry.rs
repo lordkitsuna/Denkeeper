@@ -193,10 +193,29 @@ pub async fn delete_blocklist(pool: &PgPool, ids: &[i32]) -> Result<(), sqlx::Er
     Ok(())
 }
 
-/// `ClearBlocklist`: every row.
-pub async fn clear_blocklist(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query!("DELETE FROM blocklist")
-        .execute(pool)
-        .await?
-        .rows_affected())
+/// Whose blocklist `ClearBlocklist` empties: each upstream app's command
+/// empties its own, so the API it was sent to decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlocklistLibrary {
+    Series,
+    Movies,
+    Music,
+}
+
+/// `ClearBlocklist`: every row of one library's blocklist; how many.
+pub async fn clear_blocklist(pool: &PgPool, library: BlocklistLibrary) -> Result<u64, sqlx::Error> {
+    let done = match library {
+        BlocklistLibrary::Series => sqlx::query!("DELETE FROM blocklist").execute(pool).await?,
+        BlocklistLibrary::Movies => {
+            sqlx::query!("DELETE FROM movie_blocklist")
+                .execute(pool)
+                .await?
+        }
+        BlocklistLibrary::Music => {
+            sqlx::query!("DELETE FROM music_blocklist")
+                .execute(pool)
+                .await?
+        }
+    };
+    Ok(done.rows_affected())
 }

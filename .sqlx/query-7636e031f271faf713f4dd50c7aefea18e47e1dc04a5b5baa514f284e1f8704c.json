@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM music_blocklist",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "7636e031f271faf713f4dd50c7aefea18e47e1dc04a5b5baa514f284e1f8704c"
+}

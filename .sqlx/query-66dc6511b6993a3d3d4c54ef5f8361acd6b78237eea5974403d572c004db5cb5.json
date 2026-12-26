@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM movie_blocklist",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "66dc6511b6993a3d3d4c54ef5f8361acd6b78237eea5974403d572c004db5cb5"
+}

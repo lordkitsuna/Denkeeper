@@ -422,10 +422,18 @@ pub fn registry(
     });
     // Upstream's `ClearBlocklistCommand` (D26).
     let clear_pool = pool.clone();
-    registry.register("ClearBlocklist", CommandFlags::default(), move |_| {
+    registry.register("ClearBlocklist", CommandFlags::default(), move |command| {
         let pool = clear_pool.clone();
         async move {
-            let removed = denkeeper_db::blocklist::clear_blocklist(&pool)
+            use denkeeper_db::blocklist::BlocklistLibrary;
+            // The API it was sent to (`api::command_routes`); the shows'
+            // without one, as the UI's Clear button sends it.
+            let library = match command.body.get("library").and_then(Value::as_str) {
+                Some("movies") => BlocklistLibrary::Movies,
+                Some("music") => BlocklistLibrary::Music,
+                _ => BlocklistLibrary::Series,
+            };
+            let removed = denkeeper_db::blocklist::clear_blocklist(&pool, library)
                 .await
                 .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
             Ok(Some(format!("{removed} blocklist item(s) removed")))

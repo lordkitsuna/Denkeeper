@@ -42,7 +42,21 @@ pub async fn get(
 /// Queues a command, or returns the identical one already queued or running;
 /// 201 with a `Location` header either way, as upstream.
 pub async fn create(
+    state: State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_in(state, None, headers, body).await
+}
+
+/// [`create`] for Radarr's (`library` "movies") or Lidarr's ("music")
+/// API.
+///
+/// # Errors
+/// As [`create`].
+pub async fn create_in(
     State(api): State<ApiState>,
+    library: Option<&'static str>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
@@ -62,14 +76,10 @@ pub async fn create(
         }
     })?;
 
+    let arguments = with_library(&request.name, request.arguments, library);
     let mut new = api
         .registry
-        .new_command(
-            &request.name,
-            request.arguments,
-            request.priority,
-            Trigger::Manual,
-        )
+        .new_command(&request.name, arguments, request.priority, Trigger::Manual)
         .map_err(|unknown| ApiError::BadRequest(format!("Unknown command: {}", unknown.0)))?;
     // Upstream: commands from the API always report progress, and the client's
     // own wish decides whether messages are suppressed.
@@ -92,6 +102,19 @@ pub async fn create(
         Json(resource),
     )
         .into_response())
+}
+
+/// `ClearBlocklist` empties the blocklist of the API it was sent to, as
+/// each upstream app's does: Radarr's and Lidarr's get a `library`
+/// argument naming theirs; the shows' need none.
+fn with_library(name: &str, mut arguments: Value, library: Option<&str>) -> Value {
+    if let Some(library) = library
+        && name.eq_ignore_ascii_case("ClearBlocklist")
+        && let Some(object) = arguments.as_object_mut()
+    {
+        object.insert("library".to_owned(), Value::from(library));
+    }
+    arguments
 }
 
 /// 204 when cancelled; 409 when it already started or ended (upstream's
@@ -123,4 +146,36 @@ pub(crate) fn is_json(headers: &HeaderMap) -> bool {
     let essence = text.split(';').next().unwrap_or_default().trim();
     essence.eq_ignore_ascii_case("application/json")
         || essence.to_ascii_lowercase().ends_with("+json")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn clear_blocklist_names_the_api_it_was_sent_to() {
+        let sent = |name: &str, library| with_library(name, json!({}), library);
+        assert_eq!(
+            sent("ClearBlocklist", Some("movies")),
+            json!({"library": "movies"}),
+            "Radarr's"
+        );
+        assert_eq!(
+            sent("clearBlocklist", Some("music")),
+            json!({"library": "music"}),
+            "Lidarr's, the name in any case"
+        );
+        assert_eq!(
+            sent("ClearBlocklist", None),
+            json!({}),
+            "the shows' need none"
+        );
+        assert_eq!(
+            sent("RssSync", Some("movies")),
+            json!({}),
+            "other commands are left as sent"
+        );
+    }
 }

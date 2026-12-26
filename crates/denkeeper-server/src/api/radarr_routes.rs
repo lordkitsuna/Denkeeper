@@ -62,7 +62,7 @@ pub async fn create_command(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     Ok(v3_location(
-        command_routes::create(state, headers, body).await?,
+        command_routes::create_in(state, Some("movies"), headers, body).await?,
     ))
 }
 
