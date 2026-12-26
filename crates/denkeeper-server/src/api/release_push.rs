@@ -10,6 +10,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use chrono::{DateTime, Datelike, NaiveDateTime, Utc};
 use denkeeper_api::{ReleasePushResource, ReleaseResource, ValidationFailure};
+use denkeeper_db::indexers::IndexerRow;
 use denkeeper_db::library::{self, EpisodeFilter};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_db::{downloads, indexers};
@@ -21,6 +22,7 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::release_routes::resource;
 use crate::api::series_edit::read_body;
+use crate::client_cache;
 use crate::search::grab::ReleaseSource;
 use crate::search::process::process_decisions;
 use crate::search::release_search::{
@@ -205,7 +207,19 @@ async fn source(pool: &PgPool, push: &ReleasePushResource) -> Result<Source, Api
             "indexer of a pushed release could not be found"
         );
     }
-    Ok(found.map_or_else(|| Source::pushed(name.unwrap_or_default()), Source::of))
+    Ok(found.map_or_else(|| Source::pushed(name.unwrap_or_default()), indexer_source))
+}
+
+/// A known indexer's source, as RSS sync builds it: Torznab's minimum
+/// seeders filled, as upstream's `TorrentSeedingSpecification` reads the
+/// indexer's settings for a pushed release too. An indexer whose settings
+/// don't build has none.
+fn indexer_source(row: &IndexerRow) -> Source {
+    let definition = &row.definition;
+    match client_cache::indexer(row.id, &definition.implementation, &definition.settings) {
+        Ok(indexer) => Source::of_indexer(row, &indexer),
+        Err(_) => Source::of(row),
+    }
 }
 
 /// Upstream's `ResolveDownloadClient`, the same way.

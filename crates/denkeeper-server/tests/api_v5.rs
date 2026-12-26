@@ -11962,6 +11962,33 @@ async fn pushed_releases_are_judged_grabbed_or_held(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_pushed_torrent_needs_its_indexers_minimum_seeders(pool: PgPool) {
+    let (_show, app, transmission, _fake) = automatic_setup(&pool).await;
+    let lonely = json!({
+        "title": "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+        "magnetUrl": format!("magnet:?xt=urn:btih:{:040x}&dn=x", 2),
+        "protocol": "torrent",
+        "publishDate": "2026-12-15T09:00:00Z",
+        "seeders": 0,
+        "leechers": 3,
+        "indexer": "Jackett tracker",
+    });
+    let judged = send(&app, "POST", "/api/v5/release/push", Some(lonely)).await;
+    assert_eq!(judged.status, StatusCode::OK, "{}", judged.body);
+    assert_eq!(
+        judged.body["decision"]["rejections"][0]["message"],
+        "Not enough seeders: 0. Minimum seeders: 1",
+        "the Torznab indexer's default minimum: {}",
+        judged.body
+    );
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "not grabbed: {:?}",
+        transmission.calls("torrent-add")
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn xem_names_are_the_series_alternate_titles(pool: PgPool) {
     let spec = Spec::load();
     let show = library_with_show(&pool).await;
