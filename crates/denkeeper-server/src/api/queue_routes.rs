@@ -101,18 +101,18 @@ async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingIte
         denkeeper_db::indexers::indexers(&api.pool, denkeeper_profiles::Library::Series).await?;
     let clients =
         downloads::download_clients(&api.pool, denkeeper_profiles::Library::Series).await?;
-    let next_rss = denkeeper_db::commands::scheduled_tasks(&api.pool)
+    // Upstream's `PendingReleaseService` adds the RSS interval as set, as
+    // the movie and music queues do.
+    let task = denkeeper_db::commands::scheduled_tasks(&api.pool)
         .await?
         .into_iter()
-        .find(|task| task.name == "RssSync")
-        .map_or(now, |task| {
-            task.last_execution
-                .max(task.last_start)
-                .map_or(now, |last| {
-                    last + chrono::Duration::minutes(i64::from(task.interval_minutes))
-                })
-        });
-    let interval = chrono::Duration::minutes(15);
+        .find(|task| task.name == "RssSync");
+    let interval = chrono::Duration::minutes(i64::from(
+        task.as_ref().map_or(15, |task| task.interval_minutes),
+    ));
+    let next_rss = task
+        .and_then(|task| task.last_execution.max(task.last_start))
+        .map_or(now, |last| last + interval);
     let mut infos: HashMap<
         i32,
         Option<(

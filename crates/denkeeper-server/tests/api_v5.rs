@@ -7911,6 +7911,51 @@ fn delayed_profile_preferring(protocol: &str) -> Value {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_held_releases_estimate_adds_the_rss_interval_as_set(pool: PgPool) {
+    let (_show, app, _transmission, fake) = automatic_setup(&pool).await;
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/delayprofile/1",
+        Some(delayed_profile_preferring("usenet")),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    fake.with(|state| {
+        state.feed = torznab_feed(&[fresh_magnet_item(
+            "web",
+            "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+            1,
+            5,
+        )]);
+    });
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO scheduled_tasks (name, interval_minutes) VALUES ('RssSync', 120) \
+         ON CONFLICT (name) DO UPDATE SET interval_minutes = 120, last_execution = NULL, \
+         last_start = NULL",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let item = &queue.body["records"][0];
+    assert_eq!(item["status"], "delay", "{}", queue.body);
+    let eta: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(item["estimatedCompletionTime"].clone()).unwrap();
+    // Published 5 minutes ago with a 60-minute delay, and no sync has run:
+    // ready in 55 minutes, then taken at the sync after, 120 minutes on
+    // (about 175 minutes; a fixed 15 would give about 70).
+    assert!(
+        eta > chrono::Utc::now() + chrono::Duration::minutes(150),
+        "the estimate ignores the RSS interval: {eta}"
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn pending_releases_show_in_the_queue_and_can_be_removed(pool: PgPool) {
     let spec = Spec::load();
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
