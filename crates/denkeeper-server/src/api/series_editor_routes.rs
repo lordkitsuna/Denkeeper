@@ -1,8 +1,6 @@
 //! `/api/v5/series/editor` (upstream's v5 `SeriesEditorController`; D52):
 //! bulk edit and bulk delete of series.
 
-use std::path::Path as FilePath;
-
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -11,11 +9,13 @@ use denkeeper_api::{SeriesResource, ValidationFailure, parse_new_item_monitor, p
 use denkeeper_db::library::{self, SeriesEdit};
 use denkeeper_db::profiles;
 use denkeeper_db::sqlx::Connection;
+use denkeeper_profiles::Library;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::editor_common::{self, ApplyTags};
 use crate::api::series_add::delete_series;
 use crate::api::series_edit::{queue_move_series, read_body};
 use crate::api::series_routes::series_resources;
@@ -42,23 +42,6 @@ pub struct SeriesEditorRequest {
     add_import_list_exclusion: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ApplyTags {
-    Add,
-    Remove,
-    Replace,
-}
-
-fn apply_tags(text: Option<&str>) -> Result<ApplyTags, ApiError> {
-    match text.map(str::trim) {
-        None | Some("") => Ok(ApplyTags::Add),
-        Some(text) if text.eq_ignore_ascii_case("add") => Ok(ApplyTags::Add),
-        Some(text) if text.eq_ignore_ascii_case("remove") => Ok(ApplyTags::Remove),
-        Some(text) if text.eq_ignore_ascii_case("replace") => Ok(ApplyTags::Replace),
-        Some(text) => Err(ApiError::BadRequest(format!("Invalid applyTags: {text}"))),
-    }
-}
-
 /// Upstream's `SeriesEditorValidator` over what the request changes: the
 /// root folder (a valid path of a root folder), the quality profile and
 /// the tags (which upstream doesn't check; a missing tag would fail the
@@ -68,30 +51,11 @@ async fn failures(
     request: &SeriesEditorRequest,
 ) -> Result<Vec<ValidationFailure>, ApiError> {
     let mut failures = Vec::new();
-    if let Some(root) = request
-        .root_folder_path
-        .as_deref()
-        .filter(|root| !root.trim().is_empty())
+    if let Some(root) = editor_common::requested_root(request.root_folder_path.as_deref())
+        && let Some(failure) =
+            editor_common::root_folder_failure(&api.pool, Library::Series, root).await?
     {
-        if !disk::is_valid_path(root) {
-            failures.push(ValidationFailure::rule(
-                "RootFolderPath",
-                "PathValidator",
-                format!("Invalid Path: '{root}'"),
-                json!(root),
-            ));
-        } else {
-            let clean = disk::clean_path(root);
-            let roots = library::root_folders(&api.pool).await?;
-            if !roots.iter().any(|folder| folder.path == clean) {
-                failures.push(ValidationFailure::rule(
-                    "RootFolderPath",
-                    "RootFolderExistsValidator",
-                    format!("Root folder '{root}' does not exist"),
-                    json!(root),
-                ));
-            }
-        }
+        failures.push(failure);
     }
     if let Some(profile) = request.quality_profile_id {
         if profile <= 0 {
@@ -110,17 +74,10 @@ async fn failures(
             ));
         }
     }
-    if let Some(tags) = &request.tags {
-        let missing = library::missing_tags(&api.pool, tags).await?;
-        if !missing.is_empty() {
-            let list: Vec<String> = missing.iter().map(ToString::to_string).collect();
-            failures.push(ValidationFailure::rule(
-                "Tags",
-                "TagExistsValidator",
-                format!("Tag {} does not exist", list.join(", ")),
-                json!(tags),
-            ));
-        }
+    if let Some(tags) = &request.tags
+        && let Some(failure) = editor_common::tags_failure(&api.pool, tags).await?
+    {
+        failures.push(failure);
     }
     Ok(failures)
 }
@@ -137,7 +94,7 @@ pub async fn update(
     body: Bytes,
 ) -> Result<Json<Vec<SeriesResource>>, ApiError> {
     let request: SeriesEditorRequest = read_body(&headers, &body, "series editor")?;
-    let apply = apply_tags(request.apply_tags.as_deref())?;
+    let apply = ApplyTags::parse(request.apply_tags.as_deref())?;
     let series_type = match request.series_type.as_deref() {
         None => None,
         Some(text) => Some(
@@ -156,11 +113,8 @@ pub async fn update(
     if !failures.is_empty() {
         return Err(ApiError::Validation(failures));
     }
-    let root = request
-        .root_folder_path
-        .as_deref()
-        .filter(|root| !root.trim().is_empty())
-        .map(disk::clean_path);
+    let root =
+        editor_common::requested_root(request.root_folder_path.as_deref()).map(disk::clean_path);
     let views = library::series_views(&api.pool, Some(&request.series_ids)).await?;
     let mut connection = api.pool.acquire().await?;
     let mut transaction = connection.begin().await?;
@@ -183,15 +137,9 @@ pub async fn update(
                 let folder =
                     naming_inputs::series_folder(&api.pool, &naming_inputs::naming_series(&info))
                         .await?;
-                destination = Some(disk::clean_path(
-                    &FilePath::new(root).join(folder).to_string_lossy(),
-                ));
+                destination = Some(editor_common::under_root(root, &folder));
             } else {
-                let folder = FilePath::new(&stored_path)
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                path = disk::clean_path(&FilePath::new(root).join(folder).to_string_lossy());
+                path = editor_common::rehome(root, &stored_path);
             }
         }
         library::update_series(
@@ -211,18 +159,7 @@ pub async fn update(
         )
         .await?;
         if let Some(tags) = &request.tags {
-            let mut new: Vec<i32> = match apply {
-                ApplyTags::Add => view.tags.iter().chain(tags).copied().collect(),
-                ApplyTags::Remove => view
-                    .tags
-                    .iter()
-                    .copied()
-                    .filter(|tag| !tags.contains(tag))
-                    .collect(),
-                ApplyTags::Replace => tags.clone(),
-            };
-            new.sort_unstable();
-            new.dedup();
+            let new = apply.apply(&view.tags, tags);
             library::set_series_tags(&mut transaction, view.id, &new).await?;
         }
         if let Some(destination) = destination

@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::command_routes::is_json;
+use crate::api::editor_common;
 use crate::api::query::Query;
 use crate::api::series_routes::series_resources;
 use crate::disk;
@@ -44,13 +45,17 @@ pub(crate) struct Failures(Vec<ValidationFailure>);
 
 impl Failures {
     pub(crate) fn add(&mut self, property: &str, code: &str, message: String, attempted: Value) {
+        self.push(ValidationFailure::rule(property, code, message, attempted));
+    }
+
+    /// `failure`, unless its property has one already.
+    pub(crate) fn push(&mut self, failure: ValidationFailure) {
         if !self
             .0
             .iter()
-            .any(|failure| failure.property_name == property)
+            .any(|known| known.property_name == failure.property_name)
         {
-            self.0
-                .push(ValidationFailure::rule(property, code, message, attempted));
+            self.0.push(failure);
         }
     }
 
@@ -405,15 +410,8 @@ async fn validate_request(api: &ApiState, request: &SeriesRequest) -> Result<(),
             );
         }
     }
-    let missing = library::missing_tags(&api.pool, &request.tags).await?;
-    if !missing.is_empty() {
-        let list: Vec<String> = missing.iter().map(ToString::to_string).collect();
-        failures.add(
-            "Tags",
-            "TagExistsValidator",
-            format!("Tag {} does not exist", list.join(", ")),
-            json!(request.tags),
-        );
+    if let Some(failure) = editor_common::tags_failure(&api.pool, &request.tags).await? {
+        failures.push(failure);
     }
     failures.into_result()
 }

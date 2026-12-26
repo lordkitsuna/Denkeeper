@@ -16,7 +16,7 @@ use denkeeper_profiles::QualityProfile;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::query::Query;
+use crate::api::query::{self, Paging, Query, SortDirection};
 use crate::api::series_resources;
 
 /// Upstream's allowed sort keys (`quality` only for cutoff unmet).
@@ -40,10 +40,9 @@ enum List {
 
 /// The query both lists share.
 struct WantedQuery {
-    page: i32,
-    page_size: i32,
+    paging: Paging,
     sort_key: &'static str,
-    descending: bool,
+    direction: SortDirection,
     monitored: bool,
     include_specials: bool,
     series_ids: Vec<i32>,
@@ -61,21 +60,11 @@ impl WantedQuery {
             List::Missing => MISSING_SORT_KEYS,
             List::Cutoff => CUTOFF_SORT_KEYS,
         };
-        let sort_key = query
-            .text("sortKey")
-            .and_then(|key| {
-                keys.iter()
-                    .find(|known| known.eq_ignore_ascii_case(key.trim()))
-            })
-            .copied()
-            .unwrap_or("episodes.airDateUtc");
+        let sort_key = query::pick_key(query.text("sortKey"), keys, "episodes.airDateUtc");
         Ok(Self {
-            page: query.int("page")?.unwrap_or(1).max(1),
-            page_size: query.int("pageSize")?.unwrap_or(10).max(1),
+            paging: query.paging()?,
             sort_key,
-            descending: query
-                .text("sortDirection")
-                .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("descending")),
+            direction: query.sort_direction(SortDirection::Ascending),
             monitored: query.bool("monitored", true)?,
             // Upstream's cutoff list never includes specials.
             include_specials: list == List::Missing && query.bool("includeSpecials", true)?,
@@ -104,7 +93,7 @@ impl WantedQuery {
     }
 
     fn order(&self) -> WantedOrder {
-        let page_size = i64::from(self.page_size);
+        let page_size = i64::from(self.paging.page_size);
         WantedOrder {
             sort: match self.sort_key {
                 "episodes.lastSearchTime" => WantedSort::LastSearchTime,
@@ -112,9 +101,9 @@ impl WantedQuery {
                 "quality" => WantedSort::Quality,
                 _ => WantedSort::AiredAt,
             },
-            descending: self.descending,
+            descending: self.direction == SortDirection::Descending,
             limit: page_size,
-            offset: (i64::from(self.page) - 1).saturating_mul(page_size),
+            offset: (i64::from(self.paging.page) - 1).saturating_mul(page_size),
         }
     }
 }
@@ -161,19 +150,9 @@ async fn page(
         query.include_images,
     )
     .await?;
-    Ok(PagingResource {
-        page: query.page,
-        page_size: query.page_size,
-        sort_key: Some(query.sort_key.to_owned()),
-        sort_direction: if query.descending {
-            "descending"
-        } else {
-            "ascending"
-        }
-        .to_owned(),
-        total_records: i32::try_from(found.total).unwrap_or(i32::MAX),
-        records,
-    })
+    Ok(query
+        .paging
+        .resource(query.sort_key, query.direction, found.total, records))
 }
 
 /// The episodes in `ids`' order, with their series when asked.

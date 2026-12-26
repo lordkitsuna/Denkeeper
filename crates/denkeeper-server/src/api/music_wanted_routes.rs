@@ -15,7 +15,7 @@ use crate::api::album_routes::{album_resource, album_with_artist};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::artist_routes::{ArtistContext, Covers, resource as artist_json};
-use crate::api::query::Query;
+use crate::api::query::{self, Query, SortDirection};
 use crate::music_search::music_search_commands::music_qualities_below_cutoff;
 
 /// Lidarr's Wanted sort keys (case ignored), as its pages send them;
@@ -52,21 +52,13 @@ async fn page(
     query: &Query,
     mut albums: Vec<WantedAlbum>,
 ) -> Result<PagingResource<Value>, ApiError> {
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
-    let key = query
-        .text("sortKey")
-        .map(str::trim)
-        .and_then(|key| SORT_KEYS.iter().find(|name| name.eq_ignore_ascii_case(key)))
-        .copied()
-        .unwrap_or("releaseDate");
-    let ascending = query
-        .text("sortDirection")
-        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("ascending"));
-    sort_albums(&mut albums, key, ascending);
+    let paging = query.paging()?;
+    let key = query::pick_key(query.text("sortKey"), &SORT_KEYS, "releaseDate");
+    let direction = query.sort_direction(SortDirection::Descending);
+    sort_albums(&mut albums, key, direction.is_ascending());
     let total = albums.len();
-    let size = usize::try_from(page_size).unwrap_or(10);
-    let skip = usize::try_from(page - 1)
+    let size = usize::try_from(paging.page_size).unwrap_or(10);
+    let skip = usize::try_from(paging.page - 1)
         .unwrap_or_default()
         .saturating_mul(size);
     let ids: Vec<i32> = albums
@@ -101,7 +93,7 @@ async fn page(
         (Vec::new(), None)
     };
     let covers = Covers::of(api);
-    let records = ids
+    let records: Vec<Value> = ids
         .iter()
         .filter_map(|id| views.iter().find(|view| view.id == *id))
         .map(|view| {
@@ -114,14 +106,7 @@ async fn page(
             resource
         })
         .collect();
-    Ok(PagingResource {
-        page,
-        page_size,
-        sort_key: Some(key.to_owned()),
-        sort_direction: if ascending { "ascending" } else { "descending" }.to_owned(),
-        total_records: i32::try_from(total).unwrap_or(i32::MAX),
-        records,
-    })
+    Ok(paging.resource(key, direction, total, records))
 }
 
 /// `GET /api/v1/wanted/missing`: released albums missing a track of

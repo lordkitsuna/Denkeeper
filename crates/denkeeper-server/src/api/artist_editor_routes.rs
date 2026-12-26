@@ -1,23 +1,22 @@
 //! `/api/v1/artist/editor` (Lidarr's `ArtistEditorController` and
 //! `ArtistEditorValidator`; D177): bulk edit and bulk delete of artists.
 
-use std::path::Path as FilePath;
-
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use denkeeper_api::ValidationFailure;
-use denkeeper_db::library;
 use denkeeper_db::music::{self, ArtistEdit};
 use denkeeper_organizer::track_file_name_builder::{NamingArtist, artist_folder};
+use denkeeper_profiles::Library;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::artist_routes::{monitor_new_items, queue_artist_move, remove_artist, resources};
+use crate::api::editor_common::{self, ApplyTags};
 use crate::api::series_edit::read_body;
 use crate::disk;
 
@@ -38,39 +37,6 @@ pub struct ArtistEditorRequest {
     add_import_list_exclusion: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ApplyTags {
-    Add,
-    Remove,
-    Replace,
-}
-
-fn apply_tags(text: Option<&str>) -> Result<ApplyTags, ApiError> {
-    match text.map(str::trim) {
-        None | Some("") => Ok(ApplyTags::Add),
-        Some(text) if text.eq_ignore_ascii_case("add") => Ok(ApplyTags::Add),
-        Some(text) if text.eq_ignore_ascii_case("remove") => Ok(ApplyTags::Remove),
-        Some(text) if text.eq_ignore_ascii_case("replace") => Ok(ApplyTags::Replace),
-        Some(text) => Err(ApiError::BadRequest(format!("Invalid applyTags: {text}"))),
-    }
-}
-
-/// An artist's tags after the request's.
-fn new_tags(current: &[i32], tags: &[i32], apply: ApplyTags) -> Vec<i32> {
-    let mut new: Vec<i32> = match apply {
-        ApplyTags::Add => current.iter().chain(tags).copied().collect(),
-        ApplyTags::Remove => current
-            .iter()
-            .copied()
-            .filter(|tag| !tags.contains(tag))
-            .collect(),
-        ApplyTags::Replace => tags.to_vec(),
-    };
-    new.sort_unstable();
-    new.dedup();
-    new
-}
-
 /// Lidarr's `ArtistEditorValidator` over what the request changes: the
 /// root folder (a valid path of a music root folder) and the profiles;
 /// and the tags (which Lidarr doesn't check; a missing tag would fail
@@ -80,33 +46,11 @@ async fn failures(
     request: &ArtistEditorRequest,
 ) -> Result<Vec<ValidationFailure>, ApiError> {
     let mut failures = Vec::new();
-    if let Some(root) = request
-        .root_folder_path
-        .as_deref()
-        .filter(|root| !root.trim().is_empty())
+    if let Some(root) = editor_common::requested_root(request.root_folder_path.as_deref())
+        && let Some(failure) =
+            editor_common::root_folder_failure(&api.pool, Library::Music, root).await?
     {
-        if !disk::is_valid_path(root) {
-            failures.push(ValidationFailure::rule(
-                "RootFolderPath",
-                "PathValidator",
-                format!("Invalid Path: '{root}'"),
-                json!(root),
-            ));
-        } else {
-            let clean = disk::clean_path(root);
-            let roots = music::music_root_folders(&api.pool).await?;
-            if !roots
-                .iter()
-                .any(|folder| disk::clean_path(&folder.path) == clean)
-            {
-                failures.push(ValidationFailure::rule(
-                    "RootFolderPath",
-                    "RootFolderExistsValidator",
-                    format!("Root folder '{root}' does not exist"),
-                    json!(root),
-                ));
-            }
-        }
+        failures.push(failure);
     }
     let qualities = music::music_quality_profiles(&api.pool).await?;
     let metadatas = music::music_metadata_profiles(&api.pool).await?;
@@ -151,17 +95,10 @@ async fn failures(
             ));
         }
     }
-    if let Some(tags) = &request.tags {
-        let missing = library::missing_tags(&api.pool, tags).await?;
-        if !missing.is_empty() {
-            let list: Vec<String> = missing.iter().map(ToString::to_string).collect();
-            failures.push(ValidationFailure::rule(
-                "Tags",
-                "TagExistsValidator",
-                format!("Tag {} does not exist", list.join(", ")),
-                json!(tags),
-            ));
-        }
+    if let Some(tags) = &request.tags
+        && let Some(failure) = editor_common::tags_failure(&api.pool, tags).await?
+    {
+        failures.push(failure);
     }
     Ok(failures)
 }
@@ -179,16 +116,13 @@ pub async fn update(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let request: ArtistEditorRequest = read_body(&headers, &body, "artist editor")?;
-    let apply = apply_tags(request.apply_tags.as_deref())?;
+    let apply = ApplyTags::parse(request.apply_tags.as_deref())?;
     let failures = failures(&api, &request).await?;
     if !failures.is_empty() {
         return Err(ApiError::Validation(failures));
     }
-    let root = request
-        .root_folder_path
-        .as_deref()
-        .filter(|root| !root.trim().is_empty())
-        .map(disk::clean_path);
+    let root =
+        editor_common::requested_root(request.root_folder_path.as_deref()).map(disk::clean_path);
     let naming = music::music_naming_config(&api.pool).await?;
     let mut artists = Vec::with_capacity(request.artist_ids.len());
     for id in &request.artist_ids {
@@ -226,15 +160,9 @@ pub async fn update(
                         foreign_artist_id: artist.foreign_artist_id.clone(),
                     },
                 );
-                destination = Some(disk::clean_path(
-                    &FilePath::new(root).join(folder).to_string_lossy(),
-                ));
+                destination = Some(editor_common::under_root(root, &folder));
             } else {
-                let name = FilePath::new(&stored_path)
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                path = disk::clean_path(&FilePath::new(root).join(name).to_string_lossy());
+                path = editor_common::rehome(root, &stored_path);
                 if path != disk::clean_path(&stored_path) {
                     music::repath_track_files(&mut transaction, &stored_path, &path).await?;
                 }
@@ -258,7 +186,7 @@ pub async fn update(
                     .unwrap_or(artist.metadata_profile_id),
                 tags: request.tags.as_deref().map_or_else(
                     || artist.tags.clone(),
-                    |tags| new_tags(&artist.tags, tags, apply),
+                    |tags| apply.apply(&artist.tags, tags),
                 ),
             },
         )
@@ -301,18 +229,4 @@ pub async fn delete(
         .await?;
     }
     Ok(Json(json!({})))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tags_are_added_removed_or_replaced() {
-        assert_eq!(new_tags(&[3, 1], &[2, 1], ApplyTags::Add), [1, 2, 3]);
-        assert_eq!(new_tags(&[3, 1], &[1], ApplyTags::Remove), [3]);
-        assert_eq!(new_tags(&[3, 1], &[5], ApplyTags::Replace), [5]);
-        assert_eq!(apply_tags(Some("REPLACE")).unwrap(), ApplyTags::Replace);
-        assert!(apply_tags(Some("merge")).is_err());
-    }
 }

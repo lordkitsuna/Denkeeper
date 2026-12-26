@@ -17,7 +17,7 @@ use crate::api::calendar_feed::tag_ids;
 use crate::api::calendar_routes::instant;
 use crate::api::ical::{Event, Ical, When};
 use crate::api::movie_routes::resources;
-use crate::api::query::Query;
+use crate::api::query::{self, Query, SortDirection};
 use crate::movie_search::movie_search_commands::{movies_below_cutoff, movies_without_files};
 
 /// Radarr's calendar name.
@@ -179,35 +179,20 @@ async fn page(
     query: &Query,
     mut rows: Vec<MovieRow>,
 ) -> Result<PagingResource<MovieResource>, ApiError> {
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
-    let key = query
-        .text("sortKey")
-        .map(str::trim)
-        .and_then(|key| SORT_KEYS.iter().find(|name| name.eq_ignore_ascii_case(key)))
-        .copied()
-        .unwrap_or("movieMetadata.sortTitle");
-    let ascending = !query
-        .text("sortDirection")
-        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("descending"));
-    sort_rows(&mut rows, key, ascending);
+    let paging = query.paging()?;
+    let key = query::pick_key(query.text("sortKey"), &SORT_KEYS, "movieMetadata.sortTitle");
+    let direction = query.sort_direction(SortDirection::Ascending);
+    sort_rows(&mut rows, key, direction.is_ascending());
     let total = rows.len();
-    let skip = usize::try_from(page - 1)
+    let skip = usize::try_from(paging.page - 1)
         .unwrap_or_default()
-        .saturating_mul(usize::try_from(page_size).unwrap_or(10));
+        .saturating_mul(usize::try_from(paging.page_size).unwrap_or(10));
     let shown: Vec<MovieRow> = rows
         .into_iter()
         .skip(skip)
-        .take(usize::try_from(page_size).unwrap_or(10))
+        .take(usize::try_from(paging.page_size).unwrap_or(10))
         .collect();
-    Ok(PagingResource {
-        page,
-        page_size,
-        sort_key: Some(key.to_owned()),
-        sort_direction: if ascending { "ascending" } else { "descending" }.to_owned(),
-        total_records: i32::try_from(total).unwrap_or(i32::MAX),
-        records: resources(api, &shown).await?,
-    })
+    Ok(paging.resource(key, direction, total, resources(api, &shown).await?))
 }
 
 /// `GET /api/v3/wanted/missing`: movies of a known year without a file,

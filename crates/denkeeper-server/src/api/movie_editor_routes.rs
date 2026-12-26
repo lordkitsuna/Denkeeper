@@ -1,22 +1,21 @@
 //! `/api/v3/movie/editor` (Radarr's `MovieEditorController` and
 //! `MovieEditorValidator`; D153): bulk edit and bulk delete of movies.
 
-use std::path::Path as FilePath;
-
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use denkeeper_api::{MovieResource, ValidationFailure, parse_minimum_availability};
 use denkeeper_db::commands::{self, Priority, Trigger};
-use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieSettings};
 use denkeeper_organizer::movie_file_name_builder::movie_folder;
+use denkeeper_profiles::Library;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::editor_common::{self, ApplyTags};
 use crate::api::movie_routes::{profile_exists, remove_movie, resources};
 use crate::api::series_edit::read_body;
 use crate::disk;
@@ -38,39 +37,6 @@ pub struct MovieEditorRequest {
     add_import_exclusion: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ApplyTags {
-    Add,
-    Remove,
-    Replace,
-}
-
-fn apply_tags(text: Option<&str>) -> Result<ApplyTags, ApiError> {
-    match text.map(str::trim) {
-        None | Some("") => Ok(ApplyTags::Add),
-        Some(text) if text.eq_ignore_ascii_case("add") => Ok(ApplyTags::Add),
-        Some(text) if text.eq_ignore_ascii_case("remove") => Ok(ApplyTags::Remove),
-        Some(text) if text.eq_ignore_ascii_case("replace") => Ok(ApplyTags::Replace),
-        Some(text) => Err(ApiError::BadRequest(format!("Invalid applyTags: {text}"))),
-    }
-}
-
-/// A movie's tags after the request's.
-fn new_tags(current: &[i32], tags: &[i32], apply: ApplyTags) -> Vec<i32> {
-    let mut new: Vec<i32> = match apply {
-        ApplyTags::Add => current.iter().chain(tags).copied().collect(),
-        ApplyTags::Remove => current
-            .iter()
-            .copied()
-            .filter(|tag| !tags.contains(tag))
-            .collect(),
-        ApplyTags::Replace => tags.to_vec(),
-    };
-    new.sort_unstable();
-    new.dedup();
-    new
-}
-
 /// Radarr's `MovieEditorValidator` over what the request changes: the root
 /// folder (a valid path of a movie root folder) and the quality profile,
 /// and the tags (which Radarr doesn't check; a missing tag would fail the
@@ -80,30 +46,11 @@ async fn failures(
     request: &MovieEditorRequest,
 ) -> Result<Vec<ValidationFailure>, ApiError> {
     let mut failures = Vec::new();
-    if let Some(root) = request
-        .root_folder_path
-        .as_deref()
-        .filter(|root| !root.trim().is_empty())
+    if let Some(root) = editor_common::requested_root(request.root_folder_path.as_deref())
+        && let Some(failure) =
+            editor_common::root_folder_failure(&api.pool, Library::Movies, root).await?
     {
-        if !disk::is_valid_path(root) {
-            failures.push(ValidationFailure::rule(
-                "RootFolderPath",
-                "PathValidator",
-                format!("Invalid Path: '{root}'"),
-                json!(root),
-            ));
-        } else {
-            let clean = disk::clean_path(root);
-            let roots = library::movie_root_folders(&api.pool).await?;
-            if !roots.iter().any(|folder| folder.path == clean) {
-                failures.push(ValidationFailure::rule(
-                    "RootFolderPath",
-                    "RootFolderExistsValidator",
-                    format!("Root folder '{root}' does not exist"),
-                    json!(root),
-                ));
-            }
-        }
+        failures.push(failure);
     }
     if let Some(profile) = request.quality_profile_id {
         if profile <= 0 {
@@ -122,17 +69,10 @@ async fn failures(
             ));
         }
     }
-    if let Some(tags) = &request.tags {
-        let missing = library::missing_tags(&api.pool, tags).await?;
-        if !missing.is_empty() {
-            let list: Vec<String> = missing.iter().map(ToString::to_string).collect();
-            failures.push(ValidationFailure::rule(
-                "Tags",
-                "TagExistsValidator",
-                format!("Tag {} does not exist", list.join(", ")),
-                json!(tags),
-            ));
-        }
+    if let Some(tags) = &request.tags
+        && let Some(failure) = editor_common::tags_failure(&api.pool, tags).await?
+    {
+        failures.push(failure);
     }
     Ok(failures)
 }
@@ -150,7 +90,7 @@ pub async fn update(
     body: Bytes,
 ) -> Result<Json<Vec<MovieResource>>, ApiError> {
     let request: MovieEditorRequest = read_body(&headers, &body, "movie editor")?;
-    let apply = apply_tags(request.apply_tags.as_deref())?;
+    let apply = ApplyTags::parse(request.apply_tags.as_deref())?;
     let minimum =
         match request.minimum_availability.as_deref() {
             None => None,
@@ -162,11 +102,8 @@ pub async fn update(
     if !failures.is_empty() {
         return Err(ApiError::Validation(failures));
     }
-    let root = request
-        .root_folder_path
-        .as_deref()
-        .filter(|root| !root.trim().is_empty())
-        .map(disk::clean_path);
+    let root =
+        editor_common::requested_root(request.root_folder_path.as_deref()).map(disk::clean_path);
     let naming = movies::movie_naming_config(&api.pool).await?;
     let mut rows = Vec::with_capacity(request.movie_ids.len());
     for id in &request.movie_ids {
@@ -207,15 +144,9 @@ pub async fn update(
                     "movie is already being moved; path not changed"
                 );
             } else if let Some(folder) = folder {
-                destination = Some(disk::clean_path(
-                    &FilePath::new(root).join(folder).to_string_lossy(),
-                ));
+                destination = Some(editor_common::under_root(root, &folder));
             } else {
-                let name = FilePath::new(&stored_path)
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                path = disk::clean_path(&FilePath::new(root).join(name).to_string_lossy());
+                path = editor_common::rehome(root, &stored_path);
             }
         }
         movies::update_movie_settings(
@@ -230,7 +161,7 @@ pub async fn update(
                 tags: request
                     .tags
                     .as_deref()
-                    .map_or_else(|| row.tags.clone(), |tags| new_tags(&row.tags, tags, apply)),
+                    .map_or_else(|| row.tags.clone(), |tags| apply.apply(&row.tags, tags)),
             },
         )
         .await?;
@@ -283,19 +214,4 @@ pub async fn delete(
         .await?;
     }
     Ok(Json(json!({})))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tags_are_added_removed_or_replaced() {
-        assert_eq!(new_tags(&[3, 1], &[2, 1], ApplyTags::Add), [1, 2, 3]);
-        assert_eq!(new_tags(&[3, 1], &[1], ApplyTags::Remove), [3]);
-        assert_eq!(new_tags(&[3, 1], &[5], ApplyTags::Replace), [5]);
-        assert_eq!(apply_tags(None).unwrap(), ApplyTags::Add);
-        assert_eq!(apply_tags(Some("REPLACE")).unwrap(), ApplyTags::Replace);
-        assert!(apply_tags(Some("merge")).is_err());
-    }
 }

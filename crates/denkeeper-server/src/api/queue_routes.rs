@@ -26,7 +26,8 @@ use denkeeper_parser::title_parser::parse_title;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::query::Query;
+use crate::api::query::{Query, SortDirection};
+use crate::api::queue_common::{self, BulkRequest, RssSchedule};
 use crate::api::series_routes::series_resources;
 use crate::client_cache;
 use crate::downloads::failed::{FailedDownload, mark_failed};
@@ -101,18 +102,7 @@ async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingIte
         denkeeper_db::indexers::indexers(&api.pool, denkeeper_profiles::Library::Series).await?;
     let clients =
         downloads::download_clients(&api.pool, denkeeper_profiles::Library::Series).await?;
-    // Upstream's `PendingReleaseService` adds the RSS interval as set, as
-    // the movie and music queues do.
-    let task = denkeeper_db::commands::scheduled_tasks(&api.pool)
-        .await?
-        .into_iter()
-        .find(|task| task.name == "RssSync");
-    let interval = chrono::Duration::minutes(i64::from(
-        task.as_ref().map_or(15, |task| task.interval_minutes),
-    ));
-    let next_rss = task
-        .and_then(|task| task.last_execution.max(task.last_start))
-        .map_or(now, |last| last + interval);
+    let rss = RssSchedule::read(&api.pool, now).await?;
     let mut infos: HashMap<
         i32,
         Option<(
@@ -144,12 +134,7 @@ async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingIte
         let protocol = release.protocol.as_str();
         let delay = profile.map_or(0, |profile| profile.delay_for(protocol));
         let preferred = profile.is_some_and(|profile| profile.preferred_protocol == protocol);
-        let mut estimated = release.publish_date + chrono::Duration::minutes(i64::from(delay));
-        estimated = if estimated < next_rss {
-            next_rss
-        } else {
-            estimated + interval
-        };
+        let estimated = rss.due(release.publish_date, delay);
         let remaining_ms = (estimated - now).num_milliseconds().max(0);
         let indexer = indexers
             .iter()
@@ -481,8 +466,7 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<QueueResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
+    let mut paging = query.paging()?;
     let sort_key = query
         .text("sortKey")
         .and_then(|key| {
@@ -492,9 +476,7 @@ pub async fn list(
         })
         .copied()
         .unwrap_or("timeleft");
-    let descending = query
-        .text("sortDirection")
-        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("descending"));
+    let direction = query.sort_direction(SortDirection::Ascending);
     let include_unknown = query.bool("includeUnknownSeriesItems", true)?;
     let series_ids = query.ints("seriesIds")?;
     let protocol = query
@@ -529,41 +511,23 @@ pub async fn list(
     }
     selected.sort_by(|a, b| {
         let primary = compare(sort_key, a, b);
-        let primary = if descending {
-            primary.reverse()
-        } else {
+        let primary = if direction.is_ascending() {
             primary
+        } else {
+            primary.reverse()
         };
         // Then furthest along first, as upstream.
         primary.then_with(|| b.progress().total_cmp(&a.progress()))
     });
 
     let total = i32::try_from(selected.len()).unwrap_or(i32::MAX);
-    let mut page = page;
-    let pages = total / page_size + i32::from(total % page_size != 0);
-    if page > 1 && page > pages {
-        page = pages.max(1);
+    let pages = total / paging.page_size + i32::from(total % paging.page_size != 0);
+    if paging.page > 1 && paging.page > pages {
+        paging.page = pages.max(1);
     }
-    let start = usize::try_from((page - 1).saturating_mul(page_size)).unwrap_or(usize::MAX);
-    let end = start.saturating_add(usize::try_from(page_size).unwrap_or(usize::MAX));
-    let on_page: Vec<&Entry> = selected
-        .get(start.min(selected.len())..end.min(selected.len()))
-        .unwrap_or_default()
-        .to_vec();
+    let on_page: Vec<&Entry> = paging.slice(&selected);
     let records = resources(&api, &on_page, include).await?;
-    Ok(Json(PagingResource {
-        page,
-        page_size,
-        sort_key: Some(sort_key.to_owned()),
-        sort_direction: if descending {
-            "descending"
-        } else {
-            "ascending"
-        }
-        .to_owned(),
-        total_records: total,
-        records,
-    }))
+    Ok(Json(paging.resource(sort_key, direction, total, records)))
 }
 
 fn compare(key: &str, a: &Entry, b: &Entry) -> Ordering {
@@ -846,12 +810,6 @@ async fn remove_pending(
     Ok(())
 }
 
-#[derive(serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct BulkRequest {
-    ids: Vec<i32>,
-}
-
 /// 204; ids not in the queue are skipped, as upstream.
 pub async fn bulk_delete(
     State(api): State<ApiState>,
@@ -861,7 +819,7 @@ pub async fn bulk_delete(
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
     let removal = removal(&query, &headers)?;
-    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    let request = BulkRequest::read(&headers, &body)?;
     let pending = pending_rows(&api).await?;
     for (_, item) in pending
         .iter()
@@ -980,23 +938,9 @@ async fn pending_by_queue_id(
 }
 
 async fn grab_held(api: &ApiState, pending: &downloads::PendingRelease) -> Result<(), ApiError> {
-    use crate::search::grab::GrabError;
-    use crate::search::pending::{GrabNowError, grab_now};
-
-    match grab_now(&api.pool, pending).await {
-        Ok(()) => Ok(()),
-        Err(GrabNowError::Unavailable(message)) => Err(ApiError::Conflict(message)),
-        Err(GrabNowError::Grab(GrabError::Release(message))) => Err(ApiError::Conflict(format!(
-            "Getting release from indexer failed: {message}"
-        ))),
-        Err(GrabNowError::Grab(GrabError::Client(message))) => Err(ApiError::Unavailable(message)),
-        Err(GrabNowError::Grab(GrabError::Planned)) => {
-            Err(ApiError::Conflict(GrabError::Planned.to_string()))
-        }
-        Err(GrabNowError::Grab(GrabError::Database(error)) | GrabNowError::Database(error)) => {
-            Err(error.into())
-        }
-    }
+    crate::search::pending::grab_now(&api.pool, pending)
+        .await
+        .map_err(queue_common::grab_failure)
 }
 
 /// `POST /api/v5/queue/grab/{id}`: 204 once a release held by a delay
@@ -1020,7 +964,7 @@ pub async fn grab_bulk(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    let request = BulkRequest::read(&headers, &body)?;
     for id in request.ids {
         let pending = pending_by_queue_id(&api, id)
             .await?

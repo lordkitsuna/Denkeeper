@@ -13,46 +13,24 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::movie_history_routes::{RecordedMovies, languages_json};
 use crate::api::movie_release_routes::quality_json;
-use crate::api::query::Query;
+use crate::api::query::{self, Query, SortDirection};
 use crate::api::series_edit::read_body;
 use crate::movie_search::movie_decision::{Recording, stored_quality};
 
 /// Radarr's sort keys (case ignored); anything else is the date.
 fn sort(key: Option<&str>) -> (MovieBlocklistSort, &'static str) {
-    let key = key.map(str::trim).unwrap_or_default();
-    [
-        ("date", MovieBlocklistSort::Date),
-        ("indexer", MovieBlocklistSort::Indexer),
-        ("languages", MovieBlocklistSort::Languages),
-        ("movieMetadata.sortTitle", MovieBlocklistSort::SortTitle),
-        ("quality", MovieBlocklistSort::Quality),
-        ("sourceTitle", MovieBlocklistSort::SourceTitle),
-    ]
-    .into_iter()
-    .find(|(name, _)| name.eq_ignore_ascii_case(key))
-    .map_or((MovieBlocklistSort::Date, "date"), |(name, sort)| {
-        (sort, name)
-    })
-}
-
-/// `DownloadProtocol` names or Radarr's numbers (1, 2).
-fn protocols(query: &Query) -> Result<Vec<String>, ApiError> {
-    query
-        .texts("protocols")
-        .into_iter()
-        .map(|text| {
-            let text = text.trim();
-            if text.eq_ignore_ascii_case("usenet") || text == "1" {
-                Ok("usenet".to_owned())
-            } else if text.eq_ignore_ascii_case("torrent") || text == "2" {
-                Ok("torrent".to_owned())
-            } else {
-                Err(ApiError::BadRequest(format!(
-                    "The value '{text}' is not valid for protocols."
-                )))
-            }
-        })
-        .collect()
+    query::pick_sort(
+        key,
+        [
+            ("date", MovieBlocklistSort::Date),
+            ("indexer", MovieBlocklistSort::Indexer),
+            ("languages", MovieBlocklistSort::Languages),
+            ("movieMetadata.sortTitle", MovieBlocklistSort::SortTitle),
+            ("quality", MovieBlocklistSort::Quality),
+            ("sourceTitle", MovieBlocklistSort::SourceTitle),
+        ],
+        (MovieBlocklistSort::Date, "date"),
+    )
 }
 
 /// Newest first by default.
@@ -61,34 +39,29 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<MovieBlocklistResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
+    let paging = query.paging()?;
     let (sort, sort_key) = sort(query.text("sortKey"));
-    let ascending = query
-        .text("sortDirection")
-        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("ascending"));
+    let direction = query.sort_direction(SortDirection::Descending);
     let filter = MovieBlocklistFilter {
         movie_ids: query.ints("movieIds")?,
-        protocols: protocols(&query)?,
+        protocols: query.protocols("protocols")?,
     };
     let total = movies::movie_blocklist_count(&api.pool, &filter).await?;
     let rows = movies::movie_blocklist_page(
         &api.pool,
         &filter,
         sort,
-        ascending,
-        i64::from(page_size),
-        i64::from(page - 1) * i64::from(page_size),
+        direction.is_ascending(),
+        paging.limit(),
+        paging.offset(),
     )
     .await?;
-    Ok(Json(PagingResource {
-        page,
-        page_size,
-        sort_key: Some(sort_key.to_owned()),
-        sort_direction: if ascending { "ascending" } else { "descending" }.to_owned(),
-        total_records: i32::try_from(total).unwrap_or(i32::MAX),
-        records: resources(&api, rows).await?,
-    }))
+    Ok(Json(paging.resource(
+        sort_key,
+        direction,
+        total,
+        resources(&api, rows).await?,
+    )))
 }
 
 /// One movie's rows, newest first.

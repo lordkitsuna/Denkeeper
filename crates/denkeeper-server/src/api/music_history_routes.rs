@@ -29,7 +29,7 @@ use crate::api::album_routes::{album_resource, track_resource, without_nulls};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::artist_routes::{ArtistContext, Covers, resource as artist_json};
-use crate::api::query::Query;
+use crate::api::query::{self, Query, SortDirection};
 use crate::api::series_edit::read_body;
 use crate::downloads::music_failed::{
     FailedMusicDownload, album_ids_of, grabbed_history, mark_music_failed,
@@ -225,15 +225,6 @@ fn event_type(query: &Query) -> Result<Option<String>, ApiError> {
     })
 }
 
-fn paging(query: &Query) -> Result<(i32, i32, bool), ApiError> {
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
-    let ascending = query
-        .text("sortDirection")
-        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("ascending"));
-    Ok((page, page_size, ascending))
-}
-
 /// `GET /api/v1/history`: paged, newest first by default. Sorts by
 /// Lidarr's sortable columns (`date`, `artists.sortName`,
 /// `albums.title`); any other key is the date.
@@ -242,18 +233,17 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<Value>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let (page, page_size, ascending) = paging(&query)?;
-    let key = query.text("sortKey").map(str::trim).unwrap_or_default();
-    let (sort, sort_key) = [
-        ("date", MusicHistorySort::Date),
-        ("artists.sortName", MusicHistorySort::ArtistSortName),
-        ("albums.title", MusicHistorySort::AlbumTitle),
-    ]
-    .into_iter()
-    .find(|(name, _)| name.eq_ignore_ascii_case(key))
-    .map_or((MusicHistorySort::Date, "date"), |(name, sort)| {
-        (sort, name)
-    });
+    let paging = query.paging()?;
+    let direction = query.sort_direction(SortDirection::Descending);
+    let (sort, sort_key) = query::pick_sort(
+        query.text("sortKey"),
+        [
+            ("date", MusicHistorySort::Date),
+            ("artists.sortName", MusicHistorySort::ArtistSortName),
+            ("albums.title", MusicHistorySort::AlbumTitle),
+        ],
+        (MusicHistorySort::Date, "date"),
+    );
     let filter = MusicHistoryFilter {
         event_types: query
             .ints("eventType")?
@@ -274,19 +264,17 @@ pub async fn list(
         &api.pool,
         &filter,
         sort,
-        ascending,
-        i64::from(page_size),
-        i64::from(page - 1) * i64::from(page_size),
+        direction.is_ascending(),
+        paging.limit(),
+        paging.offset(),
     )
     .await?;
-    Ok(Json(PagingResource {
-        page,
-        page_size,
-        sort_key: Some(sort_key.to_owned()),
-        sort_direction: if ascending { "ascending" } else { "descending" }.to_owned(),
-        total_records: i32::try_from(total).unwrap_or(i32::MAX),
-        records: history_resources(&api, rows, Includes::of(&query)?).await?,
-    }))
+    Ok(Json(paging.resource(
+        sort_key,
+        direction,
+        total,
+        history_resources(&api, rows, Includes::of(&query)?).await?,
+    )))
 }
 
 /// `GET /api/v1/history/since`: everything since `date`, oldest first.
@@ -429,36 +417,33 @@ pub async fn blocklist(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<Value>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let (page, page_size, ascending) = paging(&query)?;
-    let key = query.text("sortKey").map(str::trim).unwrap_or_default();
-    let (sort, sort_key) = [
-        ("date", MusicBlocklistSort::Date),
-        ("artists.sortName", MusicBlocklistSort::ArtistSortName),
-        ("sourceTitle", MusicBlocklistSort::SourceTitle),
-        ("indexer", MusicBlocklistSort::Indexer),
-    ]
-    .into_iter()
-    .find(|(name, _)| name.eq_ignore_ascii_case(key))
-    .map_or((MusicBlocklistSort::Date, "date"), |(name, sort)| {
-        (sort, name)
-    });
+    let paging = query.paging()?;
+    let direction = query.sort_direction(SortDirection::Descending);
+    let (sort, sort_key) = query::pick_sort(
+        query.text("sortKey"),
+        [
+            ("date", MusicBlocklistSort::Date),
+            ("artists.sortName", MusicBlocklistSort::ArtistSortName),
+            ("sourceTitle", MusicBlocklistSort::SourceTitle),
+            ("indexer", MusicBlocklistSort::Indexer),
+        ],
+        (MusicBlocklistSort::Date, "date"),
+    );
     let total = music::music_blocklist_count(&api.pool).await?;
     let rows = music::music_blocklist_page(
         &api.pool,
         sort,
-        ascending,
-        i64::from(page_size),
-        i64::from(page - 1) * i64::from(page_size),
+        direction.is_ascending(),
+        paging.limit(),
+        paging.offset(),
     )
     .await?;
-    Ok(Json(PagingResource {
-        page,
-        page_size,
-        sort_key: Some(sort_key.to_owned()),
-        sort_direction: if ascending { "ascending" } else { "descending" }.to_owned(),
-        total_records: i32::try_from(total).unwrap_or(i32::MAX),
-        records: blocklist_resources(&api, rows).await?,
-    }))
+    Ok(Json(paging.resource(
+        sort_key,
+        direction,
+        total,
+        blocklist_resources(&api, rows).await?,
+    )))
 }
 
 /// Lidarr's `BlocklistResource`: the row, its formats, its artist.

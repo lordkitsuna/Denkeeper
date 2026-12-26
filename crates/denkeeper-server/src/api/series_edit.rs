@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::command_routes::is_json;
+use crate::api::editor_common;
 use crate::api::query::Query;
 use crate::api::series_add::{Failures, blank, path_failure, text_value};
 use crate::api::series_routes::series_resources;
@@ -131,15 +132,8 @@ pub async fn update(
             );
         }
     }
-    let missing = library::missing_tags(&api.pool, &request.tags).await?;
-    if !missing.is_empty() {
-        let list: Vec<String> = missing.iter().map(ToString::to_string).collect();
-        failures.add(
-            "Tags",
-            "TagExistsValidator",
-            format!("Tag {} does not exist", list.join(", ")),
-            json!(request.tags),
-        );
+    if let Some(failure) = editor_common::tags_failure(&api.pool, &request.tags).await? {
+        failures.push(failure);
     }
     failures.into_result()?;
 

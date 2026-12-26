@@ -11,7 +11,7 @@ use denkeeper_db::log_events;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::query::Query;
+use crate::api::query::{Query, SortDirection};
 
 /// Upstream's `level` filter: that level and the ones above it. Unknown
 /// or absent: every event.
@@ -34,40 +34,31 @@ pub async fn events(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<LogResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
-    let ascending = query
-        .text("sortDirection")
-        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("ascending"));
+    let paging = query.paging()?;
+    let direction = query.sort_direction(SortDirection::Descending);
     let levels = levels_from(query.text("level"));
     let total = log_events::log_event_count(&api.pool, levels).await?;
     let rows = log_events::log_event_page(
         &api.pool,
         levels,
-        ascending,
-        i64::from(page_size),
-        i64::from(page - 1) * i64::from(page_size),
+        direction.is_ascending(),
+        paging.limit(),
+        paging.offset(),
     )
     .await?;
-    Ok(Json(PagingResource {
-        page,
-        page_size,
-        sort_key: Some("time".to_owned()),
-        sort_direction: if ascending { "ascending" } else { "descending" }.to_owned(),
-        total_records: i32::try_from(total).unwrap_or(i32::MAX),
-        records: rows
-            .into_iter()
-            .map(|row| LogResource {
-                id: row.id,
-                time: row.time,
-                exception: row.exception,
-                exception_type: row.exception_type,
-                level: row.level,
-                logger: row.logger,
-                message: row.message,
-            })
-            .collect(),
-    }))
+    let records: Vec<LogResource> = rows
+        .into_iter()
+        .map(|row| LogResource {
+            id: row.id,
+            time: row.time,
+            exception: row.exception,
+            exception_type: row.exception_type,
+            level: row.level,
+            logger: row.logger,
+            message: row.message,
+        })
+        .collect();
+    Ok(Json(paging.resource("time", direction, total, records)))
 }
 
 /// Newest first, as upstream; empty when log files are off.

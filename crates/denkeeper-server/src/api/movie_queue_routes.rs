@@ -27,14 +27,13 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::movie_history_routes::{RecordedMovies, languages_json};
 use crate::api::movie_release_routes::quality_json;
-use crate::api::query::Query;
-use crate::downloads::movie_failed::{FailedMovieDownload, mark_movie_failed, remove_from};
+use crate::api::query::{self, Query, SortDirection};
+use crate::api::queue_common::{self, BulkRequest, ClientStep, Removal, RssSchedule};
+use crate::downloads::movie_failed::{FailedMovieDownload, mark_movie_failed};
 use crate::movie_search::movie_decision::Recording;
 use crate::movie_search::movie_languages::{LanguageMovie, release_languages};
 use crate::movie_search::movie_process::grab_pending_movie;
 use crate::movie_search::movie_release_search::history_flags;
-use crate::search::grab::{GrabError, connect};
-use crate::search::pending::GrabNowError;
 use crate::search::pending::release_from_json;
 use crate::upstream_hash::hash_int31;
 
@@ -197,16 +196,7 @@ async fn pending_entries(
     let delay_profiles = movies::movie_delay_profiles(&api.pool).await?;
     let indexers = denkeeper_db::indexers::indexers(&api.pool, Library::Movies).await?;
     let clients = downloads::download_clients(&api.pool, Library::Movies).await?;
-    let task = denkeeper_db::commands::scheduled_tasks(&api.pool)
-        .await?
-        .into_iter()
-        .find(|task| task.name == "RssSync");
-    let interval = chrono::Duration::minutes(i64::from(
-        task.as_ref().map_or(15, |task| task.interval_minutes),
-    ));
-    let next_rss = task
-        .and_then(|task| task.last_execution.max(task.last_start))
-        .map_or(now, |last| last + interval);
+    let rss = RssSchedule::read(&api.pool, now).await?;
     // (entry, preferred protocol) per movie, the best kept.
     let mut best: Vec<(Entry, bool)> = Vec::new();
     for release in held {
@@ -220,12 +210,7 @@ async fn pending_entries(
         let protocol = info.protocol.as_str();
         let delay = delay_profile.map_or(0, |profile| profile.delay_for(protocol));
         let preferred = delay_profile.is_some_and(|profile| profile.preferred_protocol == protocol);
-        let mut estimated = info.publish_date + chrono::Duration::minutes(i64::from(delay));
-        estimated = if estimated < next_rss {
-            next_rss
-        } else {
-            estimated + interval
-        };
+        let estimated = rss.due(info.publish_date, delay);
         let indexer = indexers
             .iter()
             .find(|row| Some(row.id) == release.indexer_id);
@@ -384,20 +369,9 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<MovieQueueResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
-    let sort_key = query
-        .text("sortKey")
-        .and_then(|key| {
-            SORT_KEYS
-                .iter()
-                .find(|known| known.eq_ignore_ascii_case(key.trim()))
-        })
-        .copied()
-        .unwrap_or("timeleft");
-    let descending = query
-        .text("sortDirection")
-        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("descending"));
+    let paging = query.paging()?;
+    let sort_key = query::pick_key(query.text("sortKey"), SORT_KEYS, "timeleft");
+    let direction = query.sort_direction(SortDirection::Ascending);
     let include_unknown = query.bool("includeUnknownMovieItems", false)?;
     let include_movie = query.bool("includeMovie", false)?;
     let movie_ids = query.ints("movieIds")?;
@@ -441,44 +415,22 @@ pub async fn list(
         .collect();
     selected.sort_by(|a, b| {
         let primary = compare(sort_key, a, b, &years);
-        let primary = if descending {
-            primary.reverse()
-        } else {
+        let primary = if direction.is_ascending() {
             primary
+        } else {
+            primary.reverse()
         };
         primary.then_with(|| b.progress().total_cmp(&a.progress()))
     });
 
-    let total = i32::try_from(selected.len()).unwrap_or(i32::MAX);
-    let at = |page: i32| {
-        let start = usize::try_from((page - 1).saturating_mul(page_size)).unwrap_or(usize::MAX);
-        let end = start.saturating_add(usize::try_from(page_size).unwrap_or(usize::MAX));
-        selected
-            .get(start.min(selected.len())..end.min(selected.len()))
-            .unwrap_or_default()
-            .to_vec()
-    };
-    let mut page = page;
-    let mut on_page = at(page);
-    // Radarr's fallback divides whole numbers before its ceiling.
-    if on_page.is_empty() && page > 1 {
-        page = (total / page_size).max(1);
-        on_page = at(page);
-    }
+    let (paging, on_page) = queue_common::whole_page(&selected, paging);
     let movies = movie_resources(&api, &recorded, include_movie).await?;
-    Ok(Json(PagingResource {
-        page,
-        page_size,
-        sort_key: Some(sort_key.to_owned()),
-        sort_direction: if descending {
-            "descending"
-        } else {
-            "ascending"
-        }
-        .to_owned(),
-        total_records: total,
-        records: resources(&on_page, &recorded, &movies),
-    }))
+    Ok(Json(paging.resource(
+        sort_key,
+        direction,
+        selected.len(),
+        resources(&on_page, &recorded, &movies),
+    )))
 }
 
 /// Radarr's `GetQueue` orderings; `years` holds each movie's year and sort
@@ -616,24 +568,6 @@ pub async fn details(
     Ok(Json(resources(&selected, &recorded, &movies)))
 }
 
-/// What the removal's query asks (Radarr's `RemoveAction` arguments).
-#[derive(Debug, Clone, Copy)]
-struct Removal {
-    remove_from_client: bool,
-    blocklist: bool,
-    skip_redownload: bool,
-    change_category: bool,
-}
-
-fn removal(query: &Query) -> Result<Removal, ApiError> {
-    Ok(Removal {
-        remove_from_client: query.bool("removeFromClient", true)?,
-        blocklist: query.bool("blocklist", false)?,
-        skip_redownload: query.bool("skipRedownload", false)?,
-        change_category: query.bool("changeCategory", false)?,
-    })
-}
-
 /// A queue id's item: a pending release (Radarr's `FindPendingQueueItem`)
 /// or a tracked download; 404 for neither.
 enum Found {
@@ -730,52 +664,9 @@ async fn remove_tracked(
     row: &TrackedDownload,
     removal: Removal,
 ) -> Result<(), ApiError> {
-    let client = if removal.remove_from_client || removal.change_category {
-        Some(
-            downloads::download_client(&api.pool, row.download_client_id)
-                .await?
-                .ok_or_else(|| {
-                    ApiError::BadRequest("The download's client no longer exists".to_owned())
-                })?,
-        )
-    } else {
-        None
-    };
-    if let Some(client) = &client
-        && crate::dry_run::instead(
-            &api.pool,
-            &crate::dry_run::Planned {
-                library: Some(Library::Movies),
-                kind: if removal.remove_from_client {
-                    crate::dry_run::PlannedKind::RemoveDownload
-                } else {
-                    crate::dry_run::PlannedKind::MarkImported
-                },
-                subject: &row.view.title,
-                source: &client.definition.name,
-                target: "",
-            },
-        )
-        .await
-    {
-        // Planned (D178): the download stays tracked, unblocklisted.
+    let step = queue_common::client_step(&api.pool, row, removal, Library::Movies).await?;
+    if step == ClientStep::Planned {
         return Ok(());
-    }
-    if let Some(client) = &client {
-        let done = if removal.remove_from_client {
-            remove_from(client, &row.view.download_id).await
-        } else {
-            match connect(client, Library::Movies) {
-                Ok(connection) => connection
-                    .mark_imported(&row.view.download_id)
-                    .await
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
-            }
-        };
-        done.map_err(|error| {
-            ApiError::Unavailable(format!("{}: {error}", client.definition.name))
-        })?;
     }
     if removal.blocklist {
         // Radarr's `MarkAsFailed(trackedDownload)`: nothing without a grab.
@@ -797,7 +688,7 @@ async fn remove_tracked(
     } else if !removal.remove_from_client && !removal.change_category {
         ignore(api, row).await?;
     }
-    if client.is_some() {
+    if step == ClientStep::Done {
         downloads::stop_tracking(&api.pool, row.id).await?;
     }
     Ok(())
@@ -874,19 +765,13 @@ pub async fn delete(
     RawQuery(raw): RawQuery,
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let removal = removal(&query)?;
+    let removal = Removal::from_query(&query)?;
     let (entries, _) = entries(&api).await?;
     match find(&api, &entries, id).await? {
         Found::Pending(release) => remove_pending(&api, &release, removal.blocklist).await?,
         Found::Tracked(row) => remove_tracked(&api, &row, removal).await?,
     }
     Ok(StatusCode::OK)
-}
-
-#[derive(serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct BulkRequest {
-    ids: Vec<i32>,
 }
 
 /// `DELETE /api/v3/queue/bulk`: every id found first (an unknown one is a
@@ -899,8 +784,8 @@ pub async fn bulk_delete(
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let removal = removal(&query)?;
-    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    let removal = Removal::from_query(&query)?;
+    let request = BulkRequest::read(&headers, &body)?;
     let (entries, _) = entries(&api).await?;
     let mut pending: Vec<MoviePendingRelease> = Vec::new();
     let mut tracked: Vec<TrackedDownload> = Vec::new();
@@ -931,20 +816,9 @@ pub async fn bulk_delete(
 }
 
 async fn grab_pending(api: &ApiState, release: &MoviePendingRelease) -> Result<(), ApiError> {
-    match grab_pending_movie(&api.pool, release).await {
-        Ok(()) => Ok(()),
-        Err(GrabNowError::Unavailable(message)) => Err(ApiError::Conflict(message)),
-        Err(GrabNowError::Grab(GrabError::Release(message))) => Err(ApiError::Conflict(format!(
-            "Getting release from indexer failed: {message}"
-        ))),
-        Err(GrabNowError::Grab(GrabError::Client(message))) => Err(ApiError::Unavailable(message)),
-        Err(GrabNowError::Grab(GrabError::Planned)) => {
-            Err(ApiError::Conflict(GrabError::Planned.to_string()))
-        }
-        Err(GrabNowError::Grab(GrabError::Database(error)) | GrabNowError::Database(error)) => {
-            Err(error.into())
-        }
-    }
+    grab_pending_movie(&api.pool, release)
+        .await
+        .map_err(queue_common::grab_failure)
 }
 
 /// A pending queue item by queue id; 404 for anything else.
@@ -974,7 +848,7 @@ pub async fn grab_bulk(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
-    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    let request = BulkRequest::read(&headers, &body)?;
     for id in request.ids {
         let release = pending_item(&api, id).await?;
         grab_pending(&api, &release).await?;

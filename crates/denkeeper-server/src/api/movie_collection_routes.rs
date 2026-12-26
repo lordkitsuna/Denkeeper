@@ -12,7 +12,6 @@ use denkeeper_api::{
     CollectionMovieResource, CollectionResource, ValidationFailure, parse_minimum_availability,
 };
 use denkeeper_db::commands::{self, Priority, Trigger};
-use denkeeper_db::library;
 use denkeeper_db::movies::{self, CollectionPart, CollectionSettings, MovieCollectionRow};
 use denkeeper_organizer::movie_file_name_builder::{MovieNamingConfig, NamingMovie, movie_folder};
 use serde::Deserialize;
@@ -20,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::editor_common;
 use crate::api::movie_routes::profile_exists;
 use crate::api::query::Query;
 use crate::api::series_edit::read_body;
@@ -215,17 +215,10 @@ async fn check(
             json!(profile),
         ));
     }
-    if let Some(tags) = tags {
-        let missing = library::missing_tags(&api.pool, tags).await?;
-        if !missing.is_empty() {
-            let list: Vec<String> = missing.iter().map(ToString::to_string).collect();
-            failures.push(ValidationFailure::rule(
-                "Tags",
-                "TagExistsValidator",
-                format!("Tag {} does not exist", list.join(", ")),
-                json!(tags),
-            ));
-        }
+    if let Some(tags) = tags
+        && let Some(failure) = editor_common::tags_failure(&api.pool, tags).await?
+    {
+        failures.push(failure);
     }
     if failures.is_empty() {
         Ok(minimum)

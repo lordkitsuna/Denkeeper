@@ -33,16 +33,14 @@ use crate::api::api_state::ApiState;
 use crate::api::artist_routes::Covers;
 use crate::api::music_history_routes::RecordedArtists;
 use crate::api::music_release_routes::{quality_json, quality_weight};
-use crate::api::query::Query;
-use crate::downloads::music_failed::{
-    FailedMusicDownload, grabbed_history, mark_music_failed, remove_from,
-};
+use crate::api::query::{Query, SortDirection};
+use crate::api::queue_common::{self, BulkRequest, ClientStep, Removal, RssSchedule};
+use crate::downloads::music_failed::{FailedMusicDownload, grabbed_history, mark_music_failed};
 use crate::music_search::music_process::grab_pending_music;
 use crate::music_search::music_release_search::{
     QueuedRelease, queued_release, queued_release_of, queued_releases,
 };
-use crate::search::grab::{GrabError, connect};
-use crate::search::pending::{GrabNowError, release_from_json};
+use crate::search::pending::release_from_json;
 use crate::upstream_hash::hash_int31;
 
 /// One queue item (Lidarr's `Queue`): a download, or one of its albums.
@@ -233,16 +231,7 @@ async fn pending_entries(
         .minimum_age;
     let indexers = denkeeper_db::indexers::indexers(&api.pool, Library::Music).await?;
     let clients = downloads::download_clients(&api.pool, Library::Music).await?;
-    let task = denkeeper_db::commands::scheduled_tasks(&api.pool)
-        .await?
-        .into_iter()
-        .find(|task| task.name == "RssSync");
-    let interval = chrono::Duration::minutes(i64::from(
-        task.as_ref().map_or(15, |task| task.interval_minutes),
-    ));
-    let next_rss = task
-        .and_then(|task| task.last_execution.max(task.last_start))
-        .map_or(now, |last| last + interval);
+    let rss = RssSchedule::read(&api.pool, now).await?;
     // (entry, protocol rank) per album, the best kept.
     let mut best: Vec<(Entry, usize)> = Vec::new();
     for release in held {
@@ -260,12 +249,7 @@ async fn pending_entries(
             Some(_) => 1,
             None => usize::MAX,
         };
-        let mut estimated = info.publish_date + chrono::Duration::minutes(i64::from(delay));
-        estimated = if estimated < next_rss {
-            next_rss
-        } else {
-            estimated + interval
-        };
+        let estimated = rss.due(info.publish_date, delay);
         let indexer = indexers
             .iter()
             .find(|row| Some(row.id) == release.indexer_id);
@@ -463,18 +447,14 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<Value>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
+    let paging = query.paging()?;
     let sort_key = query
         .text("sortKey")
         .map(str::trim)
         .filter(|key| !key.is_empty())
-        .unwrap_or("timeleft")
-        .to_owned();
+        .unwrap_or("timeleft");
     // Lidarr's `PagingResource`: descending when the request names none.
-    let ascending = query
-        .text("sortDirection")
-        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("ascending"));
+    let direction = query.sort_direction(SortDirection::Descending);
     let include_unknown = query.bool("includeUnknownArtistItems", false)?;
     let include_artist = query.bool("includeArtist", false)?;
     let include_album = query.bool("includeAlbum", false)?;
@@ -499,8 +479,8 @@ pub async fn list(
         })
         .collect();
     selected.sort_by(|a, b| {
-        let primary = compare(&sort_key, a, b, &queue);
-        let primary = if ascending {
+        let primary = compare(sort_key, a, b, &queue);
+        let primary = if direction.is_ascending() {
             primary
         } else {
             primary.reverse()
@@ -508,31 +488,14 @@ pub async fn list(
         primary.then_with(|| b.progress().total_cmp(&a.progress()))
     });
 
-    let total = i32::try_from(selected.len()).unwrap_or(i32::MAX);
-    let at = |page: i32| {
-        let start = usize::try_from((page - 1).saturating_mul(page_size)).unwrap_or(usize::MAX);
-        let end = start.saturating_add(usize::try_from(page_size).unwrap_or(usize::MAX));
-        selected
-            .get(start.min(selected.len())..end.min(selected.len()))
-            .unwrap_or_default()
-            .to_vec()
-    };
-    let mut page = page;
-    let mut on_page = at(page);
-    // Lidarr's fallback divides whole numbers before its ceiling.
-    if on_page.is_empty() && page > 1 {
-        page = (total / page_size).max(1);
-        on_page = at(page);
-    }
+    let (paging, on_page) = queue_common::whole_page(&selected, paging);
     let included = Included::of(&api, &queue, include_artist, include_album).await?;
-    Ok(Json(PagingResource {
-        page,
-        page_size,
-        sort_key: Some(sort_key),
-        sort_direction: if ascending { "ascending" } else { "descending" }.to_owned(),
-        total_records: total,
-        records: resources(&on_page, &queue, &included, &Covers::of(&api)),
-    }))
+    Ok(Json(paging.resource(
+        sort_key,
+        direction,
+        selected.len(),
+        resources(&on_page, &queue, &included, &Covers::of(&api)),
+    )))
 }
 
 /// Lidarr's `GetQueue` orderings. Its `album` key orders by the album
@@ -662,24 +625,6 @@ pub async fn details(
     )))
 }
 
-/// What the removal's query asks (Lidarr's `RemoveAction` arguments).
-#[derive(Debug, Clone, Copy)]
-struct Removal {
-    remove_from_client: bool,
-    blocklist: bool,
-    skip_redownload: bool,
-    change_category: bool,
-}
-
-fn removal(query: &Query) -> Result<Removal, ApiError> {
-    Ok(Removal {
-        remove_from_client: query.bool("removeFromClient", true)?,
-        blocklist: query.bool("blocklist", false)?,
-        skip_redownload: query.bool("skipRedownload", false)?,
-        change_category: query.bool("changeCategory", false)?,
-    })
-}
-
 /// A queue id's item: a pending release (Lidarr's `FindPendingQueueItem`)
 /// or a tracked download (its `GetTrackedDownload`).
 enum Found {
@@ -772,52 +717,9 @@ async fn remove_tracked(
     row: &TrackedDownload,
     removal: Removal,
 ) -> Result<(), ApiError> {
-    let client = if removal.remove_from_client || removal.change_category {
-        Some(
-            downloads::download_client(&api.pool, row.download_client_id)
-                .await?
-                .ok_or_else(|| {
-                    ApiError::BadRequest("The download's client no longer exists".to_owned())
-                })?,
-        )
-    } else {
-        None
-    };
-    if let Some(client) = &client
-        && crate::dry_run::instead(
-            &api.pool,
-            &crate::dry_run::Planned {
-                library: Some(Library::Music),
-                kind: if removal.remove_from_client {
-                    crate::dry_run::PlannedKind::RemoveDownload
-                } else {
-                    crate::dry_run::PlannedKind::MarkImported
-                },
-                subject: &row.view.title,
-                source: &client.definition.name,
-                target: "",
-            },
-        )
-        .await
-    {
-        // Planned (D178): the download stays tracked, unblocklisted.
+    let step = queue_common::client_step(&api.pool, row, removal, Library::Music).await?;
+    if step == ClientStep::Planned {
         return Ok(());
-    }
-    if let Some(client) = &client {
-        let done = if removal.remove_from_client {
-            remove_from(client, &row.view.download_id).await
-        } else {
-            match connect(client, Library::Music) {
-                Ok(connection) => connection
-                    .mark_imported(&row.view.download_id)
-                    .await
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
-            }
-        };
-        done.map_err(|error| {
-            ApiError::Unavailable(format!("{}: {error}", client.definition.name))
-        })?;
     }
     if removal.blocklist {
         // Lidarr's `MarkAsFailed(trackedDownload)`: nothing without a grab.
@@ -840,7 +742,7 @@ async fn remove_tracked(
     } else if !removal.remove_from_client && !removal.change_category {
         ignore(api, row).await?;
     }
-    if client.is_some() {
+    if step == ClientStep::Done {
         downloads::stop_tracking(&api.pool, row.id).await?;
     }
     Ok(())
@@ -902,18 +804,12 @@ pub async fn delete(
     RawQuery(raw): RawQuery,
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let removal = removal(&query)?;
+    let removal = Removal::from_query(&query)?;
     match find(&api, id).await?.ok_or(ApiError::NotFound)? {
         Found::Pending(release) => remove_pending(&api, &release, removal.blocklist).await?,
         Found::Tracked(row) => remove_tracked(&api, &row, removal).await?,
     }
     Ok(StatusCode::OK)
-}
-
-#[derive(serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct BulkRequest {
-    ids: Vec<i32>,
 }
 
 /// `DELETE /api/v1/queue/bulk`: the pending releases, then the
@@ -926,8 +822,8 @@ pub async fn bulk_delete(
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let removal = removal(&query)?;
-    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    let removal = Removal::from_query(&query)?;
+    let request = BulkRequest::read(&headers, &body)?;
     let mut pending: Vec<MusicPendingRelease> = Vec::new();
     let mut tracked: Vec<TrackedDownload> = Vec::new();
     for id in request.ids {
@@ -957,20 +853,9 @@ pub async fn bulk_delete(
 }
 
 async fn grab_pending(api: &ApiState, release: &MusicPendingRelease) -> Result<(), ApiError> {
-    match grab_pending_music(&api.pool, release).await {
-        Ok(()) => Ok(()),
-        Err(GrabNowError::Unavailable(message)) => Err(ApiError::Conflict(message)),
-        Err(GrabNowError::Grab(GrabError::Release(message))) => Err(ApiError::Conflict(format!(
-            "Getting release from indexer failed: {message}"
-        ))),
-        Err(GrabNowError::Grab(GrabError::Client(message))) => Err(ApiError::Unavailable(message)),
-        Err(GrabNowError::Grab(GrabError::Planned)) => {
-            Err(ApiError::Conflict(GrabError::Planned.to_string()))
-        }
-        Err(GrabNowError::Grab(GrabError::Database(error)) | GrabNowError::Database(error)) => {
-            Err(error.into())
-        }
-    }
+    grab_pending_music(&api.pool, release)
+        .await
+        .map_err(queue_common::grab_failure)
 }
 
 /// A pending queue item by queue id; 404 for anything else.
@@ -999,7 +884,7 @@ pub async fn grab_bulk(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
-    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    let request = BulkRequest::read(&headers, &body)?;
     for id in request.ids {
         let release = pending_item(&api, id).await?;
         grab_pending(&api, &release).await?;

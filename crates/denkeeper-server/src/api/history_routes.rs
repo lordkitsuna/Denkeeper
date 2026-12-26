@@ -15,7 +15,7 @@ use denkeeper_db::library::{self, EpisodeFilter};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::query::Query;
+use crate::api::query::{Query, SortDirection};
 use crate::api::series_routes::series_resources;
 
 /// Which related resources to embed (`includeSubresources`).
@@ -69,11 +69,8 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<HistoryResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
-    let oldest_first = query
-        .text("sortDirection")
-        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("ascending"));
+    let paging = query.paging()?;
+    let direction = query.sort_direction(SortDirection::Descending);
     let mut event_types = Vec::new();
     for value in query.ints("eventType")? {
         if let Some(name) = history_event_type(value) {
@@ -91,24 +88,17 @@ pub async fn list(
     let rows = history::history(
         &api.pool,
         &filter,
-        oldest_first,
-        i64::from(page_size),
-        i64::from(page - 1) * i64::from(page_size),
+        direction.is_ascending(),
+        paging.limit(),
+        paging.offset(),
     )
     .await?;
-    Ok(Json(PagingResource {
-        page,
-        page_size,
-        sort_key: Some("date".to_owned()),
-        sort_direction: if oldest_first {
-            "ascending"
-        } else {
-            "descending"
-        }
-        .to_owned(),
-        total_records: i32::try_from(total).unwrap_or(i32::MAX),
-        records: resources(&api, rows, include).await?,
-    }))
+    Ok(Json(paging.resource(
+        "date",
+        direction,
+        total,
+        resources(&api, rows, include).await?,
+    )))
 }
 
 /// Everything since `date`, oldest first.

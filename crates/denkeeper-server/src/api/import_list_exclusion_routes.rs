@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::query::Query;
+use crate::api::query::{self, Query, SortDirection};
 use crate::api::series_edit::read_body;
 
 const ALREADY_ADDED: &str = "This exclusion has already been added.";
@@ -32,16 +32,16 @@ fn resource(row: ExclusionRow) -> ImportListExclusionResource {
 /// Upstream's sort keys and `tmdbId` (case ignored); anything else sorts
 /// by id.
 fn sort(key: Option<&str>) -> (ExclusionSort, &'static str) {
-    let key = key.map(str::trim).unwrap_or_default();
-    [
-        ("id", ExclusionSort::Id),
-        ("title", ExclusionSort::Title),
-        ("tvdbId", ExclusionSort::TvdbId),
-        ("tmdbId", ExclusionSort::TmdbId),
-    ]
-    .into_iter()
-    .find(|(name, _)| name.eq_ignore_ascii_case(key))
-    .map_or((ExclusionSort::Id, "id"), |(name, sort)| (sort, name))
+    query::pick_sort(
+        key,
+        [
+            ("id", ExclusionSort::Id),
+            ("title", ExclusionSort::Title),
+            ("tvdbId", ExclusionSort::TvdbId),
+            ("tmdbId", ExclusionSort::TmdbId),
+        ],
+        (ExclusionSort::Id, "id"),
+    )
 }
 
 /// Newest first by default, as upstream.
@@ -50,30 +50,24 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<ImportListExclusionResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let page = query.int("page")?.unwrap_or(1).max(1);
-    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
+    let paging = query.paging()?;
     let (sort, sort_key) = sort(query.text("sortKey"));
-    let ascending = query
-        .text("sortDirection")
-        .map(str::trim)
-        .is_some_and(|direction| direction.eq_ignore_ascii_case("ascending"));
+    let direction = query.sort_direction(SortDirection::Descending);
     let total = import_lists::exclusion_count(&api.pool).await?;
     let rows = import_lists::exclusion_page(
         &api.pool,
         sort,
-        ascending,
-        i64::from(page_size),
-        i64::from(page - 1) * i64::from(page_size),
+        direction.is_ascending(),
+        paging.limit(),
+        paging.offset(),
     )
     .await?;
-    Ok(Json(PagingResource {
-        page,
-        page_size,
-        sort_key: Some(sort_key.to_owned()),
-        sort_direction: if ascending { "ascending" } else { "descending" }.to_owned(),
-        total_records: i32::try_from(total).unwrap_or(i32::MAX),
-        records: rows.into_iter().map(resource).collect(),
-    }))
+    Ok(Json(paging.resource(
+        sort_key,
+        direction,
+        total,
+        rows.into_iter().map(resource).collect(),
+    )))
 }
 
 pub async fn get(
