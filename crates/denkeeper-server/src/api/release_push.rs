@@ -287,6 +287,7 @@ async fn judge_and_process(
         judges: &judges,
         search: None,
         mode: Mode::Rss,
+        pushed: true,
         now: Utc::now(),
         indexer_settings: denkeeper_db::client_settings::indexer_settings(pool).await?,
     };

@@ -218,6 +218,22 @@ pub fn delay_wait(
     (age < delay).then_some(delay - age)
 }
 
+/// Upstream's `PendingSpecification` test: one of `pending` (a series'
+/// held releases) holds one of `episode_ids`. Fallbacks don't count, as
+/// upstream's `GetPendingQueue` leaves them out.
+#[must_use]
+pub fn overlaps(pending: &[PendingRelease], episode_ids: &[i32]) -> bool {
+    pending
+        .iter()
+        .filter(|pending| pending.reason != "fallback")
+        .any(|pending| {
+            pending
+                .episode_ids
+                .iter()
+                .any(|id| episode_ids.contains(id))
+        })
+}
+
 /// Holds a release (upstream's `PendingReleaseService.Add`).
 pub async fn hold(
     pool: &PgPool,
@@ -337,6 +353,37 @@ mod tests {
         };
         assert_eq!(release_from_json(&release_json(&release)), Some(release));
     }
+
+    fn held(reason: &str, episode_ids: &[i32]) -> PendingRelease {
+        let at: DateTime<Utc> = "2026-12-08T10:00:00Z".parse().unwrap();
+        PendingRelease {
+            id: 1,
+            series_id: 1,
+            indexer_id: Some(1),
+            title: "Show.S01E01.1080p.WEB-DL-GRP".to_owned(),
+            publish_date: at,
+            added: at,
+            reason: reason.to_owned(),
+            episode_ids: episode_ids.to_vec(),
+            release: Value::Null,
+        }
+    }
+
+    /// Sonarr's `PendingSpecification`: a held release sharing an episode.
+    #[test]
+    fn a_held_release_for_an_episode_overlaps() {
+        let pending = [held("delay", &[1, 2])];
+        assert!(overlaps(&pending, &[2, 3]), "episode 2 is held");
+        assert!(!overlaps(&pending, &[3]), "nothing held for episode 3");
+        assert!(
+            overlaps(&[held("downloadClientUnavailable", &[3])], &[3]),
+            "held for a client too"
+        );
+        assert!(
+            !overlaps(&[held("fallback", &[3])], &[3]),
+            "fallbacks aren't in upstream's pending queue"
+        );
+    }
 }
 
 /// Why a held release couldn't be grabbed now.
@@ -397,6 +444,7 @@ pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), Gra
         judges: &judges,
         search: None,
         mode: Mode::Rss,
+        pushed: false,
         now: Utc::now(),
         indexer_settings: denkeeper_db::client_settings::indexer_settings(pool).await?,
     };

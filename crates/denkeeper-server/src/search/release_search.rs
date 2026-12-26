@@ -361,6 +361,7 @@ pub async fn run_search(
         judges: &judges,
         search: Some(search),
         mode,
+        pushed: false,
         now: chrono::Utc::now(),
     };
     releases
@@ -715,6 +716,9 @@ pub struct DecisionContext<'a> {
     /// `None` for RSS.
     pub search: Option<&'a Search>,
     pub mode: Mode,
+    /// A release pushed through the API (upstream's `ReleasePush` source),
+    /// judged in [`Mode::Rss`] but not skipped by what skips RSS.
+    pub pushed: bool,
     pub now: chrono::DateTime<chrono::Utc>,
     /// Minimum age, retention and maximum size (D53).
     pub indexer_settings: IndexerSettings,
@@ -984,6 +988,10 @@ pub(crate) fn dedupe_by<D>(
     kept
 }
 
+/// Upstream's `PendingSpecification` message.
+const PENDING_MESSAGE: &str =
+    "Release containing at least one matching episode is already pending, delaying pushed release";
+
 /// Every specification that reads the series, `qualityWeight` and what
 /// ordering reads.
 fn judge_release(
@@ -1129,6 +1137,19 @@ fn judge_release(
         decision.rejections.push(Rejection {
             reason: "minimumAgeDelay",
             message: "Waiting for better quality release".to_owned(),
+            temporary: true,
+        });
+    }
+    // Upstream's `PendingSpecification`: not for RSS or searches the user
+    // started.
+    let rss = context.mode == Mode::Rss && !context.pushed;
+    if !rss
+        && !user_invoked
+        && crate::search::pending::overlaps(&judge.pending, &decision.episode_ids)
+    {
+        decision.rejections.push(Rejection {
+            reason: "minimumAgeDelayPushed",
+            message: PENDING_MESSAGE.to_owned(),
             temporary: true,
         });
     }

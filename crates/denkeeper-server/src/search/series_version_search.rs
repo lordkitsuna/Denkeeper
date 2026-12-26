@@ -295,6 +295,7 @@ fn rss_decisions(
         judges: &judges,
         search: None,
         mode: Mode::Rss,
+        pushed: false,
         now: Utc::now(),
         indexer_settings,
     };

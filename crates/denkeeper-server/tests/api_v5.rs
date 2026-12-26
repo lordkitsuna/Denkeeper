@@ -12502,6 +12502,34 @@ async fn pushed_releases_are_judged_grabbed_or_held(pool: PgPool) {
         .unwrap();
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0].0.name, "autobrr feed");
+
+    // Sonarr's `PendingSpecification`: another push for the held
+    // episode, old enough for the delay, waits behind it.
+    let behind = send(
+        &app,
+        "POST",
+        "/api/v5/release/push",
+        Some(push("Possible.Agents.S01E02.1080p.WEB-DL-GRP", 5)),
+    )
+    .await;
+    assert_eq!(behind.status, StatusCode::OK, "{}", behind.body);
+    let rejection = &behind.body["decision"]["rejections"][0];
+    assert_eq!(rejection["reason"], "minimumAgeDelayPushed", "{rejection}");
+    assert_eq!(
+        rejection["message"],
+        "Release containing at least one matching episode is already pending, delaying pushed release",
+        "upstream's message"
+    );
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "held, not grabbed"
+    );
+    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM pending_releases")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(held, 2, "held beside the first");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -12584,6 +12612,12 @@ async fn a_pushed_release_waits_while_its_episodes_file_is_missing(pool: PgPool)
     );
 
     std::fs::write(folder.join("Season 1/s01e01.mkv"), b"video").unwrap();
+    // The waiting push is held, and a push behind a held release waits too
+    // (upstream's `PendingSpecification`): drop it to see the file count.
+    sqlx::query("DELETE FROM pending_releases")
+        .execute(&pool)
+        .await
+        .unwrap();
     let grabbed = send(&app, "POST", "/api/v5/release/push", Some(push(2))).await;
     assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
     assert_eq!(
