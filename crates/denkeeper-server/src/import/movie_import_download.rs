@@ -15,6 +15,7 @@ use denkeeper_organizer::NamingFormat;
 use denkeeper_organizer::movie_file_name_builder::{
     MovieNamingConfig, NamingMovie, NamingMovieFile, build_movie_file_name,
 };
+use denkeeper_parser::movie_language::MovieIsoLanguage;
 use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
 use denkeeper_profiles::Library;
@@ -25,9 +26,11 @@ use crate::import::import_download::{
     block, cleaned_folder_name, display_name, download_mode, free_space, handle_rejected_files_of,
 };
 use crate::import::media_files::{FoundFile, list_downloaded_video_files};
+use crate::import::movie_extras;
 use crate::import::movie_import_decision::{
     MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
 };
+use crate::import::script_import::{self, ScriptDecision, ScriptOutput};
 use crate::import::transfer::{self, Staged};
 use crate::movie_search::movie_release_search::{LoadedMovie, load_movie, load_movie_version};
 use crate::movie_search::movie_specs::flag_names;
@@ -422,6 +425,19 @@ pub(crate) struct Placement<'a> {
     pub copy_using_hardlinks: bool,
 }
 
+/// What the import script did with a movie file, for
+/// [`Placement::import_scripted`].
+struct ScriptedMovie<'a> {
+    output: &'a ScriptOutput,
+    /// The file's path by the naming settings, relative to the movie
+    /// folder.
+    named_path: &'a str,
+    /// The movie's file the import replaces.
+    old: Option<&'a MovieFileRow>,
+    /// The movie's folder wasn't there before the script ran.
+    made_movie_folder: bool,
+}
+
 impl Placement<'_> {
     /// The file's path in the movie folder by the naming settings.
     fn relative_path(&self, decision: &MovieFileDecision) -> Result<String, String> {
@@ -524,6 +540,41 @@ impl Placement<'_> {
             .await));
         }
         let media = crate::media_settings::media_management(pool).await?;
+        // Radarr's script import (D96): the script may place the file
+        // itself. An extra version's file gets none, as the shows' (D186).
+        if let Some(script) = script_import::configured(&media).filter(|_| version.is_none()) {
+            // Radarr's `MovieFolderCreatedEvent`: the folder wasn't there
+            // before the script.
+            let made_movie_folder = {
+                let folder = movie_path.clone();
+                !tokio::task::spawn_blocking(move || folder.is_dir())
+                    .await
+                    .unwrap_or(true)
+            };
+            let environment = self
+                .script_environment(pool, decision, &destination, &relative_path, old.as_ref())
+                .await?;
+            let ran = script_import::run_in_background(
+                script,
+                decision.file.path.clone(),
+                destination.clone(),
+                environment,
+            )
+            .await;
+            match ran {
+                Ok(output) if output.decision == ScriptDecision::DeferMove => {}
+                Ok(output) => {
+                    let scripted = ScriptedMovie {
+                        output: &output,
+                        named_path: &relative_path,
+                        old: old.as_ref(),
+                        made_movie_folder,
+                    };
+                    return self.import_scripted(pool, decision, &scripted).await;
+                }
+                Err(error) => return Ok(Err(error)),
+            }
+        }
         // The folders this import makes get the permissions (D93).
         let staged =
             match Staged::stage(&movie_path, &decision.file.path, &destination, self.mode).await {
@@ -625,6 +676,264 @@ impl Placement<'_> {
             tracing::warn!(%error, "movie extra files not recorded");
         }
         // Radarr's `MetadataService.CreateAfterMovieImport` (D149).
+        if let Err(error) =
+            crate::metadata_files::write_imported_movie(pool, movie.id, file_id, made_movie_folder)
+                .await
+        {
+            tracing::warn!(%error, "movie metadata files not written");
+        }
+        Ok(Ok(file_id))
+    }
+
+    /// Radarr's `ImportScriptService.TryImport` environment (`Radarr_*`).
+    /// The file isn't recorded yet, so `Radarr_MovieFile_Id` is 0, as
+    /// Radarr's is before it adds the file. Without media info (not read
+    /// here) the `MediaInfo` variables are left out, as Radarr does when
+    /// it has none. Dates are RFC 3339, empty when unknown (D96).
+    async fn script_environment(
+        &self,
+        pool: &PgPool,
+        decision: &MovieFileDecision,
+        destination: &Path,
+        relative_path: &str,
+        old: Option<&MovieFileRow>,
+    ) -> Result<Vec<(String, String)>, sqlx::Error> {
+        let movie = &self.loaded.row;
+        let mut connection = pool.acquire().await?;
+        let notice =
+            notice_builder::movie_notice(&mut connection, Event::Download, movie.id).await?;
+        drop(connection);
+        let tags = notice.movie.map(|shown| shown.tags).unwrap_or_default();
+        let application_url = script_import::application_url(pool).await?;
+        let (client_type, client_name) = self.client.clone().unwrap_or_default();
+        let download_id = self
+            .tracked
+            .map(|tracked| tracked.view.download_id.clone())
+            .unwrap_or_default();
+        let date = |date: Option<chrono::DateTime<chrono::Utc>>| {
+            date.map(|date| date.to_rfc3339()).unwrap_or_default()
+        };
+        let path = |relative: &str| {
+            Path::new(&movie.path)
+                .join(relative)
+                .to_string_lossy()
+                .into_owned()
+        };
+        let custom_formats: Vec<&str> = decision
+            .custom_formats
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect();
+        let mut environment = vec![
+            (
+                "Radarr_SourcePath",
+                decision.file.path.to_string_lossy().into_owned(),
+            ),
+            (
+                "Radarr_DestinationPath",
+                destination.to_string_lossy().into_owned(),
+            ),
+            (
+                "Radarr_InstanceName",
+                crate::notifications::delivery::INSTANCE_NAME.to_owned(),
+            ),
+            ("Radarr_ApplicationUrl", application_url),
+            (
+                "Radarr_TransferMode",
+                script_import::transfer_mode_name(self.mode).to_owned(),
+            ),
+            ("Radarr_Movie_Id", movie.id.to_string()),
+            ("Radarr_Movie_Title", movie.title.clone()),
+            ("Radarr_Movie_Year", movie.year.to_string()),
+            ("Radarr_Movie_Path", movie.path.clone()),
+            ("Radarr_Movie_TmdbId", movie.tmdb_id.to_string()),
+            (
+                "Radarr_Movie_ImdbId",
+                movie.imdb_id.clone().unwrap_or_default(),
+            ),
+            (
+                "Radarr_Movie_OriginalLanguage",
+                movie
+                    .original_language
+                    .as_deref()
+                    .and_then(MovieIsoLanguage::find)
+                    .map(|language| language.three_letter_code.to_owned())
+                    .unwrap_or_default(),
+            ),
+            ("Radarr_Movie_Genres", movie.genres.join("|")),
+            ("Radarr_Movie_Tags", tags.join("|")),
+            ("Radarr_Movie_In_Cinemas_Date", date(movie.in_cinemas)),
+            (
+                "Radarr_Movie_Physical_Release_Date",
+                date(movie.physical_release),
+            ),
+            (
+                "Radarr_Movie_Overview",
+                movie.overview.clone().unwrap_or_default(),
+            ),
+            ("Radarr_MovieFile_Id", "0".to_owned()),
+            ("Radarr_MovieFile_RelativePath", relative_path.to_owned()),
+            ("Radarr_MovieFile_Path", path(relative_path)),
+            (
+                "Radarr_MovieFile_Quality",
+                decision.quality.quality.name.to_owned(),
+            ),
+            (
+                "Radarr_MovieFile_QualityVersion",
+                decision.quality.revision.version.to_string(),
+            ),
+            (
+                "Radarr_MovieFile_ReleaseGroup",
+                decision.release_group.clone().unwrap_or_default(),
+            ),
+            (
+                "Radarr_MovieFile_SceneName",
+                decision.scene_name.clone().unwrap_or_default(),
+            ),
+            ("Radarr_Download_Client", client_name),
+            ("Radarr_Download_Client_Type", client_type),
+            ("Radarr_Download_Id", download_id),
+            ("Radarr_MovieFile_CustomFormat", custom_formats.join("|")),
+            (
+                "Radarr_MovieFile_CustomFormatScore",
+                decision.format_score.to_string(),
+            ),
+        ];
+        if let Some(old) = old {
+            environment.push(("Radarr_DeletedRelativePaths", old.relative_path.clone()));
+            environment.push(("Radarr_DeletedPaths", path(&old.relative_path)));
+            environment.push(("Radarr_DeletedDateAdded", old.date_added.to_rfc3339()));
+        }
+        Ok(environment
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect())
+    }
+
+    /// The file the script placed (Radarr's `MoveComplete`), named by the
+    /// naming settings first when it asked (`RenameRequested`), then
+    /// recorded as any import, the replaced file recycled. The extra
+    /// files it named are found by a look at the movie folder and follow
+    /// the file's name (Radarr's `ImportExtraFiles` with
+    /// `MoveFilesAfterRename`); the download's extras come too unless it
+    /// said `[PreventExtraImport]` (Radarr's `ShouldImportExtras`).
+    async fn import_scripted(
+        &self,
+        pool: &PgPool,
+        decision: &MovieFileDecision,
+        scripted: &ScriptedMovie<'_>,
+    ) -> Result<Result<i32, String>, sqlx::Error> {
+        let movie = &self.loaded.row;
+        let movie_path = PathBuf::from(&movie.path);
+        let destination = movie_path.join(scripted.named_path);
+        let mut placed = scripted
+            .output
+            .media_file
+            .clone()
+            .unwrap_or_else(|| destination.clone());
+        if scripted.output.decision == ScriptDecision::RenameRequested && placed != destination {
+            let (from, to) = (placed.clone(), destination.clone());
+            let renamed = tokio::task::spawn_blocking(move || {
+                let mode = transfer::Mode::Move;
+                transfer::place(&from, &to, mode)
+                    .and_then(|temporary| transfer::finish(&temporary, &to, &from, mode))
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+            if let Err(error) = renamed {
+                return Ok(Err(format!(
+                    "Couldn't rename {} to {}: {error}",
+                    placed.display(),
+                    destination.display()
+                )));
+            }
+            placed = destination;
+        }
+        let Ok(relative) = placed.strip_prefix(&movie_path) else {
+            return Ok(Err(format!(
+                "Script output media file is outside the movie folder: {}",
+                placed.display()
+            )));
+        };
+        let relative_path = relative.to_string_lossy().into_owned();
+        // A script that said it placed the file but left none: nothing to
+        // record.
+        let exists = {
+            let placed = placed.clone();
+            tokio::task::spawn_blocking(move || placed.is_file())
+                .await
+                .unwrap_or(false)
+        };
+        if !exists {
+            return Ok(Err(format!(
+                "Script output media file doesn't exist: {}",
+                placed.display()
+            )));
+        }
+        let media = crate::media_settings::media_management(pool).await?;
+        let old = scripted.old;
+        let old_ids: Vec<i32> = old.iter().map(|old| old.id).collect();
+        let old_extras = movie_extras::extras_to_recycle(pool, &old_ids).await?;
+        let (file_id, transaction) = self.record(pool, decision, &relative_path, old).await?;
+        transaction.commit().await?;
+        // The replaced file, unless the script put the new one in its
+        // place, and its extras go to the recycle bin; then permissions
+        // (D93).
+        let old_path = old
+            .map(|old| movie_path.join(&old.relative_path))
+            .filter(|path| *path != placed);
+        let old_subfolder = old
+            .map(|old| crate::import::recycle_bin::subfolder(&movie_path, &old.relative_path))
+            .unwrap_or_default();
+        let folder = movie_path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(path) = old_path.filter(|path| path.is_file())
+                && let Err(error) = crate::import::recycle_bin::recycle_file(
+                    &media.recycle_bin,
+                    &path,
+                    &old_subfolder,
+                )
+            {
+                tracing::warn!(path = %path.display(), %error, "replaced movie file not deleted");
+            }
+            movie_extras::recycle_movie_extras(&media.recycle_bin, &folder, &old_extras);
+            crate::import::file_attributes::after_placing(&media, &placed, None, &[]);
+        })
+        .await;
+        if !scripted.output.extra_files.is_empty() {
+            let found = movie_extras::import_existing_movie_extras(pool, movie.id, &movie_path);
+            if let Err(error) = found.await {
+                tracing::warn!(%error, "script's movie extra files not recorded");
+            }
+            // Those already named after the file stay as they are.
+            let renamed = movie_extras::move_movie_extras_after_rename(
+                pool,
+                &movie_path,
+                file_id,
+                &relative_path,
+            )
+            .await;
+            if let Err(error) = renamed {
+                tracing::warn!(%error, "script's movie extra files not renamed");
+            }
+        }
+        if scripted.output.import_extras {
+            let extras = movie_extras::MovieExtrasSource {
+                movie_id: movie.id,
+                movie_path,
+                movie_file_id: file_id,
+                movie_relative_path: relative_path,
+                source_video: decision.file.path.clone(),
+                recursive: self.extras_recursive,
+                read_only: self.mode != transfer::Mode::Move,
+                copy_using_hardlinks: self.copy_using_hardlinks,
+            };
+            if let Err(error) = movie_extras::import_movie_extras(pool, extras).await {
+                tracing::warn!(%error, "movie extra files not recorded");
+            }
+        }
+        // Radarr's `MetadataService.CreateAfterMovieImport` (D149).
+        let made_movie_folder = scripted.made_movie_folder;
         if let Err(error) =
             crate::metadata_files::write_imported_movie(pool, movie.id, file_id, made_movie_folder)
                 .await

@@ -651,24 +651,19 @@ impl Placement<'_> {
         let source = decision.file.path.clone();
         // Upstream's script import (D96): the script may place the file
         // itself; `None` when it isn't used or deferred the move.
-        let script = match media
-            .script_import_path
-            .as_deref()
-            .filter(|path| media.use_script_import && !path.trim().is_empty())
-            .filter(|_| self.version.is_none())
-        {
+        let script = match script_import::configured(&media).filter(|_| self.version.is_none()) {
             None => None,
             Some(script) => {
                 let environment = self
                     .script_environment(pool, decision, &source, &destination, &replaced)
                     .await?;
-                let (script, script_source, script_destination) =
-                    (PathBuf::from(script), source.clone(), destination.clone());
-                let ran = tokio::task::spawn_blocking(move || {
-                    script_import::run(&script, &script_source, &script_destination, &environment)
-                })
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()));
+                let ran = script_import::run_in_background(
+                    script,
+                    source.clone(),
+                    destination.clone(),
+                    environment,
+                )
+                .await;
                 match ran {
                     Ok(output) if output.decision == ScriptDecision::DeferMove => None,
                     Ok(output) => Some(output),
@@ -995,18 +990,8 @@ impl Placement<'_> {
             ),
             None => (String::new(), String::new(), String::new()),
         };
-        let general = denkeeper_db::client_settings::general_settings(pool).await?;
-        let application_url = general
-            .get("applicationUrl")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let mode = match self.mode {
-            Mode::Move => "Move",
-            Mode::Copy => "Copy",
-            Mode::HardlinkOrCopy => "HardLinkOrCopy",
-            Mode::Hardlink => "HardLink",
-        };
+        let application_url = script_import::application_url(pool).await?;
+        let mode = script_import::transfer_mode_name(self.mode);
         let mut environment = vec![
             ("Sonarr_SourcePath", source.to_string_lossy().into_owned()),
             (

@@ -3224,6 +3224,270 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
     assert_eq!(kept.status, StatusCode::OK);
 }
 
+/// Radarr's script import (D96): the media management settings' script
+/// runs for an imported movie file with Radarr's environment; the file it
+/// placed is renamed when it asks and recorded, the extra file it named
+/// follows the file's name, `[PreventExtraImport]` keeps the download's
+/// extras out, and a script that fails blocks the import.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_import_script_places_the_file_and_can_refuse(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    use denkeeper_server::import::movie_import_download::process_movie_imports;
+
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+    let movie_folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    sqlx::query("UPDATE movie_naming_config SET rename_movies = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"UPDATE general_config SET settings = '{"applicationUrl": "https://movies.example"}'"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    let client_id = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Film drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: false,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+
+    // The script refuses WEB-DLs; otherwise it copies the file in under
+    // its own name with a subtitle, and asks for the naming settings'.
+    let scripts = tempfile::tempdir().unwrap();
+    let script = scripts.path().join("import.sh");
+    let seen = scripts.path().join("seen.txt");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in *WEB-DL*) echo refused; exit 3;; esac\n\
+             env | grep ^Radarr_ | sort > '{seen}'\n\
+             folder=\"$(dirname \"$2\")\"\n\
+             mkdir -p \"$folder\" && cp \"$1\" \"$folder/scripted.mkv\"\n\
+             subtitle=\"$folder/$(basename \"$1\" .mkv).en.srt\"\n\
+             echo subtitle > \"$subtitle\"\n\
+             echo \"[MediaFile] $folder/scripted.mkv\"\n\
+             echo \"[ExtraFile] $subtitle\"\n\
+             echo '[PreventExtraImport]'\necho '[MoveStatus] RenameRequested'\n",
+            seen = seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Saved through Radarr's resource, which has the shared fields.
+    let spec = Spec::load();
+    let mut media = send(&app, "GET", "/api/v3/config/mediamanagement", None)
+        .await
+        .body;
+    assert_eq!(media["useScriptImport"], false, "off by default: {media}");
+    media["useScriptImport"] = json!(true);
+    media["scriptImportPath"] = json!(script.to_string_lossy());
+    media["importExtraFiles"] = json!(true);
+    media["extraFileExtensions"] = json!("srt, nfo");
+    let saved = send(&app, "PUT", "/api/v3/config/mediamanagement/1", Some(media)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v3/config/mediamanagement/{id}",
+        saved.status,
+        &saved.body,
+    );
+    let again = send(&app, "GET", "/api/v3/config/mediamanagement", None).await;
+    assert_eq!(again.body["useScriptImport"], true, "{}", again.body);
+    assert_eq!(
+        again.body["scriptImportPath"],
+        script.to_string_lossy().as_ref(),
+        "{}",
+        again.body
+    );
+
+    let finish = |title: &'static str| {
+        let pool = pool.clone();
+        let folder = watch_folder.path().join(title);
+        async move {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(format!("{title}.mkv")), vec![7_u8; 2048]).unwrap();
+            std::fs::write(folder.join(format!("{title}.nfo")), b"nfo").unwrap();
+            denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+                .await
+                .unwrap();
+            let tracked_id: i32 = sqlx::query_scalar(
+                "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1
+                 RETURNING id",
+            )
+            .bind(title)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            (tracked_id, folder)
+        }
+    };
+    let state = |tracked_id: i32| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, Value)>(
+                "SELECT state, status_messages FROM tracked_downloads WHERE id = $1",
+            )
+            .bind(tracked_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let import = || {
+        let pool = pool.clone();
+        async move { process_movie_imports(&pool, client_id).await.unwrap() }
+    };
+
+    // A script that fails blocks the import with its exit code.
+    let web = "Possible.Heist.2021.1080p.WEB-DL.DD5.1.H.264-GRP";
+    let (tracked_id, folder) = finish(web).await;
+    assert_eq!(import().await, 0, "nothing imported");
+    let (blocked, messages) = state(tracked_id).await;
+    assert_eq!(blocked, "importBlocked", "{messages}");
+    assert!(
+        messages
+            .to_string()
+            .contains("Script exited with non-zero exit code: 3"),
+        "{messages}"
+    );
+    assert!(folder.join(format!("{web}.mkv")).exists(), "left in place");
+    assert!(!seen.exists(), "the script stopped first");
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(shown.body["hasFile"], false, "{}", shown.body);
+
+    // The script's file, renamed by the naming settings and recorded.
+    let bluray = "Possible.Heist.2021.1080p.BluRay.x264-GRP";
+    let (tracked_id, folder) = finish(bluray).await;
+    assert_eq!(import().await, 1, "the Bluray imported");
+    let (imported, messages) = state(tracked_id).await;
+    assert_eq!(imported, "imported", "{messages}");
+    let named = "Possible Heist (2021) Bluray-1080p.mkv";
+    assert!(movie_folder.join(named).is_file(), "named by the settings");
+    assert!(
+        !movie_folder.join("scripted.mkv").exists(),
+        "the script's name is gone"
+    );
+    assert!(
+        folder.join(format!("{bluray}.mkv")).exists(),
+        "the script copied it; the source is the script's to remove"
+    );
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(shown.body["hasFile"], true, "{}", shown.body);
+    assert_eq!(
+        shown.body["movieFile"]["relativePath"], named,
+        "{}",
+        shown.body
+    );
+    let seen = std::fs::read_to_string(&seen).unwrap();
+    let source = folder.join(format!("{bluray}.mkv"));
+    for line in [
+        format!("Radarr_SourcePath={}", source.display()),
+        format!(
+            "Radarr_DestinationPath={}",
+            movie_folder.join(named).display()
+        ),
+        format!("Radarr_Movie_Id={movie_id}"),
+        format!("Radarr_Movie_TmdbId={MOVIE}"),
+        format!("Radarr_MovieFile_RelativePath={named}"),
+        "Radarr_InstanceName=Denkeeper".to_owned(),
+        "Radarr_ApplicationUrl=https://movies.example".to_owned(),
+        "Radarr_TransferMode=Move".to_owned(),
+        "Radarr_Movie_Title=Possible Heist".to_owned(),
+        "Radarr_Movie_Year=2021".to_owned(),
+        "Radarr_Movie_ImdbId=tt9100010".to_owned(),
+        "Radarr_Movie_OriginalLanguage=eng".to_owned(),
+        "Radarr_Movie_Genres=Crime".to_owned(),
+        "Radarr_MovieFile_Id=0".to_owned(),
+        "Radarr_MovieFile_Quality=Bluray-1080p".to_owned(),
+        "Radarr_MovieFile_ReleaseGroup=GRP".to_owned(),
+        "Radarr_Download_Client=Film drop".to_owned(),
+        "Radarr_Download_Client_Type=UsenetBlackhole".to_owned(),
+    ] {
+        assert!(seen.lines().any(|seen| seen == line), "{line} in {seen}");
+    }
+    assert!(
+        !seen.contains("Radarr_DeletedPaths="),
+        "no file replaced: {seen}"
+    );
+
+    // The script's subtitle follows the file's name; the download's .nfo
+    // stays out.
+    let extras = send(
+        &app,
+        "GET",
+        &format!("/api/v3/extrafile?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v3/extrafile", extras.status, &extras.body);
+    let extras = extras.body.as_array().unwrap().clone();
+    assert_eq!(extras.len(), 1, "{extras:?}");
+    assert_eq!(extras[0]["type"], "subtitle", "{extras:?}");
+    let subtitle = extras[0]["relativePath"].as_str().unwrap();
+    assert!(
+        subtitle.starts_with("Possible Heist (2021) Bluray-1080p.") && subtitle.ends_with(".srt"),
+        "{subtitle}"
+    );
+    assert!(movie_folder.join(subtitle).is_file(), "{subtitle} on disk");
+    assert!(
+        !movie_folder.join(format!("{bluray}.en.srt")).exists(),
+        "moved after the file"
+    );
+    assert!(
+        !movie_folder
+            .join("Possible Heist (2021) Bluray-1080p.nfo")
+            .exists(),
+        "[PreventExtraImport]"
+    );
+}
+
 /// Radarr's completed download handling (D142): a finished download's
 /// movie file is named by the naming settings and moved in; a better one
 /// replaces it, a worse one is skipped and the download still leaves the

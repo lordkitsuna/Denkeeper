@@ -1,14 +1,21 @@
 //! Script import (D96): upstream's `ImportScriptService`. With
 //! `useScriptImport` on, the media management settings' `scriptImportPath`
 //! runs for each imported file with the source and destination as its
-//! arguments and upstream's `Sonarr_*` environment (the names scripts
-//! written for Sonarr read, so they stay; D85), and its output says what
-//! it did.
+//! arguments and its library's upstream environment (`Sonarr_*`,
+//! `Radarr_*`, `Lidarr_*`: the names scripts written for those read, so
+//! they stay; D85). Sonarr's and Radarr's scripts say what they did in
+//! their output ([`run`]); Lidarr's by their exit code
+//! ([`run_by_exit_code`]).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+
+use denkeeper_api::MediaManagementSettingsResource;
+use denkeeper_db::sqlx::{self, PgPool};
+use serde_json::Value;
 
 use crate::import::media_files::is_video;
+use crate::import::transfer::Mode;
 
 /// Upstream's `ScriptImportDecision`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,17 +103,54 @@ fn tagged<'a>(line: &'a str, tag: &str) -> Option<&'a str> {
     (!rest.is_empty()).then_some(rest)
 }
 
-/// Runs the script and reads its output: stdout and stderr lines, as
-/// upstream's `StartAndCapture`. Blocking.
+/// The script to run for an import: the settings' path when script
+/// import is on and the path isn't blank.
+#[must_use]
+pub fn configured(media: &MediaManagementSettingsResource) -> Option<PathBuf> {
+    media
+        .script_import_path
+        .as_deref()
+        .filter(|path| media.use_script_import && !path.trim().is_empty())
+        .map(PathBuf::from)
+}
+
+/// Upstream's `TransferMode` name, for `*_TransferMode`.
+#[must_use]
+pub fn transfer_mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Move => "Move",
+        Mode::Copy => "Copy",
+        Mode::HardlinkOrCopy => "HardLinkOrCopy",
+        Mode::Hardlink => "HardLink",
+    }
+}
+
+/// The general settings' `applicationUrl`, for `*_ApplicationUrl`; empty
+/// when unset.
 ///
 /// # Errors
-/// The script didn't start, exited with an error, or its output is wrong.
-pub fn run(
+/// The database's.
+pub async fn application_url(pool: &PgPool) -> Result<String, sqlx::Error> {
+    let general = denkeeper_db::client_settings::general_settings(pool).await?;
+    Ok(general
+        .get("applicationUrl")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned())
+}
+
+/// Runs the script with the source and destination as its arguments and
+/// `environment` over Denkeeper's own, less its settings (D182), as
+/// upstream's `StartAndCapture`; what it wrote is logged. Blocking.
+///
+/// # Errors
+/// The script didn't start.
+fn execute(
     script: &Path,
     source: &Path,
     destination: &Path,
     environment: &[(String, String)],
-) -> Result<ScriptOutput, String> {
+) -> Result<Output, String> {
     tracing::debug!(script = %script.display(), "executing import script");
     let mut command = Command::new(script);
     for (name, _) in std::env::vars_os() {
@@ -120,16 +164,99 @@ pub fn run(
         .envs(environment.iter().map(|(name, value)| (name, value)))
         .output()
         .map_err(|error| format!("Script {} couldn't start: {error}", script.display()))?;
-    let stdout = String::from_utf8_lossy(&ran.stdout);
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    tracing::debug!(%stdout, %stderr, "import script output");
+    tracing::debug!(
+        stdout = %String::from_utf8_lossy(&ran.stdout),
+        stderr = %String::from_utf8_lossy(&ran.stderr),
+        code = ?ran.status.code(),
+        "import script output"
+    );
+    Ok(ran)
+}
+
+/// Runs the script and reads its output: stdout and stderr lines, as
+/// Sonarr's and Radarr's `TryImport`. Blocking.
+///
+/// # Errors
+/// The script didn't start, exited with an error, or its output is wrong.
+pub fn run(
+    script: &Path,
+    source: &Path,
+    destination: &Path,
+    environment: &[(String, String)],
+) -> Result<ScriptOutput, String> {
+    let ran = execute(script, source, destination, environment)?;
     if !ran.status.success() {
         return Err(format!(
             "Script exited with non-zero exit code: {}",
             ran.status.code().unwrap_or(-1)
         ));
     }
+    let stdout = String::from_utf8_lossy(&ran.stdout);
+    let stderr = String::from_utf8_lossy(&ran.stderr);
     read_output(stdout.lines().chain(stderr.lines()))
+}
+
+/// [`run`] on the blocking pool.
+///
+/// # Errors
+/// As [`run`]'s.
+pub async fn run_in_background(
+    script: PathBuf,
+    source: PathBuf,
+    destination: PathBuf,
+    environment: Vec<(String, String)>,
+) -> Result<ScriptOutput, String> {
+    tokio::task::spawn_blocking(move || run(&script, &source, &destination, &environment))
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()))
+}
+
+/// Lidarr's `TryImport`: the exit code is the decision (0 the file is in
+/// place, 2 in place and to be named again, 3 left to Denkeeper); the
+/// output is only logged. Blocking.
+///
+/// # Errors
+/// The script didn't start or exited with another code (Lidarr's
+/// message).
+pub fn run_by_exit_code(
+    script: &Path,
+    source: &Path,
+    destination: &Path,
+    environment: &[(String, String)],
+) -> Result<ScriptDecision, String> {
+    let ran = execute(script, source, destination, environment)?;
+    decision_of_exit_code(ran.status.code())
+}
+
+/// [`run_by_exit_code`] on the blocking pool.
+///
+/// # Errors
+/// As [`run_by_exit_code`]'s.
+pub async fn run_by_exit_code_in_background(
+    script: PathBuf,
+    source: PathBuf,
+    destination: PathBuf,
+    environment: Vec<(String, String)>,
+) -> Result<ScriptDecision, String> {
+    tokio::task::spawn_blocking(move || {
+        run_by_exit_code(&script, &source, &destination, &environment)
+    })
+    .await
+    .unwrap_or_else(|error| Err(error.to_string()))
+}
+
+/// Lidarr's exit codes. A script killed by a signal has none, shown as
+/// -1 as [`run`] shows it.
+fn decision_of_exit_code(code: Option<i32>) -> Result<ScriptDecision, String> {
+    match code {
+        Some(0) => Ok(ScriptDecision::MoveComplete),
+        Some(2) => Ok(ScriptDecision::RenameRequested),
+        Some(3) => Ok(ScriptDecision::DeferMove),
+        other => Err(format!(
+            "Moving with script failed! Exit code {}",
+            other.unwrap_or(-1)
+        )),
+    }
 }
 
 /// Whether the variable `name` of Denkeeper's own environment is kept
@@ -163,6 +290,111 @@ mod tests {
         for name in ["PATH", "HOME", "LANG", "Sonarr_EventType"] {
             assert!(!kept_from_scripts(name.as_ref()), "{name}");
         }
+    }
+
+    #[test]
+    fn lidarrs_exit_codes_are_the_decision() {
+        for (code, decision) in [
+            (Some(0), Ok(ScriptDecision::MoveComplete)),
+            (Some(2), Ok(ScriptDecision::RenameRequested)),
+            (Some(3), Ok(ScriptDecision::DeferMove)),
+            (
+                Some(1),
+                Err("Moving with script failed! Exit code 1".to_owned()),
+            ),
+            (
+                None,
+                Err("Moving with script failed! Exit code -1".to_owned()),
+            ),
+        ] {
+            assert_eq!(decision_of_exit_code(code), decision, "exit code {code:?}");
+        }
+    }
+
+    #[test]
+    fn upstreams_transfer_mode_names() {
+        for (mode, name) in [
+            (Mode::Move, "Move"),
+            (Mode::Copy, "Copy"),
+            (Mode::HardlinkOrCopy, "HardLinkOrCopy"),
+            (Mode::Hardlink, "HardLink"),
+        ] {
+            assert_eq!(transfer_mode_name(mode), name, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_script_is_configured_only_when_on_with_a_path() {
+        let mut media = MediaManagementSettingsResource {
+            use_script_import: true,
+            script_import_path: Some("/scripts/import.sh".to_owned()),
+            ..MediaManagementSettingsResource::default()
+        };
+        assert_eq!(
+            configured(&media),
+            Some(PathBuf::from("/scripts/import.sh")),
+            "on, with a path"
+        );
+        media.script_import_path = Some("  ".to_owned());
+        assert_eq!(configured(&media), None, "a blank path");
+        media.script_import_path = Some("/scripts/import.sh".to_owned());
+        media.use_script_import = false;
+        assert_eq!(configured(&media), None, "turned off");
+    }
+
+    /// The script gets its arguments and environment; Sonarr's and
+    /// Radarr's protocol reads its output, Lidarr's its exit code.
+    #[test]
+    fn a_script_runs_with_its_arguments_and_environment() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let script = folder.path().join("import.sh");
+        let seen = folder.path().join("seen.txt");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$1\" \"$2\" \"$Radarr_Movie_Title\" > '{seen}'\n\
+                 echo '[MoveStatus] DeferMove'\nexit \"$CODE\"\n",
+                seen = seen.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let title = ("Radarr_Movie_Title".to_owned(), "Possible Heist".to_owned());
+        let environment = |code: &str| vec![title.clone(), ("CODE".to_owned(), code.to_owned())];
+        let (source, destination) = (Path::new("/in/a.mkv"), Path::new("/out/b.mkv"));
+        let output = run(&script, source, destination, &environment("0")).unwrap();
+        assert_eq!(
+            output.decision,
+            ScriptDecision::DeferMove,
+            "read from its output"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&seen).unwrap(),
+            "/in/a.mkv|/out/b.mkv|Possible Heist\n",
+            "its arguments and environment"
+        );
+        assert_eq!(
+            run(&script, source, destination, &environment("2")),
+            Err("Script exited with non-zero exit code: 2".to_owned()),
+            "a failing script"
+        );
+        assert_eq!(
+            run_by_exit_code(&script, source, destination, &environment("2")),
+            Ok(ScriptDecision::RenameRequested),
+            "Lidarr's: the exit code, not the output"
+        );
+        assert_eq!(
+            run_by_exit_code(&script, source, destination, &environment("0")),
+            Ok(ScriptDecision::MoveComplete),
+            "Lidarr's 0"
+        );
+        assert_eq!(
+            run_by_exit_code(&script, source, destination, &environment("5")),
+            Err("Moving with script failed! Exit code 5".to_owned()),
+            "Lidarr's failure"
+        );
     }
 
     #[test]
