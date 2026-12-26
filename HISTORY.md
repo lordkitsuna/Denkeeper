@@ -3662,3 +3662,15 @@ D180. The findings D179 left, fixed one commit each.
 - Agreed with the Foxden project's agent: Foxden pulls episode state with this key (optional on its side); Denkeeper's NFOs stay the id contract.
 - Foxden's side pushed (its P33.1 to P33.3): it reads the search message and command statuses, so D199 records them as a contract.
 - Tests: `the_limited_key_reads_the_library_and_queues_searches_only` (api_v5, every allowed route), `the_limited_api_key_is_made_replaced_and_removed_at_once` (ui), unit tests in `limited_key.rs` and `api_key.rs`.
+
+## 2026-12-25: Drift between the TV, movie and music copies, fixed
+
+A duplication audit compared each library's copy of shared logic against the others and upstream; these differences were bugs:
+- TV's queue estimated a held release's time with a fixed 15-minute RSS interval; it now adds the interval as set, as the movie and music queues and upstream do.
+- `GET /api/v3/release` without a movie paged each feed back to the RSS mark; it fetches one page, as D192 says and as music's does.
+- A stalled movie or music download (D187) was failed with "Failed download detected" instead of the stall's message, as TV's is.
+- Renaming a series' extra version files skipped the permissions and file date (D93) the main files and movie versions get.
+- A pushed TV release of an unknown indexer had priority 25; upstream's push leaves 0, as the movie and music pushes had it (D76 corrected).
+- A dry run's planned movie-version grab was logged as a failure.
+- The Radarr import said a provider was linked "with the shows' copy" when it may be the music copy's.
+- Tests: `a_held_releases_estimate_adds_the_rss_interval_as_set`, `a_look_at_the_movie_feeds_fetches_one_page`, the version file's permissions in `series_versions_keep_their_files_apart`, `a_failure_keeps_the_clients_or_the_stalls_message`; each new test fails without its fix.

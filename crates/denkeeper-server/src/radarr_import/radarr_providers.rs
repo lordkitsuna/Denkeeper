@@ -236,7 +236,7 @@ pub async fn apply_movie_providers(
 
 fn linked(link: Option<i32>) -> &'static str {
     if link.is_some() {
-        ", linked with the shows' copy"
+        ", linked with another library's copy"
     } else {
         ""
     }

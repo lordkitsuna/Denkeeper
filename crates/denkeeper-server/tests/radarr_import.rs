@@ -643,7 +643,8 @@ async fn providers_come_into_the_movies_library_linked_with_the_shows(pool: PgPo
             .unwrap()
             .lines
             .iter()
-            .any(|line| line == "Download client Transmission added, linked with the shows' copy"),
+            .any(|line| line
+                == "Download client Transmission added, linked with another library's copy"),
         "{}",
         again.plan.report()
     );
