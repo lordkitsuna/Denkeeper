@@ -5,7 +5,7 @@
 //! indexer; clients of the same priority take turns (D25).
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use denkeeper_db::blocklist::NewBlocklist;
 use denkeeper_db::downloads::{self, DownloadClientRow, Grab};
@@ -17,7 +17,7 @@ use denkeeper_download::{
     AddRequest, DownloadSource, SeedGoal, fetch_nzb, fetch_torrent, file_names_from_torrent,
     info_hash_from_magnet, info_hash_from_torrent, validate_nzb,
 };
-use denkeeper_indexers::{NewznabSettings, ReleaseInfo};
+use denkeeper_indexers::{Indexer, NewznabSettings, ReleaseInfo};
 use denkeeper_parser::language::Language;
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
@@ -116,6 +116,15 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         .await);
     }
     let (source, hash, file_name) = release_source(release, &clients, Library::Series).await?;
+    ensure_hash_not_blocklisted(
+        pool,
+        release,
+        request.source,
+        request.decision.indexer_id,
+        BlocklistOwner::Series(request.series_id),
+        &hash,
+    )
+    .await?;
     if let DownloadSource::TorrentFile(data) = &source {
         check_torrent_files(pool, request, data, &hash).await?;
     }
@@ -257,6 +266,99 @@ pub(crate) async fn send_release(
         "All '{protocol}' download clients failed: {}",
         failures.join("; ")
     )))
+}
+
+/// Whose blocklist a grabbed torrent's hash is looked up in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlocklistOwner {
+    Series(i32),
+    Movie(i32),
+    Artist(i32),
+}
+
+/// Upstream's `EnsureReleaseIsNotBlocklisted` (`TorrentClientBase`): a
+/// torrent whose hash the indexer didn't give, so the decisions couldn't
+/// check it, is refused once fetched when the hash is blocklisted for the
+/// series, movie or artist and the indexer's "Reject Blocklisted Torrent
+/// Hashes While Grabbing" is ticked. Never for an interactive search's
+/// release, as upstream. `hash` is the fetched torrent's, empty for an NZB.
+pub(crate) async fn ensure_hash_not_blocklisted(
+    pool: &PgPool,
+    release: &ReleaseInfo,
+    source: ReleaseSource,
+    indexer_id: i32,
+    owner: BlocklistOwner,
+    hash: &str,
+) -> Result<(), GrabError> {
+    let known = release
+        .info_hash
+        .as_deref()
+        .is_some_and(|known| !known.trim().is_empty());
+    if hash.is_empty() || known || source == ReleaseSource::InteractiveSearch {
+        return Ok(());
+    }
+    let library = match owner {
+        BlocklistOwner::Series(_) => Library::Series,
+        BlocklistOwner::Movie(_) => Library::Movies,
+        BlocklistOwner::Artist(_) => Library::Music,
+    };
+    let Some(indexer) = library_indexer(pool, library, indexer_id).await? else {
+        return Ok(());
+    };
+    let settings = indexer.settings();
+    if !settings.reject_blocklisted_torrent_hashes_while_grabbing {
+        return Ok(());
+    }
+    let hashes: Vec<Option<String>> = match owner {
+        BlocklistOwner::Series(id) => {
+            let rows = denkeeper_db::blocklist::series_blocklist(pool, id).await?;
+            rows.into_iter().map(|row| row.torrent_info_hash).collect()
+        }
+        BlocklistOwner::Movie(id) => {
+            let rows = denkeeper_db::movies::movie_blocklist_of(pool, id).await?;
+            rows.into_iter().map(|row| row.torrent_info_hash).collect()
+        }
+        BlocklistOwner::Artist(id) => {
+            let rows = denkeeper_db::music::music_blocklist_of(pool, id).await?;
+            rows.into_iter().map(|row| row.torrent_info_hash).collect()
+        }
+    };
+    let blocklisted = hashes
+        .iter()
+        .flatten()
+        .any(|blocked| blocked.eq_ignore_ascii_case(hash));
+    if blocklisted {
+        tracing::warn!(title = %release.title, hash, "torrent hash blocklisted, grab refused");
+        return Err(GrabError::Release(
+            "Release previously added to blocklist".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// The library's indexer `indexer_id`, as searches build it, for its
+/// settings; `None` when it's gone or its settings don't build.
+pub(crate) async fn library_indexer(
+    pool: &PgPool,
+    library: Library,
+    indexer_id: i32,
+) -> Result<Option<Arc<Indexer>>, GrabError> {
+    let Some(row) = indexers::indexer(pool, library, indexer_id).await? else {
+        return Ok(None);
+    };
+    let definition = &row.definition;
+    let built = match library {
+        Library::Series => {
+            client_cache::indexer(row.id, &definition.implementation, &definition.settings)
+        }
+        Library::Movies => {
+            client_cache::movie_indexer(row.id, &definition.implementation, &definition.settings)
+        }
+        Library::Music => {
+            client_cache::music_indexer(row.id, &definition.implementation, &definition.settings)
+        }
+    };
+    Ok(built.ok())
 }
 
 /// Each library's clients take turns among themselves.

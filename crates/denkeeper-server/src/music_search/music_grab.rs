@@ -20,7 +20,8 @@ use crate::client_cache;
 use crate::music_search::music_decision::MusicDecision;
 use crate::notifications::notice_builder;
 use crate::search::grab::{
-    GrabError, ReleaseSource, choose_clients, plan_grab, release_source, send_release,
+    BlocklistOwner, GrabError, ReleaseSource, choose_clients, ensure_hash_not_blocklisted,
+    plan_grab, release_source, send_release,
 };
 
 /// Lidarr's `IndexerFlags`, by bit.
@@ -128,6 +129,15 @@ pub async fn grab_music(pool: &PgPool, request: &MusicGrabRequest) -> Result<Str
         .await);
     }
     let (source, hash, file_name) = release_source(release, &clients, Library::Music).await?;
+    ensure_hash_not_blocklisted(
+        pool,
+        release,
+        request.source,
+        request.decision.source.id,
+        BlocklistOwner::Artist(request.artist_id),
+        &hash,
+    )
+    .await?;
     let add = AddRequest {
         hash,
         source,

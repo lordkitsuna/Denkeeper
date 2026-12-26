@@ -12763,6 +12763,69 @@ async fn a_torrent_holding_an_executable_is_blocklisted_at_grab(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_blocklisted_hash_unknown_until_the_grab_is_refused_when_the_indexer_says(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let item = format!(
+        r#"<item><title>Possible.Agents.S01E03.720p.HDTV.x264-GRP</title><guid>file</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="{}/download/a.torrent" length="1073741824" type="application/x-bittorrent"/>
+<torznab:attr name="seeders" value="9"/></item>"#,
+        fake.base_url()
+    );
+    fake.with(|state| {
+        state.feed = torznab_feed(&[item]);
+        state.files = vec![("a.torrent".to_owned(), TORRENT.to_vec())];
+    });
+    // Blocklisted by hash under another title: only the fetched torrent
+    // tells it is the same.
+    let hash = denkeeper_download::info_hash_from_torrent(TORRENT).unwrap();
+    sqlx::query(
+        "INSERT INTO blocklist (series_id, episode_ids, source_title, quality, protocol,
+                                torrent_info_hash)
+         VALUES ($1, '{}', 'Another.Name.For.It-GRP', '{}', 'torrent', $2)",
+    )
+    .bind(show.series)
+    .bind(hash.to_lowercase())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE indexers
+         SET settings = settings || '{\"rejectBlocklistedTorrentHashesWhileGrabbing\": true}'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "the blocklisted torrent isn't sent: {:?}",
+        transmission.calls("torrent-add")
+    );
+
+    // An interactive search's release goes, as upstream.
+    let indexer: i64 = sqlx::query_scalar("SELECT id::bigint FROM indexers")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let search = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    let body = json!({"guid": "file", "indexerId": indexer, "searchInfo": {"episodeId": episode}});
+    let grabbed = send(&app, "POST", "/api/v5/release", Some(body)).await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    assert_eq!(transmission.calls("torrent-add").len(), 1, "sent");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn rejected_files_fail_or_block_a_download_with_nothing_to_import(pool: PgPool) {
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;

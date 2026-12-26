@@ -107,6 +107,11 @@ pub struct NewznabSettings {
     /// The music's Torznab only: minutes to seed a discography.
     #[serde(rename = "seedCriteria.discographySeedTime", default)]
     pub discography_seed_time: Option<i32>,
+    /// Torznab only: a fetched torrent whose hash the indexer didn't give
+    /// is checked against the blocklist before it is sent (upstream's
+    /// `EnsureReleaseIsNotBlocklisted`).
+    #[serde(default)]
+    pub reject_blocklisted_torrent_hashes_while_grabbing: bool,
 }
 
 impl std::fmt::Debug for NewznabSettings {
@@ -713,5 +718,28 @@ mod tests {
             "Torznab's default fail downloads"
         );
         assert_eq!(settings.minimum_seeders, 1, "{settings:?}");
+    }
+
+    #[test]
+    fn the_grab_time_blocklist_check_is_read_in_every_library() {
+        for library in [Library::Series, Library::Movies, Library::Music] {
+            let off =
+                NewznabSettings::from_stored_for(Flavor::Torznab, library, &stored(json!({})))
+                    .expect("valid");
+            assert!(
+                !off.reject_blocklisted_torrent_hashes_while_grabbing,
+                "{library:?}: off by default"
+            );
+            let on = NewznabSettings::from_stored_for(
+                Flavor::Torznab,
+                library,
+                &stored(json!({"rejectBlocklistedTorrentHashesWhileGrabbing": true})),
+            )
+            .expect("valid");
+            assert!(
+                on.reject_blocklisted_torrent_hashes_while_grabbing,
+                "{library:?}: the stored box is read"
+            );
+        }
     }
 }

@@ -22,7 +22,8 @@ use crate::movie_search::movie_decision::MovieDecision;
 use crate::movie_search::movie_specs::flag_names;
 use crate::notifications::notice_builder;
 use crate::search::grab::{
-    GrabError, ReleaseSource, choose_clients, plan_grab, release_source, send_release,
+    BlocklistOwner, GrabError, ReleaseSource, choose_clients, ensure_hash_not_blocklisted,
+    plan_grab, release_source, send_release,
 };
 
 /// What to grab, for which movie.
@@ -131,6 +132,15 @@ pub async fn grab_movie(pool: &PgPool, request: &MovieGrabRequest) -> Result<Str
         .await);
     }
     let (source, hash, file_name) = release_source(release, &clients, Library::Movies).await?;
+    ensure_hash_not_blocklisted(
+        pool,
+        release,
+        request.source,
+        request.decision.source.id,
+        BlocklistOwner::Movie(request.movie_id),
+        &hash,
+    )
+    .await?;
     let add = AddRequest {
         hash,
         source,
