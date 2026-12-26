@@ -492,13 +492,15 @@ pub(crate) async fn delete_series(
     let path = library::series_path_for_move(&mut transaction, id)
         .await?
         .map(|(path, _)| path);
-    let notice = crate::notifications::notice_builder::series_notice(
+    let mut notice = crate::notifications::notice_builder::series_notice(
         &mut transaction,
         denkeeper_notifications::Event::SeriesDelete,
         id,
         &[],
     )
     .await?;
+    // Sonarr's `SeriesDeleteMessage.DeletedFiles`.
+    notice.deleted_files = delete_files;
     if exclude {
         denkeeper_db::import_lists::exclude_series(&mut transaction, id).await?;
     }

@@ -9584,7 +9584,8 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
     .await;
     assert_eq!(episode.body["monitored"], false);
 
-    // The series' folder follows it there.
+    // The series' folder follows it there; the notice says so.
+    let _receiver = hear_everything(&app).await;
     let gone = send(
         &app,
         "DELETE",
@@ -9593,6 +9594,16 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
     )
     .await;
     assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    let notices = queued_notices(&pool).await;
+    let delete = notices
+        .iter()
+        .find(|(event, _)| event == "SeriesDelete")
+        .unwrap();
+    assert_eq!(
+        delete.1["deletedFiles"], true,
+        "Sonarr's DeletedFiles: {}",
+        delete.1
+    );
     let mut moved = false;
     for _ in 0..50 {
         if std::path::Path::new(&format!("{bin}/Possible Agents/poster.jpg")).is_file() {
