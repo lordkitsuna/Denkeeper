@@ -7,6 +7,7 @@ pub mod extra_files;
 pub mod file_attributes;
 pub mod import_decision;
 pub mod import_download;
+pub mod manual_command;
 pub mod manual_import;
 pub mod media_files;
 pub mod movie_disk_scan;

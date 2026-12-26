@@ -31,6 +31,9 @@ use crate::import::import_decision::{
 use crate::import::import_download::{
     Placement, download_mode, free_space, import_complete_notice, release_type_name, stored_files,
 };
+use crate::import::manual_command::{
+    DownloadedScan, database_error, import_mode, import_summary, scan_summary,
+};
 use crate::import::media_files::{FoundFile, list_video_files};
 use crate::import::source_folder;
 use crate::import::transfer::Mode;
@@ -997,15 +1000,6 @@ pub async fn run_manual_import(pool: &PgPool, command: &Command) -> HandlerResul
     import_files(pool, &body.files, import_mode(body.import_mode.as_deref())).await
 }
 
-/// Upstream's `ImportMode`: `None` is `auto`.
-fn import_mode(text: Option<&str>) -> Option<Mode> {
-    match text.map(str::to_ascii_lowercase).as_deref() {
-        Some("move") => Some(Mode::Move),
-        Some("copy") => Some(Mode::Copy),
-        _ => None,
-    }
-}
-
 /// Imports each file; see [`run_manual_import`].
 async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -> HandlerResult {
     let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
@@ -1069,29 +1063,7 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
                 .map_err(database)?;
         }
     }
-    let total = files.len();
-    if imported == 0 {
-        return Err(CommandError::new(format!(
-            "No files imported: {}",
-            failures.join("; ")
-        )));
-    }
-    Ok(Some(if failures.is_empty() {
-        format!("Manually imported {imported} files")
-    } else {
-        format!(
-            "Manually imported {imported} of {total} files; {}",
-            failures.join("; ")
-        )
-    }))
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct ScanBody {
-    path: String,
-    download_client_id: Option<String>,
-    import_mode: Option<String>,
+    import_summary(imported, files.len(), &failures)
 }
 
 /// `DownloadedEpisodesScan` (upstream's `DownloadedEpisodesCommandService`,
@@ -1105,52 +1077,18 @@ struct ScanBody {
 /// (upstream completes such a scan as unsuccessful; here it fails, its
 /// message saying why).
 pub async fn run_downloaded_episodes_scan(pool: &PgPool, command: &Command) -> HandlerResult {
-    let body: ScanBody = denkeeper_api::case_insensitive::from_value(command.body.clone())
-        .map_err(|error| {
-            CommandError::new(format!("Invalid DownloadedEpisodesScan body: {error}"))
-        })?;
-    let path = body.path.trim().to_owned();
-    if path.is_empty() {
-        return Err(CommandError::new("A path must be provided".to_owned()));
-    }
-    let exists = {
-        let path = path.clone();
-        tokio::task::spawn_blocking(move || Path::new(&path).exists())
-            .await
-            .unwrap_or(false)
-    };
-    if !exists {
-        tracing::warn!(%path, "folder or file to scan doesn't exist");
-        return Err(CommandError::new(format!(
-            "Folder/File specified for import scan [{path}] doesn't exist"
-        )));
-    }
-    let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
-    let tracked = match body
-        .download_client_id
-        .as_deref()
-        .filter(|id| !id.trim().is_empty())
-    {
-        Some(id) => {
-            let found = downloads::tracked_download_by_download_id(
-                pool,
-                denkeeper_profiles::Library::Series,
-                id,
-            )
-            .await
-            .map_err(database)?;
-            if found.is_none() {
-                tracing::warn!(download_id = id, %path, "scan for an unknown download; importing as a folder");
-            }
-            found
-        }
-        None => None,
-    };
-    let mut manual = ManualImport::load(pool).await.map_err(database)?;
+    let scan = DownloadedScan::read(
+        pool,
+        command,
+        denkeeper_profiles::Library::Series,
+        "DownloadedEpisodesScan",
+    )
+    .await?;
+    let mut manual = ManualImport::load(pool).await.map_err(database_error)?;
     let items = manual
-        .list_path(Path::new(&path), tracked.as_ref(), None, true)
+        .list_path(Path::new(&scan.path), scan.tracked.as_ref(), None, true)
         .await
-        .map_err(database)?;
+        .map_err(database_error)?;
     let mut files = Vec::new();
     let mut rejected = Vec::new();
     for item in items {
@@ -1170,9 +1108,7 @@ pub async fn run_downloaded_episodes_scan(pool: &PgPool, command: &Command) -> H
                     ),
                     release_group: item.release_group,
                     indexer_flags: item.indexer_flags,
-                    download_id: tracked
-                        .as_ref()
-                        .map(|tracked| tracked.view.download_id.clone()),
+                    download_id: scan.download_id(),
                 });
             }
             _ => rejected.push(format!(
@@ -1187,34 +1123,11 @@ pub async fn run_downloaded_episodes_scan(pool: &PgPool, command: &Command) -> H
         }
     }
     if files.is_empty() {
-        return Err(CommandError::new(if rejected.is_empty() {
-            format!("No video files found in {path}")
-        } else {
-            format!("Nothing imported: {}", rejected.join(" | "))
-        }));
+        return Err(scan.nothing_to_import(&rejected));
     }
-    let mode = import_mode(body.import_mode.as_deref());
-    let message = import_files(pool, &files, mode).await?;
-    // Upstream's `ProcessFolder`: a folder imported by moving (`auto`
-    // moves unless the download's client can't let go of its files) goes
-    // once only samples are left (D89).
-    let moving = match mode {
-        Some(Mode::Move) => true,
-        Some(_) => false,
-        None => tracked
-            .as_ref()
-            .is_none_or(|tracked| tracked.view.can_move_files),
-    };
-    if moving {
-        source_folder::delete_if_done(pool, Path::new(&path))
-            .await
-            .map_err(database)?;
-    }
-    Ok(Some(match (message, rejected.is_empty()) {
-        (Some(message), true) => message,
-        (Some(message), false) => format!("{message}; not imported: {}", rejected.join(" | ")),
-        (None, _) => format!("Not imported: {}", rejected.join(" | ")),
-    }))
+    let message = import_files(pool, &files, scan.mode).await?;
+    scan.remove_folder_if_moved(pool).await?;
+    Ok(Some(scan_summary(message, &rejected)))
 }
 
 /// Upstream: a download whose grabbed episodes (at least one) were all

@@ -27,6 +27,9 @@ use serde_json::Value;
 
 use crate::import::import_decision::Outcome;
 use crate::import::import_download::{download_mode, free_space};
+use crate::import::manual_command::{
+    DownloadedScan, database_error, import_mode, import_summary, scan_summary,
+};
 use crate::import::media_files::{FoundFile, list_video_files};
 use crate::import::movie_disk_scan::belongs_to_version;
 use crate::import::movie_import_decision::{
@@ -836,15 +839,6 @@ pub fn is_movie_import(body: &Value) -> bool {
     })
 }
 
-/// Radarr's `ImportMode`: `None` is `auto`.
-fn import_mode(text: Option<&str>) -> Option<Mode> {
-    match text.map(str::to_ascii_lowercase).as_deref() {
-        Some("move") => Some(Mode::Move),
-        Some("copy") => Some(Mode::Copy),
-        _ => None,
-    }
-}
-
 impl MovieManualImport<'_> {
     /// Imports one picked file (Radarr's `ManualImportService.Execute` for
     /// one file, then `ImportApprovedMovie`). `version` is the extra
@@ -1167,29 +1161,7 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
             tracing::info!(title = %entry.tracked.view.title, "movie download imported by hand");
         }
     }
-    let total = files.len();
-    if imported == 0 {
-        return Err(CommandError::new(format!(
-            "No files imported: {}",
-            failures.join("; ")
-        )));
-    }
-    Ok(Some(if failures.is_empty() {
-        format!("Manually imported {imported} files")
-    } else {
-        format!(
-            "Manually imported {imported} of {total} files; {}",
-            failures.join("; ")
-        )
-    }))
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct ScanBody {
-    path: String,
-    download_client_id: Option<String>,
-    import_mode: Option<String>,
+    import_summary(imported, files.len(), &failures)
 }
 
 /// `DownloadedMoviesScan` (Radarr's `DownloadedMovieCommandService`, the
@@ -1201,52 +1173,20 @@ struct ScanBody {
 /// # Errors
 /// No path, a path that isn't there, the database, or nothing imported.
 pub async fn run_downloaded_movies_scan(pool: &PgPool, command: &Command) -> HandlerResult {
-    let body: ScanBody = denkeeper_api::case_insensitive::from_value(command.body.clone())
-        .map_err(|error| {
-            CommandError::new(format!("Invalid DownloadedMoviesScan body: {error}"))
-        })?;
-    let path = body.path.trim().to_owned();
-    if path.is_empty() {
-        return Err(CommandError::new("A path must be provided".to_owned()));
-    }
-    let exists = {
-        let path = path.clone();
-        tokio::task::spawn_blocking(move || Path::new(&path).exists())
-            .await
-            .unwrap_or(false)
-    };
-    if !exists {
-        tracing::warn!(%path, "folder or file to scan doesn't exist");
-        return Err(CommandError::new(format!(
-            "Folder/File specified for import scan [{path}] doesn't exist"
-        )));
-    }
-    let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
-    let tracked = match body
-        .download_client_id
-        .as_deref()
-        .filter(|id| !id.trim().is_empty())
-    {
-        Some(id) => {
-            let found = downloads::tracked_download_by_download_id(
-                pool,
-                denkeeper_profiles::Library::Movies,
-                id,
-            )
-            .await
-            .map_err(database)?;
-            if found.is_none() {
-                tracing::warn!(download_id = id, %path, "scan for an unknown download; importing as a folder");
-            }
-            found
-        }
-        None => None,
-    };
-    let mut manual = MovieManualImport::load(pool).await.map_err(database)?;
-    let mut items = manual
-        .list_path(Path::new(&path), tracked.as_ref(), None, true)
+    let scan = DownloadedScan::read(
+        pool,
+        command,
+        denkeeper_profiles::Library::Movies,
+        "DownloadedMoviesScan",
+    )
+    .await?;
+    let mut manual = MovieManualImport::load(pool)
         .await
-        .map_err(database)?;
+        .map_err(database_error)?;
+    let mut items = manual
+        .list_path(Path::new(&scan.path), scan.tracked.as_ref(), None, true)
+        .await
+        .map_err(database_error)?;
     // Radarr's `ImportApprovedMovie` order: the biggest first.
     items.sort_by_key(|item| std::cmp::Reverse(item.size));
     let mut files = Vec::new();
@@ -1265,9 +1205,7 @@ pub async fn run_downloaded_movies_scan(pool: &PgPool, command: &Command) -> Han
                 )),
                 release_group: item.release_group,
                 indexer_flags: item.indexer_flags,
-                download_id: tracked
-                    .as_ref()
-                    .map(|tracked| tracked.view.download_id.clone()),
+                download_id: scan.download_id(),
             }),
             _ => rejected.push(format!(
                 "{}: {}",
@@ -1281,33 +1219,12 @@ pub async fn run_downloaded_movies_scan(pool: &PgPool, command: &Command) -> Han
         }
     }
     if files.is_empty() {
-        return Err(CommandError::new(if rejected.is_empty() {
-            format!("No video files found in {path}")
-        } else {
-            format!("Nothing imported: {}", rejected.join(" | "))
-        }));
+        return Err(scan.nothing_to_import(&rejected));
     }
-    let mode = import_mode(body.import_mode.as_deref());
-    let message = import_files(pool, &files, mode).await?;
-    // Radarr's `ProcessFolder`: a folder imported by moving goes once only
-    // samples are left (D89).
-    let moving = match mode {
-        Some(Mode::Move) => true,
-        Some(_) => false,
-        None => tracked
-            .as_ref()
-            .is_none_or(|tracked| tracked.view.can_move_files),
-    };
-    if moving {
-        source_folder::delete_if_done(pool, Path::new(&path))
-            .await
-            .map_err(database)?;
-    }
-    Ok(Some(match (message, rejected.is_empty()) {
-        (Some(message), true) => message,
-        (Some(message), false) => format!("{message}; not imported: {}", rejected.join(" | ")),
-        (None, _) => format!("Not imported: {}", rejected.join(" | ")),
-    }))
+    let message = import_files(pool, &files, scan.mode).await?;
+    // Radarr's `ProcessFolder`, as Sonarr's.
+    scan.remove_folder_if_moved(pool).await?;
+    Ok(Some(scan_summary(message, &rejected)))
 }
 
 #[cfg(test)]
@@ -1328,12 +1245,5 @@ mod tests {
             &json!({"files": [{"path": "/x.mkv", "seriesId": 3, "episodeIds": [1]}]})
         ));
         assert!(!is_movie_import(&json!({"files": []})));
-    }
-
-    #[test]
-    fn import_modes_read_back() {
-        let mode = import_mode(Some("Copy"));
-        assert_eq!(mode, Some(Mode::Copy));
-        assert_eq!(import_mode(Some("auto")), None);
     }
 }
