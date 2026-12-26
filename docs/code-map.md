@@ -112,7 +112,10 @@ file updates its line here. Decision numbers (`D186`) point into
     specifications word alike, and the upgrade rejections' messages; D200), `process.rs` (grabbing approved releases; `Run` and `Step`,
     the skip and hold rules), `release_search.rs`'s `DecisionOrder`
     (season searches rank releases covering the season first; D195),
-    `rss_sync.rs`, `search_commands.rs` (episode, season,
+    `rss_sync.rs` (also every library's feed fetchers, paged to the mark
+    or the first page; D192, D200), `indexer_dispatch.rs` (the three
+    libraries' indexer lists and searches sent to them; D200),
+    `search_commands.rs` (episode, season,
     series and missing searches; D10), `indexer_health.rs` (back-off
     around indexer requests; D26), `release_cache.rs` (results kept 30 minutes),
     `grab.rs` (client choice, torrent or magnet, recording the grab; D23),
@@ -220,14 +223,18 @@ file updates its line here. Decision numbers (`D186`) point into
     deleting a deleted series', movie's or artist's folder; `move_refused`
     keeps moves out of other folders, D181), `recycle_bin.rs` (the recycle bin and
     `CleanUpRecycleBin`; D54; listing, restoring and deleting its files, D191), `rename.rs` (rename
-    previews and the rename commands; D44), `import_decision.rs` (upstream's import
+    previews and the rename commands; D44), `rename_step.rs` (one file's
+    rename in every library: plan, move, record or put back, permissions;
+    D200), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
     `.partial~` name, named before the import's record commits; D180;
     a replaced file `SetAside` and recycled after the commit, D181), `import_download.rs` (importing `importPending`
     downloads with `download_files` outcomes, named by the naming
     settings; D8, D28, D43), `manual_import.rs` (manual import's listing,
     reprocessing, the `ManualImport` and `DownloadedEpisodesScan`
-    commands; D62, D63, D68), `extra_files.rs` (subtitles and other extras
+    commands; D62, D63, D68), `manual_command.rs` (what the
+    `DownloadedEpisodesScan` and `DownloadedMoviesScan` commands share;
+    D200), `extra_files.rs` (subtitles and other extras
     with their episode; D69), `existing_extras.rs` (extras already in a
     series folder, after a scan; D87), `file_attributes.rs` (permissions,
     file dates, empty folders; D93), `rejected_files.rs` (dangerous,
@@ -290,7 +297,9 @@ file updates its line here. Decision numbers (`D186`) point into
     (queue with sorting and bulk actions, D118; history with filters,
     details and Mark as Failed, blocklist with bulk removal, D119), `live_events.rs` (`sonarr_ui`
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
-    unmet; sorting and selected episodes, D120), `movie_wanted_pages.rs`
+    unmet; sorting and selected episodes, D120), `wanted_common.rs` (the
+    three libraries' Wanted pages: a `WantedKind` each, one search and
+    selection, `templates/wanted_base.html`; D200), `movie_wanted_pages.rs`
     (the movies' Wanted lists; D175), `music_wanted_pages.rs` (the
     music's; D177), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`

@@ -3680,3 +3680,11 @@ A duplication audit compared each library's copy of shared logic against the oth
 - From the duplication audit: release checks and upgrade rejection messages (`search/common_specs.rs`), failing a download (`downloads/failed_common.rs`), the Radarr and Lidarr imports' providers and settings (`upstream_import.rs`), the bulk editors (`api/editor_common.rs`), the queues (`api/queue_common.rs`), paging, sorting and protocols (`api/query.rs`). About 680 lines fewer, no behaviour changed.
 - Written by four worktree agents without builds, merged and tested once (the owner's way). The editors' tag unit test, which existed twice, is one test in `editor_common.rs` with every assertion.
 - Left for later: the search pipeline, the Wanted pages, imports and renames, extras, the remaining API and UI helpers.
+
+## 2026-12-25: Shared code across the libraries, second round (D200)
+
+- Search: one indexer list and dispatch for the three libraries, the feed fetchers (paged to the mark, or the first page), the release cache's timed store, the ordering helpers, the held releases' sources.
+- UI: the three Wanted pages from one `WantedKind` each and `wanted_base.html`; the rendered HTML is unchanged.
+- Import: one file's rename step, the staged place-record-commit (`transfer::Staged`), the extras' rename and recycle plan, the downloaded-files scans' shared steps, `unpacking` and `cleaned_folder_name` once.
+- Parser, organizer and profiles: revision, resolution and extension helpers, custom format and original-name tokens, title dedupe, stored and default profiles.
+- About 320 lines fewer (about 1,000 across both rounds), no behaviour changed.

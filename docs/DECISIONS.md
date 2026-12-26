@@ -6983,7 +6983,12 @@ words, the code now lives once: `search/common_specs.rs` (release
 checks and the upgrade rejections' messages), `downloads/failed_common.rs`,
 `upstream_import.rs` (the Radarr and Lidarr imports' providers and
 settings), `api/editor_common.rs`, `api/queue_common.rs` and helpers in
-`api/query.rs`.
+`api/query.rs`; then `search/indexer_dispatch.rs` and the feed fetchers
+in `search/rss_sync.rs`, `ui/wanted_common.rs` with
+`templates/wanted_base.html`, `import/rename_step.rs`,
+`import/manual_command.rs`, `transfer::Staged`, the extras' shared plan,
+and the parser's, organizer's and profiles' helpers (patterns stay each
+upstream's).
 - **What stays per library**: anything an upstream does its own way,
   however alike it looks. That covers sort orders, decisions, parsers and
   patterns (D106, D107, D126), API resources (each its spec), messages
