@@ -431,15 +431,21 @@ pub async fn rename_series_files(
             continue;
         }
         let moved = {
-            let (from, to) = (from.clone(), to.clone());
-            tokio::task::spawn_blocking(move || move_file(&from, &to))
-                .await
-                .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+            let (from, to, root) = (from.clone(), to.clone(), root.clone());
+            tokio::task::spawn_blocking(move || {
+                let made = crate::import::file_attributes::missing_folders(&root, &to);
+                move_file(&from, &to).map(|()| made)
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
         };
-        if let Err(error) = moved {
-            tracing::warn!(from = %from.display(), to = %to.display(), %error, "version file not renamed");
-            continue;
-        }
+        let made_folders = match moved {
+            Ok(made) => made,
+            Err(error) => {
+                tracing::warn!(from = %from.display(), to = %to.display(), %error, "version file not renamed");
+                continue;
+            }
+        };
         if let Err(error) =
             record_version(pool, &series, *version, file, &episodes, &new_path).await
         {
@@ -448,6 +454,20 @@ pub async fn rename_series_files(
             }
             return Err(error);
         }
+        // The file date and permissions, as the main file's (D93) and a
+        // movie version's.
+        let air_date_utc = episodes.first().and_then(|episode| episode.air_date_utc);
+        let settings = media.clone();
+        let placed = to.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::import::file_attributes::after_placing(
+                &settings,
+                &placed,
+                air_date_utc,
+                &made_folders,
+            );
+        })
+        .await;
         versions_renamed += 1;
     }
     if !renamed.is_empty() || versions_renamed > 0 {

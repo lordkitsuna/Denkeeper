@@ -13143,9 +13143,40 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     naming["standardEpisodeFormat"] = json!("{Series Title} {season:0}x{episode:00}");
     let saved = send(&app, "PUT", "/api/v5/settings/naming/1", Some(naming)).await;
     assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    // With permissions on, the renamed version file gets them as the
+    // main's does (D93).
+    let mut media = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    media["setPermissionsLinux"] = json!(true);
+    media["chmodFolder"] = json!("750");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(media),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
     denkeeper_server::import::rename::rename_series_files(&pool, show.series, None)
         .await
         .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(
+            folders
+                .series
+                .join("Season 1/Possible Agents 1x03 - 2160p.mkv"),
+        )
+        .unwrap()
+        .permissions()
+        .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o640,
+            "the renamed version file's permissions"
+        );
+    }
     let renamed = denkeeper_db::library::episode_version_files(&pool, show.series, Some(version))
         .await
         .unwrap();
