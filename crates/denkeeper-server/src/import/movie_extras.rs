@@ -6,7 +6,6 @@
 //! with the metadata consumers' files (D150).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use denkeeper_db::movies::{self, MovieExtraFile, NewMovieExtraFile};
@@ -21,10 +20,11 @@ use denkeeper_parser::movie_title_parser::parse_movie_path;
 use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
 
 use crate::import::extra_files::{
-    SUBTITLE_EXTENSIONS, extension_of, list_files, stem_of, target_relative, wanted_extensions,
+    SUBTITLE_EXTENSIONS, StoredExtra, extension_of, list_files, move_renamed_extras,
+    recycle_stored_extras, renamed_extras, stem_of, subtitle_suffix, target_relative,
+    wanted_extensions,
 };
 use crate::import::media_files::{is_sample, is_video, list_other_files};
-use crate::import::recycle_bin;
 use crate::import::transfer::{self, Mode};
 use crate::metadata_files::movie_consumers::{MOVIE_IMAGE, find_movie_metadata_file};
 
@@ -74,36 +74,45 @@ fn matches_video(file: &Path, video_stem: &str, info: Option<&ParsedMovieInfo>) 
     })
 }
 
-/// Radarr's subtitle suffix: `.{title}[ - copy]` or `.{copy}`, the
-/// language's two-letter code, the tags.
-fn subtitle_suffix(
-    language_id: i32,
-    copy: i32,
-    tags: &[String],
-    multiple: bool,
-    title: Option<&str>,
-) -> String {
-    let mut suffix = String::new();
-    if let Some(title) = title {
-        suffix.push('.');
-        suffix.push_str(title);
-        if multiple {
-            suffix.push_str(&format!(" - {copy}"));
-        }
-    } else if multiple {
-        suffix.push_str(&format!(".{copy}"));
+/// A Radarr language's two-letter code in a subtitle's name; none for
+/// the unknown language, an id of none, or one without a code.
+fn iso_code(language_id: i32) -> Option<&'static str> {
+    if language_id == MovieLanguage::UNKNOWN.id {
+        return None;
     }
-    if language_id != MovieLanguage::UNKNOWN.id
-        && let Some(iso) = MovieLanguage::by_id(language_id).and_then(MovieIsoLanguage::get)
-    {
-        suffix.push('.');
-        suffix.push_str(iso.two_letter_code);
+    MovieLanguage::by_id(language_id)
+        .and_then(MovieIsoLanguage::get)
+        .map(|iso| iso.two_letter_code)
+}
+
+impl StoredExtra for MovieExtraFile {
+    fn kind(&self) -> &str {
+        &self.kind
     }
-    if !tags.is_empty() {
-        suffix.push('.');
-        suffix.push_str(&tags.join("."));
+
+    fn relative_path(&self) -> &str {
+        &self.relative_path
     }
-    suffix
+
+    fn extension(&self) -> &str {
+        &self.extension
+    }
+
+    fn language_id(&self) -> Option<i32> {
+        self.language_id
+    }
+
+    fn language_tags(&self) -> &[String] {
+        &self.language_tags
+    }
+
+    fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    fn copy(&self) -> i32 {
+        self.copy
+    }
 }
 
 /// Blocking: what to import, by Radarr's rules.
@@ -179,7 +188,7 @@ fn plan(source: &MovieExtrasSource, wanted: &[String]) -> Vec<Planned> {
             } else {
                 0
             };
-            let suffix = subtitle_suffix(language_id, copy, &tags, multiple, None);
+            let suffix = subtitle_suffix(iso_code(language_id), copy, &tags, multiple, None);
             let relative = target_relative(&source.movie_relative_path, &suffix, &extension);
             let mut row = base("subtitle", extension.clone(), relative);
             row.language_id = Some(language_id);
@@ -280,19 +289,7 @@ pub async fn import_movie_extras(
 /// Blocking: extras of a movie file being replaced or deleted go to the
 /// recycle bin with it (Radarr's `MovieFileDeletedEvent` handler).
 pub fn recycle_movie_extras(bin: &str, movie_path: &Path, extras: &[MovieExtraFile]) {
-    if crate::dry_run::active() {
-        return;
-    }
-    for extra in extras {
-        let path = movie_path.join(&extra.relative_path);
-        if !path.is_file() {
-            continue;
-        }
-        let subfolder = recycle_bin::subfolder(movie_path, &extra.relative_path);
-        if let Err(error) = recycle_bin::recycle_file(bin, &path, &subfolder) {
-            tracing::warn!(path = %path.display(), %error, "movie extra file not deleted");
-        }
-    }
+    recycle_stored_extras(bin, movie_path, extras, "movie extra file not deleted");
 }
 
 /// The extras of these movie files, to recycle with them; their rows go
@@ -331,93 +328,26 @@ pub async fn move_movie_extras_after_rename(
         return Ok(0);
     }
     let moves = rename_plan(&extras, movie_relative_path);
-    let root = movie_path.to_path_buf();
-    let done = tokio::task::spawn_blocking(move || {
-        moves
-            .into_iter()
-            .filter(|(extra, relative, _)| {
-                if *relative == extra.relative_path {
-                    return false;
-                }
-                let (from, to) = (root.join(&extra.relative_path), root.join(relative));
-                let moved = to
-                    .parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| fs::rename(&from, &to));
-                if let Err(error) = &moved {
-                    tracing::warn!(from = %from.display(), %error, "unable to move movie extra file after rename");
-                }
-                moved.is_ok()
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .unwrap_or_default();
+    let done = move_renamed_extras(
+        movie_path,
+        moves,
+        "unable to move movie extra file after rename",
+    )
+    .await;
     for (extra, relative, copy) in &done {
         movies::move_movie_extra_file(pool, extra.id, relative, *copy).await?;
     }
     Ok(done.len())
 }
 
-/// What sets subtitles apart (Radarr's `AggregateString`): language,
-/// title, tags, extension.
-type SubtitleKey = (Option<i32>, Option<String>, Vec<String>, String);
-
 /// Each extra's new path and copy after a rename.
 fn rename_plan(
     extras: &[MovieExtraFile],
     movie_relative_path: &str,
 ) -> Vec<(MovieExtraFile, String, i32)> {
-    let mut moves = Vec::new();
-    let mut groups: BTreeMap<SubtitleKey, Vec<&MovieExtraFile>> = BTreeMap::new();
-    for extra in extras.iter().filter(|extra| extra.kind == "subtitle") {
-        groups
-            .entry((
-                extra.language_id,
-                extra.title.clone(),
-                extra.language_tags.clone(),
-                extra.extension.clone(),
-            ))
-            .or_default()
-            .push(extra);
-    }
-    for ((language_id, title, tags, extension), mut group) in groups {
-        let multiple = group.len() > 1;
-        group.sort_by_key(|extra| std::cmp::Reverse(extra.copy));
-        let mut next = group.first().map_or(0, |extra| extra.copy);
-        for extra in group {
-            let mut copy = extra.copy;
-            if multiple && copy == 0 {
-                next += 1;
-                copy = next;
-            }
-            let suffix = subtitle_suffix(
-                language_id.unwrap_or(MovieLanguage::UNKNOWN.id),
-                copy,
-                &tags,
-                multiple,
-                title.as_deref(),
-            );
-            moves.push((
-                extra.clone(),
-                target_relative(movie_relative_path, &suffix, &extension),
-                copy,
-            ));
-        }
-    }
-    for extra in extras.iter().filter(|extra| extra.kind == "other") {
-        let suffix = if extra.copy > 0 {
-            format!(".{}", extra.copy)
-        } else {
-            String::new()
-        };
-        moves.push((
-            extra.clone(),
-            target_relative(movie_relative_path, &suffix, &extra.extension),
-            extra.copy,
-        ));
-    }
-    moves
+    renamed_extras(extras, movie_relative_path, |language_id| {
+        iso_code(language_id.unwrap_or(MovieLanguage::UNKNOWN.id))
+    })
 }
 
 /// Radarr's `CleanSubtitleTitleInfo`: a title the movie file's own name
@@ -620,6 +550,8 @@ pub async fn import_existing_movie_extras(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     fn write(root: &Path, relative: &str) -> PathBuf {

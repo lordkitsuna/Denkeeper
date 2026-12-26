@@ -118,10 +118,11 @@ fn matches_video(file: &Path, video_stem: &str, info: Option<&ParsedEpisodeInfo>
     })
 }
 
-/// Upstream's subtitle suffix: `.{title}[ - copy]` or `.{copy}`, the
-/// language's two-letter code, the tags.
-fn subtitle_suffix(
-    language: Language,
+/// Upstream's subtitle suffix, Sonarr's and Radarr's alike:
+/// `.{title}[ - copy]` or `.{copy}`, the language's two-letter code (none
+/// for an unknown language), the tags.
+pub(crate) fn subtitle_suffix(
+    language_code: Option<&str>,
     copy: i32,
     tags: &[String],
     multiple: bool,
@@ -137,17 +138,24 @@ fn subtitle_suffix(
     } else if multiple {
         suffix.push_str(&format!(".{copy}"));
     }
-    if language != Language::UNKNOWN
-        && let Some(iso) = IsoLanguage::get(language)
-    {
+    if let Some(language_code) = language_code {
         suffix.push('.');
-        suffix.push_str(iso.two_letter_code);
+        suffix.push_str(language_code);
     }
     if !tags.is_empty() {
         suffix.push('.');
         suffix.push_str(&tags.join("."));
     }
     suffix
+}
+
+/// A language's two-letter code in a subtitle's name; none for the
+/// unknown language or one without a code.
+fn iso_code(language: Language) -> Option<&'static str> {
+    if language == Language::UNKNOWN {
+        return None;
+    }
+    IsoLanguage::get(language).map(|iso| iso.two_letter_code)
 }
 
 /// The episode file's folder and stem, relative to the series folder.
@@ -241,7 +249,7 @@ fn plan(source: &ExtrasSource<'_>, wanted: &[String]) -> Vec<Planned> {
             } else {
                 0
             };
-            let suffix = subtitle_suffix(language, copy, &tags, multiple, None);
+            let suffix = subtitle_suffix(iso_code(language), copy, &tags, multiple, None);
             let relative = target_relative(source.episode_relative_path, &suffix, &extension);
             let mut row = base("subtitle", extension.clone(), relative);
             row.language_id = Some(language_id);
@@ -386,17 +394,73 @@ impl OwnedSource {
 /// Blocking: extras of files being replaced or deleted go to the recycle
 /// bin with them (upstream's `EpisodeFileDeletedEvent` handler).
 pub fn recycle_extras(bin: &str, series_path: &Path, extras: &[ExtraFile]) {
+    recycle_stored_extras(bin, series_path, extras, "extra file not deleted");
+}
+
+/// A stored extra file's fields that renaming and recycling read, the
+/// same for an episode file's extras and a movie file's.
+pub(crate) trait StoredExtra: Clone {
+    /// `subtitle`, `other` or `metadata`.
+    fn kind(&self) -> &str;
+    /// Relative to the series' or movie's folder.
+    fn relative_path(&self) -> &str;
+    fn extension(&self) -> &str;
+    fn language_id(&self) -> Option<i32>;
+    fn language_tags(&self) -> &[String];
+    fn title(&self) -> Option<&str>;
+    fn copy(&self) -> i32;
+}
+
+impl StoredExtra for ExtraFile {
+    fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    fn relative_path(&self) -> &str {
+        &self.relative_path
+    }
+
+    fn extension(&self) -> &str {
+        &self.extension
+    }
+
+    fn language_id(&self) -> Option<i32> {
+        self.language_id
+    }
+
+    fn language_tags(&self) -> &[String] {
+        &self.language_tags
+    }
+
+    fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    fn copy(&self) -> i32 {
+        self.copy
+    }
+}
+
+/// Blocking: each extra still on disk under `folder` to the recycle bin,
+/// in its subfolder there; one that can't go is warned of with
+/// `not_deleted`. Nothing in a dry run.
+pub(crate) fn recycle_stored_extras<E: StoredExtra>(
+    bin: &str,
+    folder: &Path,
+    extras: &[E],
+    not_deleted: &'static str,
+) {
     if crate::dry_run::active() {
         return;
     }
     for extra in extras {
-        let path = series_path.join(&extra.relative_path);
+        let path = folder.join(extra.relative_path());
         if !path.is_file() {
             continue;
         }
-        let subfolder = recycle_bin::subfolder(series_path, &extra.relative_path);
+        let subfolder = recycle_bin::subfolder(folder, extra.relative_path());
         if let Err(error) = recycle_bin::recycle_file(bin, &path, &subfolder) {
-            tracing::warn!(path = %path.display(), %error, "extra file not deleted");
+            tracing::warn!(path = %path.display(), %error, "{not_deleted}");
         }
     }
 }
@@ -422,32 +486,45 @@ pub async fn move_extras_after_rename(
         return Ok(0);
     }
     let moves = rename_plan(&extras, episode_relative_path);
-    let root = series_path.to_path_buf();
-    let done = tokio::task::spawn_blocking(move || {
+    let done =
+        move_renamed_extras(series_path, moves, "unable to move extra file after rename").await;
+    for (extra, relative, copy) in &done {
+        library::move_extra_file(pool, extra.id, relative, *copy).await?;
+    }
+    Ok(done.len())
+}
+
+/// The file-system part of `MoveFilesAfterRename`, Sonarr's and Radarr's
+/// alike: each of `moves` (an extra, its new path under `root` and copy)
+/// whose path changes is moved there, its folders made; one that fails
+/// is warned of with `not_moved` and left out. The moves done.
+pub(crate) async fn move_renamed_extras<E: StoredExtra + Send + 'static>(
+    root: &Path,
+    moves: Vec<(E, String, i32)>,
+    not_moved: &'static str,
+) -> Vec<(E, String, i32)> {
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
         moves
             .into_iter()
             .filter(|(extra, relative, _)| {
-                if *relative == extra.relative_path {
+                if relative == extra.relative_path() {
                     return false;
                 }
-                let (from, to) = (root.join(&extra.relative_path), root.join(relative));
+                let (from, to) = (root.join(extra.relative_path()), root.join(relative));
                 let moved = to
                     .parent()
                     .map_or(Ok(()), fs::create_dir_all)
                     .and_then(|()| fs::rename(&from, &to));
                 if let Err(error) = &moved {
-                    tracing::warn!(from = %from.display(), %error, "unable to move extra file after rename");
+                    tracing::warn!(from = %from.display(), %error, "{not_moved}");
                 }
                 moved.is_ok()
             })
             .collect::<Vec<_>>()
     })
     .await
-    .unwrap_or_default();
-    for (extra, relative, copy) in &done {
-        library::move_extra_file(pool, extra.id, relative, *copy).await?;
-    }
-    Ok(done.len())
+    .unwrap_or_default()
 }
 
 /// What sets subtitles apart (upstream's `AggregateString`): language,
@@ -456,50 +533,71 @@ type SubtitleKey = (Option<i32>, Option<String>, Vec<String>, String);
 
 /// Each extra's new path and copy after a rename.
 fn rename_plan(extras: &[ExtraFile], episode_relative_path: &str) -> Vec<(ExtraFile, String, i32)> {
+    renamed_extras(extras, episode_relative_path, |language_id| {
+        iso_code(
+            language_id
+                .and_then(Language::by_id)
+                .unwrap_or(Language::UNKNOWN),
+        )
+    })
+}
+
+/// Each extra's new path and copy after its file's rename to
+/// `relative_path`, Sonarr's and Radarr's alike: subtitles keep their
+/// language, title and tags, and a group of them alike numbers its
+/// copies on from the highest; other extras keep their copy. Metadata is
+/// left out. `code_of` gives a stored language id's two-letter code.
+pub(crate) fn renamed_extras<E, F>(
+    extras: &[E],
+    relative_path: &str,
+    code_of: F,
+) -> Vec<(E, String, i32)>
+where
+    E: StoredExtra,
+    F: Fn(Option<i32>) -> Option<&'static str>,
+{
     let mut moves = Vec::new();
-    let mut groups: BTreeMap<SubtitleKey, Vec<&ExtraFile>> = BTreeMap::new();
-    for extra in extras.iter().filter(|extra| extra.kind == "subtitle") {
+    let mut groups: BTreeMap<SubtitleKey, Vec<&E>> = BTreeMap::new();
+    for extra in extras.iter().filter(|extra| extra.kind() == "subtitle") {
         groups
             .entry((
-                extra.language_id,
-                extra.title.clone(),
-                extra.language_tags.clone(),
-                extra.extension.clone(),
+                extra.language_id(),
+                extra.title().map(str::to_owned),
+                extra.language_tags().to_vec(),
+                extra.extension().to_owned(),
             ))
             .or_default()
             .push(extra);
     }
     for ((language_id, title, tags, extension), mut group) in groups {
         let multiple = group.len() > 1;
-        group.sort_by_key(|extra| std::cmp::Reverse(extra.copy));
-        let mut next = group.first().map_or(0, |extra| extra.copy);
-        let language = language_id
-            .and_then(Language::by_id)
-            .unwrap_or(Language::UNKNOWN);
+        group.sort_by_key(|extra| std::cmp::Reverse(extra.copy()));
+        let mut next = group.first().map_or(0, |extra| extra.copy());
+        let code = code_of(language_id);
         for extra in group {
-            let mut copy = extra.copy;
+            let mut copy = extra.copy();
             if multiple && copy == 0 {
                 next += 1;
                 copy = next;
             }
-            let suffix = subtitle_suffix(language, copy, &tags, multiple, title.as_deref());
+            let suffix = subtitle_suffix(code, copy, &tags, multiple, title.as_deref());
             moves.push((
                 extra.clone(),
-                target_relative(episode_relative_path, &suffix, &extension),
+                target_relative(relative_path, &suffix, &extension),
                 copy,
             ));
         }
     }
-    for extra in extras.iter().filter(|extra| extra.kind == "other") {
-        let suffix = if extra.copy > 0 {
-            format!(".{}", extra.copy)
+    for extra in extras.iter().filter(|extra| extra.kind() == "other") {
+        let suffix = if extra.copy() > 0 {
+            format!(".{}", extra.copy())
         } else {
             String::new()
         };
         moves.push((
             extra.clone(),
-            target_relative(episode_relative_path, &suffix, &extra.extension),
-            extra.copy,
+            target_relative(relative_path, &suffix, extra.extension()),
+            extra.copy(),
         ));
     }
     moves
