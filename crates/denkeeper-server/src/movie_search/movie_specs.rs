@@ -1358,9 +1358,10 @@ pub(crate) mod tests {
         case.file = Some(file(Q::WEBDL_720P, None));
         assert_eq!(case.rejections(), ["repackUnknownReleaseGroup"]);
         case.settings.propers = ProperDownloadTypes::DoNotPrefer;
-        assert!(
-            case.rejections().is_empty(),
-            "repacks not preferred: no repack check, and v2 still ranks above v1"
+        assert_eq!(
+            case.rejections(),
+            ["diskCustomFormatScore"],
+            "repacks not preferred: no repack check, and v2 needs a better score"
         );
         let mut case = Case::new();
         case.profile = profile(Q::BLURAY_1080P, &[Q::WEBDL_720P, Q::BLURAY_1080P], true);

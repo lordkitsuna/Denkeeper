@@ -39,6 +39,8 @@ pub struct Scored<'a> {
 
 impl QualityProfile {
     /// Upstream's `IsUpgradable`: `Ok` when `new` would replace `current`.
+    /// The first comparison is of the qualities alone; the revision counts
+    /// only after it, and not at all under `DoNotPrefer`.
     ///
     /// # Errors
     /// Why it wouldn't.
@@ -50,8 +52,6 @@ impl QualityProfile {
     ) -> Result<(), UpgradeRejection> {
         let quality_compare =
             self.compare_qualities(new.quality.quality.id, current.quality.quality.id, false);
-        let quality_compare =
-            quality_compare.then_with(|| new.quality.revision.cmp(&current.quality.revision));
         if quality_compare == Ordering::Greater
             && self.quality_cutoff_not_met(current.quality, Some(new.quality))
         {
@@ -245,11 +245,84 @@ mod tests {
                 scored(&bluray),
                 ProperDownloadTypes::PreferAndUpgrade
             ),
-            Err(UpgradeRejection::BetterQuality),
-            "a lower revision compares lower"
+            Err(UpgradeRejection::BetterRevision),
+            "a lower revision of the same quality"
         );
         assert!(!profile.quality_cutoff_not_met(&bluray, None), "cutoff met");
         assert!(profile.quality_cutoff_not_met(&model(Quality::HDTV_720P, 1), None));
+    }
+
+    /// Sonarr's `UpgradeSpecificationFixture`: under "do not prefer" a
+    /// revision is neither an upgrade nor a downgrade.
+    #[test]
+    fn revisions_under_do_not_prefer() {
+        let v1 = model(Quality::WEBDL_720P, 1);
+        let v2 = model(Quality::WEBDL_720P, 2);
+        let propers = ProperDownloadTypes::DoNotPrefer;
+        assert_eq!(
+            profile(false).is_upgradable(scored(&v1), scored(&v2), propers),
+            Err(UpgradeRejection::UpgradesNotAllowed),
+            "a proper with upgrades off"
+        );
+        assert_eq!(
+            profile(true).is_upgradable(scored(&v1), scored(&v2), propers),
+            Err(UpgradeRejection::CustomFormatScore),
+            "a proper with equal scores"
+        );
+        let mut formats = profile(true);
+        formats.cutoff_format_score = 100;
+        assert_eq!(
+            formats.is_upgradable(
+                scored(&v1),
+                Scored {
+                    quality: &v2,
+                    format_score: 10,
+                },
+                propers
+            ),
+            Ok(()),
+            "a proper with a better score"
+        );
+        assert_eq!(
+            profile(true).is_upgradable(scored(&v2), scored(&v1), propers),
+            Err(UpgradeRejection::CustomFormatScore),
+            "a lower revision isn't rejected for it"
+        );
+        assert_eq!(
+            profile(true).is_upgradable(
+                scored(&v1),
+                scored(&model(Quality::BLURAY_720P, 1)),
+                propers
+            ),
+            Ok(()),
+            "a better quality still upgrades"
+        );
+    }
+
+    #[test]
+    fn revisions_when_propers_are_preferred() {
+        let v1 = model(Quality::WEBDL_720P, 1);
+        let v2 = model(Quality::WEBDL_720P, 2);
+        for propers in [
+            ProperDownloadTypes::PreferAndUpgrade,
+            ProperDownloadTypes::DoNotUpgrade,
+        ] {
+            assert_eq!(
+                profile(false).is_upgradable(scored(&v1), scored(&v2), propers),
+                Ok(()),
+                "a proper with upgrades off ({propers:?})"
+            );
+            assert_eq!(
+                profile(true).is_upgradable(scored(&v2), scored(&v1), propers),
+                Err(UpgradeRejection::BetterRevision),
+                "a lower revision ({propers:?})"
+            );
+            assert_eq!(
+                profile(false).is_upgradable(scored(&v2), scored(&v1), propers),
+                Err(UpgradeRejection::UpgradesNotAllowed),
+                "a lower revision with upgrades off ({propers:?})"
+            );
+        }
     }
 
     #[test]
