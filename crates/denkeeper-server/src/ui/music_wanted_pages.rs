@@ -1,77 +1,72 @@
 //! `/wanted/music/missing` and `/wanted/music/cutoffunmet`: Lidarr's
 //! Wanted pages (`frontend/src/Wanted`) over `/api/v1/wanted/*` (D177),
 //! beside the episodes' (`wanted_pages.rs`) and the movies'
-//! (`movie_wanted_pages.rs`).
+//! (`movie_wanted_pages.rs`); what the libraries' pages share is in
+//! `wanted_common.rs`.
 
 use askama::Template;
 use axum::Extension;
 use axum::Form;
 use axum::body::Bytes;
 use axum::extract::{Query, State};
-use axum::http::{Method, StatusCode};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::http::StatusCode;
+use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::client_info::ClientInfo;
-use crate::ui::activity_pages::{Pager, SortHeader, sort_headers};
-use crate::ui::delay_profile_pages::{field, posted};
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
+use crate::ui::wanted_common::{
+    self, SearchAll, WantedKind, WantedList, WantedQuery, WantedRequest, WantedView,
+};
 
-const PAGE_SIZE: i32 = 50;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Wanted {
-    Missing,
-    CutoffUnmet,
-}
-
-impl Wanted {
-    fn path(self) -> &'static str {
-        match self {
-            Self::Missing => "/wanted/music/missing",
-            Self::CutoffUnmet => "/wanted/music/cutoffunmet",
-        }
-    }
-
-    /// The episodes' list of the same kind.
-    fn episodes_path(self) -> &'static str {
-        match self {
-            Self::Missing => "/wanted/missing",
-            Self::CutoffUnmet => "/wanted/cutoffunmet",
-        }
-    }
-
-    /// The movies' list of the same kind.
-    fn movies_path(self) -> &'static str {
-        match self {
-            Self::Missing => "/wanted/movies/missing",
-            Self::CutoffUnmet => "/wanted/movies/cutoffunmet",
-        }
-    }
-}
+/// Lidarr's Wanted pages: their paths and words, and its API calls.
+pub(crate) static MUSIC: WantedKind = WantedKind {
+    root: "/wanted/music",
+    missing_path: "/wanted/music/missing",
+    cutoff_path: "/wanted/music/cutoffunmet",
+    tab: "Music",
+    missing_title: "Missing Albums",
+    cutoff_title: "Albums Cutoff Unmet",
+    items: "albums",
+    import_path: "/music/import",
+    unmonitored_note: "Showing albums that are unmonitored.",
+    notices: &[
+        ("AlbumSearch", "Album search queued."),
+        (
+            "MissingAlbumSearch",
+            "Search for all missing albums queued.",
+        ),
+        (
+            "CutoffUnmetAlbumSearch",
+            "Search for all albums below their cutoff queued.",
+        ),
+        ("searchSelected", "Search for the selected albums queued."),
+        ("monitored", "Selected albums monitored."),
+        ("unmonitored", "Selected albums unmonitored."),
+        ("noneSelected", "Check at least one album first."),
+    ],
+    wanted_api: "/api/v1/wanted",
+    list_include: "&includeArtist=true",
+    command_api: "/api/v1/command",
+    monitor_api: "/api/v1/album/monitor",
+    id_field: "albumId",
+    ids_key: "albumIds",
+    search_items: "AlbumSearch",
+    search_missing: "MissingAlbumSearch",
+    search_cutoff: "CutoffUnmetAlbumSearch",
+    search_all: SearchAll::MonitoredOnly,
+};
 
 #[derive(Template)]
 #[template(path = "music_wanted.html")]
 struct MusicWantedPage {
     frame: PageFrame,
-    cutoff: bool,
-    monitored: bool,
-    notice: Option<&'static str>,
+    view: WantedView,
     rows: Vec<MusicWantedRow>,
-    pager: Pager,
-    headers: Vec<SortHeader>,
-    select: bool,
-    select_href: String,
-    back: String,
-    monitored_href: String,
-    /// This list's path and the other libraries' ones, for the tabs.
-    path: &'static str,
-    episodes_href: String,
-    movies_href: String,
 }
 
 /// Lidarr's visible columns, both lists: (label, sort key, class).
@@ -84,7 +79,8 @@ const COLUMNS: [(&str, &str, &str); 5] = [
 ];
 
 struct MusicWantedRow {
-    album_id: i64,
+    /// The album's id, for the checkbox and the search form.
+    id: i64,
     artist_name: String,
     artist_href: String,
     title: String,
@@ -93,25 +89,11 @@ struct MusicWantedRow {
     release_date: String,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PagedAlbums {
-    page: i32,
-    total_records: i32,
-    records: Vec<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct MusicWantedQuery {
-    page: Option<i32>,
-    /// `false` lists the unmonitored ones, as Lidarr's filter.
-    monitored: Option<bool>,
-    notice: Option<String>,
-    /// A sort key of the list's columns; the release date by default.
-    sort: Option<String>,
-    /// `asc` for ascending; newest first by default.
-    dir: Option<String>,
-    select: Option<String>,
+impl MusicWantedRow {
+    /// What the row's checkbox and search button name for screen readers.
+    fn label(&self) -> &str {
+        &self.title
+    }
 }
 
 /// A release date as MusicBrainz gives it (a day, stored at midnight
@@ -128,40 +110,17 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: MusicWantedQuery) -> Response {
-    let page = query.page.unwrap_or(1).max(1);
-    let monitored = query.monitored.unwrap_or(true);
-    let list = match wanted {
-        Wanted::Missing => "missing",
-        Wanted::CutoffUnmet => "cutoff",
-    };
-    let sort = query
-        .sort
-        .as_deref()
-        .filter(|key| {
-            COLUMNS
-                .iter()
-                .any(|(_, sort, _)| !sort.is_empty() && sort == key)
-        })
-        .unwrap_or("releaseDate");
-    let descending = query.dir.as_deref() != Some("asc");
-    let path = format!(
-        "/api/v1/wanted/{list}?page={page}&pageSize={PAGE_SIZE}&monitored={monitored}&includeArtist=true&sortKey={sort}&sortDirection={}",
-        if descending {
-            "descending"
-        } else {
-            "ascending"
-        }
-    );
-    let paged: PagedAlbums = match ui.api().get(&path).await {
+async fn show(ui: &UiState, viewer: &Viewer, list: WantedList, query: WantedQuery) -> Response {
+    let request = WantedRequest::new(&MUSIC, list, &query, &COLUMNS, "releaseDate");
+    let paged = match request.fetch(ui).await {
         Ok(paged) => paged,
-        Err(error) => return page_frame::server_error(&error),
+        Err(response) => return response,
     };
     let rows = paged
         .records
         .iter()
         .map(|album| MusicWantedRow {
-            album_id: album["id"].as_i64().unwrap_or_default(),
+            id: album["id"].as_i64().unwrap_or_default(),
             artist_name: text(&album["artist"]["artistName"]),
             artist_href: format!(
                 "{}/music/{}",
@@ -178,54 +137,10 @@ async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: MusicWantedQ
             release_date: release_date(&album["releaseDate"]),
         })
         .collect();
-    let here = format!("{}{}", ui.url_base, wanted.path());
-    let title = match wanted {
-        Wanted::Missing => "Missing Albums",
-        Wanted::CutoffUnmet => "Albums Cutoff Unmet",
-    };
-    let notice = match query.notice.as_deref() {
-        Some("AlbumSearch") => Some("Album search queued."),
-        Some("MissingAlbumSearch") => Some("Search for all missing albums queued."),
-        Some("CutoffUnmetAlbumSearch") => Some("Search for all albums below their cutoff queued."),
-        Some("searchSelected") => Some("Search for the selected albums queued."),
-        Some("monitored") => Some("Selected albums monitored."),
-        Some("unmonitored") => Some("Selected albums unmonitored."),
-        Some("noneSelected") => Some("Check at least one album first."),
-        _ => None,
-    };
-    let link = |key: &str, descending: bool, monitored: bool| {
-        format!(
-            "{here}?monitored={monitored}&sort={key}&dir={}",
-            if descending { "desc" } else { "asc" }
-        )
-    };
-    let list_here = link(sort, descending, monitored);
-    let select = query.select.is_some();
     let page = MusicWantedPage {
-        frame: PageFrame::new(ui, viewer, title, wanted.episodes_path()),
-        pager: Pager::new(
-            paged.page,
-            paged.total_records,
-            format!("{list_here}&page="),
-        ),
-        headers: sort_headers(&COLUMNS, sort, descending, |key, descending| {
-            link(key, descending, monitored)
-        }),
-        select,
-        select_href: if select {
-            list_here.clone()
-        } else {
-            format!("{list_here}&select=1")
-        },
-        monitored_href: link(sort, descending, !monitored),
-        back: list_here,
-        cutoff: wanted == Wanted::CutoffUnmet,
-        monitored,
-        notice,
+        frame: request.frame(ui, viewer),
+        view: request.view(ui, &paged),
         rows,
-        path: wanted.path(),
-        episodes_href: format!("{}{}", ui.url_base, wanted.episodes_path()),
-        movies_href: format!("{}{}", ui.url_base, wanted.movies_path()),
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -233,17 +148,17 @@ async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: MusicWantedQ
 pub async fn missing(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
-    Query(query): Query<MusicWantedQuery>,
+    Query(query): Query<WantedQuery>,
 ) -> Response {
-    show(&ui, &viewer, Wanted::Missing, query).await
+    show(&ui, &viewer, WantedList::Missing, query).await
 }
 
 pub async fn cutoff_unmet(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
-    Query(query): Query<MusicWantedQuery>,
+    Query(query): Query<WantedQuery>,
 ) -> Response {
-    show(&ui, &viewer, Wanted::CutoffUnmet, query).await
+    show(&ui, &viewer, WantedList::CutoffUnmet, query).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -264,36 +179,15 @@ pub async fn search(
     Extension(client): Extension<ClientInfo>,
     Form(form): Form<AlbumSearchForm>,
 ) -> Response {
-    let back = if form.from == Wanted::CutoffUnmet.path() {
-        Wanted::CutoffUnmet
-    } else {
-        Wanted::Missing
-    };
-    let monitored = form.monitored.unwrap_or(true);
-    let (body, notice) = match (form.album_id, back) {
-        (Some(album), _) => (
-            json!({"name": "AlbumSearch", "albumIds": [album]}),
-            "AlbumSearch",
-        ),
-        (None, Wanted::Missing) => (json!({"name": "MissingAlbumSearch"}), "MissingAlbumSearch"),
-        (None, Wanted::CutoffUnmet) => (
-            json!({"name": "CutoffUnmetAlbumSearch"}),
-            "CutoffUnmetAlbumSearch",
-        ),
-    };
-    match ui
-        .api()
-        .send(Method::POST, "/api/v1/command", Some(&body), Some(&client))
-        .await
-    {
-        Ok(_) => Redirect::to(&format!(
-            "{}{}?monitored={monitored}&notice={notice}",
-            ui.url_base,
-            back.path(),
-        ))
-        .into_response(),
-        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
-    }
+    wanted_common::search(
+        &ui,
+        &client,
+        &MUSIC,
+        form.album_id,
+        &form.from,
+        form.monitored,
+    )
+    .await
 }
 
 /// `POST /wanted/music/selected`: Lidarr's Search Selected and
@@ -304,51 +198,5 @@ pub async fn selected(
     Extension(client): Extension<ClientInfo>,
     body: Bytes,
 ) -> Response {
-    let posted = posted(&body);
-    let lists = [Wanted::Missing.path(), Wanted::CutoffUnmet.path()]
-        .map(|path| format!("{}{path}", ui.url_base));
-    let back = field(&posted, "back")
-        .filter(|back| {
-            lists.iter().any(|list| {
-                back.strip_prefix(list.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('?'))
-            })
-        })
-        .unwrap_or(&lists[0]);
-    let joiner = if back.contains('?') { '&' } else { '?' };
-    let ids: Vec<i32> = posted
-        .iter()
-        .filter(|(key, _)| key == "ids")
-        .filter_map(|(_, value)| value.parse().ok())
-        .collect();
-    if ids.is_empty() {
-        return Redirect::to(&format!("{back}{joiner}notice=noneSelected")).into_response();
-    }
-    let (method, path, body, notice) = match field(&posted, "action") {
-        Some("search") => (
-            Method::POST,
-            "/api/v1/command",
-            json!({"name": "AlbumSearch", "albumIds": ids}),
-            "searchSelected",
-        ),
-        Some(action @ ("monitor" | "unmonitor")) => (
-            Method::PUT,
-            "/api/v1/album/monitor",
-            json!({"albumIds": ids, "monitored": action == "monitor"}),
-            if action == "monitor" {
-                "monitored"
-            } else {
-                "unmonitored"
-            },
-        ),
-        _ => return (StatusCode::BAD_REQUEST, "Unknown action").into_response(),
-    };
-    match ui
-        .api()
-        .send(method, path, Some(&body), Some(&client))
-        .await
-    {
-        Ok(_) => Redirect::to(&format!("{back}{joiner}notice={notice}")).into_response(),
-        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
-    }
+    wanted_common::selected(&ui, &client, &MUSIC, &body).await
 }

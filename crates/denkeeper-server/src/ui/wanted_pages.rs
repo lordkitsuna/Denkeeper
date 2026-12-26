@@ -1,57 +1,72 @@
 //! `/wanted/missing` and `/wanted/cutoffunmet`: upstream's Wanted pages
-//! (`frontend/src/Wanted`), over `/api/v5/wanted/*` (D30).
+//! (`frontend/src/Wanted`), over `/api/v5/wanted/*` (D30); what the
+//! libraries' pages share is in `wanted_common.rs`.
 
 use askama::Template;
 use axum::Extension;
 use axum::Form;
 use axum::body::Bytes;
 use axum::extract::{Query, State};
-use axum::http::{Method, StatusCode};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::http::StatusCode;
+use axum::response::Response;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::client_info::ClientInfo;
-use crate::ui::activity_pages::{Pager, SortHeader, quality_name, sort_headers};
-use crate::ui::delay_profile_pages::{field, posted};
+use crate::ui::activity_pages::quality_name;
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
+use crate::ui::wanted_common::{
+    self, SearchAll, WantedKind, WantedList, WantedQuery, WantedRequest, WantedView,
+};
 
-const PAGE_SIZE: i32 = 50;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Wanted {
-    Missing,
-    CutoffUnmet,
-}
-
-impl Wanted {
-    fn path(self) -> &'static str {
-        match self {
-            Self::Missing => "/wanted/missing",
-            Self::CutoffUnmet => "/wanted/cutoffunmet",
-        }
-    }
-}
+/// Sonarr's Wanted pages: their paths and words, and its API calls. Their
+/// lists are also the nav's Wanted entries.
+pub(crate) static EPISODES: WantedKind = WantedKind {
+    root: "/wanted",
+    missing_path: "/wanted/missing",
+    cutoff_path: "/wanted/cutoffunmet",
+    tab: "Episodes",
+    missing_title: "Missing",
+    cutoff_title: "Cutoff Unmet",
+    items: "episodes",
+    import_path: "/wanted/import",
+    unmonitored_note: "Showing episodes that are unmonitored, or whose series is.",
+    notices: &[
+        ("EpisodeSearch", "Episode search queued."),
+        (
+            "MissingEpisodeSearch",
+            "Search for all missing episodes queued.",
+        ),
+        (
+            "CutoffUnmetEpisodeSearch",
+            "Search for all episodes below their cutoff queued.",
+        ),
+        ("searchSelected", "Search for the selected episodes queued."),
+        ("monitored", "Selected episodes monitored."),
+        ("unmonitored", "Selected episodes unmonitored."),
+        ("noneSelected", "Check at least one episode first."),
+    ],
+    wanted_api: "/api/v5/wanted",
+    list_include: "&includeSubresources=series",
+    command_api: "/api/v5/command",
+    monitor_api: "/api/v5/episode/monitor",
+    id_field: "episodeId",
+    ids_key: "episodeIds",
+    search_items: "EpisodeSearch",
+    search_missing: "MissingEpisodeSearch",
+    search_cutoff: "CutoffUnmetEpisodeSearch",
+    search_all: SearchAll::WithMonitoredFilter,
+};
 
 #[derive(Template)]
 #[template(path = "wanted.html")]
 struct WantedPage {
     frame: PageFrame,
-    cutoff: bool,
-    monitored: bool,
-    notice: Option<&'static str>,
+    view: WantedView,
     rows: Vec<WantedRow>,
-    pager: Pager,
-    /// Sortable column headers (D120).
-    headers: Vec<SortHeader>,
-    select: bool,
-    select_href: String,
-    /// The list with its options, for forms that come back to it.
-    back: String,
-    monitored_href: String,
 }
 
 /// Upstream's columns: (label, sort key, class); `quality` only on cutoff
@@ -75,7 +90,8 @@ const CUTOFF_COLUMNS: [(&str, &str, &str); 7] = [
 ];
 
 struct WantedRow {
-    episode_id: i64,
+    /// The episode's id, for the checkbox and the search form.
+    id: i64,
     /// The file's quality (cutoff unmet).
     quality: String,
     series_title: String,
@@ -86,25 +102,12 @@ struct WantedRow {
     last_search: String,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PagedEpisodes {
-    page: i32,
-    total_records: i32,
-    records: Vec<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct WantedQuery {
-    page: Option<i32>,
-    /// `false` lists the unmonitored ones, as upstream's filter.
-    monitored: Option<bool>,
-    notice: Option<String>,
-    /// A sort key of the list's columns; the air date by default.
-    sort: Option<String>,
-    /// `asc` for ascending; newest first by default.
-    dir: Option<String>,
-    select: Option<String>,
+impl WantedRow {
+    /// What the row's checkbox and search button name for screen readers:
+    /// the series and the episode's number.
+    fn label(&self) -> String {
+        format!("{} {}", self.series_title, self.episode)
+    }
 }
 
 fn local_date(value: &Value) -> String {
@@ -129,38 +132,15 @@ fn air_date(episode: &Value) -> String {
         .unwrap_or_default()
 }
 
-async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: WantedQuery) -> Response {
-    let page = query.page.unwrap_or(1).max(1);
-    let monitored = query.monitored.unwrap_or(true);
-    let list = match wanted {
-        Wanted::Missing => "missing",
-        Wanted::CutoffUnmet => "cutoff",
+async fn show(ui: &UiState, viewer: &Viewer, list: WantedList, query: WantedQuery) -> Response {
+    let columns: &[(&'static str, &'static str, &'static str)] = match list {
+        WantedList::Missing => &MISSING_COLUMNS,
+        WantedList::CutoffUnmet => &CUTOFF_COLUMNS,
     };
-    let columns: &[(&'static str, &'static str, &'static str)] = match wanted {
-        Wanted::Missing => &MISSING_COLUMNS,
-        Wanted::CutoffUnmet => &CUTOFF_COLUMNS,
-    };
-    let sort = query
-        .sort
-        .as_deref()
-        .filter(|key| {
-            columns
-                .iter()
-                .any(|(_, sort, _)| !sort.is_empty() && sort == key)
-        })
-        .unwrap_or("episodes.airDateUtc");
-    let descending = query.dir.as_deref() != Some("asc");
-    let path = format!(
-        "/api/v5/wanted/{list}?page={page}&pageSize={PAGE_SIZE}&monitored={monitored}&includeSubresources=series&sortKey={sort}&sortDirection={}",
-        if descending {
-            "descending"
-        } else {
-            "ascending"
-        }
-    );
-    let paged: PagedEpisodes = match ui.api().get(&path).await {
+    let request = WantedRequest::new(&EPISODES, list, &query, columns, "episodes.airDateUtc");
+    let paged = match request.fetch(ui).await {
         Ok(paged) => paged,
-        Err(error) => return page_frame::server_error(&error),
+        Err(response) => return response,
     };
     // Cutoff unmet shows the files' qualities: one read for the page.
     let file_ids: Vec<String> = paged
@@ -170,7 +150,7 @@ async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: WantedQuery)
         .filter(|id| *id > 0)
         .map(|id| format!("episodeFileIds={id}"))
         .collect();
-    let files: Vec<Value> = if wanted == Wanted::CutoffUnmet && !file_ids.is_empty() {
+    let files: Vec<Value> = if list == WantedList::CutoffUnmet && !file_ids.is_empty() {
         match ui
             .api()
             .get(&format!("/api/v5/episodefile?{}", file_ids.join("&")))
@@ -189,7 +169,7 @@ async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: WantedQuery)
             let season = episode["seasonNumber"].as_i64().unwrap_or_default();
             let number = episode["episodeNumber"].as_i64().unwrap_or_default();
             WantedRow {
-                episode_id: episode["id"].as_i64().unwrap_or_default(),
+                id: episode["id"].as_i64().unwrap_or_default(),
                 quality: files
                     .iter()
                     .find(|file| file["id"] == episode["episodeFileId"])
@@ -211,52 +191,9 @@ async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: WantedQuery)
             }
         })
         .collect();
-    let here = format!("{}{}", ui.url_base, wanted.path());
-    let title = match wanted {
-        Wanted::Missing => "Missing",
-        Wanted::CutoffUnmet => "Cutoff Unmet",
-    };
-    let notice = match query.notice.as_deref() {
-        Some("EpisodeSearch") => Some("Episode search queued."),
-        Some("MissingEpisodeSearch") => Some("Search for all missing episodes queued."),
-        Some("CutoffUnmetEpisodeSearch") => {
-            Some("Search for all episodes below their cutoff queued.")
-        }
-        Some("searchSelected") => Some("Search for the selected episodes queued."),
-        Some("monitored") => Some("Selected episodes monitored."),
-        Some("unmonitored") => Some("Selected episodes unmonitored."),
-        Some("noneSelected") => Some("Check at least one episode first."),
-        _ => None,
-    };
-    let link = |key: &str, descending: bool, monitored: bool| {
-        format!(
-            "{here}?monitored={monitored}&sort={key}&dir={}",
-            if descending { "desc" } else { "asc" }
-        )
-    };
-    let list_here = link(sort, descending, monitored);
-    let select = query.select.is_some();
     let page = WantedPage {
-        frame: PageFrame::new(ui, viewer, title, wanted.path()),
-        pager: Pager::new(
-            paged.page,
-            paged.total_records,
-            format!("{list_here}&page="),
-        ),
-        headers: sort_headers(columns, sort, descending, |key, descending| {
-            link(key, descending, monitored)
-        }),
-        select,
-        select_href: if select {
-            list_here.clone()
-        } else {
-            format!("{list_here}&select=1")
-        },
-        monitored_href: link(sort, descending, !monitored),
-        back: list_here,
-        cutoff: wanted == Wanted::CutoffUnmet,
-        monitored,
-        notice,
+        frame: request.frame(ui, viewer),
+        view: request.view(ui, &paged),
         rows,
     };
     page_frame::render(&page, StatusCode::OK)
@@ -267,7 +204,7 @@ pub async fn missing(
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<WantedQuery>,
 ) -> Response {
-    show(&ui, &viewer, Wanted::Missing, query).await
+    show(&ui, &viewer, WantedList::Missing, query).await
 }
 
 pub async fn cutoff_unmet(
@@ -275,7 +212,7 @@ pub async fn cutoff_unmet(
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<WantedQuery>,
 ) -> Response {
-    show(&ui, &viewer, Wanted::CutoffUnmet, query).await
+    show(&ui, &viewer, WantedList::CutoffUnmet, query).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -296,39 +233,15 @@ pub async fn search(
     Extension(client): Extension<ClientInfo>,
     Form(form): Form<SearchForm>,
 ) -> Response {
-    let back = if form.from == Wanted::CutoffUnmet.path() {
-        Wanted::CutoffUnmet
-    } else {
-        Wanted::Missing
-    };
-    let (body, notice) = match (form.episode_id, back) {
-        (Some(episode), _) => (
-            json!({"name": "EpisodeSearch", "episodeIds": [episode]}),
-            "EpisodeSearch",
-        ),
-        (None, Wanted::Missing) => (
-            json!({"name": "MissingEpisodeSearch", "monitored": form.monitored.unwrap_or(true)}),
-            "MissingEpisodeSearch",
-        ),
-        (None, Wanted::CutoffUnmet) => (
-            json!({"name": "CutoffUnmetEpisodeSearch", "monitored": form.monitored.unwrap_or(true)}),
-            "CutoffUnmetEpisodeSearch",
-        ),
-    };
-    match ui
-        .api()
-        .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))
-        .await
-    {
-        Ok(_) => Redirect::to(&format!(
-            "{}{}?monitored={}&notice={notice}",
-            ui.url_base,
-            back.path(),
-            form.monitored.unwrap_or(true)
-        ))
-        .into_response(),
-        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
-    }
+    wanted_common::search(
+        &ui,
+        &client,
+        &EPISODES,
+        form.episode_id,
+        &form.from,
+        form.monitored,
+    )
+    .await
 }
 
 /// `POST /wanted/selected`: upstream's Search Selected and (Un)monitor
@@ -339,51 +252,5 @@ pub async fn selected(
     Extension(client): Extension<ClientInfo>,
     body: Bytes,
 ) -> Response {
-    let posted = posted(&body);
-    let lists = [Wanted::Missing.path(), Wanted::CutoffUnmet.path()]
-        .map(|path| format!("{}{path}", ui.url_base));
-    let back = field(&posted, "back")
-        .filter(|back| {
-            lists.iter().any(|list| {
-                back.strip_prefix(list.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('?'))
-            })
-        })
-        .unwrap_or(&lists[0]);
-    let joiner = if back.contains('?') { '&' } else { '?' };
-    let ids: Vec<i32> = posted
-        .iter()
-        .filter(|(key, _)| key == "ids")
-        .filter_map(|(_, value)| value.parse().ok())
-        .collect();
-    if ids.is_empty() {
-        return Redirect::to(&format!("{back}{joiner}notice=noneSelected")).into_response();
-    }
-    let (method, path, body, notice) = match field(&posted, "action") {
-        Some("search") => (
-            Method::POST,
-            "/api/v5/command",
-            json!({"name": "EpisodeSearch", "episodeIds": ids}),
-            "searchSelected",
-        ),
-        Some(action @ ("monitor" | "unmonitor")) => (
-            Method::PUT,
-            "/api/v5/episode/monitor",
-            json!({"episodeIds": ids, "monitored": action == "monitor"}),
-            if action == "monitor" {
-                "monitored"
-            } else {
-                "unmonitored"
-            },
-        ),
-        _ => return (StatusCode::BAD_REQUEST, "Unknown action").into_response(),
-    };
-    match ui
-        .api()
-        .send(method, path, Some(&body), Some(&client))
-        .await
-    {
-        Ok(_) => Redirect::to(&format!("{back}{joiner}notice={notice}")).into_response(),
-        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
-    }
+    wanted_common::selected(&ui, &client, &EPISODES, &body).await
 }

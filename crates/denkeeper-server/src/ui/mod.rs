@@ -67,4 +67,5 @@ pub mod tag_settings_page;
 pub mod ui_access;
 pub mod ui_router;
 pub mod ui_state;
+pub mod wanted_common;
 pub mod wanted_pages;
