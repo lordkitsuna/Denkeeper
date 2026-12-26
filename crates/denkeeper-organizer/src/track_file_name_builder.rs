@@ -10,7 +10,7 @@ use denkeeper_parser::upstream_regex::{Options, UpstreamRegex};
 
 use crate::file_name_builder::{
     Escape, MAX_FILE_NAME_BYTES, MAX_FILE_PATH_BYTES, NamingFormatError, SEASON_EPISODE_PATTERN,
-    episode_title, replace_number_token, replace_token, truncate,
+    distinct_titles, episode_title, replace_number_token, replace_token, truncate,
 };
 use crate::naming_config::{ColonReplacement, NamingConfig};
 use crate::naming_input::NamingFormat;
@@ -559,30 +559,8 @@ fn original_file_name(file: &NamingTrackFile) -> String {
 /// Lidarr's `GetTrackTitles`: one track's title, or several tracks'
 /// titles with "(1)" and "Part 2" endings gone, once each.
 fn track_titles(tracks: &[NamingTrack]) -> Vec<String> {
-    let trimmed = |track: &NamingTrack| track.title.trim_end_matches([' ', '.', '?']).to_owned();
-    if tracks.len() == 1 {
-        return tracks.iter().map(trimmed).collect();
-    }
-    let mut titles: Vec<String> = Vec::new();
-    for track in tracks {
-        let title = MULTI_PART_CLEANUP
-            .replace_all(&trimmed(track), "")
-            .trim()
-            .to_owned();
-        if !titles.contains(&title) {
-            titles.push(title);
-        }
-    }
-    if titles.iter().all(|title| title.trim().is_empty()) {
-        titles.clear();
-        for track in tracks {
-            let title = trimmed(track);
-            if !titles.contains(&title) {
-                titles.push(title);
-            }
-        }
-    }
-    titles
+    let titles: Vec<&str> = tracks.iter().map(|track| track.title.as_str()).collect();
+    distinct_titles(&titles, &MULTI_PART_CLEANUP)
 }
 
 fn length_without_track_title(pattern: &str, config: &NamingConfig) -> usize {

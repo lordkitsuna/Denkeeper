@@ -240,7 +240,10 @@ fn build_file_name_within(
 ) -> Result<String, NamingFormatError> {
     let config = input.config;
     if !config.rename_episodes {
-        return Ok(format!("{}{extension}", original_title(input.file, true)));
+        return Ok(format!(
+            "{}{extension}",
+            original_title(original_file(input.file), OriginalFileName::Given)
+        ));
     }
     let series = input.series;
     match series.series_type {
@@ -258,7 +261,10 @@ fn build_file_name_within(
     let mut episodes = input.episodes.to_vec();
     episodes.sort_by_key(|e| (e.season_number, e.episode_number));
     let Some(first) = episodes.first() else {
-        return Ok(format!("{}{extension}", original_title(input.file, true)));
+        return Ok(format!(
+            "{}{extension}",
+            original_title(original_file(input.file), OriginalFileName::Given)
+        ));
     };
     let mut pattern = config.standard_episode_format.as_str();
     if series.series_type == NamingSeriesType::Daily && first.season_number > 0 {
@@ -427,13 +433,18 @@ fn add_id_tokens(tokens: &mut Tokens<'_>, series: &NamingSeries) {
 }
 
 fn add_file_tokens(tokens: &mut Tokens<'_>, file: &NamingFile, current_name_fallback: bool) {
+    let file_name = if current_name_fallback {
+        OriginalFileName::Given
+    } else {
+        OriginalFileName::Empty
+    };
     tokens.text(
         "{Original Title}",
-        original_title(file, current_name_fallback),
+        original_title(original_file(file), file_name),
     );
     tokens.text(
         "{Original Filename}",
-        original_file_name(file, current_name_fallback),
+        original_file_name(original_file(file), file_name),
     );
     let group = file.release_group.clone().filter(|g| !g.trim().is_empty());
     tokens.set("{Release Group}", move |m| {
@@ -468,7 +479,11 @@ fn add_quality_tokens(tokens: &mut Tokens<'_>, series: &NamingSeries, file: &Nam
     tokens.text("{Quality Real}", real.to_owned());
 }
 
-fn add_custom_format_tokens<'a>(tokens: &mut Tokens<'a>, formats: &'a [NamingFormat]) {
+/// `{Custom Formats}` (the file's formats shown in names, or only those a
+/// `:A,B` filter lists, or all but those a `:-A,B` filter lists) and
+/// `{Custom Format:Name}`. Sonarr's and Radarr's are the same; Lidarr's
+/// ignores the filter.
+pub(crate) fn add_custom_format_tokens<'a>(tokens: &mut Tokens<'a>, formats: &'a [NamingFormat]) {
     tokens.set("{Custom Formats}", move |m| {
         let included = formats.iter().filter(|f| f.include_when_renaming);
         let names: Vec<&str> = match m.custom_format.as_deref() {
@@ -502,28 +517,52 @@ fn add_custom_format_tokens<'a>(tokens: &mut Tokens<'a>, formats: &'a [NamingFor
     });
 }
 
-/// Upstream's `GetOriginalTitle`: the scene name, else the file name.
-fn original_title(file: &NamingFile, current_name_fallback: bool) -> String {
-    let defaults = NamingConfig::default();
-    match file.scene_name.as_deref().filter(|n| !n.trim().is_empty()) {
-        Some(scene) => title_forms::clean_file_name(scene, &defaults),
-        None => title_forms::clean_file_name(
-            &original_file_name(file, current_name_fallback),
-            &defaults,
-        ),
+/// What upstream's `GetOriginalTitle` and `GetOriginalFileName` read of a
+/// file; Radarr's builder fills it from its movie file.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OriginalFile<'a> {
+    pub(crate) scene_name: Option<&'a str>,
+    /// Relative to the series or movie folder; `path` stands in without
+    /// one.
+    pub(crate) relative_path: Option<&'a str>,
+    pub(crate) path: Option<&'a str>,
+}
+
+/// Whether the file's own name is given or left empty: Sonarr gives it
+/// with a current-name fallback, Radarr when no other token is beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OriginalFileName {
+    Given,
+    Empty,
+}
+
+fn original_file(file: &NamingFile) -> OriginalFile<'_> {
+    OriginalFile {
+        scene_name: file.scene_name.as_deref(),
+        relative_path: file.relative_path.as_deref(),
+        path: file.path.as_deref(),
     }
 }
 
-/// The file's name without its extension or folders.
-fn original_file_name(file: &NamingFile, current_name_fallback: bool) -> String {
-    if !current_name_fallback {
+/// Upstream's `GetOriginalTitle`: the scene name, else the file name.
+pub(crate) fn original_title(file: OriginalFile<'_>, file_name: OriginalFileName) -> String {
+    let defaults = NamingConfig::default();
+    match file.scene_name.filter(|n| !n.trim().is_empty()) {
+        Some(scene) => title_forms::clean_file_name(scene, &defaults),
+        None => title_forms::clean_file_name(&original_file_name(file, file_name), &defaults),
+    }
+}
+
+/// The file's name without its extension or folders (upstream's
+/// `GetOriginalFileName`); empty when `file_name` says so.
+pub(crate) fn original_file_name(file: OriginalFile<'_>, file_name: OriginalFileName) -> String {
+    if file_name == OriginalFileName::Empty {
         return String::new();
     }
     let path = file
         .relative_path
-        .as_deref()
         .filter(|p| !p.trim().is_empty())
-        .or(file.path.as_deref())
+        .or(file.path)
         .unwrap_or_default();
     let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
     match name.rfind('.') {
@@ -736,30 +775,40 @@ fn add_absolute_tokens(
 /// without its "(1)" or "Part 1" ending (unless that leaves them all
 /// empty).
 fn episode_titles(episodes: &[NamingEpisode]) -> Vec<String> {
-    let trimmed = |e: &NamingEpisode| e.title.trim_end_matches([' ', '.', '?']).to_owned();
-    if episodes.len() == 1 {
-        return episodes.iter().map(trimmed).collect();
+    let titles: Vec<&str> = episodes.iter().map(|e| e.title.as_str()).collect();
+    distinct_titles(&titles, &MULTI_PART_CLEANUP)
+}
+
+/// The body of Sonarr's `GetEpisodeTitles` and Lidarr's `GetTrackTitles`,
+/// each with its own `multi_part_cleanup` pattern: the one title without
+/// trailing spaces, dots and question marks, or each distinct title
+/// without them and without what `multi_part_cleanup` removes (unless
+/// that leaves them all empty, when the titles only trimmed are kept).
+pub(crate) fn distinct_titles(titles: &[&str], multi_part_cleanup: &UpstreamRegex) -> Vec<String> {
+    let trimmed = |title: &str| title.trim_end_matches([' ', '.', '?']).to_owned();
+    if titles.len() == 1 {
+        return titles.iter().copied().map(trimmed).collect();
     }
-    let mut titles: Vec<String> = Vec::new();
-    for episode in episodes {
-        let title = MULTI_PART_CLEANUP
-            .replace_all(&trimmed(episode), "")
+    let mut distinct: Vec<String> = Vec::new();
+    for &title in titles {
+        let title = multi_part_cleanup
+            .replace_all(&trimmed(title), "")
             .trim()
             .to_owned();
-        if !titles.contains(&title) {
-            titles.push(title);
+        if !distinct.contains(&title) {
+            distinct.push(title);
         }
     }
-    if titles.iter().all(|t| t.trim().is_empty()) {
-        titles.clear();
-        for episode in episodes {
-            let title = trimmed(episode);
-            if !titles.contains(&title) {
-                titles.push(title);
+    if distinct.iter().all(|t| t.trim().is_empty()) {
+        distinct.clear();
+        for &title in titles {
+            let title = trimmed(title);
+            if !distinct.contains(&title) {
+                distinct.push(title);
             }
         }
     }
-    titles
+    distinct
 }
 
 /// Upstream's `GetEpisodeTitle`: joined, or shortened with an ellipsis to

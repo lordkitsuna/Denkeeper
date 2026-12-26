@@ -9,7 +9,10 @@ use denkeeper_parser::movie_language::MovieIsoLanguage;
 use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_parser::upstream_regex::{Captures, Options, UpstreamRegex};
 
-use crate::file_name_builder::{NamingFormatError, truncate};
+use crate::file_name_builder::{
+    NamingFormatError, OriginalFile, OriginalFileName, add_custom_format_tokens,
+    original_file_name, original_title, truncate,
+};
 use crate::naming_config::{ColonReplacement, NamingConfig};
 use crate::naming_input::NamingFormat;
 use crate::title_forms;
@@ -138,7 +141,7 @@ pub fn build_movie_file_name(
     formats: &[NamingFormat],
 ) -> Result<String, NamingFormatError> {
     if !config.rename_movies {
-        return Ok(original_title(file, false));
+        return Ok(original_title(original_file(file), OriginalFileName::Given));
     }
     if config.standard_movie_format.trim().is_empty() {
         return Err(NamingFormatError("Standard movie format cannot be empty"));
@@ -298,10 +301,18 @@ fn add_quality_tokens(tokens: &mut Tokens<'_>, file: &NamingMovieFile) {
 }
 
 fn add_file_tokens(tokens: &mut Tokens<'_>, file: &NamingMovieFile, multiple_tokens: bool) {
-    tokens.text("{Original Title}", original_title(file, multiple_tokens));
+    let file_name = if multiple_tokens {
+        OriginalFileName::Empty
+    } else {
+        OriginalFileName::Given
+    };
+    tokens.text(
+        "{Original Title}",
+        original_title(original_file(file), file_name),
+    );
     tokens.text(
         "{Original Filename}",
-        original_file_name(file, multiple_tokens),
+        original_file_name(original_file(file), file_name),
     );
     let group = file.release_group.clone().filter(|g| !g.trim().is_empty());
     tokens.set("{Release Group}", move |m| {
@@ -352,64 +363,13 @@ fn title_case(text: &str) -> String {
     out
 }
 
-fn add_custom_format_tokens<'a>(tokens: &mut Tokens<'a>, formats: &'a [NamingFormat]) {
-    tokens.set("{Custom Formats}", move |m| {
-        let included = formats.iter().filter(|f| f.include_when_renaming);
-        let names: Vec<&str> = match m.custom_format.as_deref() {
-            Some(filter) => match filter.strip_prefix('-') {
-                Some(excluded) => {
-                    let excluded: Vec<&str> = excluded.split(',').collect();
-                    included
-                        .filter(|f| !excluded.contains(&f.name.as_str()))
-                        .map(|f| f.name.as_str())
-                        .collect()
-                }
-                None => {
-                    let wanted: Vec<&str> = filter.split(',').collect();
-                    included
-                        .filter(|f| wanted.contains(&f.name.as_str()))
-                        .map(|f| f.name.as_str())
-                        .collect()
-                }
-            },
-            None => included.map(|f| f.name.as_str()).collect(),
-        };
-        Some(names.join(" "))
-    });
-    tokens.set("{Custom Format}", move |m| {
-        Some(m.custom_format.as_deref().map_or_else(String::new, |name| {
-            formats
-                .iter()
-                .find(|f| f.include_when_renaming && f.name == name)
-                .map_or_else(String::new, |f| f.name.clone())
-        }))
-    });
-}
-
-/// Radarr's `GetOriginalTitle`: the scene name, else the file's name.
-fn original_title(file: &NamingMovieFile, multiple_tokens: bool) -> String {
-    let defaults = NamingConfig::default();
-    match file.scene_name.as_deref().filter(|n| !n.trim().is_empty()) {
-        Some(scene) => title_forms::clean_file_name(scene, &defaults),
-        None => title_forms::clean_file_name(&original_file_name(file, multiple_tokens), &defaults),
-    }
-}
-
-/// Radarr's `GetOriginalFileName`: empty beside other tokens.
-fn original_file_name(file: &NamingMovieFile, multiple_tokens: bool) -> String {
-    if multiple_tokens {
-        return String::new();
-    }
-    let path = file
-        .relative_path
-        .as_deref()
-        .filter(|p| !p.trim().is_empty())
-        .or(file.path.as_deref())
-        .unwrap_or_default();
-    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
-    match name.rfind('.') {
-        Some(dot) if dot > 0 => name[..dot].to_owned(),
-        _ => name.to_owned(),
+/// What Radarr's `GetOriginalTitle` and `GetOriginalFileName` read of the
+/// file; they are Sonarr's but for when the file's name is left empty.
+fn original_file(file: &NamingMovieFile) -> OriginalFile<'_> {
+    OriginalFile {
+        scene_name: file.scene_name.as_deref(),
+        relative_path: file.relative_path.as_deref(),
+        path: file.path.as_deref(),
     }
 }
 
