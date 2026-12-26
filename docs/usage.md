@@ -210,6 +210,25 @@ Monkey's Audio (`.ape`), WavPack or TTA, or in a lossy format, are left
 whole. Manual Import doesn't cut images yet. In dry run mode the cuts
 are only planned.
 
+## Media management options
+
+Settings > Media Management > Options holds the file handling of all
+three libraries in one form. Its first sections hold the shows' options
+and those the libraries share (importing, hardlinks, the recycle bin,
+permissions); the last two hold the movies' and the music's own, as
+Radarr and Lidarr keep them:
+- **Movies:** Create Empty Movie Folders (a disk scan makes the missing
+  movie folders) and Unmonitor Deleted Movies.
+- **Music:** Create Empty Artist Folders, Unmonitor Deleted Tracks (RSS
+  sync passes over an album whose track files went missing from disk),
+  Allow Fingerprinting (always, for new imports only or never; it needs
+  an AcoustID key) and Change File Date (none, or the album's release
+  date).
+
+Radarr's movie file date and Lidarr's Watch Root Folders for file
+changes aren't on the page, as Denkeeper doesn't act on them yet; what
+Radarr's and Lidarr's APIs set for them is kept.
+
 ## Recycle bin
 
 With a recycle bin set (Settings > Media Management > Options), deleted

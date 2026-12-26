@@ -1,7 +1,9 @@
 //! The options sections of Settings (D92): Indexers > Options, Download
 //! Clients > Options, Media Management > Options and the UI page, each a
 //! form over its `/api/v5/settings/...` resource (Indexers > Options over
-//! Radarr's `/api/v3/config/indexer`, which adds the movies' options).
+//! Radarr's `/api/v3/config/indexer`, which adds the movies' options;
+//! Media Management > Options also holds the movies' and the music's own
+//! options, saved through Radarr's and Lidarr's resources, D171, D177).
 //! Upstream:
 //! `frontend/src/Settings/{Indexers,DownloadClients}/Options`,
 //! `Settings/MediaManagement` and `Settings/UI`, with their English labels.
@@ -74,6 +76,36 @@ struct Section {
     parent: &'static str,
     api: &'static str,
     groups: &'static [Group],
+    /// Other resources' settings on the same page and form, saved after
+    /// this one's, in order.
+    also: &'static [Part],
+}
+
+/// One resource's settings on a page.
+#[derive(Clone, Copy)]
+struct Part {
+    api: &'static str,
+    /// Put before its settings' names in the form, as two resources may
+    /// have a setting of the same name (`fileDate`); empty for the
+    /// section's own.
+    prefix: &'static str,
+    groups: &'static [Group],
+}
+
+impl Section {
+    /// Its own resource's part.
+    fn own(&self) -> Part {
+        Part {
+            api: self.api,
+            prefix: "",
+            groups: self.groups,
+        }
+    }
+
+    /// Every resource on the page, in the order they are saved.
+    fn parts(&self) -> impl Iterator<Item = Part> {
+        std::iter::once(self.own()).chain(self.also.iter().copied())
+    }
 }
 
 const INDEXER_OPTIONS: Section = Section {
@@ -142,6 +174,7 @@ const INDEXER_OPTIONS: Section = Section {
             ],
         },
     ],
+    also: &[],
 };
 
 const DOWNLOAD_CLIENT_OPTIONS: Section = Section {
@@ -203,6 +236,7 @@ const DOWNLOAD_CLIENT_OPTIONS: Section = Section {
             )],
         },
     ],
+    also: &[],
 };
 
 /// Denkeeper's own settings on the download client options (D187,
@@ -214,14 +248,14 @@ const REMOVE_DELETED: &str = "removeDeletedDownloads";
 /// upstream's in their JSON.
 const HARDLINKS_ONLY: &str = "hardlinksOnly";
 
-/// Whether `section` holds [`HARDLINKS_ONLY`].
-fn holds_hardlinks_only(section: &Section) -> bool {
-    section.page == MEDIA_MANAGEMENT_OPTIONS.page
+/// Whether `part` holds [`HARDLINKS_ONLY`].
+fn holds_hardlinks_only(part: &Part) -> bool {
+    part.api == MEDIA_MANAGEMENT_OPTIONS.api
 }
 
-/// Whether `section` holds [`STALLED_MINUTES`] and [`REMOVE_DELETED`].
-fn holds_stalled(section: &Section) -> bool {
-    section.page == DOWNLOAD_CLIENT_OPTIONS.page
+/// Whether `part` holds [`STALLED_MINUTES`] and [`REMOVE_DELETED`].
+fn holds_stalled(part: &Part) -> bool {
+    part.api == DOWNLOAD_CLIENT_OPTIONS.api
 }
 
 const PROPERS: &[(&str, &str)] = &[
@@ -427,7 +461,80 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
             ],
         },
     ],
+    also: MEDIA_MANAGEMENT_ALSO,
 };
+
+const ALLOW_FINGERPRINTING: &[(&str, &str)] = &[
+    ("allFiles", "Always"),
+    ("newFiles", "For new imports only"),
+    ("never", "Never"),
+];
+const MUSIC_FILE_DATE: &[(&str, &str)] =
+    &[("none", "None"), ("albumReleaseDate", "Album Release Date")];
+
+/// The movies' and the music's own media management options (D171,
+/// D177), through Radarr's and Lidarr's resources, which store them
+/// beside the shows'. Only those Denkeeper acts on: Radarr's
+/// `fileDate`, `autoRenameFolders` and `pathsDefaultStatic` and
+/// Lidarr's `watchLibraryForChanges` are stored only, so they stay off
+/// the page (and keep what the APIs saved).
+const MEDIA_MANAGEMENT_ALSO: &[Part] = &[
+    Part {
+        api: "/api/v3/config/mediamanagement",
+        prefix: "movies.",
+        groups: &[Group {
+            title: "Movies",
+            settings: &[
+                setting(
+                    "createEmptyMovieFolders",
+                    "Create Empty Movie Folders",
+                    "Create missing movie folders during disk scan",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "autoUnmonitorPreviouslyDownloadedMovies",
+                    "Unmonitor Deleted Movies",
+                    "Movies deleted from disk are automatically unmonitored",
+                    Kind::Toggle,
+                ),
+            ],
+        }],
+    },
+    Part {
+        api: "/api/v1/config/mediamanagement",
+        prefix: "music.",
+        groups: &[Group {
+            title: "Music",
+            settings: &[
+                setting(
+                    "createEmptyArtistFolders",
+                    "Create Empty Artist Folders",
+                    "Create missing artist folders during disk scan",
+                    Kind::Toggle,
+                ),
+                // In Lidarr's resource but not on its page.
+                setting(
+                    "autoUnmonitorPreviouslyDownloadedTracks",
+                    "Unmonitor Deleted Tracks",
+                    "RSS sync passes over releases of an album whose track files are missing from disk, as Lidarr does with this option on",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "allowFingerprinting",
+                    "Allow Fingerprinting",
+                    "Use fingerprinting to improve accuracy of track matching. Needs an AcoustID key; reads parts of each file, which slows imports and may cause high disk or network activity.",
+                    Kind::Select(ALLOW_FINGERPRINTING),
+                ),
+                setting(
+                    "fileDate",
+                    "Change File Date",
+                    "Change file date on import/rescan",
+                    Kind::Select(MUSIC_FILE_DATE),
+                ),
+            ],
+        }],
+    },
+];
 
 const FIRST_DAY: &[(i64, &str)] = &[(0, "Sunday"), (1, "Monday")];
 const WEEK_COLUMN: &[(&str, &str)] = &[
@@ -529,11 +636,13 @@ const UI_SETTINGS: Section = Section {
             ],
         },
     ],
+    also: &[],
 };
 
 /// A setting as the template shows it.
 struct Shown {
-    name: &'static str,
+    /// Its name in the form: the API's, after its part's prefix.
+    name: String,
     label: &'static str,
     help: &'static str,
     /// `toggle`, `number`, `text` or `select`.
@@ -572,64 +681,82 @@ fn text_of(value: &Value) -> String {
     }
 }
 
-fn shown(section: &Section, saved: &Value, errors: &[(String, String)]) -> Vec<ShownGroup> {
-    section
-        .groups
-        .iter()
-        .map(|group| ShownGroup {
-            title: group.title,
-            settings: group
-                .settings
+/// The page's groups, each part's over its resource in `values` (in
+/// [`Section::parts`]' order); `errors` are by form name.
+fn shown(section: &Section, values: &[Value], errors: &[(String, String)]) -> Vec<ShownGroup> {
+    let mut groups = Vec::new();
+    for (part, saved) in section.parts().zip(values) {
+        for group in part.groups {
+            groups.push(shown_group(&part, group, saved, errors));
+        }
+    }
+    groups
+}
+
+fn shown_group(
+    part: &Part,
+    group: &Group,
+    saved: &Value,
+    errors: &[(String, String)],
+) -> ShownGroup {
+    ShownGroup {
+        title: group.title,
+        settings: group
+            .settings
+            .iter()
+            .map(|setting| shown_setting(part, setting, saved, errors))
+            .collect(),
+    }
+}
+
+fn shown_setting(
+    part: &Part,
+    setting: &Setting,
+    saved: &Value,
+    errors: &[(String, String)],
+) -> Shown {
+    let name = format!("{}{}", part.prefix, setting.name);
+    let value = &saved[setting.name];
+    let (control, unit, step, options) = match setting.kind {
+        Kind::Toggle => ("toggle", "", "1", Vec::new()),
+        Kind::Number(unit) => ("number", unit, "1", Vec::new()),
+        Kind::Decimal(unit) => ("number", unit, "any", Vec::new()),
+        Kind::Text => ("text", "", "1", Vec::new()),
+        Kind::Select(choices) => (
+            "select",
+            "",
+            "1",
+            choices
                 .iter()
-                .map(|setting| {
-                    let value = &saved[setting.name];
-                    let (control, unit, step, options) = match setting.kind {
-                        Kind::Toggle => ("toggle", "", "1", Vec::new()),
-                        Kind::Number(unit) => ("number", unit, "1", Vec::new()),
-                        Kind::Decimal(unit) => ("number", unit, "any", Vec::new()),
-                        Kind::Text => ("text", "", "1", Vec::new()),
-                        Kind::Select(choices) => (
-                            "select",
-                            "",
-                            "1",
-                            choices
-                                .iter()
-                                .map(|(key, label)| {
-                                    ((*key).to_owned(), *label, value.as_str() == Some(key))
-                                })
-                                .collect(),
-                        ),
-                        Kind::NumberSelect(choices) => (
-                            "select",
-                            "",
-                            "1",
-                            choices
-                                .iter()
-                                .map(|(key, label)| {
-                                    (key.to_string(), *label, value.as_i64() == Some(*key))
-                                })
-                                .collect(),
-                        ),
-                    };
-                    Shown {
-                        name: setting.name,
-                        label: setting.label,
-                        help: setting.help,
-                        control,
-                        unit,
-                        step,
-                        value: text_of(value),
-                        checked: value.as_bool() == Some(true),
-                        options,
-                        error: errors
-                            .iter()
-                            .find(|(property, _)| property.eq_ignore_ascii_case(setting.name))
-                            .map(|(_, message)| message.clone()),
-                    }
-                })
+                .map(|(key, label)| ((*key).to_owned(), *label, value.as_str() == Some(key)))
                 .collect(),
-        })
-        .collect()
+        ),
+        Kind::NumberSelect(choices) => (
+            "select",
+            "",
+            "1",
+            choices
+                .iter()
+                .map(|(key, label)| (key.to_string(), *label, value.as_i64() == Some(*key)))
+                .collect(),
+        ),
+    };
+    let error = errors
+        .iter()
+        .find(|(property, _)| property.eq_ignore_ascii_case(&name))
+        .map(|(_, message)| message.clone());
+    Shown {
+        name,
+        label: setting.label,
+        help: setting.help,
+        control,
+        unit,
+        step,
+        value: text_of(value),
+        checked: value.as_bool() == Some(true),
+        options,
+        error,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -637,11 +764,12 @@ pub struct OptionsQuery {
     notice: Option<String>,
 }
 
+/// The page over `values`, one per part (in [`Section::parts`]' order).
 async fn render(
     ui: &UiState,
     viewer: &Viewer,
     section: &Section,
-    shown_values: &Value,
+    values: &[Value],
     notice: Option<&'static str>,
     errors: &[(String, String)],
     unplaced: Option<String>,
@@ -653,7 +781,7 @@ async fn render(
             .then(|| format!("{}{}", ui.url_base, section.parent)),
         notice,
         error: unplaced,
-        groups: shown(section, shown_values, errors),
+        groups: shown(section, values, errors),
     };
     let status = if errors.is_empty() {
         StatusCode::OK
@@ -664,35 +792,40 @@ async fn render(
 }
 
 async fn show(ui: &UiState, viewer: &Viewer, section: &Section, query: &OptionsQuery) -> Response {
-    let mut saved: Value = match ui.api().get(section.api).await {
-        Ok(saved) => saved,
-        Err(error) => return page_frame::server_error(&error),
-    };
-    if holds_stalled(section) {
-        match denkeeper_db::downloads::stalled_download_minutes(&ui.pool).await {
-            Ok(minutes) => saved[STALLED_MINUTES] = json!(minutes),
+    let mut values = Vec::new();
+    for part in section.parts() {
+        let mut saved: Value = match ui.api().get(part.api).await {
+            Ok(saved) => saved,
             Err(error) => return page_frame::server_error(&error),
+        };
+        if holds_stalled(&part) {
+            match denkeeper_db::downloads::stalled_download_minutes(&ui.pool).await {
+                Ok(minutes) => saved[STALLED_MINUTES] = json!(minutes),
+                Err(error) => return page_frame::server_error(&error),
+            }
+            match denkeeper_db::downloads::remove_deleted_downloads(&ui.pool).await {
+                Ok(remove) => saved[REMOVE_DELETED] = json!(remove),
+                Err(error) => return page_frame::server_error(&error),
+            }
         }
-        match denkeeper_db::downloads::remove_deleted_downloads(&ui.pool).await {
-            Ok(remove) => saved[REMOVE_DELETED] = json!(remove),
-            Err(error) => return page_frame::server_error(&error),
+        if holds_hardlinks_only(&part) {
+            match crate::media_settings::hardlinks_only(&ui.pool).await {
+                Ok(only) => saved[HARDLINKS_ONLY] = json!(only),
+                Err(error) => return page_frame::server_error(&error),
+            }
         }
-    }
-    if holds_hardlinks_only(section) {
-        match crate::media_settings::hardlinks_only(&ui.pool).await {
-            Ok(only) => saved[HARDLINKS_ONLY] = json!(only),
-            Err(error) => return page_frame::server_error(&error),
-        }
+        values.push(saved);
     }
     let notice = (query.notice.as_deref() == Some("saved")).then_some("Settings saved.");
-    render(ui, viewer, section, &saved, notice, &[], None).await
+    render(ui, viewer, section, &values, notice, &[], None).await
 }
 
 /// The saved resource with the posted values over it: an unticked box
 /// isn't posted, so a toggle missing from the form is off.
-fn merged(section: &Section, mut saved: Value, posted: &[(String, String)]) -> Value {
-    for setting in section.groups.iter().flat_map(|group| group.settings) {
-        let posted_text = field(posted, setting.name).map(str::trim);
+fn merged(part: &Part, mut saved: Value, posted: &[(String, String)]) -> Value {
+    for setting in part.groups.iter().flat_map(|group| group.settings) {
+        let name = format!("{}{}", part.prefix, setting.name);
+        let posted_text = field(posted, &name).map(str::trim);
         saved[setting.name] = match setting.kind {
             Kind::Toggle => json!(posted_text.is_some()),
             Kind::Number(_) | Kind::NumberSelect(_) => match posted_text {
@@ -716,6 +849,8 @@ fn merged(section: &Section, mut saved: Value, posted: &[(String, String)]) -> V
     saved
 }
 
+/// Saves each part in turn; a refused one stops there, the ones before
+/// it staying saved.
 async fn save(
     ui: &UiState,
     viewer: &Viewer,
@@ -723,29 +858,68 @@ async fn save(
     section: &Section,
     body: &Bytes,
 ) -> Response {
-    let saved: Value = match ui.api().get(section.api).await {
+    let posted = posted(body);
+    for part in section.parts() {
+        if let Some(refusal) = save_part(ui, viewer, client, section, &part, &posted).await {
+            return refusal;
+        }
+    }
+    Redirect::to(&format!("{}{}?notice=saved", ui.url_base, section.page)).into_response()
+}
+
+/// The page again after a refused save: every part as stored now, with
+/// what was posted over it. `errors` are by form name.
+async fn refused(
+    ui: &UiState,
+    viewer: &Viewer,
+    section: &Section,
+    posted: &[(String, String)],
+    errors: &[(String, String)],
+    unplaced: Option<String>,
+) -> Response {
+    let mut values = Vec::new();
+    for part in section.parts() {
+        match ui.api().get::<Value>(part.api).await {
+            Ok(saved) => values.push(merged(&part, saved, posted)),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    }
+    render(ui, viewer, section, &values, None, errors, unplaced).await
+}
+
+/// Saves `part` through its API, its resource read just before: the
+/// resources share settings, so one sent from an older read would undo
+/// the part saved before it. `None` once saved, else the answer.
+async fn save_part(
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    section: &Section,
+    part: &Part,
+    posted: &[(String, String)],
+) -> Option<Response> {
+    let saved: Value = match ui.api().get(part.api).await {
         Ok(saved) => saved,
-        Err(error) => return page_frame::server_error(&error),
+        Err(error) => return Some(page_frame::server_error(&error)),
     };
     let id = saved["id"].as_i64().unwrap_or(1);
-    let changed = merged(section, saved, &posted(body));
     // Denkeeper's own settings go beside the API's resource.
-    let mut sent = changed.clone();
-    let hardlinks_only = if holds_hardlinks_only(section) {
+    let mut sent = merged(part, saved, posted);
+    let hardlinks_only = if holds_hardlinks_only(part) {
         sent.as_object_mut()
             .and_then(|object| object.remove(HARDLINKS_ONLY))
             .and_then(|value| value.as_bool())
     } else {
         None
     };
-    let remove_deleted = if holds_stalled(section) {
+    let remove_deleted = if holds_stalled(part) {
         sent.as_object_mut()
             .and_then(|object| object.remove(REMOVE_DELETED))
             .and_then(|value| value.as_bool())
     } else {
         None
     };
-    let stalled = if holds_stalled(section) {
+    let stalled = if holds_stalled(part) {
         let value = sent
             .as_object_mut()
             .and_then(|object| object.remove(STALLED_MINUTES));
@@ -762,7 +936,7 @@ async fn save(
                     STALLED_MINUTES.to_owned(),
                     "Must be a whole number of minutes from 0 to 10080 (a week)".to_owned(),
                 )];
-                return render(ui, viewer, section, &changed, None, &errors, None).await;
+                return Some(refused(ui, viewer, section, posted, &errors, None).await);
             }
         }
     } else {
@@ -772,7 +946,7 @@ async fn save(
         .api()
         .send(
             Method::PUT,
-            &format!("{}/{id}", section.api),
+            &format!("{}/{id}", part.api),
             Some(&sent),
             Some(client),
         )
@@ -783,13 +957,13 @@ async fn save(
                 && let Err(error) =
                     denkeeper_db::downloads::save_stalled_download_minutes(&ui.pool, minutes).await
             {
-                return page_frame::server_error(&error);
+                return Some(page_frame::server_error(&error));
             }
             if let Some(remove) = remove_deleted
                 && let Err(error) =
                     denkeeper_db::downloads::save_remove_deleted_downloads(&ui.pool, remove).await
             {
-                return page_frame::server_error(&error);
+                return Some(page_frame::server_error(&error));
             }
             if let Some(only) = hardlinks_only
                 && let Err(error) = denkeeper_db::client_settings::save_media_management_settings(
@@ -798,43 +972,43 @@ async fn save(
                 )
                 .await
             {
-                return page_frame::server_error(&error);
+                return Some(page_frame::server_error(&error));
             }
-            Redirect::to(&format!("{}{}?notice=saved", ui.url_base, section.page)).into_response()
+            None
         }
         Err(ApiCallError::Validation(failures)) => {
-            let errors: Vec<(String, String)> = failures
-                .into_iter()
-                .map(|failure| (failure.property, failure.message))
-                .collect();
             let known = |property: &str| {
-                section
-                    .groups
+                part.groups
                     .iter()
                     .flat_map(|group| group.settings)
                     .any(|setting| setting.name.eq_ignore_ascii_case(property))
             };
-            let unplaced: Vec<&str> = errors
-                .iter()
-                .filter(|(property, _)| !known(property))
-                .map(|(_, message)| message.as_str())
+            let unplaced = {
+                let messages: Vec<&str> = failures
+                    .iter()
+                    .filter(|failure| !known(&failure.property))
+                    .map(|failure| failure.message.as_str())
+                    .collect();
+                (!messages.is_empty()).then(|| messages.join(" "))
+            };
+            // By form name, as the page shows them.
+            let errors: Vec<(String, String)> = failures
+                .into_iter()
+                .map(|failure| {
+                    (
+                        format!("{}{}", part.prefix, failure.property),
+                        failure.message,
+                    )
+                })
                 .collect();
-            let unplaced = (!unplaced.is_empty()).then(|| unplaced.join(" "));
-            render(ui, viewer, section, &changed, None, &errors, unplaced).await
+            let page = refused(ui, viewer, section, posted, &errors, unplaced).await;
+            Some(page)
         }
         Err(error @ ApiCallError::Refused { .. }) => {
-            render(
-                ui,
-                viewer,
-                section,
-                &changed,
-                None,
-                &[],
-                Some(error.summary()),
-            )
-            .await
+            let summary = Some(error.summary());
+            Some(refused(ui, viewer, section, posted, &[], summary).await)
         }
-        Err(error) => page_frame::server_error(&error),
+        Err(error) => Some(page_frame::server_error(&error)),
     }
 }
 
@@ -897,7 +1071,7 @@ mod tests {
                 " _UNPACK_ ".to_owned(),
             ),
         ];
-        let changed = merged(&DOWNLOAD_CLIENT_OPTIONS, saved, &posted);
+        let changed = merged(&DOWNLOAD_CLIENT_OPTIONS.own(), saved, &posted);
         assert_eq!(
             changed["enableCompletedDownloadHandling"], false,
             "unticked"
@@ -907,7 +1081,7 @@ mod tests {
         assert_eq!(changed["id"], 1);
 
         let numbers = merged(
-            &INDEXER_OPTIONS,
+            &INDEXER_OPTIONS.own(),
             json!({"retention": 0}),
             &[
                 ("retention".to_owned(), "30".to_owned()),
@@ -922,7 +1096,7 @@ mod tests {
     fn choices_show_the_saved_one() {
         let groups = shown(
             &UI_SETTINGS,
-            &json!({"firstDayOfWeek": 1, "theme": "dark"}),
+            &[json!({"firstDayOfWeek": 1, "theme": "dark"})],
             &[],
         );
         let day = &groups[0].settings[0];
@@ -934,5 +1108,48 @@ mod tests {
                 .iter()
                 .any(|(key, _, chosen)| key == "dark" && *chosen)
         );
+    }
+
+    #[test]
+    fn other_resources_settings_have_their_own_form_names() {
+        let movies = MEDIA_MANAGEMENT_OPTIONS.also[0];
+        let form = Bytes::from_static(b"fileDate=utcAirDate&movies.createEmptyMovieFolders=on");
+        let changed = merged(
+            &movies,
+            json!({"fileDate": "cinemas", "createEmptyMovieFolders": false}),
+            &posted(&form),
+        );
+        assert_eq!(
+            changed,
+            json!({"fileDate": "cinemas", "createEmptyMovieFolders": true,
+                   "autoUnmonitorPreviouslyDownloadedMovies": false}),
+            "only the movies' names are read; the shows' fileDate isn't the movies'"
+        );
+
+        let shows = json!({"fileDate": "utcAirDate"});
+        let music = json!({"fileDate": "albumReleaseDate"});
+        let values = [shows, json!({}), music];
+        let errors = [("music.fileDate".to_owned(), "Invalid".to_owned())];
+        let groups = shown(&MEDIA_MANAGEMENT_OPTIONS, &values, &errors);
+        let music_date = groups
+            .iter()
+            .flat_map(|group| &group.settings)
+            .find(|setting| setting.name == "music.fileDate")
+            .expect("the music's file date is on the page");
+        assert!(
+            music_date
+                .options
+                .iter()
+                .any(|(key, _, chosen)| key == "albumReleaseDate" && *chosen),
+            "the music's own value is chosen: {:?}",
+            music_date.options
+        );
+        assert_eq!(music_date.error.as_deref(), Some("Invalid"), "its error");
+        let shows_date = groups
+            .iter()
+            .flat_map(|group| &group.settings)
+            .find(|setting| setting.name == "fileDate")
+            .expect("the shows' file date is on the page");
+        assert_eq!(shows_date.error, None, "not the music's error");
     }
 }

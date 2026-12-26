@@ -6839,6 +6839,170 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     assert!(login.body.contains(styled), "{}", login.body);
 }
 
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn media_management_options_save_the_movies_and_the_musics_own(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    // Options only the APIs set (stored only, D171, D177): a save from the
+    // page keeps them.
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"movieFileDate": "cinemas", "autoRenameFolders": true,
+                "watchLibraryForChanges": false}),
+    )
+    .await
+    .unwrap();
+
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for shown in [
+        "Create Empty Movie Folders",
+        "Unmonitor Deleted Movies",
+        "Create Empty Artist Folders",
+        "Allow Fingerprinting",
+        r#"name="movies.createEmptyMovieFolders""#,
+        r#"name="music.fileDate""#,
+    ] {
+        assert!(page.body.contains(shown), "{shown} shown: {}", page.body);
+    }
+
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some(
+            "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&fileDate=utcAirDate\
+             &movies.createEmptyMovieFolders=on\
+             &music.createEmptyArtistFolders=on&music.autoUnmonitorPreviouslyDownloadedTracks=on\
+             &music.allowFingerprinting=never&music.fileDate=albumReleaseDate",
+        ),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/mediamanagement/options?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let shows = api_json(&app, "/api/v5/settings/mediamanagement").await;
+    assert_eq!(
+        shows["fileDate"], "utcAirDate",
+        "the shows' file date, not undone by the movies' and the music's saves after it"
+    );
+    let movies = api_json(&app, "/api/v3/config/mediamanagement").await;
+    assert_eq!(
+        (
+            movies["createEmptyMovieFolders"].clone(),
+            movies["autoUnmonitorPreviouslyDownloadedMovies"].clone(),
+            movies["fileDate"].clone(),
+            movies["autoRenameFolders"].clone(),
+        ),
+        (json!(true), json!(false), json!("cinemas"), json!(true)),
+        "the movies' own options saved, the stored-only ones kept: {movies}"
+    );
+    let music = api_json(&app, "/api/v1/config/mediamanagement").await;
+    assert_eq!(
+        (
+            music["createEmptyArtistFolders"].clone(),
+            music["autoUnmonitorPreviouslyDownloadedTracks"].clone(),
+            music["allowFingerprinting"].clone(),
+            music["fileDate"].clone(),
+            music["watchLibraryForChanges"].clone(),
+        ),
+        (
+            json!(true),
+            json!(true),
+            json!("never"),
+            json!("albumReleaseDate"),
+            json!(false),
+        ),
+        "the music's own options saved, the stored-only one kept: {music}"
+    );
+    assert_eq!(
+        denkeeper_server::media_settings::movie_media_management(&pool)
+            .await
+            .unwrap(),
+        denkeeper_server::media_settings::MovieMediaSettings {
+            auto_unmonitor_previously_downloaded_movies: false,
+            create_empty_movie_folders: true,
+        },
+        "as the movies read them"
+    );
+    let read = denkeeper_server::media_settings::music_media_management(&pool)
+        .await
+        .unwrap();
+    assert!(
+        read.create_empty_artist_folders && read.album_release_date,
+        "as the music reads them: {read:?}"
+    );
+
+    let shown = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        shown
+            .body
+            .contains(r#"name="movies.createEmptyMovieFolders" value="on" checked"#)
+            && shown
+                .body
+                .contains(r#"<option value="albumReleaseDate" selected>"#),
+        "the saved values shown: {}",
+        shown.body
+    );
+
+    // Unticked, a movie option is off again; the music's choice changes.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some(
+            "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&fileDate=utcAirDate\
+             &music.allowFingerprinting=allFiles&music.fileDate=albumReleaseDate",
+        ),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    let movies = api_json(&app, "/api/v3/config/mediamanagement").await;
+    assert_eq!(movies["createEmptyMovieFolders"], false, "unticked");
+    let music = api_json(&app, "/api/v1/config/mediamanagement").await;
+    assert_eq!(music["allowFingerprinting"], "allFiles", "{music}");
+
+    // Lidarr's resource refuses a file date of its own; the page says so.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some(
+            "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&fileDate=utcAirDate\
+             &music.allowFingerprinting=allFiles&music.fileDate=localAirDate",
+        ),
+    )
+    .await;
+    assert!(
+        refused.location.is_none() && refused.body.contains("Invalid fileDate"),
+        "{}",
+        refused.body
+    );
+    let music = api_json(&app, "/api/v1/config/mediamanagement").await;
+    assert_eq!(music["fileDate"], "albumReleaseDate", "refused: kept");
+}
+
 /// A fictional movie; nothing here is real TMDB data.
 const MOVIE: i64 = 910_001;
 
