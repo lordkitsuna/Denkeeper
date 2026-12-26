@@ -3674,3 +3674,9 @@ A duplication audit compared each library's copy of shared logic against the oth
 - A dry run's planned movie-version grab was logged as a failure.
 - The Radarr import said a provider was linked "with the shows' copy" when it may be the music copy's.
 - Tests: `a_held_releases_estimate_adds_the_rss_interval_as_set`, `a_look_at_the_movie_feeds_fetches_one_page`, the version file's permissions in `series_versions_keep_their_files_apart`, `a_failure_keeps_the_clients_or_the_stalls_message`; each new test fails without its fix.
+
+## 2026-12-25: Shared code across the libraries (D200)
+
+- From the duplication audit: release checks and upgrade rejection messages (`search/common_specs.rs`), failing a download (`downloads/failed_common.rs`), the Radarr and Lidarr imports' providers and settings (`upstream_import.rs`), the bulk editors (`api/editor_common.rs`), the queues (`api/queue_common.rs`), paging, sorting and protocols (`api/query.rs`). About 680 lines fewer, no behaviour changed.
+- Written by four worktree agents without builds, merged and tested once (the owner's way). The editors' tag unit test, which existed twice, is one test in `editor_common.rs` with every assertion.
+- Left for later: the search pipeline, the Wanted pages, imports and renames, extras, the remaining API and UI helpers.

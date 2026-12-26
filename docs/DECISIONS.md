@@ -6974,3 +6974,24 @@ than a media server should hold.
   status values: a change to either is told to Foxden. Later, if wanted:
   Denkeeper acting on Foxden's
   watch-state webhooks, and a "moved from A to B" event.
+
+## D200. Shared code across the libraries (2026-12-25)
+
+A duplication audit compared the TV, movie and music copies of the
+same jobs. Where two or three copies did the same thing in the same
+words, the code now lives once: `search/common_specs.rs` (release
+checks and the upgrade rejections' messages), `downloads/failed_common.rs`,
+`upstream_import.rs` (the Radarr and Lidarr imports' providers and
+settings), `api/editor_common.rs`, `api/queue_common.rs` and helpers in
+`api/query.rs`.
+- **What stays per library**: anything an upstream does its own way,
+  however alike it looks. That covers sort orders, decisions, parsers and
+  patterns (D106, D107, D126), API resources (each its spec), messages
+  that differ by a word, and database queries (`query!` can't be generic
+  over tables, and dynamic SQL would lose the checks).
+- **Parameters, not traits**, for what differs (the `Library`, a noun, a
+  size function, the default sort direction), so each call site still
+  reads as its upstream.
+- **Moved, no behaviour changed**: every message, key, status code and
+  order is as before; the drift the audit found was fixed first, as its
+  own changes, so the refactor chose no side.

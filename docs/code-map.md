@@ -108,7 +108,8 @@ file updates its line here. Decision numbers (`D186`) point into
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
     a series brings to decisions), `profile_specs.rs` and `release_specs.rs`
     (the specifications; D24, D25; the queue check over every episode,
-    D195), `process.rs` (grabbing approved releases; `Run` and `Step`,
+    D195), `common_specs.rs` (the checks the TV, movie and music
+    specifications word alike, and the upgrade rejections' messages; D200), `process.rs` (grabbing approved releases; `Run` and `Step`,
     the skip and hold rules), `release_search.rs`'s `DecisionOrder`
     (season searches rank releases covering the season first; D195),
     `rss_sync.rs`, `search_commands.rs` (episode, season,
@@ -193,6 +194,8 @@ file updates its line here. Decision numbers (`D186`) point into
     (failing a music download; D177), `movie_failed.rs`
     (failing a movie download; D139),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
+    `failed_common.rs` (what failing a download does in every library:
+    the message, removal from the client, the redownload gate; D200),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22),
     `cleanup.rs` (the download folder cleanup list, D15; a deleted
@@ -353,6 +356,9 @@ file updates its line here. Decision numbers (`D186`) point into
     for the CLI and tests), `library_job.rs` (`ImportLibrary`: the
     staged series, movies and artists added four at a time, resumed
     after a restart; a second import refused meanwhile).
+  - `src/upstream_import.rs`: what the Radarr and Lidarr imports apply
+    alike (providers linked across libraries, metadata consumers, auto
+    tagging, custom formats, tag ids, delay profiles; D200).
   - `src/radarr_import/`: importing a Radarr database into the movies'
     library (D176), on the Sonarr import's reader and plan items:
     `radarr_model.rs` (Radarr's tables typed), `radarr_plan.rs` (the
@@ -380,7 +386,10 @@ file updates its line here. Decision numbers (`D186`) point into
     handlers share), `api_info.rs` (`GET /api`), `router.rs` (route table, key check),
     `api_key.rs` (the key check, full or limited), `limited_key.rs` (what
     the limited key may do, D199), `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
-    query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup), `series_add.rs` (add, import, delete; D18, D65),
+    query strings; paging, sort keys and directions, protocols),
+    `editor_common.rs` (the bulk editors' tags, root folder and tag checks,
+    rehoming; D200), `queue_common.rs` (the three queues' RSS schedule,
+    bulk bodies, removal steps and grab errors; D200), `command_routes.rs`, `series_routes.rs` (incl. lookup), `series_add.rs` (add, import, delete; D18, D65),
     `series_edit.rs` (series, season and episode PUTs; D19),
     `series_editor_routes.rs` (bulk edit and delete; D52),
     `season_pass_routes.rs` (`/seasonpass`; D115),
