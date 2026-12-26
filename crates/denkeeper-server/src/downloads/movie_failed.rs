@@ -5,17 +5,19 @@
 //! and the search that replaces it, then the client removes the download.
 
 use chrono::{DateTime, Utc};
-use denkeeper_db::commands::{self, CommandFlags, NewCommand, Priority, Trigger};
+use denkeeper_db::commands;
 use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload};
 use denkeeper_db::movies::{self, MovieHistoryRow, NewMovieBlocklist, NewMovieHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
-use denkeeper_download::RemoveData;
 use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
+use crate::downloads::failed_common::{
+    failure_message, from_interactive_search, redownload_allowed, remove_download,
+    remove_failed_from_client, search_command, text,
+};
 use crate::movie_search::movie_specs::flag_bits;
-use crate::search::grab::connect;
 
 /// One failed movie download: the grab (or the history row a user marked
 /// failed) and, when it is in a client, its tracked row.
@@ -33,12 +35,6 @@ pub struct FailedMovieDownload<'a> {
     /// Radarr's `DownloadEventHub`: the client removes it, when its
     /// settings say so.
     pub remove_from_client: bool,
-}
-
-fn text<'a>(data: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    data.get(key)
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
 }
 
 /// Radarr's `BlocklistService.Handle(DownloadFailedEvent)`.
@@ -144,8 +140,8 @@ pub async fn mark_movie_failed(
     pool: &PgPool,
     failed: &FailedMovieDownload<'_>,
 ) -> Result<(), sqlx::Error> {
-    let settings = denkeeper_db::client_settings::download_client_settings(pool).await?;
-    let interactive = failed.event.data["releaseSource"] == "InteractiveSearch";
+    let interactive = from_interactive_search(&failed.event.data);
+    let allowed = redownload_allowed(pool, interactive).await?;
     // A version's grab fails as the version's (D186).
     let version = movies::history_versions(pool, &[failed.event.id])
         .await?
@@ -153,10 +149,7 @@ pub async fn mark_movie_failed(
         .map(|(_, version)| *version);
     // Radarr's `RedownloadFailedDownloadService`; a version's search is
     // its own (D186), never the main one's.
-    let redownload = !failed.skip_redownload
-        && settings.auto_redownload_failed
-        && (!interactive || settings.auto_redownload_failed_from_interactive_search)
-        && failed.event.movie_id != 0;
+    let redownload = !failed.skip_redownload && allowed && failed.event.movie_id != 0;
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     movie_blocklist_row(failed).insert(&mut transaction).await?;
@@ -175,60 +168,14 @@ pub async fn mark_movie_failed(
             ),
             Some(version) => ("MovieVersionsSearch", json!({ "versionIds": [version] })),
         };
-        let command = NewCommand {
-            name: name.to_owned(),
-            body,
-            priority: Priority::Normal,
-            trigger: Trigger::Unspecified,
-            flags: CommandFlags::default(),
-            send_updates_to_client: true,
-            update_scheduled_task: false,
-            client_user_agent: None,
-            max_attempts: 2,
-            suppress_messages: false,
-        };
-        commands::push_in(&mut transaction, &command).await?;
+        commands::push_in(&mut transaction, &search_command(name, body)).await?;
     }
     transaction.commit().await?;
     tracing::info!(title = %failed.event.source_title, message = %failed.message, "movie download marked failed");
     if let Some(tracked) = failed.tracked.filter(|_| failed.remove_from_client) {
-        remove_failed(pool, tracked).await;
+        remove_failed_from_client(pool, tracked, Library::Movies).await;
     }
     Ok(())
-}
-
-/// Radarr's `DownloadEventHub`: only when the client removes failed
-/// downloads and the item can be removed. Failures are logged.
-async fn remove_failed(pool: &PgPool, tracked: &TrackedDownload) {
-    if !tracked.view.can_be_removed {
-        return;
-    }
-    let client = match downloads::download_client(pool, tracked.download_client_id).await {
-        // A disabled client is left alone (D192).
-        Ok(Some(client))
-            if client.definition.enable && client.definition.remove_failed_downloads =>
-        {
-            client
-        }
-        Ok(_) => return,
-        Err(error) => {
-            tracing::warn!(%error, "can't read the download's client");
-            return;
-        }
-    };
-    let planned = crate::dry_run::Planned {
-        library: Some(Library::Movies),
-        kind: crate::dry_run::PlannedKind::RemoveDownload,
-        subject: &tracked.view.title,
-        source: &client.definition.name,
-        target: "",
-    };
-    if crate::dry_run::instead(pool, &planned).await {
-        return;
-    }
-    if let Err(error) = remove_from(&client, &tracked.view.download_id).await {
-        tracing::warn!(client = %client.definition.name, %error, "failed download not removed from the client");
-    }
 }
 
 /// Removes a download and its data from a movie client.
@@ -236,11 +183,7 @@ async fn remove_failed(pool: &PgPool, tracked: &TrackedDownload) {
 /// # Errors
 /// The client's, as text.
 pub async fn remove_from(client: &DownloadClientRow, download_id: &str) -> Result<(), String> {
-    connect(client, Library::Movies)
-        .map_err(|error| error.to_string())?
-        .remove(download_id, RemoveData::Delete)
-        .await
-        .map_err(|error| error.to_string())
+    remove_download(client, download_id, Library::Movies).await
 }
 
 /// Radarr's `ProcessFailed`: each of the client's `failedPending`
@@ -255,7 +198,7 @@ pub async fn process_failed_movies(pool: &PgPool, client_id: i32) -> Result<usiz
         else {
             continue;
         };
-        let message = crate::downloads::failed::failure_message(&tracked);
+        let message = failure_message(&tracked);
         mark_movie_failed(
             pool,
             &FailedMovieDownload {

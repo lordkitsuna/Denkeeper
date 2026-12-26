@@ -4,6 +4,7 @@
 
 pub mod cleanup;
 pub mod failed;
+pub(crate) mod failed_common;
 pub mod monitor;
 pub mod movie_failed;
 pub mod movie_poll;

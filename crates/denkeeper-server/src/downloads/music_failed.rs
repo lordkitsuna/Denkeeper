@@ -7,20 +7,22 @@
 //! Lidarr (GPLv3, Copyright Team Lidarr).
 
 use chrono::{DateTime, Utc};
-use denkeeper_db::commands::{self, CommandFlags, NewCommand, Priority, Trigger};
+use denkeeper_db::commands::{self, NewCommand};
 use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload};
 use denkeeper_db::music::{self, MusicHistoryRow, NewMusicBlocklist, NewMusicHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
-use denkeeper_download::RemoveData;
 use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
 use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_parser::music_title_parser::parse_album_title;
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
+use crate::downloads::failed_common::{
+    failure_message, from_interactive_search, redownload_allowed, remove_download,
+    remove_failed_from_client, search_command, text,
+};
 use crate::music_search::music_grab::music_flag_bits;
 use crate::notifications::notice_builder;
-use crate::search::grab::connect;
 
 /// One failed music download: the grab (or the history row a user marked
 /// failed), the albums it was for and, when it is in a client, its
@@ -40,12 +42,6 @@ pub struct FailedMusicDownload<'a> {
     /// Lidarr's `DownloadEventHub`: the client removes it, when its
     /// settings say so.
     pub remove_from_client: bool,
-}
-
-fn text<'a>(data: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    data.get(key)
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
 }
 
 /// Lidarr's `GetGrabbedHistory` and `GetAlbumIds`: the download's grabs,
@@ -190,18 +186,7 @@ async fn redownload_command(
             }
         }
     };
-    Ok(Some(NewCommand {
-        name: name.to_owned(),
-        body,
-        priority: Priority::Normal,
-        trigger: Trigger::Unspecified,
-        flags: CommandFlags::default(),
-        send_updates_to_client: true,
-        update_scheduled_task: false,
-        client_user_agent: None,
-        max_attempts: 2,
-        suppress_messages: false,
-    }))
+    Ok(Some(search_command(name, body)))
 }
 
 /// Fails the download as one transaction, then asks the client to remove
@@ -213,12 +198,9 @@ pub async fn mark_music_failed(
     pool: &PgPool,
     failed: &FailedMusicDownload<'_>,
 ) -> Result<(), sqlx::Error> {
-    let settings = denkeeper_db::client_settings::download_client_settings(pool).await?;
-    let interactive = failed.event.data["releaseSource"] == "InteractiveSearch";
-    let redownload = if !failed.skip_redownload
-        && settings.auto_redownload_failed
-        && (!interactive || settings.auto_redownload_failed_from_interactive_search)
-    {
+    let interactive = from_interactive_search(&failed.event.data);
+    let allowed = redownload_allowed(pool, interactive).await?;
+    let redownload = if !failed.skip_redownload && allowed {
         redownload_command(pool, failed).await?
     } else {
         None
@@ -267,43 +249,9 @@ pub async fn mark_music_failed(
     transaction.commit().await?;
     tracing::info!(title = %failed.event.source_title, message = %failed.message, "music download marked failed");
     if let Some(tracked) = failed.tracked.filter(|_| failed.remove_from_client) {
-        remove_failed(pool, tracked).await;
+        remove_failed_from_client(pool, tracked, Library::Music).await;
     }
     Ok(())
-}
-
-/// Lidarr's `DownloadEventHub`: only when the client removes failed
-/// downloads and the item can be removed. Failures are logged.
-async fn remove_failed(pool: &PgPool, tracked: &TrackedDownload) {
-    if !tracked.view.can_be_removed {
-        return;
-    }
-    let client = match downloads::download_client(pool, tracked.download_client_id).await {
-        // A disabled client is left alone (D192).
-        Ok(Some(client))
-            if client.definition.enable && client.definition.remove_failed_downloads =>
-        {
-            client
-        }
-        Ok(_) => return,
-        Err(error) => {
-            tracing::warn!(%error, "can't read the download's client");
-            return;
-        }
-    };
-    let planned = crate::dry_run::Planned {
-        library: Some(Library::Music),
-        kind: crate::dry_run::PlannedKind::RemoveDownload,
-        subject: &tracked.view.title,
-        source: &client.definition.name,
-        target: "",
-    };
-    if crate::dry_run::instead(pool, &planned).await {
-        return;
-    }
-    if let Err(error) = remove_from(&client, &tracked.view.download_id).await {
-        tracing::warn!(client = %client.definition.name, %error, "failed download not removed from the client");
-    }
 }
 
 /// Removes a download and its data from a music client.
@@ -311,11 +259,7 @@ async fn remove_failed(pool: &PgPool, tracked: &TrackedDownload) {
 /// # Errors
 /// The client's, as text.
 pub async fn remove_from(client: &DownloadClientRow, download_id: &str) -> Result<(), String> {
-    connect(client, Library::Music)
-        .map_err(|error| error.to_string())?
-        .remove(download_id, RemoveData::Delete)
-        .await
-        .map_err(|error| error.to_string())
+    remove_download(client, download_id, Library::Music).await
 }
 
 /// Lidarr's `ProcessFailed`: each of the client's `failedPending`
@@ -331,7 +275,7 @@ pub async fn process_failed_music(pool: &PgPool, client_id: i32) -> Result<usize
         let Some(grab) = grabs.first() else {
             continue;
         };
-        let message = crate::downloads::failed::failure_message(&tracked);
+        let message = failure_message(&tracked);
         mark_music_failed(
             pool,
             &FailedMusicDownload {

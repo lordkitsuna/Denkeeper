@@ -8,15 +8,18 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use denkeeper_db::blocklist::NewBlocklist;
-use denkeeper_db::commands::{self, CommandFlags, NewCommand, Priority, Trigger};
+use denkeeper_db::commands;
 use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::history::{HistoryEntry, NewHistory};
 use denkeeper_db::library::{self, EpisodeFilter};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
-use denkeeper_download::RemoveData;
+use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
-use crate::client_cache;
+use crate::downloads::failed_common::{
+    failure_message, from_interactive_search, redownload_allowed, remove_failed_from_client,
+    search_command, text,
+};
 
 /// One failed download: its `grabbed` history (newest first, at least one
 /// row) and, when it is in a client, its tracked row.
@@ -35,12 +38,6 @@ pub struct FailedDownload<'a> {
 
 /// What `source` says when the monitor fails a download.
 pub const FAILED_DOWNLOAD_HANDLING: &str = "Denkeeper Failed Download Handling";
-
-fn text<'a>(data: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    data.get(key)
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-}
 
 /// Upstream's protocol numbers in grab data: 1 usenet, 2 torrent.
 fn protocol(data: &Map<String, Value>) -> &'static str {
@@ -237,15 +234,11 @@ pub async fn mark_failed(pool: &PgPool, failed: &FailedDownload<'_>) -> Result<(
     }
     // Upstream's `RedownloadFailedDownloadService`: as the download client
     // settings say (D53; on by default, also after interactive grabs).
-    let settings = denkeeper_db::client_settings::download_client_settings(pool).await?;
-    let interactive = failed.grabbed.iter().any(|grab| {
-        grab.data
-            .get("releaseSource")
-            .and_then(serde_json::Value::as_str)
-            == Some("InteractiveSearch")
-    });
-    let redownload = settings.auto_redownload_failed
-        && (!interactive || settings.auto_redownload_failed_from_interactive_search);
+    let interactive = failed
+        .grabbed
+        .iter()
+        .any(|grab| from_interactive_search(&grab.data));
+    let redownload = redownload_allowed(pool, interactive).await?;
     if !failed.skip_redownload && redownload {
         // A version's redownload searches for the version, never the
         // main one.
@@ -257,75 +250,16 @@ pub async fn mark_failed(pool: &PgPool, failed: &FailedDownload<'_>) -> Result<(
             )],
         };
         for (name, body) in commands {
-            let command = NewCommand {
-                name: name.to_owned(),
-                body,
-                priority: Priority::Normal,
-                trigger: Trigger::Unspecified,
-                flags: CommandFlags::default(),
-                send_updates_to_client: true,
-                update_scheduled_task: false,
-                client_user_agent: None,
-                max_attempts: 2,
-                suppress_messages: false,
-            };
-            commands::push_in(&mut transaction, &command).await?;
+            commands::push_in(&mut transaction, &search_command(name, body)).await?;
         }
     }
     transaction.commit().await?;
     tracing::info!(title = %first.source_title, message = %failed.message, "download marked failed");
 
     if let Some(tracked) = failed.tracked.filter(|_| failed.remove_from_client) {
-        remove_from_client(pool, tracked).await;
+        remove_failed_from_client(pool, tracked, Library::Series).await;
     }
     Ok(())
-}
-
-/// Upstream's `DownloadEventHub`: only when the client removes failed
-/// downloads and the item can be removed. Failures are logged.
-async fn remove_from_client(pool: &PgPool, tracked: &TrackedDownload) {
-    if !tracked.view.can_be_removed {
-        return;
-    }
-    let client = match downloads::download_client(pool, tracked.download_client_id).await {
-        // A disabled client is left alone (D192).
-        Ok(Some(client))
-            if client.definition.enable && client.definition.remove_failed_downloads =>
-        {
-            client
-        }
-        Ok(_) => return,
-        Err(error) => {
-            tracing::warn!(%error, "can't read the download's client");
-            return;
-        }
-    };
-    let definition = &client.definition;
-    let planned = crate::dry_run::Planned {
-        library: Some(denkeeper_profiles::Library::Series),
-        kind: crate::dry_run::PlannedKind::RemoveDownload,
-        subject: &tracked.view.title,
-        source: &definition.name,
-        target: "",
-    };
-    if crate::dry_run::instead(pool, &planned).await {
-        return;
-    }
-    let removed = match client_cache::download_client(
-        client.id,
-        &definition.implementation,
-        &definition.settings,
-        definition.remove_completed_downloads,
-    ) {
-        Ok(connection) => connection
-            .remove(&tracked.view.download_id, RemoveData::Delete)
-            .await
-            .map_err(|error| error.to_string()),
-        Err(error) => Err(error.to_string()),
-    };
-    if let Err(error) = removed {
-        tracing::warn!(client = %definition.name, %error, "failed download not removed from the client");
-    }
 }
 
 /// Upstream's `ProcessFailed`: each of the client's `failedPending`
@@ -341,7 +275,7 @@ pub async fn process_failed(pool: &PgPool, client_id: i32) -> Result<usize, sqlx
         if grabbed.is_empty() {
             continue;
         }
-        let message = crate::downloads::failed::failure_message(&tracked);
+        let message = failure_message(&tracked);
         mark_failed(
             pool,
             &FailedDownload {
@@ -357,20 +291,6 @@ pub async fn process_failed(pool: &PgPool, client_id: i32) -> Result<usize, sqlx
         failed += 1;
     }
     Ok(failed)
-}
-
-/// The failed history's message for a download that reached
-/// `failedPending`: the client's message, else upstream's "Failed download
-/// detected". Whatever the client's status: a stalled download (D187) is
-/// failed with its own message while the client still says downloading.
-pub(crate) fn failure_message(tracked: &TrackedDownload) -> String {
-    message_or_default(tracked.view.client_message.as_deref())
-}
-
-fn message_or_default(message: Option<&str>) -> String {
-    message
-        .filter(|message| !message.trim().is_empty())
-        .map_or_else(|| "Failed download detected".to_owned(), str::to_owned)
 }
 
 #[cfg(test)]
@@ -390,15 +310,5 @@ mod tests {
                 ("EpisodeSearch", json!({"episodeIds": [20, 21]})),
             ]
         );
-    }
-
-    #[test]
-    fn a_failure_keeps_the_clients_or_the_stalls_message() {
-        assert_eq!(
-            message_or_default(Some("Download stalled: no progress for 60 minutes")),
-            "Download stalled: no progress for 60 minutes"
-        );
-        assert_eq!(message_or_default(Some("  ")), "Failed download detected");
-        assert_eq!(message_or_default(None), "Failed download detected");
     }
 }
