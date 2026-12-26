@@ -1,8 +1,8 @@
 //! `/api/v5/settings/general` (upstream's v5 `HostConfigController`;
-//! D56). The owner's option B: listening, the URL base, trusted networks
-//! and the log level are written to the config file and apply after a
-//! restart (`GET` shows what runs); sign-in settings and the account
-//! change at once; instance name, application URL, proxy and certificate
+//! D56). The owner's option B: listening, the URL base, trusted networks,
+//! allowed hosts and the log level are written to the config file and
+//! apply after a restart (`GET` shows what runs); sign-in settings and
+//! the account change at once; instance name, application URL, proxy and certificate
 //! validation are kept for clients; the backup folder, interval and
 //! retention drive backups (D60); updates, SSL, OIDC and analytics are
 //! accepted and ignored. The API key can't be changed here
@@ -36,6 +36,7 @@ fn running(api: &ApiState) -> RunningGeneral {
         tcp_bind: None,
         url_base: api.url_base.to_string(),
         trusted_networks: Vec::new(),
+        allowed_hosts: Vec::new(),
         log_level: "info".to_owned(),
     })
 }
@@ -64,6 +65,7 @@ async fn current(api: &ApiState, id: i32) -> Result<GeneralSettingsResource, Api
     }
     settings.url_base = Some(running.url_base);
     settings.trusted_networks = Some(running.trusted_networks.join(","));
+    settings.allowed_hosts = Some(running.allowed_hosts.join(","));
     settings.log_level = Some(running.log_level);
     let sign_in = auth::auth_settings(&api.pool).await?;
     settings.authentication_method = sign_in.method;
@@ -100,6 +102,36 @@ fn rule(
     attempted: serde_json::Value,
 ) -> ValidationFailure {
     ValidationFailure::rule(property, code, message.into(), attempted)
+}
+
+/// Upstream's `AllowedHostsParser.Parse` (split at commas and semicolons,
+/// each once), the names as `Config` keeps `server.allowed_hosts`:
+/// lowercase, without a trailing dot.
+fn allowed_hosts(sent: &str) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for host in sent.split([',', ';']) {
+        let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if !host.is_empty() && !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
+}
+
+/// Upstream's `AllowedHostsParser.IsValidHost`: an IP address or a DNS
+/// name, so no protocol, port or path. Its `*.` wildcards are refused:
+/// the sign-in gate matches names exactly.
+fn is_valid_host(host: &str) -> bool {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
+        .is_ok()
+        || host.split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
 }
 
 /// The config file change the request asks for, against what runs; the
@@ -142,6 +174,21 @@ fn config_change(
                 change.tcp_bind = Some(wanted);
             }
         }
+    }
+    // `server.allowed_hosts` (D180), which upstream keeps in its config
+    // file too.
+    let hosts = allowed_hosts(request.allowed_hosts.as_deref().unwrap_or_default());
+    if hosts.iter().all(|host| is_valid_host(host)) {
+        if hosts != running.allowed_hosts {
+            change.allowed_hosts = Some(hosts);
+        }
+    } else {
+        failures.push(rule(
+            "AllowedHosts",
+            "PredicateValidator",
+            "Must be a comma separated list of host names or IP addresses only, without a protocol or port",
+            json!(request.allowed_hosts),
+        ));
     }
     match normalize_url_base(request.url_base.as_deref().unwrap_or_default()) {
         Ok(url_base) if url_base != running.url_base => change.url_base = Some(url_base),
@@ -385,8 +432,39 @@ pub async fn update(
     if let Some(networks) = change.trusted_networks {
         answer.trusted_networks = Some(networks.join(","));
     }
+    if let Some(hosts) = change.allowed_hosts {
+        answer.allowed_hosts = Some(hosts.join(","));
+    }
     if let Some(level) = change.log_level {
         answer.log_level = Some(level);
     }
     Ok((StatusCode::ACCEPTED, Json(answer)).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowed_hosts_read_as_upstreams_list() {
+        assert_eq!(
+            allowed_hosts(" Denkeeper.LAN.;tv.lan, ,denkeeper.lan"),
+            ["denkeeper.lan", "tv.lan"],
+            "split at commas and semicolons, each once, as the config keeps them"
+        );
+        assert!(allowed_hosts("").is_empty(), "none");
+        for valid in ["denkeeper.lan", "tv", "192.168.1.5", "fd00::5", "[fd00::5]"] {
+            assert!(is_valid_host(valid), "{valid} is a host");
+        }
+        for invalid in [
+            "http://denkeeper.lan",
+            "denkeeper.lan:8989",
+            "denkeeper.lan/tv",
+            "*.lan",
+            "a..lan",
+            "two words",
+        ] {
+            assert!(!is_valid_host(invalid), "{invalid} is not a host");
+        }
+    }
 }

@@ -17,6 +17,8 @@ pub struct RunningGeneral {
     pub tcp_bind: Option<SocketAddr>,
     pub url_base: String,
     pub trusted_networks: Vec<String>,
+    /// `server.allowed_hosts`, as `Config` normalized them.
+    pub allowed_hosts: Vec<String>,
     pub log_level: String,
 }
 
@@ -40,6 +42,7 @@ pub fn record(path: Option<&Path>, config: &Config) {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
+            allowed_hosts: config.server.allowed_hosts.clone(),
             log_level: config.log.level.clone(),
         },
     };
@@ -67,6 +70,7 @@ pub struct GeneralChange {
     pub tcp_bind: Option<Option<SocketAddr>>,
     pub url_base: Option<String>,
     pub trusted_networks: Option<Vec<String>>,
+    pub allowed_hosts: Option<Vec<String>>,
     pub log_level: Option<String>,
 }
 
@@ -107,6 +111,11 @@ pub fn apply(text: &str, change: &GeneralChange) -> Result<String, toml_edit::To
         table(&mut document, "server");
         let array: Array = networks.iter().map(String::as_str).collect();
         document["server"]["trusted_networks"] = Item::Value(array.into());
+    }
+    if let Some(hosts) = &change.allowed_hosts {
+        table(&mut document, "server");
+        let array: Array = hosts.iter().map(String::as_str).collect();
+        document["server"]["allowed_hosts"] = Item::Value(array.into());
     }
     if let Some(level) = &change.log_level {
         table(&mut document, "log");
@@ -171,6 +180,7 @@ mod tests {
             tcp_bind: Some(Some("0.0.0.0:9000".parse().expect("an address"))),
             url_base: Some("/tv".to_owned()),
             trusted_networks: Some(vec!["10.0.0.0/8".to_owned()]),
+            allowed_hosts: Some(vec!["denkeeper.lan".to_owned()]),
             log_level: Some("debug".to_owned()),
         };
         let updated = apply(text, &change).expect("valid TOML");
@@ -189,9 +199,18 @@ mod tests {
             updated.contains("trusted_networks = [\"10.0.0.0/8\"]"),
             "{updated}"
         );
+        assert!(
+            updated.contains("allowed_hosts = [\"denkeeper.lan\"]"),
+            "{updated}"
+        );
         assert!(updated.contains("[log]\nlevel = \"debug\""), "{updated}");
         let config = Config::from_sources(Some(&updated), |_| None).expect("still a valid config");
         assert_eq!(config.server.url_base, "/tv");
+        assert_eq!(
+            config.server.allowed_hosts,
+            ["denkeeper.lan"],
+            "read back as the sign-in gate takes them"
+        );
 
         let removed = apply(
             &updated,

@@ -287,7 +287,9 @@ Settings > General > Security:
   form, but only when they ask for Denkeeper by an IP address, by
   `localhost` or by a name listed in `allowed_hosts` in the config (this
   stops DNS rebinding). Add the LAN names you use, such as
-  `allowed_hosts = ["denkeeper.lan"]`.
+  `allowed_hosts = ["denkeeper.lan"]`. A client that saves Allowed Hosts
+  in the general settings writes this list to the config file; like
+  the other config file settings, it applies after a restart.
 - **External:** a proxy in front (Authelia, Authentik, oauth2-proxy) does
   the signing in. Requests through the Unix socket are let in this way.
   So are requests from loopback or `trusted_networks` over TCP, but only

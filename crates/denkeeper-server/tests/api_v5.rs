@@ -9702,6 +9702,7 @@ async fn general_settings_follow_option_b(pool: PgPool) {
     bad["authenticationMethod"] = json!("none");
     bad["password"] = json!("new secret");
     bad["passwordConfirmation"] = json!("typo");
+    bad["allowedHosts"] = json!("denkeeper.lan, http://denkeeper.lan:8989");
     bad["logLevel"] = json!("loud");
     let refused = send(&app, "PUT", "/api/v5/settings/general/1", Some(bad)).await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
@@ -9718,6 +9719,7 @@ async fn general_settings_follow_option_b(pool: PgPool) {
             "ApiKey",
             "AuthenticationMethod",
             "PasswordConfirmation",
+            "AllowedHosts",
             "LogLevel"
         ]
     );
@@ -9726,6 +9728,29 @@ async fn general_settings_follow_option_b(pool: PgPool) {
     moved["urlBase"] = json!("/tv");
     let no_file = send(&app, "PUT", "/api/v5/settings/general/1", Some(moved)).await;
     assert_eq!(no_file.status, StatusCode::BAD_REQUEST);
+    assert!(
+        no_file.body["message"]
+            .as_str()
+            .unwrap()
+            .contains("--config"),
+        "{}",
+        no_file.body
+    );
+
+    // Allowed hosts are `server.allowed_hosts` (D180): `GET` shows what
+    // runs, not a value a client saved before, and a change needs the file.
+    denkeeper_db::client_settings::save_general_settings(
+        &pool,
+        &json!({"allowedHosts": "stale.lan"}),
+    )
+    .await
+    .unwrap();
+    let shown = send(&app, "GET", "/api/v5/settings/general", None).await;
+    assert_eq!(shown.body["allowedHosts"], "", "none running");
+    let mut listed = current.body.clone();
+    listed["allowedHosts"] = json!("Denkeeper.LAN; tv.lan");
+    let no_file = send(&app, "PUT", "/api/v5/settings/general/1", Some(listed)).await;
+    assert_eq!(no_file.status, StatusCode::BAD_REQUEST, "{}", no_file.body);
     assert!(
         no_file.body["message"]
             .as_str()
