@@ -917,12 +917,77 @@ async fn remove(
         )
         .await?;
     } else if request.removal == Removal::Ignore {
-        downloads::set_tracked_state(&api.pool, row.id, "ignored").await?;
+        ignore(api, row).await?;
         return Ok(());
     }
     if request.removal != Removal::Ignore {
         downloads::stop_tracking(&api.pool, row.id).await?;
     }
+    Ok(())
+}
+
+/// Sonarr's `IgnoreDownload`: a `downloadIgnored` history row per
+/// episode (`HistoryService.Handle(DownloadIgnoredEvent)`) and the row
+/// ignored, in one transaction. A download of no known series has no
+/// history to write and is only ignored.
+async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
+    let mut ignored = None;
+    if let Some(series_id) = row.series_id
+        && !row.episode_ids.is_empty()
+    {
+        let parsed = parse_title(&row.view.title);
+        let quality = parsed
+            .as_ref()
+            .map(|parsed| parsed.quality)
+            .unwrap_or_default();
+        let languages = parsed
+            .as_ref()
+            .map(|parsed| parsed.languages.clone())
+            .filter(|languages| !languages.is_empty())
+            .unwrap_or_else(|| vec![Language::UNKNOWN]);
+        let implementation = downloads::download_client(&api.pool, row.download_client_id)
+            .await?
+            .map(|client| client.definition.implementation);
+        let mut data = serde_json::Map::new();
+        let mut put = |key: &str, value: Option<String>| {
+            if let Some(value) = value {
+                data.insert(key.to_owned(), serde_json::Value::String(value));
+            }
+        };
+        put("downloadClient", implementation);
+        put("downloadClientName", Some(row.download_client_name.clone()));
+        put("message", Some("Manually ignored".to_owned()));
+        put(
+            "releaseGroup",
+            parsed
+                .as_ref()
+                .and_then(|parsed| parsed.release_group.clone()),
+        );
+        put("size", Some(row.view.total_size.to_string()));
+        put("indexer", row.indexer.clone());
+        put(
+            "releaseType",
+            parsed.as_ref().map(|parsed| {
+                crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
+            }),
+        );
+        ignored = Some(history::NewHistory {
+            series_id,
+            episode_ids: row.episode_ids.clone(),
+            source_title: row.view.title.clone(),
+            quality: serde_json::json!(quality),
+            languages: serde_json::json!(languages),
+            event_type: "downloadIgnored",
+            download_id: Some(row.view.download_id.clone()),
+            data: serde_json::Value::Object(data),
+        });
+    }
+    let mut transaction = api.pool.begin().await?;
+    if let Some(history) = &ignored {
+        history.insert(&mut transaction).await?;
+    }
+    downloads::set_tracked_state(&mut *transaction, row.id, "ignored").await?;
+    transaction.commit().await?;
     Ok(())
 }
 

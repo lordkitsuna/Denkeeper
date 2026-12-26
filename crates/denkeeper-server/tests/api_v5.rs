@@ -3099,6 +3099,80 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
     assert_eq!(queue.body["totalRecords"], 1, "rows kept: {}", queue.body);
 }
 
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_ignored_queue_item_is_recorded_in_history(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let fake = transmission_support::FakeTransmission::start().await;
+    fake.with(|fake| {
+        fake.torrents = vec![torrent(
+            "aaa",
+            "Possible.Agents.S01E03.720p.HDTV.x264-GRP",
+            "tv-sonarr",
+            0,
+        )];
+    });
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(fake.port, "")),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let item = &queue.body["records"][0];
+    assert_eq!(item["seriesId"], show.series, "{}", queue.body);
+    let id = item["id"].as_i64().unwrap();
+
+    let ignored = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/queue/{id}?removalMethod=ignore&blocklistMethod=doNotBlocklist"),
+        None,
+    )
+    .await;
+    assert_eq!(ignored.status, StatusCode::NO_CONTENT, "{}", ignored.body);
+    assert!(
+        fake.calls("torrent-remove").is_empty(),
+        "an ignored download stays in the client"
+    );
+    // Sonarr's `HistoryService.Handle(DownloadIgnoredEvent)`.
+    let history = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/series?seriesId={}&eventType=downloadIgnored",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    let rows = history.body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "one episode, one row: {}", history.body);
+    assert_eq!(
+        rows[0]["sourceTitle"], "Possible.Agents.S01E03.720p.HDTV.x264-GRP",
+        "{}",
+        rows[0]
+    );
+    assert_eq!(rows[0]["downloadId"], "AAA", "{}", rows[0]);
+    assert_eq!(
+        rows[0]["data"]["message"], "Manually ignored",
+        "{}",
+        rows[0]
+    );
+    assert_eq!(
+        rows[0]["quality"]["quality"]["name"], "HDTV-720p",
+        "{}",
+        rows[0]
+    );
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 0, "{}", queue.body);
+}
+
 const TORZNAB_FEED: &str = r#"<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
 <item><title>Possible.Agents.S01E03.720p.HDTV.x264-GRP</title><guid>abc</guid>
 <pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
