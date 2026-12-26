@@ -11,7 +11,7 @@ use denkeeper_db::indexers;
 use denkeeper_db::music::NewMusicHistory;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{AddRequest, SeedGoal};
-use denkeeper_indexers::DownloadProtocol;
+use denkeeper_indexers::{DownloadProtocol, NewznabSettings};
 use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value};
@@ -152,7 +152,8 @@ pub async fn grab_music(pool: &PgPool, request: &MusicGrabRequest) -> Result<Str
     Ok(download_id)
 }
 
-/// Lidarr's `SeedConfigProvider`: the music indexer's seed ratio and time.
+/// Lidarr's `SeedConfigProvider`: the music indexer's seed ratio and time,
+/// its discography seed time for a discography.
 async fn seed_goal(pool: &PgPool, decision: &MusicDecision) -> Result<SeedGoal, GrabError> {
     if decision.release.protocol != DownloadProtocol::Torrent {
         return Ok(SeedGoal::default());
@@ -167,10 +168,26 @@ async fn seed_goal(pool: &PgPool, decision: &MusicDecision) -> Result<SeedGoal, 
     ) else {
         return Ok(SeedGoal::default());
     };
-    Ok(SeedGoal {
-        ratio: indexer.settings().seed_ratio,
-        idle_minutes: indexer.settings().seed_time,
-    })
+    let discography = decision
+        .parsed
+        .as_ref()
+        .is_some_and(|parsed| parsed.discography);
+    Ok(seed_goal_of(indexer.settings(), discography))
+}
+
+/// Lidarr's `GetSeedConfiguration(indexerId, discography)`: the ratio
+/// either way, the discography seed time for a discography (empty leaves
+/// the client's own, not the plain seed time).
+fn seed_goal_of(settings: &NewznabSettings, discography: bool) -> SeedGoal {
+    let idle_minutes = if discography {
+        settings.discography_seed_time
+    } else {
+        settings.seed_time
+    };
+    SeedGoal {
+        ratio: settings.seed_ratio,
+        idle_minutes,
+    }
 }
 
 /// The tracked download and a history row per album, together. A
@@ -352,6 +369,35 @@ mod tests {
         ));
         assert!(is_recent_album(&[day(30)], today), "announced");
         assert!(!is_recent_album(&[None], today));
+    }
+
+    #[test]
+    fn a_discography_seeds_for_the_discography_seed_time() {
+        let stored = serde_json::json!({"baseUrl": "http://127.0.0.1:1/", "apiKey": "k",
+            "seedCriteria.seedRatio": 1.0, "seedCriteria.seedTime": 60,
+            "seedCriteria.discographySeedTime": 600});
+        let settings = NewznabSettings::from_stored_for(
+            denkeeper_indexers::Flavor::Torznab,
+            Library::Music,
+            stored.as_object().expect("object"),
+        )
+        .expect("settings");
+        assert_eq!(
+            seed_goal_of(&settings, false),
+            SeedGoal {
+                ratio: Some(1.0),
+                idle_minutes: Some(60)
+            },
+            "an album"
+        );
+        assert_eq!(
+            seed_goal_of(&settings, true),
+            SeedGoal {
+                ratio: Some(1.0),
+                idle_minutes: Some(600)
+            },
+            "a discography"
+        );
     }
 
     #[test]
