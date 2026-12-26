@@ -11,6 +11,7 @@ use denkeeper_db::sqlx::{self, Connection, PgPool};
 use crate::import::file_attributes;
 use crate::import::import_decision::Outcome;
 use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::movie_extras;
 use crate::import::movie_import_decision::{
     MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
 };
@@ -129,9 +130,12 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
             .find(|found| found.relative_path == file.relative_path)
         {
             None => {
+                // Read before the delete takes their rows with it.
+                let extras = movie_extras::extras_to_recycle(pool, &[file.id]).await?;
                 let mut connection = pool.acquire().await?;
                 let mut transaction = connection.begin().await?;
-                if movies::delete_movie_files(&mut *transaction, &[file.id]).await? > 0 {
+                let deleted = movies::delete_movie_files(&mut *transaction, &[file.id]).await? > 0;
+                if deleted {
                     crate::api::movie_file_routes::deleted_history(
                         &mut transaction,
                         &loaded.row.path,
@@ -142,6 +146,15 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
                     result.removed += 1;
                 }
                 transaction.commit().await?;
+                // Radarr's `ExtraFileService` on `MovieFileDeletedEvent`:
+                // the gone file's extras go to the recycle bin (D146).
+                if deleted && !extras.is_empty() {
+                    let (bin, movie_folder) = (media.recycle_bin.clone(), folder.clone());
+                    let _ = tokio::task::spawn_blocking(move || {
+                        movie_extras::recycle_movie_extras(&bin, &movie_folder, &extras);
+                    })
+                    .await;
+                }
             }
             // Radarr: a file whose size changed is recorded at its size.
             Some(found) if found.size != file.size => {

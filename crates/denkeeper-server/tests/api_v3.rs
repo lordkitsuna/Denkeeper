@@ -3664,6 +3664,15 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     assert_eq!(missing, "MissingFromDisk");
     let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
     assert_eq!(shown.body["hasFile"], false, "{}", shown.body);
+    // Radarr's `ExtraFileService` on `MovieFileDeletedEvent`: the gone
+    // file's subtitle goes with it (no recycle bin: deleted).
+    let subtitle = movie_folder.join("Possible.Heist.en.forced.srt");
+    assert!(
+        !subtitle.exists(),
+        "the missing file's extra is recycled with it"
+    );
+    // One put back by hand, to be found beside the next file.
+    std::fs::write(&subtitle, b"forced").unwrap();
     let by_hand = movie_folder.join("Possible.Heist.2021.720p.BluRay.x264-HAND.mkv");
     std::fs::write(&by_hand, vec![7_u8; 1024]).unwrap();
     assert_eq!(
