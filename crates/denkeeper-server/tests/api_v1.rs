@@ -7603,6 +7603,270 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
     assert_eq!(std::fs::read(&two).unwrap(), b"not this import's");
 }
 
+/// Lidarr's script import (D96): the media management settings' script
+/// runs for each track file with Lidarr's environment, and its exit code
+/// says what it did: 3 leaves the file to Denkeeper, 0 means it placed
+/// the file itself, anything else fails the import with Lidarr's
+/// message.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    use denkeeper_profiles::upgradable::ProperDownloadTypes;
+    use denkeeper_server::import::transfer::Mode;
+    use denkeeper_server::music_import::music_import_approved::{
+        ImportOptions, ImportedDownload, MusicImportResultType, import_approved_tracks,
+    };
+    use denkeeper_server::music_import::music_import_decision::{
+        DownloadSource, MusicImportRequest, MusicImportSettings, music_import_decisions,
+    };
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    let artist_path = added.body["path"].as_str().unwrap().to_owned();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["renameTracks"] = json!(true);
+    send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+
+    // The script fails while `fail` exists; else it leaves One to
+    // Denkeeper and puts Two in place itself, a byte longer.
+    let scripts = tempfile::tempdir().unwrap();
+    let script = scripts.path().join("import.sh");
+    let fail = scripts.path().join("fail");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n[ -e '{fail}' ] && exit 1\n\
+             env | grep ^Lidarr_ | sort > \"{seen}/$(basename \"$1\").env\"\n\
+             case \"$1\" in *One*) exit 3;; esac\n\
+             mkdir -p \"$(dirname \"$2\")\" && cat \"$1\" > \"$2\" && printf x >> \"$2\" || exit 1\n\
+             exit 0\n",
+            fail = fail.display(),
+            seen = scripts.path().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Saved through Lidarr's resource, which has the shared fields.
+    let spec = Spec::load();
+    let mut media = send(&app, "GET", "/api/v1/config/mediamanagement", None)
+        .await
+        .body;
+    assert_eq!(media["useScriptImport"], false, "off by default: {media}");
+    media["useScriptImport"] = json!(true);
+    media["scriptImportPath"] = json!(script.to_string_lossy());
+    let saved = send(&app, "PUT", "/api/v1/config/mediamanagement/1", Some(media)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v1/config/mediamanagement/{id}",
+        saved.status,
+        &saved.body,
+    );
+    let again = send(&app, "GET", "/api/v1/config/mediamanagement", None).await;
+    assert_eq!(again.body["useScriptImport"], true, "{}", again.body);
+    assert_eq!(
+        again.body["scriptImportPath"],
+        script.to_string_lossy().as_ref(),
+        "{}",
+        again.body
+    );
+    sqlx::query(
+        r#"UPDATE general_config SET settings = '{"applicationUrl": "https://music.example"}'"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let download = tempfile::tempdir().unwrap();
+    let folder = download.path().join("Made Up Band - First");
+    std::fs::create_dir_all(&folder).unwrap();
+    let paths: Vec<std::path::PathBuf> = ["One", "Two"]
+        .iter()
+        .zip(1..)
+        .map(|(title, number)| {
+            let path = folder.join(format!("0{number} {title}.flac"));
+            tagged_flac(&path, "Made Up Band", "First", title, number);
+            path
+        })
+        .collect();
+    let settings = MusicImportSettings {
+        propers: ProperDownloadTypes::PreferAndUpgrade,
+        minimum_free_space: None,
+        working_folders: Vec::new(),
+        fingerprinting: None,
+    };
+    let request = MusicImportRequest {
+        download: Some(DownloadSource {
+            title: "Made Up Band - First (2001) [FLAC]".to_owned(),
+            download_id: "hash".to_owned(),
+        }),
+        new_download: true,
+        ..MusicImportRequest::default()
+    };
+    let options = ImportOptions {
+        replace_existing: false,
+        download: Some(ImportedDownload {
+            download_id: "hash",
+            client_name: Some("Transmission"),
+            client_type: Some("Transmission"),
+            output_path: Some(&folder),
+        }),
+        mode: Mode::Copy,
+        folder: None,
+        cut_tracks: &[],
+        always_rename: false,
+    };
+    let decide = || music_import_decisions(&pool, paths.clone(), &request, &settings, 2026);
+    let results = import_approved_tracks(&pool, decide().await.unwrap(), &options)
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 2, "both tried");
+    for result in &results {
+        assert_eq!(
+            result.result_type(),
+            MusicImportResultType::Imported,
+            "{:?}",
+            result.errors
+        );
+    }
+    let album_folder = std::path::Path::new(&artist_path).join("First (2001)");
+    let named = |number: u32, title: &str| {
+        album_folder.join(format!("Made Up Band - First - 0{number} - {title}.flac"))
+    };
+    let size = |path: &std::path::Path| std::fs::metadata(path).unwrap().len();
+    assert_eq!(
+        size(&named(1, "One")),
+        size(&paths[0]),
+        "One placed by Denkeeper (exit code 3)"
+    );
+    assert_eq!(
+        size(&named(2, "Two")),
+        size(&paths[1]) + 1,
+        "Two placed by the script (exit code 0)"
+    );
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v1/trackfile?artistId={artist}"),
+        None,
+    )
+    .await;
+    let recorded: Vec<&str> = files
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert!(
+        recorded.contains(&named(2, "Two").to_str().unwrap()),
+        "the script's file recorded: {recorded:?}"
+    );
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+
+    let seen = std::fs::read_to_string(scripts.path().join("02 Two.flac.env")).unwrap();
+    for line in [
+        format!("Lidarr_SourcePath={}", paths[1].display()),
+        format!("Lidarr_DestinationPath={}", named(2, "Two").display()),
+        format!("Lidarr_Artist_Id={artist}"),
+        format!("Lidarr_Artist_Path={artist_path}"),
+        format!("Lidarr_Artist_MBId={ARTIST}"),
+        "Lidarr_InstanceName=Denkeeper".to_owned(),
+        "Lidarr_ApplicationUrl=https://music.example".to_owned(),
+        "Lidarr_TransferMode=Copy".to_owned(),
+        "Lidarr_Artist_Name=Made Up Band".to_owned(),
+        "Lidarr_Album_Title=First".to_owned(),
+        "Lidarr_Album_MBId=a1".to_owned(),
+        "Lidarr_TrackFile_TrackCount=1".to_owned(),
+        "Lidarr_TrackFile_TrackNumbers=2".to_owned(),
+        "Lidarr_TrackFile_TrackTitles=Two".to_owned(),
+        "Lidarr_TrackFile_Quality=FLAC".to_owned(),
+        "Lidarr_Download_Client=Transmission".to_owned(),
+        "Lidarr_Download_Client_Type=Transmission".to_owned(),
+        "Lidarr_Download_Id=hash".to_owned(),
+    ] {
+        assert!(seen.lines().any(|seen| seen == line), "{line} in {seen}");
+    }
+    assert!(
+        scripts.path().join("01 One.flac.env").is_file(),
+        "the script ran for One too"
+    );
+
+    // A script that fails: the import fails with Lidarr's message, the
+    // files stay as they are.
+    std::fs::write(&fail, b"").unwrap();
+    let failed = import_approved_tracks(&pool, decide().await.unwrap(), &options)
+        .await
+        .unwrap();
+    for result in &failed {
+        assert_eq!(
+            result.result_type(),
+            MusicImportResultType::Skipped,
+            "{:?}",
+            result.errors
+        );
+        assert_eq!(
+            result.errors,
+            ["Moving with script failed! Exit code 1"],
+            "Lidarr's message"
+        );
+    }
+    assert_eq!(failed.len(), 2, "both tried");
+    assert_eq!(
+        size(&named(2, "Two")),
+        size(&paths[1]) + 1,
+        "left as it was"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     use denkeeper_server::music_import::music_import_download::process_music_imports;

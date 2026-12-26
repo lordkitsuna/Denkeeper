@@ -349,7 +349,7 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
                 setting(
                     "scriptImportPath",
                     "Import Script Path",
-                    "The path to the script to use for importing",
+                    "The path to the script to use for importing. It runs for shows, movies and music with Sonarr's, Radarr's or Lidarr's variables; for shows and movies its output says what it did ([MoveStatus]), for music its exit code (0 placed, 2 placed and to be renamed, 3 left to Denkeeper)",
                     Kind::Text,
                 ),
                 setting(

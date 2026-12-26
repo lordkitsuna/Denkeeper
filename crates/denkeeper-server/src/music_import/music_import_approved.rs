@@ -16,7 +16,7 @@ use denkeeper_db::music::{
 };
 use denkeeper_db::sqlx::{self, Acquire, PgPool};
 use denkeeper_notifications::{Event, NoticeDownload};
-use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
+use denkeeper_organizer::track_file_name_builder::{MusicNamingConfig, NamingTrack};
 use denkeeper_parser::music_title_parser::ParsedAlbumInfo;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::CustomFormat;
@@ -26,13 +26,16 @@ use serde_json::{Map, Value};
 
 use crate::import::file_attributes::after_placing;
 use crate::import::recycle_bin::recycle_file;
+use crate::import::script_import::{self, ScriptDecision};
 use crate::import::transfer::{self, Mode, Staged};
+use crate::music_import::audio_tag::{MediaInfo, read_audio_tag};
 use crate::music_import::music_extras::{
     TrackExtrasSource, import_track_extras, recycle_extras_of_deleted, recycle_music_extras,
 };
 use crate::music_import::music_import_decision::MusicImportDecision;
 use crate::music_import::track_file_deletion::record_deleted;
 use crate::music_import::track_naming::{TrackNaming, track_file_path};
+use crate::music_search::music_decision::track_file_formats;
 use crate::music_search::music_grab::{music_flag_bits, music_flag_names};
 use crate::music_search::music_release_search::music_profile;
 use crate::notifications::notice_builder;
@@ -493,6 +496,71 @@ async fn import_one(
         )
         .await));
     }
+    record.scene_name = file.scene_name.clone();
+    record.original_file_path = Some(original_file_path(
+        context
+            .options
+            .download
+            .and_then(|download| download.output_path),
+        context
+            .options
+            .folder
+            .map(|info| info.release_title.as_str()),
+        &file.path,
+    ));
+    // Lidarr's script import (D96): the script may place the file
+    // itself, and says so by its exit code.
+    if let Some(script) = script_import::configured(context.settings) {
+        let mode = transfer_mode(context.options, &source);
+        // Lidarr's `TrackFolderCreatedEvent`: the folders that weren't
+        // there before the script.
+        let missing_folders: Vec<PathBuf> = {
+            let mut folders = vec![artist_path.clone()];
+            folders.extend(destination.parent().map(Path::to_path_buf));
+            folders.dedup();
+            tokio::task::spawn_blocking(move || {
+                folders.retain(|folder| !folder.is_dir());
+                folders
+            })
+            .await
+            .unwrap_or_default()
+        };
+        let environment = script_environment(
+            pool,
+            context,
+            &naming,
+            decision,
+            &record,
+            &destination,
+            mode,
+        )
+        .await?;
+        let ran = script_import::run_by_exit_code_in_background(
+            script,
+            source.clone(),
+            destination.clone(),
+            environment,
+        )
+        .await;
+        match ran {
+            Ok(ScriptDecision::DeferMove) => {}
+            Ok(decided) => {
+                let scripted = ScriptedTrack {
+                    decision: decided,
+                    naming: &naming,
+                    album_id,
+                    artist_path: &artist_path,
+                    source: &source,
+                    destination: &destination,
+                    mode,
+                    old_files: &old_files,
+                    missing_folders,
+                };
+                return import_scripted(pool, loaded, context, decision, record, scripted).await;
+            }
+            Err(error) => return Ok(Err(error)),
+        }
+    }
     let placed = Staged::stage(
         &artist_path,
         &source,
@@ -514,18 +582,6 @@ async fn import_one(
         }
     };
     record.path = destination.to_string_lossy().into_owned();
-    record.scene_name = file.scene_name.clone();
-    record.original_file_path = Some(original_file_path(
-        context
-            .options
-            .download
-            .and_then(|download| download.output_path),
-        context
-            .options
-            .folder
-            .map(|info| info.release_title.as_str()),
-        &file.path,
-    ));
     let (file_id, old_extras, transaction) = staged
         .recorded(record_import(pool, context, decision, &record, &old_files))
         .await?;
@@ -587,49 +643,389 @@ async fn import_one(
         .await
     };
     if finished.is_ok() {
-        // Lidarr's file date is the album's release date.
-        let release_date = naming
-            .release_date
-            .map(|date| date.and_time(NaiveTime::MIN).and_utc());
-        let made_artist_folder = made_folders.contains(&artist_path);
-        let made_album_folder = destination.parent().is_some_and(|folder| {
-            folder != artist_path && made_folders.iter().any(|made| made == folder)
-        });
-        let settings = context.settings.clone();
-        let placed = destination.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            after_placing(&settings, &placed, release_date, &made_folders);
-        })
-        .await;
-        // Lidarr's `UpgradeTrackFile` tags a new download once moved.
-        write_tags_after_import(pool, file_id, true).await;
-        if let Some(artist_id) = decision.artist_id {
-            let extras = TrackExtrasSource {
-                artist_id,
-                artist_path: artist_path.clone(),
-                album_id: record.album_id,
-                track_file_id: file_id,
-                track_file_path: destination,
-                source,
-                read_only: mode != Mode::Move,
-            };
-            if let Err(error) = import_track_extras(pool, context.settings, extras).await {
-                tracing::warn!(%error, "extra files of an imported track not recorded");
-            }
-            if let Err(error) = crate::metadata_files::music_writer::write_imported_track(
-                pool,
-                artist_id,
-                file_id,
-                made_artist_folder,
-                made_album_folder,
-            )
-            .await
-            {
-                tracing::warn!(%error, "metadata files of an imported track not written");
-            }
-        }
+        let recorded = Recorded {
+            file_id,
+            naming: &naming,
+            artist_path: &artist_path,
+            album_id: record.album_id,
+            path: destination,
+            source,
+            mode,
+            made_folders,
+        };
+        after_recorded(pool, context, decision, recorded).await;
     }
     Ok(Ok(file_id))
+}
+
+/// A track file placed and recorded, for [`after_recorded`].
+struct Recorded<'a> {
+    file_id: i32,
+    naming: &'a ReleaseNaming,
+    artist_path: &'a Path,
+    album_id: Option<i32>,
+    /// Where the file is now.
+    path: PathBuf,
+    /// Where it came from.
+    source: PathBuf,
+    mode: Mode,
+    /// The folders the import made.
+    made_folders: Vec<PathBuf>,
+}
+
+/// What follows a placed and recorded track file: its date (the album's
+/// release date, as Lidarr's) and permissions (D93), its tags, its extras
+/// and the metadata files. Failures are logged; the import stands.
+async fn after_recorded(
+    pool: &PgPool,
+    context: &Context<'_>,
+    decision: &MusicImportDecision,
+    recorded: Recorded<'_>,
+) {
+    let Recorded {
+        file_id,
+        naming,
+        artist_path,
+        album_id,
+        path,
+        source,
+        mode,
+        made_folders,
+    } = recorded;
+    let release_date = naming
+        .release_date
+        .map(|date| date.and_time(NaiveTime::MIN).and_utc());
+    let made_artist_folder = made_folders.iter().any(|made| made == artist_path);
+    let made_album_folder = path.parent().is_some_and(|folder| {
+        folder != artist_path && made_folders.iter().any(|made| made == folder)
+    });
+    let settings = context.settings.clone();
+    let placed = path.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        after_placing(&settings, &placed, release_date, &made_folders);
+    })
+    .await;
+    // Lidarr's `UpgradeTrackFile` tags a new download once moved.
+    write_tags_after_import(pool, file_id, true).await;
+    let Some(artist_id) = decision.artist_id else {
+        return;
+    };
+    let extras = TrackExtrasSource {
+        artist_id,
+        artist_path: artist_path.to_path_buf(),
+        album_id,
+        track_file_id: file_id,
+        track_file_path: path,
+        source,
+        read_only: mode != Mode::Move,
+    };
+    if let Err(error) = import_track_extras(pool, context.settings, extras).await {
+        tracing::warn!(%error, "extra files of an imported track not recorded");
+    }
+    if let Err(error) = crate::metadata_files::music_writer::write_imported_track(
+        pool,
+        artist_id,
+        file_id,
+        made_artist_folder,
+        made_album_folder,
+    )
+    .await
+    {
+        tracing::warn!(%error, "metadata files of an imported track not written");
+    }
+}
+
+/// What the import script did with a track file, for
+/// [`import_scripted`].
+struct ScriptedTrack<'a> {
+    /// `MoveComplete` or `RenameRequested`.
+    decision: ScriptDecision,
+    naming: &'a ReleaseNaming,
+    album_id: i32,
+    artist_path: &'a Path,
+    source: &'a Path,
+    /// Where the script was told to put the file.
+    destination: &'a Path,
+    mode: Mode,
+    /// The files the import replaces.
+    old_files: &'a [TrackFileRow],
+    /// The artist's and album's folders that weren't there before the
+    /// script ran.
+    missing_folders: Vec<PathBuf>,
+}
+
+/// Lidarr's script import once the script placed the file at its
+/// destination (exit code 0), or placed it and asked for it to be named
+/// again (2): its media info is read again, as the file may have
+/// changed (a transcode), and it takes the name the settings then give.
+/// Then it is recorded as any import and the files it replaces are
+/// recycled; the source is the script's.
+async fn import_scripted(
+    pool: &PgPool,
+    loaded: &mut Loaded,
+    context: &Context<'_>,
+    decision: &MusicImportDecision,
+    mut record: NewTrackFile,
+    scripted: ScriptedTrack<'_>,
+) -> Result<Result<i32, String>, sqlx::Error> {
+    let mut placed = scripted.destination.to_path_buf();
+    if scripted.decision == ScriptDecision::RenameRequested {
+        let reading = placed.clone();
+        let tag = tokio::task::spawn_blocking(move || read_audio_tag(&reading)).await;
+        if let Some(tag) = tag.ok().filter(|tag| tag.is_valid) {
+            record.media_info = tag.media_info.to_json();
+        }
+        let renamed = destination(context, scripted.naming, decision, &record);
+        if let Some(renamed) = renamed.filter(|renamed| *renamed != placed) {
+            let (from, to) = (placed.clone(), renamed.clone());
+            let moved = tokio::task::spawn_blocking(move || {
+                // Nothing else may be at the new name (Lidarr's
+                // `DestinationAlreadyExistsException`).
+                if std::fs::symlink_metadata(&to).is_ok() {
+                    return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+                }
+                transfer::place(&from, &to, Mode::Move)
+                    .and_then(|temporary| transfer::finish(&temporary, &to, &from, Mode::Move))
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+            if let Err(error) = moved {
+                return Ok(Err(format!(
+                    "Couldn't rename {} to {}: {error}",
+                    placed.display(),
+                    renamed.display()
+                )));
+            }
+            placed = renamed;
+        }
+    }
+    // A script that said it placed the file but left none: nothing to
+    // record.
+    let (exists, made_folders) = {
+        let (check, mut made) = (placed.clone(), scripted.missing_folders);
+        tokio::task::spawn_blocking(move || {
+            made.retain(|folder| folder.is_dir());
+            (check.is_file(), made)
+        })
+        .await
+        .unwrap_or_default()
+    };
+    if !exists {
+        return Ok(Err(format!(
+            "Script didn't place the file at {}",
+            placed.display()
+        )));
+    }
+    record.path = placed.to_string_lossy().into_owned();
+    let (file_id, old_extras, transaction) =
+        record_import(pool, context, decision, &record, scripted.old_files).await?;
+    transaction.commit().await?;
+    loaded
+        .replaced
+        .entry(scripted.album_id)
+        .or_default()
+        .extend(scripted.old_files.iter().cloned());
+    // The replaced files, unless the script put the new one in their
+    // place, go to the recycle bin with their extras.
+    let parent = scripted
+        .artist_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let old_paths: Vec<PathBuf> = scripted
+        .old_files
+        .iter()
+        .map(|old| PathBuf::from(&old.path))
+        .filter(|old| *old != placed)
+        .collect();
+    let bin = context.settings.recycle_bin.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        recycle_music_extras(&bin, &old_extras);
+        for old in old_paths.iter().filter(|old| old.is_file()) {
+            let folder = old.parent().unwrap_or(Path::new(""));
+            let subfolder = recycle_subfolder(folder, &parent);
+            if let Err(error) = recycle_file(&bin, old, &subfolder) {
+                tracing::warn!(path = %old.display(), %error, "replaced track file not deleted");
+            }
+        }
+    })
+    .await;
+    let recorded = Recorded {
+        file_id,
+        naming: scripted.naming,
+        artist_path: scripted.artist_path,
+        album_id: record.album_id,
+        path: placed,
+        source: scripted.source.to_path_buf(),
+        mode: scripted.mode,
+        made_folders,
+    };
+    after_recorded(pool, context, decision, recorded).await;
+    Ok(Ok(file_id))
+}
+
+/// Lidarr's `ImportScriptService.TryImport` environment (`Lidarr_*`).
+/// Lidarr passes it no download, so its `Lidarr_Download_*` are always
+/// empty there; they name the download here. Track numbers are the
+/// absolute ones; the album's genres are empty, as MusicBrainz gives
+/// albums none.
+async fn script_environment(
+    pool: &PgPool,
+    context: &Context<'_>,
+    naming: &ReleaseNaming,
+    decision: &MusicImportDecision,
+    record: &NewTrackFile,
+    destination: &Path,
+    mode: Mode,
+) -> Result<Vec<(String, String)>, sqlx::Error> {
+    let file = &decision.file;
+    let mut connection = pool.acquire().await?;
+    let notice = notice_builder::artist_notice(
+        &mut connection,
+        Event::Download,
+        naming.artist_id,
+        &[naming.album_id],
+    )
+    .await?;
+    drop(connection);
+    let tags = notice.artist.map(|artist| artist.tags).unwrap_or_default();
+    let application_url = script_import::application_url(pool).await?;
+    let tracks: Vec<(i32, &NamingTrack)> = decision
+        .track_ids
+        .iter()
+        .filter_map(|id| {
+            naming
+                .tracks
+                .iter()
+                .find(|(track, _)| track == id)
+                .map(|(_, track)| (*id, track))
+        })
+        .collect();
+    let track_ids: Vec<String> = tracks.iter().map(|(id, _)| id.to_string()).collect();
+    let numbers: Vec<String> = tracks
+        .iter()
+        .map(|(_, track)| track.absolute_track_number.to_string())
+        .collect();
+    let titles: Vec<&str> = tracks
+        .iter()
+        .map(|(_, track)| track.title.as_str())
+        .collect();
+    let formats: Vec<String> = match context.profile {
+        Some(profile) => {
+            let row = as_row(record, file.scene_name.clone());
+            let (matched, _) = track_file_formats(profile, context.formats, &row);
+            matched.into_iter().map(|(_, name)| name).collect()
+        }
+        None => Vec::new(),
+    };
+    let download = context.options.download;
+    let mut environment = vec![
+        ("Lidarr_SourcePath", file.path.clone()),
+        (
+            "Lidarr_DestinationPath",
+            destination.to_string_lossy().into_owned(),
+        ),
+        (
+            "Lidarr_InstanceName",
+            crate::notifications::delivery::INSTANCE_NAME.to_owned(),
+        ),
+        ("Lidarr_ApplicationUrl", application_url),
+        (
+            "Lidarr_TransferMode",
+            script_import::transfer_mode_name(mode).to_owned(),
+        ),
+        ("Lidarr_Artist_Id", naming.artist_id.to_string()),
+        ("Lidarr_Artist_Name", naming.artist.name.clone()),
+        ("Lidarr_Artist_Path", naming.artist_path.clone()),
+        (
+            "Lidarr_Artist_MBId",
+            naming.artist.foreign_artist_id.clone(),
+        ),
+        ("Lidarr_Artist_Tags", tags.join("|")),
+        ("Lidarr_Album_Id", naming.album_id.to_string()),
+        ("Lidarr_Album_Title", naming.album.title.clone()),
+        ("Lidarr_Album_MBId", naming.album.foreign_album_id.clone()),
+        (
+            "Lidarr_Album_ReleaseDate",
+            naming
+                .release_date
+                .map(|date| date.format("%Y-%m-%d").to_string())
+                .unwrap_or_default(),
+        ),
+        ("Lidarr_Album_Genres", naming.album.genres.join("|")),
+        ("Lidarr_TrackFile_TrackCount", tracks.len().to_string()),
+        ("Lidarr_TrackFile_TrackIds", track_ids.join(",")),
+        ("Lidarr_TrackFile_TrackNumbers", numbers.join(",")),
+        ("Lidarr_TrackFile_TrackTitles", titles.join("|")),
+        (
+            "Lidarr_TrackFile_Quality",
+            file.quality.quality.name.to_owned(),
+        ),
+        (
+            "Lidarr_TrackFile_QualityVersion",
+            file.quality.revision.version.to_string(),
+        ),
+        (
+            "Lidarr_TrackFile_ReleaseGroup",
+            file.release_group.clone().unwrap_or_default(),
+        ),
+        (
+            "Lidarr_TrackFile_SceneName",
+            file.scene_name.clone().unwrap_or_default(),
+        ),
+        (
+            "Lidarr_Download_Client",
+            download
+                .and_then(|download| download.client_name)
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+        (
+            "Lidarr_Download_Client_Type",
+            download
+                .and_then(|download| download.client_type)
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+        (
+            "Lidarr_Download_Id",
+            download
+                .map(|download| download.download_id)
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+    ];
+    // Lidarr's audio-only media info, when the file's was read.
+    let media = &file.media_info;
+    if *media != MediaInfo::default() {
+        environment.extend([
+            (
+                "Lidarr_TrackFile_MediaInfo_AudioChannels",
+                media.audio_channels.to_string(),
+            ),
+            (
+                "Lidarr_TrackFile_MediaInfo_AudioCodec",
+                media.audio_format.clone().unwrap_or_default(),
+            ),
+            (
+                "Lidarr_TrackFile_MediaInfo_AudioBitRate",
+                media.audio_bitrate.to_string(),
+            ),
+            (
+                "Lidarr_TrackFile_MediaInfo_AudioSampleRate",
+                media.audio_sample_rate.to_string(),
+            ),
+            (
+                "Lidarr_TrackFile_MediaInfo_BitsPerSample",
+                media.audio_bits.to_string(),
+            ),
+        ]);
+    }
+    environment.push(("Lidarr_TrackFile_CustomFormat", formats.join("|")));
+    Ok(environment
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect())
 }
 
 /// The file's place by the naming settings (Lidarr's `BuildTrackFilePath`
