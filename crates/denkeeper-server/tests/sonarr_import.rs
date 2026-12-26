@@ -342,6 +342,20 @@ async fn series_come_over_with_monitoring_and_files(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(count, 2);
+
+    // Each added series' refresh is queued, as for any added series (D35),
+    // once: the second run added nothing.
+    let refreshed: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT body -> 'seriesIds' FROM commands WHERE name = 'RefreshSeries' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(refreshed.len(), 2, "one per series: {refreshed:?}");
+    assert!(
+        refreshed.contains(&json!([kim])),
+        "Kim Possible's refresh: {refreshed:?}"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

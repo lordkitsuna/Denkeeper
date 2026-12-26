@@ -418,6 +418,18 @@ async fn add_series(
             "; rescan it to pick up the other {left} from disk"
         ));
     }
+    // The rest of an added series' first refresh (covers, scene
+    // numbering, auto tags, metadata files and the rescan), as Sonarr's
+    // `SeriesAddedHandler` queues it and the Radarr and Lidarr imports
+    // do; queued once its episodes and files are in, so the worker's
+    // refresh and scan can't race the matching above.
+    let refresh = crate::movie_collections::queued(
+        "RefreshSeries",
+        serde_json::json!({"seriesIds": [series_id], "isNewSeries": true}),
+    );
+    denkeeper_db::commands::push(pool, &refresh)
+        .await
+        .map_err(database)?;
     log.done(line);
     Ok(())
 }
