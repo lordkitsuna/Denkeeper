@@ -200,7 +200,9 @@ pub async fn load_artist_in(
         .ok_or(sqlx::Error::RowNotFound)?;
     let release_profiles = shared.release_profiles.clone();
     let media = &shared.media;
-    let free_space = if media.skip_free_space_check_when_grabbing {
+    // Lidarr's `FreeSpaceSpecification` reads the importing switch; the
+    // grabbing one is Sonarr's alone.
+    let free_space = if media.skip_free_space_check_when_importing {
         None
     } else {
         let path = row.path.clone();

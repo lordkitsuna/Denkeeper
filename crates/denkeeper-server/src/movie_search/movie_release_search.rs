@@ -313,7 +313,9 @@ impl MovieBase {
             .cloned()
             .ok_or(sqlx::Error::RowNotFound)?;
         let media = &shared.media;
-        let free_space = if media.skip_free_space_check_when_grabbing || row.path.is_empty() {
+        // Radarr's `FreeSpaceSpecification` reads the importing switch;
+        // the grabbing one is Sonarr's alone.
+        let free_space = if media.skip_free_space_check_when_importing || row.path.is_empty() {
             None
         } else {
             let path = row.path.clone();

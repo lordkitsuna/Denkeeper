@@ -6335,18 +6335,14 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     .await
     .unwrap();
 
-    // The test folder's disk may be nearly full; that check has its own tests.
-    let mut media = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+    // Radarr's `FreeSpaceSpecification` reads the importing switch: with
+    // it on, a minimum no disk has rejects nothing.
+    let mut media = send(&app, "GET", "/api/v3/config/mediamanagement", None)
         .await
         .body;
-    media["skipFreeSpaceCheckWhenGrabbing"] = json!(true);
-    let saved = send(
-        &app,
-        "PUT",
-        "/api/v5/settings/mediamanagement/1",
-        Some(media),
-    )
-    .await;
+    media["skipFreeSpaceCheckWhenImporting"] = json!(true);
+    media["minimumFreeSpaceWhenImporting"] = json!(2_000_000_000);
+    let saved = send(&app, "PUT", "/api/v3/config/mediamanagement/1", Some(media)).await;
     assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
 
     let found = send(
