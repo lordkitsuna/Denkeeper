@@ -67,6 +67,9 @@ async fn grab_best(
                 tracing::warn!(%title, %message, "release not available");
             }
             Err(GrabError::Database(error)) => return Err(error),
+            // Dry run (D178): planned, not sent; taken for this pass, as
+            // the series versions' search takes it.
+            Err(GrabError::Planned) => return Ok(false),
             Err(error) => {
                 tracing::warn!(%title, %error, version = %version.name, "version's release not grabbed");
                 return Ok(false);

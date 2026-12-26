@@ -2223,8 +2223,13 @@ decision as a `ReleaseResource`.
 - A named download client takes the grab (`process_decisions` gains the
   choice); history records `releaseSource` `ReleasePush`. One push is
   judged at a time (upstream's `PushLock`).
-- A release from an indexer Sonarr doesn't have keeps its name and
-  upstream's default priority (25), no tags. Upstream holds such a
+- A release from an indexer Sonarr doesn't have keeps its name, with
+  priority 0 and no tags. (This said "upstream's default priority (25)"
+  until 2026-12-25; that is a configured indexer's default. Upstream's
+  push never sets `IndexerPriority`, so it is 0, as Denkeeper's movie and
+  music pushes had it.) A push whose indexer is found takes that
+  indexer's priority in all three libraries, where upstream leaves 0: a
+  known indexer's releases then rank as its own feed's do. Upstream holds such a
   release with `IndexerId` 0, so migration 47 lets `pending_releases`
   hold one with no indexer; its name is kept in the stored release, and
   it is judged again with the next RSS sync like any held release.

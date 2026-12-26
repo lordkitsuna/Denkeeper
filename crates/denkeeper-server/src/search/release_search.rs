@@ -682,14 +682,15 @@ impl Source {
     }
 
     /// A pushed release's source when its indexer isn't one Sonarr has
-    /// (upstream's `IndexerId` 0): upstream's default priority, no tags
+    /// (upstream's `IndexerId` 0): priority 0, as upstream's push leaves
+    /// `IndexerPriority` and as the movie and music pushes do; no tags
     /// (D76).
     #[must_use]
     pub fn pushed(name: &str) -> Self {
         Self {
             id: 0,
             name: name.to_owned(),
-            priority: 25,
+            priority: 0,
             minimum_seeders: None,
             tags: Vec::new(),
             season_search_maximum_single_episode_age: 0,
