@@ -3,14 +3,18 @@
 //! (it doesn't hold the download back) or rejected (it needs the user).
 
 use std::cmp::Ordering;
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 
+use denkeeper_db::library::SeriesType;
 use denkeeper_db::library::{EpisodeView, StoredFile};
 use denkeeper_matching::episode_match::{MatchedEpisode, match_episodes};
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::quality::{Quality, QualityModel};
 use denkeeper_parser::title_parser::parse_path;
+use denkeeper_parser::title_parser::parse_season_folder;
+use denkeeper_parser::title_parser::parse_title;
 use denkeeper_profiles::custom_format::FormatInput;
 
 use crate::import::media_files::{FoundFile, is_sample};
@@ -63,6 +67,9 @@ pub struct ImportContext<'a> {
     /// The download's title, parsed: the fallback for a single file whose
     /// own name says too little, and the multi-season check.
     pub download: Option<&'a ParsedEpisodeInfo>,
+    /// The name of the folder the files are in, parsed (upstream's
+    /// `FolderEpisodeInfo`); `None` for a download that is a single file.
+    pub folder: Option<&'a ParsedEpisodeInfo>,
     /// The download holds one video file.
     pub single_file: bool,
     /// Bytes free where the series lives; `None` when unknown.
@@ -192,6 +199,7 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
         &file,
         &Candidate {
             parsed: &parsed,
+            file_info: own.as_ref(),
             episode_ids: &episode_ids,
             quality: &quality,
             format_score,
@@ -257,6 +265,7 @@ pub fn decide_chosen(
         &file,
         &Candidate {
             parsed: &parsed,
+            file_info: Some(&parsed),
             episode_ids,
             quality: &quality,
             format_score,
@@ -287,7 +296,7 @@ pub fn decide_chosen(
 /// whether the rejection is temporary (`RejectionType`).
 #[must_use]
 pub fn rejection_reason(message: &str) -> (&'static str, bool) {
-    const REASONS: [(&str, &str, bool); 19] = [
+    const REASONS: [(&str, &str, bool); 20] = [
         (
             "Episode does not have a title and recently aired",
             "titleMissing",
@@ -316,6 +325,7 @@ pub fn rejection_reason(message: &str) -> (&'static str, bool) {
             "multiSeason",
             false,
         ),
+        ("File is in a season", "multiSeason", false),
         (
             "Episode file on disk contains more episodes",
             "existingFileHasMoreEpisodes",
@@ -360,12 +370,16 @@ pub fn rejection_reason(message: &str) -> (&'static str, bool) {
 /// What a file is taken to be, for [`judge_file`].
 struct Candidate<'a> {
     parsed: &'a ParsedEpisodeInfo,
+    /// The file's own path, parsed (upstream's `FileEpisodeInfo`): not the
+    /// download's title `parsed` may have fallen back on.
+    file_info: Option<&'a ParsedEpisodeInfo>,
     episode_ids: &'a [i32],
     quality: &'a QualityModel,
     format_score: i32,
     /// It holds a special (season 0).
     special: bool,
-    /// The user picked the episodes: no multi-season check.
+    /// The user picked the episodes: no multi-season check (upstream's
+    /// `ReprocessItem` drops the `MultiSeason` rejections).
     chosen: bool,
 }
 
@@ -373,6 +387,7 @@ struct Candidate<'a> {
 fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candidate<'_>) -> Outcome {
     let Candidate {
         parsed,
+        file_info,
         episode_ids,
         quality,
         format_score,
@@ -387,14 +402,16 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
                 .to_owned(),
         );
     }
-    let multi_season = context
-        .download
-        .is_some_and(ParsedEpisodeInfo::is_multi_season);
-    if !chosen && multi_season && parsed.season_numbers.is_empty() && !parsed.is_daily() {
-        return rejected(
-            "Unable to determine season of file in multi-season pack. Review file name or manually import"
-                .to_owned(),
-        );
+    let episodes: Vec<&EpisodeView> = episode_ids
+        .iter()
+        .filter_map(|id| judge.episodes.get(id))
+        .collect();
+    if !chosen
+        && in_multi_season_pack(context.download, context.folder)
+        && let Some(reason) =
+            multi_season_rejection(file_info, judge.info.series_type, &file.path, &episodes)
+    {
+        return rejected(reason);
     }
     if !context.grabbed_episode_ids.is_empty() {
         let unexpected: Vec<String> = episode_ids
@@ -476,6 +493,90 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
     Outcome::Approved
 }
 
+/// Upstream's `MultiSeasonPackSpecification.MaxFolderDepth`: how many
+/// folders above a file are read for its season.
+const MAX_FOLDER_DEPTH: usize = 3;
+
+/// The download's title or its folder's name spans several seasons
+/// (upstream's `MultiSeasonPackSpecification`).
+fn in_multi_season_pack(
+    download: Option<&ParsedEpisodeInfo>,
+    folder: Option<&ParsedEpisodeInfo>,
+) -> bool {
+    download.is_some_and(ParsedEpisodeInfo::is_multi_season)
+        || folder.is_some_and(ParsedEpisodeInfo::is_multi_season)
+}
+
+/// Upstream's `MultiSeasonPackSpecification`, for a file of a multi-season
+/// pack: its own name (`file_info`) must say its season (a date does, an
+/// absolute number does for anime), and an absolute-only file in a season
+/// folder must be matched to `episodes` of that season, in the display
+/// numbering or the scene one. Packs often restart absolute numbering each
+/// season, so the folder is the only hint of the season.
+fn multi_season_rejection(
+    file_info: Option<&ParsedEpisodeInfo>,
+    series_type: SeriesType,
+    path: &Path,
+    episodes: &[&EpisodeView],
+) -> Option<String> {
+    let Some(file_info) = file_info.filter(|info| has_own_season(info, series_type)) else {
+        return Some(
+            "Unable to determine season of file in multi-season pack. Review file name or manually import"
+                .to_owned(),
+        );
+    };
+    if !is_absolute_only(file_info) {
+        return None;
+    }
+    let season = folder_season(path)?;
+    if episodes.iter().all(|episode| {
+        episode.season_number == season || episode.scene_season_number == Some(season)
+    }) {
+        return None;
+    }
+    Some(format!(
+        "File is in a season {season} folder, but its absolute episode number maps to a different season. Manually import"
+    ))
+}
+
+/// Upstream's `HasOwnSeason`: a mini series' season 1 is only assumed.
+fn has_own_season(info: &ParsedEpisodeInfo, series_type: SeriesType) -> bool {
+    if info.is_daily() {
+        return true;
+    }
+    if is_absolute_only(info) {
+        return series_type == SeriesType::Anime;
+    }
+    !info.season_numbers.is_empty() && !info.is_mini_series
+}
+
+fn is_absolute_only(info: &ParsedEpisodeInfo) -> bool {
+    info.is_absolute_numbering() && info.episode_numbers.is_empty()
+}
+
+/// Upstream's `GetFolderSeason`: the season of the nearest of the file's
+/// [`MAX_FOLDER_DEPTH`] folders named for one, stopping at the pack's own
+/// folder (one whose name spans several seasons): anything above it is
+/// unrelated to the file.
+fn folder_season(path: &Path) -> Option<i32> {
+    for folder in path.ancestors().skip(1).take(MAX_FOLDER_DEPTH) {
+        let Some(name) = folder.file_name() else {
+            continue;
+        };
+        let name = name.to_string_lossy();
+        if name.trim().is_empty() {
+            continue;
+        }
+        if let Some(season) = parse_season_folder(&name) {
+            return Some(season);
+        }
+        if parse_title(&name).is_some_and(|parsed| parsed.is_multi_season()) {
+            return None;
+        }
+    }
+    None
+}
+
 /// Upstream's `EpisodeTitleSpecification`: while the naming format names
 /// the episode title, an episode that aired in the last 48 hours (or has
 /// no air time) without a title, or titled "TBA", isn't imported yet.
@@ -540,6 +641,189 @@ fn episode_title_missing(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Upstream's fixtures' multi-season pack.
+    const PACK: &str = "Series.Title.S01-S03.1080p.BluRay.x264-RlsGrp";
+
+    fn parsed(title: &str) -> ParsedEpisodeInfo {
+        parse_title(title).unwrap_or_else(|| panic!("{title} doesn't parse"))
+    }
+
+    fn episode(id: i32, season: i32, number: i32) -> EpisodeView {
+        EpisodeView {
+            id,
+            series_id: 1,
+            title: None,
+            overview: None,
+            air_date: None,
+            air_date_utc: None,
+            runtime: None,
+            finale_type: None,
+            monitored: true,
+            last_search_time: None,
+            season_number: season,
+            episode_number: number,
+            absolute_number: None,
+            tvdb_id: None,
+            tmdb_id: None,
+            episode_file_id: None,
+            images: serde_json::Value::Array(Vec::new()),
+            ratings: None,
+            scene_season_number: None,
+            scene_episode_number: None,
+            scene_absolute_number: None,
+            unverified_scene_numbering: false,
+        }
+    }
+
+    /// The multi-season check for a file at `path` whose own name is
+    /// `file_name` (upstream's `GivenFileName`), matched to `episodes`.
+    fn multi_season(
+        file_name: &str,
+        series_type: SeriesType,
+        path: &str,
+        episodes: &[EpisodeView],
+    ) -> Option<String> {
+        let file_info = parse_title(file_name);
+        let episodes: Vec<&EpisodeView> = episodes.iter().collect();
+        multi_season_rejection(file_info.as_ref(), series_type, Path::new(path), &episodes)
+    }
+
+    #[test]
+    fn a_multi_season_pack_is_the_downloads_or_the_folders() {
+        let pack = parsed(PACK);
+        let one_season = parsed("Series.Title.S01.1080p.BluRay.x264-RlsGrp");
+        assert!(
+            !in_multi_season_pack(Some(&one_season), None),
+            "a one-season download isn't a multi-season pack"
+        );
+        assert!(
+            in_multi_season_pack(Some(&pack), None),
+            "the download's title spans seasons"
+        );
+        assert!(
+            in_multi_season_pack(None, Some(&pack)),
+            "the folder's name spans seasons"
+        );
+        assert!(!in_multi_season_pack(None, None), "nothing known, no pack");
+    }
+
+    #[test]
+    fn a_file_of_a_multi_season_pack_needs_its_own_season() {
+        let path = "/Test/Series.Title.S01-S03/Series.Title.S02E05.mkv";
+        assert_eq!(
+            multi_season(
+                "Series.Title.S02E05.1080p.BluRay.x264-RlsGrp",
+                SeriesType::Standard,
+                path,
+                &[episode(25, 2, 5)],
+            ),
+            None,
+            "the file names its season"
+        );
+        let unparsed = multi_season_rejection(None, SeriesType::Standard, Path::new(path), &[]);
+        assert_eq!(
+            unparsed.as_deref().map(rejection_reason),
+            Some(("multiSeason", false)),
+            "a file whose name doesn't parse has no season: {unparsed:?}"
+        );
+        let mini = "Series.Title.E05.1080p.BluRay.x264-RlsGrp";
+        assert!(
+            parsed(mini).is_mini_series,
+            "{mini} is read as a mini series"
+        );
+        let assumed = multi_season(mini, SeriesType::Standard, path, &[episode(15, 1, 5)]);
+        assert_eq!(
+            assumed.as_deref(),
+            Some(
+                "Unable to determine season of file in multi-season pack. Review file name or manually import"
+            ),
+            "a mini series' season 1 is only assumed"
+        );
+        assert_eq!(
+            multi_season(
+                "Series.Title.2024.03.05.1080p.WEB-DL.x264-RlsGrp",
+                SeriesType::Daily,
+                path,
+                &[],
+            ),
+            None,
+            "a date says the season"
+        );
+    }
+
+    #[test]
+    fn an_absolute_number_is_a_season_only_for_anime() {
+        let path = "/Test/Series.Title.S01-S03/[RlsGrp] Series Title - 05 [1080p].mkv";
+        let name = "[RlsGrp] Series Title - 05 [1080p]";
+        let standard = multi_season(name, SeriesType::Standard, path, &[episode(15, 1, 5)]);
+        assert!(
+            standard.is_some(),
+            "a standard series' absolute-numbered file has no season"
+        );
+        assert_eq!(
+            multi_season(name, SeriesType::Anime, path, &[episode(15, 1, 5)]),
+            None,
+            "an anime file's absolute number places it"
+        );
+    }
+
+    #[test]
+    fn an_absolute_numbered_anime_file_must_map_to_its_season_folder() {
+        for path in [
+            "/Test/Series.Title.S01-S03/[RlsGrp] Series Title S2 [BD 1080p]/[RlsGrp] Series Title - 05 [1080p].mkv",
+            "/Test/Series.Title.S01-S03/Season 2/[RlsGrp] Series Title - 05 [1080p].mkv",
+            "/Test/Series.Title.S01-S03/Season 2/Disc 1/[RlsGrp] Series Title - 05 [1080p].mkv",
+        ] {
+            let found = multi_season(
+                "[RlsGrp] Series Title - 05 [1080p]",
+                SeriesType::Anime,
+                path,
+                &[episode(15, 1, 5)],
+            );
+            assert_eq!(
+                found.as_deref(),
+                Some(
+                    "File is in a season 2 folder, but its absolute episode number maps to a different season. Manually import"
+                ),
+                "{path}"
+            );
+            assert_eq!(
+                found.as_deref().map(rejection_reason),
+                Some(("multiSeason", false)),
+                "{path}"
+            );
+        }
+        let in_season_2 =
+            "/Test/Series.Title.S01-S03/Season 2/[RlsGrp] Series Title - 17 [1080p].mkv";
+        let name = "[RlsGrp] Series Title - 17 [1080p]";
+        assert_eq!(
+            multi_season(name, SeriesType::Anime, in_season_2, &[episode(25, 2, 5)]),
+            None,
+            "mapped to the folder's season"
+        );
+        let mut scene = episode(117, 1, 17);
+        scene.scene_season_number = Some(2);
+        assert_eq!(
+            multi_season(name, SeriesType::Anime, in_season_2, &[scene]),
+            None,
+            "mapped to the folder's season in the scene numbering"
+        );
+    }
+
+    #[test]
+    fn no_season_folder_is_looked_for_above_the_pack() {
+        assert_eq!(
+            multi_season(
+                "[RlsGrp] Series Title - 05 [1080p]",
+                SeriesType::Anime,
+                "/Season 2/Series.Title.S01-S03/Disc 1/[RlsGrp] Series Title - 05 [1080p].mkv",
+                &[episode(15, 1, 5)],
+            ),
+            None,
+            "the pack's own folder ends the search"
+        );
+    }
 
     #[test]
     fn files_in_working_folders_are_still_unpacking() {

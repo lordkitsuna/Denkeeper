@@ -491,11 +491,13 @@ impl<'a> ManualImport<'a> {
             .into_iter()
             .filter(|file| !filter_existing || !existing.contains(&file.path))
             .collect();
+        let folder_info = folder_name.and_then(parse_title);
         let context = ImportContext {
             judge: &state.judge,
             files: &state.stored,
             grabbed_episode_ids: download.map_or(&[], |facts| &facts.grabbed_episode_ids),
             download: parsed,
+            folder: folder_info.as_ref(),
             single_file: files.len() == 1,
             free_space: state.free_space,
             minimum_free_space,
@@ -687,6 +689,7 @@ impl<'a> ManualImport<'a> {
                         .as_ref()
                         .map_or(&[], |facts| &facts.grabbed_episode_ids),
                     download: facts.as_ref().and_then(|facts| facts.parsed.as_ref()),
+                    folder: None,
                     single_file: true,
                     free_space: state.free_space,
                     minimum_free_space,
@@ -707,6 +710,7 @@ impl<'a> ManualImport<'a> {
                     .as_ref()
                     .map_or(&[], |facts| &facts.grabbed_episode_ids),
                 download: facts.as_ref().and_then(|facts| facts.parsed.as_ref()),
+                folder: None,
                 single_file: true,
                 free_space: state.free_space,
                 minimum_free_space,
@@ -905,6 +909,7 @@ impl ManualImport<'_> {
             files: stored_now,
             grabbed_episode_ids: &[],
             download: download_parsed.as_ref(),
+            folder: None,
             single_file: true,
             free_space: None,
             minimum_free_space: None,

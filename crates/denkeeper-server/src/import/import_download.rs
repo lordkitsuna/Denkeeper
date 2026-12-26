@@ -274,6 +274,13 @@ pub async fn import_download(
             .as_deref()
             .unwrap_or(&tracked.view.title),
     );
+    // Upstream's `FolderEpisodeInfo`: the download folder's name; none
+    // when the download is the file itself (its relative path is '').
+    let folder = found
+        .first()
+        .filter(|file| !file.relative_path.is_empty())
+        .and(root.file_name())
+        .and_then(|name| parse_title(&name.to_string_lossy()));
     let mut stored = stored_files(pool, series_id, version.as_ref()).await?;
     let free_space = free_space(&series_path);
     let single_file = found.len() == 1;
@@ -309,6 +316,7 @@ pub async fn import_download(
             files: &stored,
             grabbed_episode_ids: &grabbed_episode_ids,
             download: download.as_ref(),
+            folder: folder.as_ref(),
             single_file,
             free_space,
             indexer_flags: grabbed
