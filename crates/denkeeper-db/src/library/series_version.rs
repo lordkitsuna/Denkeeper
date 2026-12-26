@@ -39,6 +39,7 @@ pub struct EpisodeVersionFile {
     /// API v5 `QualityModel` and `Language` list, as `episode_files`.
     pub quality: Value,
     pub languages: Value,
+    pub date_added: DateTime<Utc>,
     pub episode_ids: Vec<i32>,
 }
 
@@ -243,7 +244,7 @@ pub async fn episode_version_files(
         r#"
         SELECT f.id, f.version_id, f.series_id, f.relative_path, f.size, f.release_group,
                f.scene_name, f.original_file_path, f.indexer_flags, f.indexer, f.quality,
-               f.languages,
+               f.languages, f.date_added,
                COALESCE(array_agg(DISTINCT c.episode_id) FILTER (WHERE c.episode_id IS NOT NULL),
                         '{}') AS "episode_ids!"
         FROM episode_version_files f

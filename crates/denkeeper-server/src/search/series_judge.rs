@@ -3,6 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use chrono::{DateTime, Utc};
+
 use denkeeper_db::blocklist::BlocklistEntry;
 use denkeeper_db::downloads::TrackedDownload;
 use denkeeper_db::history;
@@ -34,6 +36,8 @@ pub struct SeriesJudge {
     /// The season pack upgrade rule (D94).
     season_pack_upgrade: crate::media_settings::SeasonPackUpgrade,
     file_release_groups: HashMap<i32, String>,
+    /// When each episode file was added, by id.
+    file_dates: HashMap<i32, DateTime<Utc>>,
     queued: Vec<Queued>,
     /// The download ids, lowercase, of the series' downloads in the queue
     /// that are another version's (the main one's, for an extra
@@ -160,6 +164,7 @@ impl SeriesJudge {
                         languages: file.languages,
                         indexer_flags: file.indexer_flags,
                         indexer: file.indexer,
+                        date_added: file.date_added,
                     })
                     .collect()
             }
@@ -167,7 +172,9 @@ impl SeriesJudge {
         let mut file_qualities = HashMap::new();
         let mut file_release_groups = HashMap::new();
         let mut file_scores = HashMap::new();
+        let mut file_dates = HashMap::new();
         for file in files {
+            file_dates.insert(file.id, file.date_added);
             let quality = profile_specs::file_quality(&file.quality);
             let (_, score) = file_formats(&profile, &formats, &file, quality.as_ref(), original);
             file_scores.insert(file.id, score);
@@ -296,6 +303,7 @@ impl SeriesJudge {
             episodes,
             file_qualities,
             file_release_groups,
+            file_dates,
             queued,
             queued_elsewhere,
             history,
@@ -312,6 +320,7 @@ impl SeriesJudge {
             file_qualities: &self.file_qualities,
             file_release_groups: &self.file_release_groups,
             file_scores: &self.file_scores,
+            file_dates: &self.file_dates,
             queued: &self.queued,
             history: &self.history,
             propers: self.propers,

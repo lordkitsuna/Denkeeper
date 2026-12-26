@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT f.id, f.version_id, f.series_id, f.relative_path, f.size, f.release_group,\n               f.scene_name, f.original_file_path, f.indexer_flags, f.indexer, f.quality,\n               f.languages,\n               COALESCE(array_agg(DISTINCT c.episode_id) FILTER (WHERE c.episode_id IS NOT NULL),\n                        '{}') AS \"episode_ids!\"\n        FROM episode_version_files f\n        LEFT JOIN episode_version_file_coverage c ON c.file_id = f.id\n        WHERE f.series_id = $1 AND ($2::integer IS NULL OR f.version_id = $2)\n        GROUP BY f.id\n        ORDER BY f.relative_path\n        ",
+  "query": "\n        SELECT f.id, f.version_id, f.series_id, f.relative_path, f.size, f.release_group,\n               f.scene_name, f.original_file_path, f.indexer_flags, f.indexer, f.quality,\n               f.languages, f.date_added,\n               COALESCE(array_agg(DISTINCT c.episode_id) FILTER (WHERE c.episode_id IS NOT NULL),\n                        '{}') AS \"episode_ids!\"\n        FROM episode_version_files f\n        LEFT JOIN episode_version_file_coverage c ON c.file_id = f.id\n        WHERE f.series_id = $1 AND ($2::integer IS NULL OR f.version_id = $2)\n        GROUP BY f.id\n        ORDER BY f.relative_path\n        ",
   "describe": {
     "columns": [
       {
@@ -137,6 +137,17 @@
       },
       {
         "ordinal": 12,
+        "name": "date_added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "episode_version_files",
+            "name": "date_added"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
         "name": "episode_ids!",
         "type_info": "Int4Array",
         "origin": "Expression"
@@ -161,8 +172,9 @@
       true,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "b2805abd7bb0c6f99bf27818965113303463a65d6839fa4134f099073b6cb75d"
+  "hash": "0fddf61901831a7fe391274797d2c6d927992b548d6976da231acd39d70b1d77"
 }

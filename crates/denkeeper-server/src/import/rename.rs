@@ -104,6 +104,7 @@ impl SeriesFiles {
                         languages: file.languages,
                         indexer_flags: file.indexer_flags,
                         indexer: file.indexer,
+                        date_added: file.date_added,
                     },
                     file.episode_ids,
                 ))

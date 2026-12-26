@@ -306,6 +306,7 @@ mod tests {
             indexer: None,
             quality: json!({}),
             languages: json!([]),
+            date_added: chrono::Utc::now(),
             episode_ids: vec![1],
         };
         let files = [recorded];

@@ -1,7 +1,7 @@
 //! The decision engine's quality profile specifications (upstream's
 //! `QualityAllowedByProfile`, `AcceptableSize`, `UpgradeAllowed`,
-//! `UpgradeDisk`, `Queue`, `Repack` and `RssSync/History` specifications;
-//! D24, D25). Pure functions over what
+//! `UpgradeDisk`, `Queue`, `Repack`, `RssSync/History` and
+//! `RssSync/Proper` specifications; D24, D25). Pure functions over what
 //! the search loaded.
 
 use std::collections::{HashMap, HashSet};
@@ -41,6 +41,8 @@ pub struct SeriesFacts<'a> {
     pub file_release_groups: &'a HashMap<i32, String>,
     /// Custom format score by episode file id; 0 when absent.
     pub file_scores: &'a HashMap<i32, i32>,
+    /// When each episode file was added, by id.
+    pub file_dates: &'a HashMap<i32, DateTime<Utc>>,
     pub queued: &'a [Queued],
     /// Each episode's latest history event.
     pub history: &'a HashMap<i32, LatestEvent>,
@@ -72,7 +74,7 @@ pub struct Subject<'a> {
     /// The custom formats matched, by name, and their score in the profile.
     pub format_names: &'a [String],
     pub format_score: i32,
-    /// RSS sync: the history spec applies.
+    /// RSS sync: the history and proper specs apply.
     pub rss: bool,
     pub now: DateTime<Utc>,
 }
@@ -106,6 +108,7 @@ pub fn profile_rejections(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Vec
     failures.extend(repack(facts, subject, &episodes));
     if subject.rss {
         failures.extend(history(facts, subject));
+        failures.extend(proper(facts, subject, &episodes));
     }
     failures
 }
@@ -492,6 +495,31 @@ fn history(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
     None
 }
 
+/// Upstream's `RssSync/ProperSpecification` (RSS only): a proper of a
+/// file's quality only when propers are upgraded and the file was added
+/// in the last week. Searches don't check it.
+fn proper(
+    facts: &SeriesFacts<'_>,
+    subject: &Subject<'_>,
+    episodes: &[&EpisodeView],
+) -> Option<Failure> {
+    if facts.propers == ProperDownloadTypes::DoNotPrefer {
+        return None;
+    }
+    episodes
+        .iter()
+        .filter_map(|episode| episode.episode_file_id)
+        .find_map(|file_id| {
+            common_specs::proper_against(
+                facts.file_qualities.get(&file_id)?,
+                *facts.file_dates.get(&file_id)?,
+                subject.quality,
+                facts.propers,
+                subject.now,
+            )
+        })
+}
+
 /// A file's quality from `episode_files.quality` (upstream's `QualityModel`
 /// JSON: the quality as an object with `id` or as its id, and the revision).
 /// `None` when it can't be read.
@@ -564,9 +592,11 @@ mod tests {
         episodes: HashMap<i32, EpisodeView>,
         files: HashMap<i32, QualityModel>,
         groups: HashMap<i32, String>,
+        dates: HashMap<i32, DateTime<Utc>>,
         queued: Vec<Queued>,
         history: HashMap<i32, LatestEvent>,
         season_pack: crate::media_settings::SeasonPackUpgrade,
+        propers: ProperDownloadTypes,
     }
 
     impl World {
@@ -599,12 +629,14 @@ mod tests {
                     (11, model(Quality::BLURAY_720P, 1)),
                 ]),
                 groups: HashMap::from([(10, "GRP".to_owned())]),
+                dates: HashMap::from([(10, Utc::now()), (11, Utc::now())]),
                 queued: Vec::new(),
                 history: HashMap::new(),
                 season_pack: crate::media_settings::SeasonPackUpgrade {
                     mode: "All",
                     threshold: 100.0,
                 },
+                propers: ProperDownloadTypes::PreferAndUpgrade,
             }
         }
 
@@ -641,9 +673,10 @@ mod tests {
                 file_qualities: &self.files,
                 file_release_groups: &self.groups,
                 file_scores: &HashMap::new(),
+                file_dates: &self.dates,
                 queued: &self.queued,
                 history: &self.history,
-                propers: ProperDownloadTypes::PreferAndUpgrade,
+                propers: self.propers,
                 season_pack_upgrade: self.season_pack,
             };
             let subject = Subject {
@@ -726,6 +759,56 @@ mod tests {
     }
 
     #[test]
+    fn rss_takes_propers_only_for_recent_files() {
+        // Upstream's RssSync/ProperSpecificationFixture.
+        let mut world = World::new();
+        let proper = model(Quality::HDTV_720P, 2);
+        assert!(
+            world
+                .judge_model(&proper, 1000, &[2], false, None, true)
+                .is_empty(),
+            "the file was added today"
+        );
+        world
+            .dates
+            .insert(10, Utc::now() - chrono::Duration::days(30));
+        assert_eq!(
+            world.judge_model(&proper, 1000, &[2], false, None, true),
+            ["properForOldFile"]
+        );
+        assert_eq!(
+            world.judge_model(&proper, 2000, &[1, 2], false, None, true),
+            ["properForOldFile"],
+            "one old file among the episodes is enough"
+        );
+        assert!(
+            world
+                .judge_model(&proper, 1000, &[2], false, None, false)
+                .is_empty(),
+            "searches don't check"
+        );
+        let better = model(Quality::BLURAY_720P, 2);
+        assert!(
+            world
+                .judge_model(&better, 1000, &[2], false, None, true)
+                .is_empty(),
+            "a proper of a better quality is an upgrade"
+        );
+        world.propers = ProperDownloadTypes::DoNotPrefer;
+        let reasons = world.judge_model(&proper, 1000, &[2], false, None, true);
+        assert!(
+            !reasons.contains(&"properForOldFile"),
+            "propers not preferred: no check, got {reasons:?}"
+        );
+        world.propers = ProperDownloadTypes::DoNotUpgrade;
+        world.dates.insert(10, Utc::now());
+        assert_eq!(
+            world.judge_model(&proper, 1000, &[2], false, None, true),
+            ["propersDisabled"]
+        );
+    }
+
+    #[test]
     fn unwanted_quality_and_sizes() {
         let world = World::new();
         assert_eq!(
@@ -762,6 +845,7 @@ mod tests {
             file_qualities: &world.files,
             file_release_groups: &world.groups,
             file_scores: &HashMap::new(),
+            file_dates: &world.dates,
             queued: &world.queued,
             history: &world.history,
             propers: ProperDownloadTypes::PreferAndUpgrade,

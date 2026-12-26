@@ -88,6 +88,8 @@ pub struct FileQuality {
     pub indexer_flags: i32,
     /// The indexer it was grabbed from, when known (D191).
     pub indexer: Option<String>,
+    /// When the file was added: the RSS proper check reads it.
+    pub date_added: chrono::DateTime<chrono::Utc>,
 }
 
 /// Every file of a series with what decisions read of it.
@@ -97,7 +99,7 @@ pub async fn episode_file_qualities(
 ) -> Result<Vec<FileQuality>, sqlx::Error> {
     sqlx::query_as!(
         FileQuality,
-        "SELECT id, quality, release_group, scene_name, original_file_path, relative_path, size, languages, indexer_flags, indexer FROM episode_files WHERE series_id = $1",
+        "SELECT id, quality, release_group, scene_name, original_file_path, relative_path, size, languages, indexer_flags, indexer, date_added FROM episode_files WHERE series_id = $1",
         series_id
     )
     .fetch_all(pool)
@@ -283,6 +285,7 @@ impl EpisodeFileRow {
             languages: self.languages.clone(),
             indexer_flags: self.indexer_flags,
             indexer: self.indexer.clone(),
+            date_added: self.date_added,
         }
     }
 }

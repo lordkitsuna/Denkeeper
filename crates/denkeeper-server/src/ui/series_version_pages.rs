@@ -326,6 +326,7 @@ mod tests {
             quality: serde_json::json!({}),
             languages: serde_json::json!([]),
             episode_ids: vec![id],
+            date_added: chrono::Utc::now(),
         };
         let items = version_items(
             vec![version(1, "2160p"), version(2, "Dub")],
