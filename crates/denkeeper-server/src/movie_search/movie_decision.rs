@@ -601,7 +601,9 @@ fn compare_movie_decisions(a: &MovieDecision, b: &MovieDecision, now: DateTime<U
     let (x, y) = (&a.ranking, &b.ranking);
     let quality = || {
         let by_index = x.quality_index.cmp(&y.quality_index);
-        if !x.compare_revisions {
+        // Both or neither: one ranked and one not must compare the same
+        // way round, or the sort's order isn't total.
+        if !(x.compare_revisions && y.compare_revisions) {
             return by_index;
         }
         by_index.then_with(|| {
@@ -832,6 +834,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sdtv.rejections[0].message, "SDTV is not wanted in profile");
+    }
+
+    #[test]
+    fn a_revision_counts_only_when_both_rankings_compare_it() {
+        let judge = judge();
+        let decided = |title: &str| {
+            decide(
+                release(title, 9000, DownloadProtocol::Usenet, 1),
+                25,
+                Some(&judge),
+                Mode::Interactive,
+            )
+            .unwrap()
+        };
+        let plain = decided("The.Movie.2020.1080p.WEB-DL-A");
+        let mut proper = decided("The.Movie.2020.1080p.PROPER.WEB-DL-A");
+        assert!(plain.ranking.compare_revisions, "propers are preferred");
+        proper.ranking.compare_revisions = false;
+        let now = now();
+        assert_eq!(
+            compare_movie_decisions(&plain, &proper, now),
+            compare_movie_decisions(&proper, &plain, now).reverse(),
+            "the comparison is the same both ways round"
+        );
     }
 
     #[test]
