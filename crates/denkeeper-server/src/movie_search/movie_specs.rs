@@ -9,11 +9,9 @@ use denkeeper_db::client_settings::IndexerSettings;
 use denkeeper_db::profiles::DelayProfile;
 use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::quality::QualityModel;
-use denkeeper_parser::upstream_regex::{Options, UpstreamRegex};
 use denkeeper_profiles::quality_profile::QualityProfile;
 use denkeeper_profiles::release_profile::ReleaseProfile;
 use denkeeper_profiles::upgradable::{ProperDownloadTypes, Scored, is_revision_upgrade};
-use std::sync::LazyLock;
 
 use crate::search::common_specs::{self, Place};
 use crate::search::profile_specs::{Failure, quality_label, size_suffix};
@@ -288,7 +286,7 @@ pub fn movie_rejections(
         subject.quality,
     ));
     permanent.extend(queue(facts, subject));
-    permanent.extend(raw_disk(subject));
+    permanent.extend(common_specs::raw_disk(subject.title));
     permanent.extend(common_specs::release_restrictions(
         facts.release_profiles,
         &facts.movie.tags,
@@ -466,23 +464,6 @@ fn protocol(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failur
             "Torrent is not enabled for this movie".to_owned(),
         )
     })
-}
-
-static DISC: LazyLock<[UpstreamRegex; 3]> = LazyLock::new(|| {
-    [
-        r"(?:dis[ck])(?:[-_. ]\d+[-_. ])(?:(?:(?:480|720|1080|2160)[ip]|)[-_. ])?(?:Blu\-?ray)",
-        r"(?:(?:480|720|1080|2160)[ip]|)[-_. ](?:full)[-_. ](?:Blu\-?ray)",
-        r"(?:\d?x?M?DVD-?[R59])(?:[ ._]|$)",
-    ]
-    .map(|pattern| UpstreamRegex::fixed(pattern, Options::IGNORE_CASE))
-});
-
-/// Radarr's `RawDiskSpecification` by title (no indexer here gives a
-/// container, Radarr's other test).
-fn raw_disk(subject: &MovieSubject<'_>) -> Option<Failure> {
-    DISC.iter()
-        .any(|regex| regex.is_match(subject.title))
-        .then(|| ("raw", "Raw Bluray/DVD release".to_owned()))
 }
 
 /// Radarr's `RepackSpecification`: a repack of the file's quality only

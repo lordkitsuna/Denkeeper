@@ -1,6 +1,7 @@
 //! The decision engine's specifications that need no quality profile
-//! (upstream's `FullSeason`, `NotSample`, `MultiSeason`, `SeasonPackOnly`,
-//! `RssSync/MonitoredEpisode` and `RssSync/IndexerTag`; D25), and the
+//! (upstream's `FullSeason`, `RawDisk`, `NotSample`, `MultiSeason`,
+//! `SeasonPackOnly`, `RssSync/MonitoredEpisode` and `RssSync/IndexerTag`;
+//! D25), and the
 //! release profiles' `ReleaseRestrictions` and `AirDate` (D40).
 
 use chrono::{DateTime, Duration, Utc};
@@ -77,6 +78,7 @@ pub struct FreeSpace {
 pub fn release_rejections(facts: &ReleaseFacts<'_>) -> Vec<Failure> {
     [
         full_season(facts),
+        common_specs::raw_disk(facts.title),
         release_profile::restriction_rejection(facts.release_profiles, facts.title),
         common_specs::not_sample(facts.title, facts.size, SAMPLE_SIZE),
         multi_season(facts),
@@ -453,6 +455,39 @@ mod tests {
         assert_eq!(reasons(&release), ["mustContainMissing"]);
         release.title = "Show.S01E01.720p.WEB-GRP";
         assert!(reasons(&release).is_empty());
+    }
+
+    #[test]
+    fn raw_discs_are_rejected_by_title() {
+        // Upstream's RawDiskSpecificationFixture.
+        for title in [
+            "Series Title S02 Disc 1 1080i Blu-ray DTS-HD MA 2.0 AVC-TrollHD",
+            "Series Title S03 Disc 1 1080p Blu-ray LPCM 2.0 AVC-TrollHD",
+            "SERIES TITLE S02 1080P FULL BLURAY AVC DTS-HD MA 5 1",
+            "Series.Title.S06.2016.DISC.3.BluRay.1080p.AVC.Atmos.TrueHD7.1-MTeam",
+            "Series Title S05 Disc 1 BluRay 1080p AVC Atmos TrueHD 7 1-MTeam",
+            "Someone.the.Entertainer.Presents.S01.NTSC.3xDVD9.MPEG-2.DD2.0",
+            "Series.Title.S00.The.Christmas.Special.2011.PAL.DVD5.DD2.0",
+            "Series.of.Desire.2000.S1_D01.NTSC.DVD5",
+        ] {
+            let mut release = facts(Mode::Rss, &[], &[]);
+            release.title = title;
+            assert_eq!(reasons(&release), ["raw"], "{title}");
+            assert_eq!(
+                release_rejections(&release)[0].1,
+                "Raw Bluray/DVD release",
+                "{title}"
+            );
+        }
+        for title in [
+            "Series.title.s01e01",
+            "Series Title EP50 USLT NTSC DVDRemux DD2.0",
+            "Series.Title.S01.NTSC.DVDRip.DD2.0.x264-PLAiD",
+        ] {
+            let mut release = facts(Mode::Rss, &[], &[]);
+            release.title = title;
+            assert!(reasons(&release).is_empty(), "{title}");
+        }
     }
 
     #[test]

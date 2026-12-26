@@ -5,8 +5,11 @@
 //! the repack and proper checks against one file. Pure functions over plain
 //! values; what differs between the programs comes in as a parameter.
 
+use std::sync::LazyLock;
+
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_parser::quality::QualityModel;
+use denkeeper_parser::upstream_regex::{Options, UpstreamRegex};
 use denkeeper_profiles::quality_profile::QualityProfile;
 use denkeeper_profiles::release_profile::{self, ReleaseProfile};
 use denkeeper_profiles::upgradable::{
@@ -266,6 +269,27 @@ pub fn free_space(space: Option<FreeSpace>, size: i64) -> Option<Failure> {
 pub fn not_sample(title: &str, size: i64, sample_size: i64) -> Option<Failure> {
     (title.to_lowercase().contains("sample") && size < sample_size)
         .then(|| ("sample", "Sample".to_owned()))
+}
+
+/// Upstream's `RawDiskSpecification` patterns: disc folders, full
+/// Blu-rays and DVD images.
+static DISC: LazyLock<[UpstreamRegex; 3]> = LazyLock::new(|| {
+    [
+        r"(?:dis[ck])(?:[-_. ]\d+[-_. ])(?:(?:(?:480|720|1080|2160)[ip]|)[-_. ])?(?:Blu\-?ray)",
+        r"(?:(?:480|720|1080|2160)[ip]|)[-_. ](?:full)[-_. ](?:Blu\-?ray)",
+        r"(?:\d?x?M?DVD-?[R59])(?:[ ._]|$)",
+    ]
+    .map(|pattern| UpstreamRegex::fixed(pattern, Options::IGNORE_CASE))
+});
+
+/// Sonarr's and Radarr's `RawDiskSpecification` by title. Upstream also
+/// rejects a release whose indexer names a VOB, ISO or M2TS container;
+/// no indexer here gives one.
+#[must_use]
+pub fn raw_disk(title: &str) -> Option<Failure> {
+    DISC.iter()
+        .any(|regex| regex.is_match(title))
+        .then(|| ("raw", "Raw Bluray/DVD release".to_owned()))
 }
 
 /// Radarr's and Lidarr's `TorrentSeedingSpecification`: a torrent from an
