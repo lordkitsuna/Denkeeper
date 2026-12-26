@@ -2635,7 +2635,8 @@ user's extensions; Torznab defaults to 0 and 1), as upstream.
 
 ## D96. Script import (2026-12-16)
 The owner's leftovers, fifth: `useScriptImport` and `scriptImportPath`
-(D54), as upstream's `ImportScriptService`. Each imported file (download
+(D54), as upstream's `ImportScriptService`. Movies and music run it too
+since D202. Each imported file (download
 or manual import) runs the script with the source and destination as
 arguments and upstream's `Sonarr_*` environment: the names scripts
 written for Sonarr read, kept as D85 keeps such names
@@ -3388,7 +3389,7 @@ and specifications, `ImportApprovedMovie` and `UpgradeMediaFileService`.
   same name is kept in the bin. The file is named by the naming settings
   (D141); renaming off keeps its name. `originalFilePath` is relative to
   the folder holding the download, as Radarr.
-- Not yet: the import script (D96) and extras (17h4) for movies, movie
+- Not yet: extras (17h4) for movies (the import script runs since D202), movie
   file dates (Radarr's cinema and release dates; the shows' setting reads
   air dates), the "Import path is mapped to a movie folder" check beyond
   the download's own movie, deleting the download folder afterwards
@@ -7036,3 +7037,42 @@ where they couldn't, or upstream's way doesn't fit, this records why.
   callers sends that, and the recycle bin restore here does.
 - **Do Not Prefer** propers: the upgrade check compares qualities alone
   first, as upstream; music's comparer already followed Lidarr's.
+
+## D202. TV's missing Sonarr checks; the import script everywhere (2026-12-26)
+
+The behaviour audit's second round ported what Sonarr checks and TV here
+didn't, and gave movies and music the import script and their own media
+management options in the UI. Where the port departs from upstream:
+- **Release checks** added for TV, in upstream's order: RSS propers for
+  files older than a week (shared `proper_against`), raw discs by title
+  (shared `raw_disk`; upstream's container check needs a container only
+  BroadcastheNet gives), anime version upgrades only from the file's
+  release group (names compared exactly, as upstream), an RSS release
+  waiting while an episode's file is missing from disk (with "Unmonitor
+  Deleted Episodes" on; checked when the judge loads, off the runtime),
+  a single-episode search turning down season packs, a release waiting
+  behind one already pending (pushes and automatic searches), and a
+  pushed release from a backed-off indexer waiting (all three
+  libraries' pushes read the indexer's back-off; searches and RSS already
+  skip such indexers). Pending releases are read once per judge, so ones
+  held during a run don't hold later releases of the same run. A
+  one-episode group of a standard season search is left as a season
+  search (D195), where upstream would turn down packs.
+- **Import checks** added for TV: the multi-season pack check completed
+  (the folder's own parse, anime's absolute numbers, the season folder a
+  file sits in, through the parser's `parse_season_folder`), an anime
+  episode that aired recently without an absolute number while the name
+  needs one, episodes the folder name doesn't name, and extrapolated
+  (unverified) XEM scene numbers (D77). The absolute number hold is
+  temporary, as the missing title's (D94); upstream's are all permanent.
+  Airing in these checks, and in the title check, is `aired_at` (D25).
+- **The import script** runs for movies with Radarr's `Radarr_*`
+  variables and Sonarr's and Radarr's output protocol, and for music
+  with Lidarr's `Lidarr_*` variables and exit codes (3 leaves the file
+  to Denkeeper, 0 placed it, 2 asks for a rename). Lidarr passes no
+  download; here its `Lidarr_Download_*` carry it. As for the shows, the
+  script creates the destination folder itself.
+- **The Media Management page** shows the movies' and music's own
+  options and saves them through `/api/v3` and `/api/v1` after the shows'
+  `/api/v5`, each resource read again just before it is sent whole.
+  Stored-only fields (D171, D177) stay off the page and are kept on save.

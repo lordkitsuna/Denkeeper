@@ -108,8 +108,10 @@ file updates its line here. Decision numbers (`D186`) point into
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
     a series brings to decisions), `profile_specs.rs` and `release_specs.rs`
     (the specifications; D24, D25; the queue check over every episode,
-    D195), `common_specs.rs` (the checks the TV, movie and music
-    specifications word alike, and the upgrade rejections' messages; D200), `process.rs` (grabbing approved releases; `Run` and `Step`,
+    D195; the RSS proper, raw disc, anime version and deleted file checks,
+    D202), `common_specs.rs` (the checks the TV, movie and music
+    specifications word alike, `raw_disk`, and the upgrade rejections'
+    messages; D200, D202), `process.rs` (grabbing approved releases; `Run` and `Step`,
     the skip and hold rules), `release_search.rs`'s `DecisionOrder`
     (season searches rank releases covering the season first; D195),
     `rss_sync.rs` (also every library's feed fetchers, paged to the mark
@@ -117,10 +119,11 @@ file updates its line here. Decision numbers (`D186`) point into
     libraries' indexer lists and searches sent to them; D200),
     `search_commands.rs` (episode, season,
     series and missing searches; D10), `indexer_health.rs` (back-off
-    around indexer requests; D26), `release_cache.rs` (results kept 30 minutes),
+    around indexer requests, and `blocked_till` for pushes; D26, D202), `release_cache.rs` (results kept 30 minutes),
     `grab.rs` (client choice, torrent or magnet, recording the grab; D23),
     `languages.rs` (upstream's language aggregation, releases and files;
-    D27), `pending.rs` (the delay and pending releases; D38),
+    D27), `pending.rs` (the delay and pending releases, and what a release
+    overlaps for upstream's `PendingSpecification`; D38, D202),
     `release_comparer.rs` (upstream's `ReleaseComparer` and
     `Blocklisted`, both libraries; D136).
   - `src/music_library_import/`: Music > Library Import, album-first
@@ -239,7 +242,8 @@ file updates its line here. Decision numbers (`D186`) point into
     series folder, after a scan; D87), `file_attributes.rs` (permissions,
     file dates, empty folders; D93), `rejected_files.rs` (dangerous,
     executable and user-rejected files, Fail Downloads; D95),
-    `script_import.rs` (the import script and its output; D96),
+    `script_import.rs` (the import script for all three libraries: Sonarr's
+    and Radarr's output, Lidarr's exit codes; D96, D202),
     `movie_import_decision.rs` (Radarr's aggregation and import
     specifications per file; D142), `movie_import_download.rs`
     (importing finished movie downloads; D142), `movie_manual_import.rs`
@@ -314,7 +318,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `remote_path_pages.rs` (remote path mappings; D41), `exclusion_pages.rs`
     (import list exclusions; D46), `list_sync_pages.rs` (the list sync
     options and Sync Now; D47), `options_pages.rs` (the indexer, download
-    client and media management options and the UI page; D92), `naming_form.rs`
+    client and media management options and the UI page, each section's
+    parts saved through its library's API; D92, D202), `naming_form.rs`
     (the Episode Naming section; D42), `series_organize_page.rs` (Organize;
     D44),
     `custom_format_pages.rs` (formats and their conditions; the shows',
