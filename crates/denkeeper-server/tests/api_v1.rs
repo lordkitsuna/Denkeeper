@@ -8800,6 +8800,37 @@ async fn a_rescan_dates_the_artists_files_by_release(pool: PgPool) {
     assert_eq!(modified(), wanted, "dated by First's release, {released}");
 }
 
+/// `RescanFolders` naming artists and no folders (the recycle bin's
+/// restore sends it) reads those artists' folders, not every root
+/// folder's.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_rescan_of_artists_alone_reads_only_their_folders(pool: PgPool) {
+    let (music, artist, artist_path) = rescan_library(&pool).await;
+    let track = artist_path.join("First (2001)/01 One.flac");
+    std::fs::create_dir_all(track.parent().unwrap()).unwrap();
+    tagged_flac(&track, "Made Up Band", "First", "One", 1);
+    let elsewhere = music.path().join("Elsewhere/01 One.flac");
+    std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+    tagged_flac(&elsewhere, "Made Up Band", "First", "One", 1);
+    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let scanned = registry
+        .get("RescanFolders")
+        .unwrap()
+        .start(command("RescanFolders", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+    let recorded: Vec<(String, bool)> =
+        sqlx::query_as("SELECT path, album_id IS NOT NULL FROM track_files ORDER BY path")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        recorded,
+        [(track.display().to_string(), true)],
+        "only the artist's folder was read: {scanned:?}"
+    );
+}
+
 /// D181: a music import's leftover folder check (no audio left) never
 /// deletes another library's folder, which holds no audio either.
 /// A single-file album with its cue sheet (D191, 21e): the image cut

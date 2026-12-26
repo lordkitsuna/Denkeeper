@@ -51,7 +51,10 @@ pub enum FilterFiles {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RescanFoldersArguments {
-    /// Every music root folder when none.
+    /// When none: the folders of the artists `artist_ids` names, or every
+    /// music root folder when it names none. (Lidarr scans every root
+    /// folder for artist ids alone; its own services always send the
+    /// folders with them.)
     #[serde(default)]
     pub folders: Option<Vec<String>>,
     #[serde(default)]
@@ -180,8 +183,21 @@ pub async fn scan(
     arguments: &RescanFoldersArguments,
 ) -> Result<ScanOutcome, sqlx::Error> {
     let roots = music::music_root_folders(pool).await?;
+    let mut artists = Vec::new();
+    for id in arguments.artist_ids.iter().flatten() {
+        artists.extend(music::artist_judge_row(pool, *id).await?);
+    }
+    let artists_only = arguments
+        .artist_ids
+        .as_ref()
+        .is_some_and(|ids| !ids.is_empty());
     let folders: Vec<PathBuf> = match &arguments.folders {
         Some(folders) => folders.iter().map(PathBuf::from).collect(),
+        None if artists_only => artists
+            .iter()
+            .filter(|artist| !artist.path.is_empty())
+            .map(|artist| PathBuf::from(&artist.path))
+            .collect(),
         None => roots.iter().map(|root| PathBuf::from(&root.path)).collect(),
     };
     let mut outcome = ScanOutcome::default();
@@ -231,10 +247,6 @@ pub async fn scan(
         on_disk.extend(files);
     }
 
-    let mut artists = Vec::new();
-    for id in arguments.artist_ids.iter().flatten() {
-        artists.extend(music::artist_judge_row(pool, *id).await?);
-    }
     create_missing_artist_folders(pool, &artists).await?;
 
     let known = known_files(pool, &folders).await?;
