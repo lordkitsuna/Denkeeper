@@ -315,6 +315,7 @@ impl SeriesJudge {
     pub fn facts(&self) -> SeriesFacts<'_> {
         SeriesFacts {
             profile: &self.profile,
+            series_type: self.info.series_type,
             runtime: self.info.runtime,
             episodes: &self.episodes,
             file_qualities: &self.file_qualities,

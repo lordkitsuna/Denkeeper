@@ -1,13 +1,13 @@
 //! The decision engine's quality profile specifications (upstream's
-//! `QualityAllowedByProfile`, `AcceptableSize`, `UpgradeAllowed`,
-//! `UpgradeDisk`, `Queue`, `Repack`, `RssSync/History` and
+//! `QualityAllowedByProfile`, `AcceptableSize`, `AnimeVersionUpgrade`,
+//! `UpgradeAllowed`, `UpgradeDisk`, `Queue`, `Repack`, `RssSync/History` and
 //! `RssSync/Proper` specifications; D24, D25). Pure functions over what
 //! the search loaded.
 
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Duration, Utc};
-use denkeeper_db::library::EpisodeView;
+use denkeeper_db::library::{EpisodeView, SeriesType};
 use denkeeper_parser::quality::{Quality, QualityModel, Revision};
 use denkeeper_profiles::upgradable::{Scored, is_revision_upgrade};
 use denkeeper_profiles::{ProperDownloadTypes, QualityProfile};
@@ -31,6 +31,7 @@ pub struct Queued {
 /// What the series brings to every decision of one search.
 pub struct SeriesFacts<'a> {
     pub profile: &'a QualityProfile,
+    pub series_type: SeriesType,
     /// Minutes; 0 when unknown.
     pub runtime: i32,
     /// Every episode of the series by id.
@@ -102,6 +103,7 @@ pub fn profile_rejections(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Vec
         subject.quality,
     ));
     failures.extend(acceptable_size(facts, subject, &episodes));
+    failures.extend(anime_version_upgrade(facts, subject, &episodes));
     failures.extend(upgrade_allowed(facts, subject, &episodes));
     failures.extend(upgrade_disk(facts, subject, &episodes));
     failures.extend(queue(facts, subject));
@@ -265,6 +267,58 @@ fn acceptable_size(
                     size_suffix(maximum),
                     runtime_message()
                 ),
+            ));
+        }
+    }
+    None
+}
+
+/// Upstream's `AnimeVersionUpgradeSpecification`: for an anime series, a
+/// new version of a file's quality (v2 over v1) only from the file's
+/// release group, compared as written. Propers and repacks set to "do not
+/// prefer" skip it.
+fn anime_version_upgrade(
+    facts: &SeriesFacts<'_>,
+    subject: &Subject<'_>,
+    episodes: &[&EpisodeView],
+) -> Option<Failure> {
+    if facts.series_type != SeriesType::Anime {
+        return None;
+    }
+    if facts.propers == ProperDownloadTypes::DoNotPrefer {
+        return None;
+    }
+    let release_group = subject
+        .release_group
+        .filter(|group| !group.trim().is_empty());
+    for episode in episodes {
+        let Some(file_id) = episode.episode_file_id else {
+            continue;
+        };
+        let Some(quality) = facts.file_qualities.get(&file_id) else {
+            continue;
+        };
+        if !is_revision_upgrade(quality, subject.quality) {
+            continue;
+        }
+        let Some(file_group) = facts
+            .file_release_groups
+            .get(&file_id)
+            .map(String::as_str)
+            .filter(|group| !group.trim().is_empty())
+        else {
+            return Some((
+                "unknownReleaseGroup",
+                "Existing release group is unknown".to_owned(),
+            ));
+        };
+        let Some(group) = release_group else {
+            return Some(("unknownReleaseGroup", "Release group is unknown".to_owned()));
+        };
+        if file_group != group {
+            return Some((
+                "releaseGroupDoesNotMatch",
+                format!("{group} does not match existing release group {file_group}"),
             ));
         }
     }
@@ -597,6 +651,7 @@ mod tests {
         history: HashMap<i32, LatestEvent>,
         season_pack: crate::media_settings::SeasonPackUpgrade,
         propers: ProperDownloadTypes,
+        series_type: SeriesType,
     }
 
     impl World {
@@ -637,6 +692,7 @@ mod tests {
                     threshold: 100.0,
                 },
                 propers: ProperDownloadTypes::PreferAndUpgrade,
+                series_type: SeriesType::Standard,
             }
         }
 
@@ -666,8 +722,29 @@ mod tests {
             release_group: Option<&str>,
             rss: bool,
         ) -> Vec<&'static str> {
+            let failures = self.failures_model(
+                quality,
+                size_mb,
+                episode_ids,
+                full_season,
+                release_group,
+                rss,
+            );
+            failures.into_iter().map(|(reason, _)| reason).collect()
+        }
+
+        fn failures_model(
+            &self,
+            quality: &QualityModel,
+            size_mb: i64,
+            episode_ids: &[i32],
+            full_season: bool,
+            release_group: Option<&str>,
+            rss: bool,
+        ) -> Vec<Failure> {
             let facts = SeriesFacts {
                 profile: &self.profile,
+                series_type: self.series_type,
                 runtime: 30,
                 episodes: &self.episodes,
                 file_qualities: &self.files,
@@ -693,9 +770,6 @@ mod tests {
                 now: Utc::now(),
             };
             profile_rejections(&facts, &subject)
-                .into_iter()
-                .map(|(reason, _)| reason)
-                .collect()
         }
     }
 
@@ -755,6 +829,71 @@ mod tests {
                 .judge_model(&bluray, 1000, &[1], false, None, true)
                 .is_empty(),
             "old grab"
+        );
+    }
+
+    #[test]
+    fn anime_versions_come_from_the_files_group() {
+        // Upstream's AnimeVersionUpgradeSpecificationFixture.
+        let mut world = World::new();
+        world.series_type = SeriesType::Anime;
+        let v2 = model(Quality::HDTV_720P, 2);
+        assert!(
+            world
+                .judge_model(&v2, 1000, &[2], false, Some("GRP"), false)
+                .is_empty(),
+            "same group"
+        );
+        assert_eq!(
+            world.failures_model(&v2, 1000, &[2], false, Some("DRONE"), false),
+            [(
+                "releaseGroupDoesNotMatch",
+                "DRONE does not match existing release group GRP".to_owned()
+            )]
+        );
+        assert_eq!(
+            world.judge_model(&v2, 1000, &[2], false, Some("grp"), false),
+            ["releaseGroupDoesNotMatch"],
+            "compared as written"
+        );
+        assert_eq!(
+            world.failures_model(&v2, 1000, &[2], false, None, false),
+            [("unknownReleaseGroup", "Release group is unknown".to_owned())]
+        );
+        assert!(
+            world
+                .judge_model(&v2, 1000, &[1], false, Some("DRONE"), false)
+                .is_empty(),
+            "no existing file"
+        );
+        let better = model(Quality::BLURAY_720P, 2);
+        assert!(
+            world
+                .judge_model(&better, 1000, &[2], false, Some("DRONE"), false)
+                .is_empty(),
+            "not a version upgrade of the file"
+        );
+        world.propers = ProperDownloadTypes::DoNotPrefer;
+        let reasons = world.judge_model(&v2, 1000, &[2], false, Some("DRONE"), false);
+        assert!(
+            !reasons.contains(&"releaseGroupDoesNotMatch"),
+            "repacks not preferred: no check, got {reasons:?}"
+        );
+        world.propers = ProperDownloadTypes::PreferAndUpgrade;
+        world.groups.clear();
+        assert_eq!(
+            world.failures_model(&v2, 1000, &[2], false, Some("DRONE"), false),
+            [(
+                "unknownReleaseGroup",
+                "Existing release group is unknown".to_owned()
+            )]
+        );
+        world.series_type = SeriesType::Standard;
+        assert!(
+            world
+                .judge_model(&v2, 1000, &[2], false, Some("DRONE"), false)
+                .is_empty(),
+            "not anime"
         );
     }
 
@@ -840,6 +979,7 @@ mod tests {
         let world = World::new();
         let facts = SeriesFacts {
             profile: &world.profile,
+            series_type: SeriesType::Standard,
             runtime: 30,
             episodes: &world.episodes,
             file_qualities: &world.files,
