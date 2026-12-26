@@ -25,7 +25,7 @@ use denkeeper_matching::find_series::{IndexerIds, SeriesMatch, find_series};
 use denkeeper_matching::library::SeriesIdentity;
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::title_parser::parse_title;
-use denkeeper_profiles::QualityProfile;
+use denkeeper_profiles::{ProperDownloadTypes, QualityProfile};
 
 use crate::search::profile_specs::{self, Subject};
 use crate::search::release_specs::{self, Mode, ReleaseFacts};
@@ -111,6 +111,9 @@ struct Ranking {
     /// In a season search, the release holds the season's wanted episodes
     /// (D195); always false outside one.
     covers_season: bool,
+    /// Propers and repacks are set to "do not prefer": upstream's
+    /// `CompareQuality` then ranks by the quality alone, not the revision.
+    ignore_revisions: bool,
 }
 
 /// How [`prioritize`] orders a run's releases.
@@ -1054,6 +1057,7 @@ fn judge_release(
         preferred_size: preferred_size(facts.profile, &quality, runtime),
         preferred_protocol: protocol == judge.delay_profile.preferred_protocol,
         covers_season: covers,
+        ignore_revisions: facts.propers == ProperDownloadTypes::DoNotPrefer,
     };
 }
 
@@ -1148,9 +1152,10 @@ pub fn prioritize(decisions: &mut [ReleaseDecision], order: DecisionOrder) {
 }
 
 /// Upstream's `DownloadDecisionComparer` (greater is better): quality and
-/// revision, custom format score, the delay profile's protocol (D38), season
-/// packs, episode count, first episode number, indexer priority, seeders
-/// and peers for torrents, age for usenet, size near the preferred one.
+/// revision (the quality alone under "do not prefer"), custom format
+/// score, the delay profile's protocol (D38), season packs, episode count,
+/// first episode number, indexer priority, seeders and peers for torrents,
+/// age for usenet, size near the preferred one.
 fn compare_decisions(a: &ReleaseDecision, b: &ReleaseDecision) -> Ordering {
     let (x, y) = (&a.ranking, &b.ranking);
     let quality = || {
@@ -1159,6 +1164,7 @@ fn compare_decisions(a: &ReleaseDecision, b: &ReleaseDecision) -> Ordering {
                 decision
                     .parsed
                     .as_ref()
+                    .filter(|_| !decision.ranking.ignore_revisions)
                     .map(|parsed| parsed.quality.revision)
             };
             revision(a).cmp(&revision(b))
@@ -1304,6 +1310,7 @@ impl ReleaseDecision {
                 preferred_size: None,
                 preferred_protocol: true,
                 covers_season,
+                ignore_revisions: false,
             },
         }
     }
@@ -1348,6 +1355,45 @@ mod tests {
             guids(&upstream),
             ["single", "pack"],
             "upstream's comparer: quality before the episode count"
+        );
+    }
+
+    /// A plain and a proper HDTV-720p release of episode 1, in that order.
+    fn plain_and_proper() -> Vec<ReleaseDecision> {
+        [
+            "Show.S01E01.720p.HDTV.x264-Grp",
+            "Show.S01E01.PROPER.720p.HDTV.x264-Grp",
+        ]
+        .into_iter()
+        .zip(["plain", "proper"])
+        .map(|(title, guid)| ReleaseDecision::for_test(guid, title, &[1], 3, 0, false))
+        .collect()
+    }
+
+    /// Sonarr's `DownloadDecisionComparer.CompareQuality`: the revision
+    /// ranks a proper first, except under "do not prefer".
+    #[test]
+    fn do_not_prefer_ranks_by_quality_alone() {
+        let mut preferred = plain_and_proper();
+        assert_eq!(
+            preferred[1]
+                .parsed
+                .as_ref()
+                .map(|parsed| parsed.quality.revision.version),
+            Some(2),
+            "the proper parses as v2"
+        );
+        prioritize(&mut preferred, DecisionOrder::Upstream);
+        assert_eq!(guids(&preferred), ["proper", "plain"], "the proper first");
+        let mut ignored = plain_and_proper();
+        for decision in &mut ignored {
+            decision.ranking.ignore_revisions = true;
+        }
+        prioritize(&mut ignored, DecisionOrder::Upstream);
+        assert_eq!(
+            guids(&ignored),
+            ["plain", "proper"],
+            "equal under do not prefer: the order they came in"
         );
     }
 
