@@ -298,7 +298,7 @@ pub fn decide_chosen(
 /// whether the rejection is temporary (`RejectionType`).
 #[must_use]
 pub fn rejection_reason(message: &str) -> (&'static str, bool) {
-    const REASONS: [(&str, &str, bool); 21] = [
+    const REASONS: [(&str, &str, bool); 22] = [
         (
             "Episode does not have a title and recently aired",
             "titleMissing",
@@ -354,6 +354,11 @@ pub fn rejection_reason(message: &str) -> (&'static str, bool) {
             false,
         ),
         ("Not enough free space", "minimumFreeSpace", true),
+        (
+            "This show has individual episode mappings on TheXEM",
+            "unverifiedSceneMapping",
+            false,
+        ),
         ("Sample", "sample", false),
         ("Unknown Series", "unknownSeries", false),
         ("Multiple series match", "multipleSeries", false),
@@ -472,6 +477,9 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
         return rejected(
             "Episode file on disk contains more episodes than this file contains".to_owned(),
         );
+    }
+    if let Some(reason) = unverified_scene_numbering(&episodes) {
+        return rejected(reason);
     }
     for stored in &existing {
         let Some(current) = judge.file_quality(stored.id) else {
@@ -635,6 +643,23 @@ fn folder_season(path: &Path) -> Option<i32> {
         if parse_title(&name).is_some_and(|parsed| parsed.is_multi_season()) {
             return None;
         }
+    }
+    None
+}
+
+/// Upstream's `UnverifiedSceneNumberingSpecification`: XEM maps the
+/// series episode by episode, but an episode's scene number was only
+/// extrapolated from the mappings before it (D77), so the file may hold
+/// another episode than the one it is matched to.
+fn unverified_scene_numbering(episodes: &[&EpisodeView]) -> Option<String> {
+    if episodes
+        .iter()
+        .any(|episode| episode.unverified_scene_numbering)
+    {
+        return Some(
+            "This show has individual episode mappings on TheXEM but the mapping for this episode has not been confirmed yet by their administrators. TheXEM needs manual input."
+                .to_owned(),
+        );
     }
     None
 }
@@ -1058,6 +1083,31 @@ mod tests {
                 "an episode of another season than {folder}'s"
             );
         }
+    }
+
+    #[test]
+    fn an_extrapolated_scene_number_needs_the_user() {
+        let mapped = episode(11, 1, 1);
+        let mut extrapolated = episode(12, 1, 2);
+        extrapolated.unverified_scene_numbering = true;
+        assert_eq!(
+            unverified_scene_numbering(&[&mapped]),
+            None,
+            "a mapped episode"
+        );
+        let found = unverified_scene_numbering(&[&mapped, &extrapolated]);
+        assert_eq!(
+            found.as_deref(),
+            Some(
+                "This show has individual episode mappings on TheXEM but the mapping for this episode has not been confirmed yet by their administrators. TheXEM needs manual input."
+            ),
+            "one of the file's episodes is extrapolated"
+        );
+        assert_eq!(
+            found.as_deref().map(rejection_reason),
+            Some(("unverifiedSceneMapping", false)),
+            "upstream's reason"
+        );
     }
 
     #[test]
