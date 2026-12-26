@@ -695,10 +695,11 @@ fn absolute_number_missing(
 
 /// Upstream's `EpisodeTitleSpecification`: while the naming format names
 /// the episode title, an episode that aired in the last 48 hours (or has
-/// no air time) without a title, or titled "TBA", isn't imported yet.
+/// no air date) without a title, or titled "TBA", isn't imported yet.
 /// "Only for Bulk Season Releases" applies it only when four or more
 /// episodes of the season air at once (upstream counts the season by the
-/// episode number, a slip; the season is used here).
+/// episode number, a slip; the season is used here). Airing is
+/// [`EpisodeView::aired_at`]: TMDB gives dates without times (D25).
 fn episode_title_missing(
     judge: &SeriesJudge,
     episode_ids: &[i32],
@@ -722,10 +723,10 @@ fn episode_title_missing(
         return None;
     }
     let same_time = |episode: &EpisodeView| {
-        episode.air_date_utc.is_none() || episode.air_date_utc == first.air_date_utc
+        episode.aired_at().is_none() || episode.aired_at() == first.aired_at()
     };
     if rule.bulk_only
-        && first.air_date_utc.is_some()
+        && first.aired_at().is_some()
         && episodes.iter().all(|episode| same_time(episode))
         && judge
             .episodes
@@ -738,7 +739,7 @@ fn episode_title_missing(
     }
     for episode in &episodes {
         if episode
-            .air_date_utc
+            .aired_at()
             .is_some_and(|aired| aired < now - chrono::Duration::hours(48))
         {
             continue;

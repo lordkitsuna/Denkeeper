@@ -13417,7 +13417,7 @@ async fn a_tba_episode_title_holds_the_import_while_the_name_needs_it(pool: PgPo
         &app,
         "PUT",
         "/api/v5/settings/mediamanagement/1",
-        Some(settings),
+        Some(settings.clone()),
     )
     .await;
     assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
@@ -13426,6 +13426,27 @@ async fn a_tba_episode_title_holds_the_import_while_the_name_needs_it(pool: PgPo
         json!([]),
         "one episode airing alone isn't a bulk release"
     );
+
+    // An untitled episode that aired long ago by its date alone (TMDB gives
+    // no time, D25) isn't held.
+    settings["episodeTitleRequired"] = json!("always");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    sqlx::query(
+        "UPDATE episodes SET title = NULL, air_date_utc = NULL, air_date = '2001-01-01'
+         WHERE series_id = $1 AND display_season_number = 1 AND display_episode_number = 3",
+    )
+    .bind(show.series)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rejections().await, json!([]), "aired in 2001 by its date");
 }
 
 /// An interactive search's grab of a torrent file holding `setup.exe`,
