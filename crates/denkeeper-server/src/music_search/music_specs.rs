@@ -16,9 +16,10 @@ use denkeeper_profiles::music_upgradable::{
     music_cutoff_not_met, music_is_upgradable, music_is_upgrade_allowed,
 };
 use denkeeper_profiles::quality_profile::QualityProfile;
-use denkeeper_profiles::release_profile::{self, ReleaseProfile};
+use denkeeper_profiles::release_profile::ReleaseProfile;
 use denkeeper_profiles::upgradable::{ProperDownloadTypes, is_revision_upgrade};
 
+use crate::search::common_specs;
 use crate::search::profile_specs::{Failure, quality_label, size_suffix};
 use crate::search::release_specs::{FreeSpace, Mode};
 
@@ -227,22 +228,56 @@ pub fn music_rejections(
     let mut temporary: Vec<Failure> = Vec::new();
     permanent.extend(acceptable_size(facts, subject));
     permanent.extend(already_imported(facts, subject));
-    temporary.extend(blocked_indexer(subject));
+    temporary.extend(common_specs::blocked_indexer(
+        subject.source.name,
+        subject.source.blocked_till,
+        subject.now,
+    ));
     permanent.extend(blocklist(subject));
-    permanent.extend(custom_format_allowed(facts, subject));
+    permanent.extend(common_specs::format_minimum(
+        "Artist",
+        subject.format_names,
+        subject.format_score,
+        facts.profile.min_format_score,
+    ));
     permanent.extend(cutoff(facts, subject));
     permanent.extend(discography(facts, subject));
     permanent.extend(early_release(facts, subject));
-    permanent.extend(maximum_size(facts, subject));
+    permanent.extend(common_specs::maximum_size(
+        subject.size,
+        facts.settings.indexer.maximum_size,
+        size_suffix,
+    ));
     temporary.extend(minimum_age(facts, subject));
-    permanent.extend(not_sample(subject));
+    permanent.extend(common_specs::not_sample(
+        subject.title,
+        subject.size,
+        SAMPLE_SIZE,
+    ));
     permanent.extend(protocol(facts, subject));
-    permanent.extend(quality_allowed(facts, subject));
+    permanent.extend(common_specs::quality_allowed(
+        facts.profile,
+        subject.quality,
+    ));
     permanent.extend(queue(facts, subject));
-    permanent.extend(release_restrictions(facts, subject));
+    permanent.extend(common_specs::release_restrictions(
+        facts.release_profiles,
+        &facts.artist.tags,
+        subject.source.id,
+        subject.title,
+    ));
     permanent.extend(repack(facts, subject));
-    permanent.extend(retention(facts, subject));
-    permanent.extend(torrent_seeding(subject));
+    permanent.extend(common_specs::retention(
+        subject.usenet,
+        facts.settings.indexer.retention,
+        subject.now - subject.publish_date,
+    ));
+    permanent.extend(common_specs::torrent_seeding(
+        subject.usenet,
+        subject.source.id,
+        subject.source.minimum_seeders,
+        subject.seeders,
+    ));
     permanent.extend(upgrade_allowed(facts, subject));
     permanent.extend(upgrade_disk(facts, subject));
     permanent.extend(year_match(facts, subject));
@@ -255,7 +290,7 @@ pub fn music_rejections(
     permanent.extend(wrong_artist(facts, subject));
     permanent.extend(single_album_match(subject));
     if permanent.is_empty() && temporary.is_empty() {
-        permanent.extend(free_space(facts, subject));
+        permanent.extend(common_specs::free_space(facts.free_space, subject.size));
         temporary.extend(deleted_track_file(facts, subject));
     }
     (permanent, temporary)
@@ -362,45 +397,11 @@ fn already_imported(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> 
     None
 }
 
-/// Lidarr's `BlockedIndexerSpecification` (temporary).
-fn blocked_indexer(subject: &MusicSubject<'_>) -> Option<Failure> {
-    let till = subject
-        .source
-        .blocked_till
-        .filter(|till| *till > subject.now)?;
-    Some((
-        "indexerDisabled",
-        format!(
-            "Indexer {} is blocked till {} due to failures, cannot grab release.",
-            subject.source.name,
-            till.format("%-m/%-d/%Y %-I:%M:%S %p")
-        ),
-    ))
-}
-
 /// Lidarr's `BlocklistSpecification`.
 fn blocklist(subject: &MusicSubject<'_>) -> Option<Failure> {
     subject
         .blocklisted
         .then(|| ("blocklisted", "Release is blocklisted".to_owned()))
-}
-
-/// Lidarr's `CustomFormatAllowedByProfileSpecification`.
-fn custom_format_allowed(
-    facts: &MusicJudgeFacts<'_>,
-    subject: &MusicSubject<'_>,
-) -> Option<Failure> {
-    let minimum = facts.profile.min_format_score;
-    (subject.format_score < minimum).then(|| {
-        (
-            "customFormatMinimumScore",
-            format!(
-                "Custom Formats {} have score {} below Artist profile minimum {minimum}",
-                subject.format_names.join(", "),
-                subject.format_score
-            ),
-        )
-    })
 }
 
 /// Lidarr's `CutoffSpecification`: an album whose files all exist and
@@ -480,42 +481,15 @@ fn early_release(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Opt
     })
 }
 
-/// Lidarr's `MaximumSizeSpecification`.
-fn maximum_size(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Failure> {
-    let maximum = i64::from(facts.settings.indexer.maximum_size) * 1024 * 1024;
-    (maximum > 0 && subject.size > maximum).then(|| {
-        (
-            "maximumSizeExceeded",
-            format!(
-                "{} is too big, maximum size is {} (Settings->Indexers->Maximum Size)",
-                size_suffix(subject.size),
-                size_suffix(maximum)
-            ),
-        )
-    })
-}
-
 /// Lidarr's `MinimumAgeSpecification` (temporary): a usenet release
 /// younger than the minimum age in minutes.
 fn minimum_age(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Failure> {
-    let minimum = facts.settings.indexer.minimum_age;
-    if !subject.usenet || minimum == 0 {
-        return None;
-    }
-    #[expect(clippy::cast_precision_loss, reason = "minutes for a message")]
-    let age = (subject.now - subject.publish_date).num_seconds() as f64 / 60.0;
-    (age < f64::from(minimum)).then(|| {
-        (
-            "minimumAge",
-            format!("Only {age:.1} minutes old, minimum age is {minimum} minutes"),
-        )
-    })
-}
-
-/// Lidarr's `NotSampleSpecification`.
-fn not_sample(subject: &MusicSubject<'_>) -> Option<Failure> {
-    (subject.title.to_lowercase().contains("sample") && subject.size < SAMPLE_SIZE)
-        .then(|| ("sample", "Sample".to_owned()))
+    common_specs::minimum_age(
+        subject.usenet,
+        facts.settings.indexer.minimum_age,
+        subject.now - subject.publish_date,
+    )
+    .map(|message| ("minimumAge", message))
 }
 
 /// Lidarr's `ProtocolSpecification`: the delay profile allows the
@@ -530,17 +504,6 @@ fn protocol(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<F
         (
             "protocolDisabled",
             format!("{name} is not enabled for this artist"),
-        )
-    })
-}
-
-/// Lidarr's `QualityAllowedByProfileSpecification`.
-fn quality_allowed(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Failure> {
-    let index = facts.profile.index_of(subject.quality.quality.id, false);
-    (!facts.profile.items[index.index].allowed).then(|| {
-        (
-            "qualityNotWanted",
-            format!("{} is not wanted in profile", subject.quality.quality.name),
         )
     })
 }
@@ -614,19 +577,6 @@ fn queue(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Fail
     None
 }
 
-/// Lidarr's `ReleaseRestrictionsSpecification`.
-fn release_restrictions(
-    facts: &MusicJudgeFacts<'_>,
-    subject: &MusicSubject<'_>,
-) -> Option<Failure> {
-    let profiles: Vec<&ReleaseProfile> = facts
-        .release_profiles
-        .iter()
-        .filter(|profile| profile.applies(&facts.artist.tags, subject.source.id))
-        .collect();
-    release_profile::restriction_rejection(&profiles, subject.title)
-}
-
 /// Lidarr's `RepackSpecification`: a repack of a file's quality only
 /// from that file's release group, and only when propers are upgraded.
 fn repack(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Failure> {
@@ -635,66 +585,19 @@ fn repack(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Fai
     {
         return None;
     }
-    let group = subject
-        .release_group
-        .filter(|group| !group.trim().is_empty());
-    for file in facts.albums.iter().flat_map(|album| &album.files) {
-        if !is_revision_upgrade(&file.quality, subject.quality) {
-            continue;
-        }
-        if facts.settings.propers == ProperDownloadTypes::DoNotUpgrade {
-            return Some((
-                "repackDisabled",
-                "Repack downloading is disabled".to_owned(),
-            ));
-        }
-        let Some(file_group) = file
-            .release_group
-            .as_deref()
-            .filter(|group| !group.trim().is_empty())
-        else {
-            return Some((
-                "repackUnknownReleaseGroup",
-                "Unable to determine release group for the existing file".to_owned(),
-            ));
-        };
-        let Some(group) = group else {
-            return Some((
-                "repackUnknownReleaseGroup",
-                "Unable to determine release group for this release".to_owned(),
-            ));
-        };
-        if !file_group.eq_ignore_ascii_case(group) {
-            return Some((
-                "repackReleaseGroupDoesNotMatch",
-                format!(
-                    "Release is a repack for a different release group. Release Group: {group}. File release group: {file_group}"
-                ),
-            ));
-        }
-    }
-    None
-}
-
-/// Lidarr's `RetentionSpecification`: usenet older than the retention
-/// days.
-fn retention(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Failure> {
-    let retention = facts.settings.indexer.retention;
-    let age = (subject.now - subject.publish_date).num_days();
-    (subject.usenet && retention > 0 && age > i64::from(retention))
-        .then(|| ("maximumAge", "Older than configured retention".to_owned()))
-}
-
-/// Lidarr's `TorrentSeedingSpecification`.
-fn torrent_seeding(subject: &MusicSubject<'_>) -> Option<Failure> {
-    let minimum = subject.source.minimum_seeders?;
-    let seeders = subject.seeders?;
-    (!subject.usenet && subject.source.id != 0 && seeders < minimum).then(|| {
-        (
-            "minimumSeeders",
-            format!("Not enough seeders: {seeders}. Minimum seeders: {minimum}"),
-        )
-    })
+    facts
+        .albums
+        .iter()
+        .flat_map(|album| &album.files)
+        .find_map(|file| {
+            common_specs::repack_against(
+                &file.quality,
+                file.release_group.as_deref(),
+                subject.quality,
+                subject.release_group,
+                facts.settings.propers,
+            )
+        })
 }
 
 /// Lidarr's `UpgradeAllowedSpecification`.
@@ -911,16 +814,10 @@ fn history(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Fa
 /// Lidarr's `RssSync/IndexerTagSpecification`: an indexer with tags only
 /// for artists with one of them. In every mode, as Lidarr.
 fn indexer_tag(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Failure> {
-    let tags = subject.source.tags;
-    (subject.source.id != 0
-        && !tags.is_empty()
-        && !tags.iter().any(|tag| facts.artist.tags.contains(tag)))
-    .then(|| {
-        (
-            "noMatchingTag",
-            "Artist tags do not match any of the indexer tags".to_owned(),
-        )
-    })
+    if subject.source.id == 0 {
+        return None;
+    }
+    common_specs::indexer_tag("Artist", subject.source.tags, &facts.artist.tags)
 }
 
 /// Lidarr's `RssSync/MonitoredAlbumSpecification`: in RSS and searches
@@ -951,22 +848,19 @@ fn proper(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Fai
     if subject.searched.is_some() || facts.settings.propers == ProperDownloadTypes::DoNotPrefer {
         return None;
     }
-    let today = subject.now.date_naive();
-    for file in facts.albums.iter().flat_map(|album| &album.files) {
-        if !is_revision_upgrade(&file.quality, subject.quality) {
-            continue;
-        }
-        if facts.settings.propers == ProperDownloadTypes::DoNotUpgrade {
-            return Some((
-                "propersDisabled",
-                "Proper downloading is disabled".to_owned(),
-            ));
-        }
-        if file.date_added.date_naive() < today - Duration::days(7) {
-            return Some(("properForOldFile", "Proper for old file".to_owned()));
-        }
-    }
-    None
+    facts
+        .albums
+        .iter()
+        .flat_map(|album| &album.files)
+        .find_map(|file| {
+            common_specs::proper_against(
+                &file.quality,
+                file.date_added,
+                subject.quality,
+                facts.settings.propers,
+                subject.now,
+            )
+        })
 }
 
 /// Lidarr's `Search/AlbumRequestedSpecification`: a search's release must
@@ -999,28 +893,6 @@ fn single_album_match(subject: &MusicSubject<'_>) -> Option<Failure> {
         .album_title
         .is_empty()
         .then(|| ("fullArtistPack", "Full artist pack".to_owned()))
-}
-
-/// Lidarr's `FreeSpaceSpecification` (a disk check).
-fn free_space(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option<Failure> {
-    let space = facts.free_space?;
-    let remaining = space.available - subject.size;
-    if remaining <= 0 {
-        return Some((
-            "minimumFreeSpace",
-            "Importing after download will exceed available disk space".to_owned(),
-        ));
-    }
-    (remaining < space.minimum).then(|| {
-        (
-            "minimumFreeSpace",
-            format!(
-                "Not enough free space ({}) to import after download: {}. (Settings: Media Management: Minimum Free Space)",
-                size_suffix(space.minimum),
-                size_suffix(remaining)
-            ),
-        )
-    })
 }
 
 #[cfg(test)]

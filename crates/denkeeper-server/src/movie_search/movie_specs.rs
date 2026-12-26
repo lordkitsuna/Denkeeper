@@ -11,13 +11,12 @@ use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::quality::QualityModel;
 use denkeeper_parser::upstream_regex::{Options, UpstreamRegex};
 use denkeeper_profiles::quality_profile::QualityProfile;
-use denkeeper_profiles::release_profile::{self, ReleaseProfile};
-use denkeeper_profiles::upgradable::{
-    ProperDownloadTypes, Scored, UpgradeRejection, is_revision_upgrade,
-};
+use denkeeper_profiles::release_profile::ReleaseProfile;
+use denkeeper_profiles::upgradable::{ProperDownloadTypes, Scored, is_revision_upgrade};
 use std::sync::LazyLock;
 
-use crate::search::profile_specs::{Failure, quality_label, revision_label, size_suffix};
+use crate::search::common_specs::{self, Place};
+use crate::search::profile_specs::{Failure, quality_label, size_suffix};
 use crate::search::release_specs::{FreeSpace, Mode};
 
 /// Bytes below which a release named "sample" is one (Radarr: 70 MB).
@@ -258,22 +257,51 @@ pub fn movie_rejections(
     let mut temporary: Vec<Failure> = Vec::new();
     permanent.extend(acceptable_size(facts, subject));
     permanent.extend(already_imported(facts, subject));
-    temporary.extend(blocked_indexer(subject));
+    temporary.extend(common_specs::blocked_indexer(
+        subject.source.name,
+        subject.source.blocked_till,
+        subject.now,
+    ));
     permanent.extend(blocklist(subject));
-    permanent.extend(custom_format_allowed(facts, subject));
+    permanent.extend(common_specs::format_minimum(
+        "Movie's",
+        subject.format_names,
+        subject.format_score,
+        facts.profile.min_format_score,
+    ));
     permanent.extend(hardcoded_subs(facts, subject));
     permanent.extend(language(facts, subject));
-    permanent.extend(maximum_size(facts, subject));
+    permanent.extend(common_specs::maximum_size(
+        subject.size,
+        facts.settings.indexer.maximum_size,
+        size_suffix,
+    ));
     temporary.extend(minimum_age(facts, subject));
-    permanent.extend(not_sample(subject));
+    permanent.extend(common_specs::not_sample(
+        subject.title,
+        subject.size,
+        SAMPLE_SIZE,
+    ));
     permanent.extend(protocol(facts, subject));
-    permanent.extend(quality_allowed(facts, subject));
+    permanent.extend(common_specs::quality_allowed(
+        facts.profile,
+        subject.quality,
+    ));
     permanent.extend(queue(facts, subject));
     permanent.extend(raw_disk(subject));
-    permanent.extend(release_restrictions(facts, subject));
+    permanent.extend(common_specs::release_restrictions(
+        facts.release_profiles,
+        &facts.movie.tags,
+        subject.source.id,
+        subject.title,
+    ));
     permanent.extend(repack(facts, subject));
     permanent.extend(required_indexer_flags(subject));
-    permanent.extend(retention(facts, subject));
+    permanent.extend(common_specs::retention(
+        subject.usenet,
+        facts.settings.indexer.retention,
+        subject.now - subject.publish_date,
+    ));
     permanent.extend(availability(facts, subject));
     temporary.extend(delay(facts, subject));
     permanent.extend(history(facts, subject));
@@ -282,11 +310,16 @@ pub fn movie_rejections(
     temporary.extend(pending(facts, subject));
     permanent.extend(proper(facts, subject));
     permanent.extend(wrong_movie(facts, subject));
-    permanent.extend(torrent_seeding(subject));
+    permanent.extend(common_specs::torrent_seeding(
+        subject.usenet,
+        subject.source.id,
+        subject.source.minimum_seeders,
+        subject.seeders,
+    ));
     permanent.extend(upgrade_allowed(facts, subject));
     permanent.extend(upgrade_disk(facts, subject));
     if permanent.is_empty() && temporary.is_empty() {
-        permanent.extend(free_space(facts, subject));
+        permanent.extend(common_specs::free_space(facts.free_space, subject.size));
     }
     (permanent, temporary)
 }
@@ -350,37 +383,6 @@ fn acceptable_size(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option
     })
 }
 
-/// Radarr's `BlockedIndexerSpecification` (temporary).
-fn blocked_indexer(subject: &MovieSubject<'_>) -> Option<Failure> {
-    let till = subject
-        .source
-        .blocked_till
-        .filter(|till| *till > subject.now)?;
-    Some((
-        "indexerDisabled",
-        format!(
-            "Indexer {} is blocked till {} due to failures, cannot grab release.",
-            subject.source.name,
-            till.format("%-m/%-d/%Y %-I:%M:%S %p")
-        ),
-    ))
-}
-
-/// Radarr's `CustomFormatAllowedByProfileSpecification`.
-fn custom_format_allowed(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
-    let minimum = facts.profile.min_format_score;
-    (subject.format_score < minimum).then(|| {
-        (
-            "customFormatMinimumScore",
-            format!(
-                "Custom Formats {} have score {} below Movie's profile minimum {minimum}",
-                subject.format_names.join(", "),
-                subject.format_score
-            ),
-        )
-    })
-}
-
 /// Radarr's `HardcodeSubsSpecification`: hardcoded subtitles only when
 /// allowed or whitelisted.
 fn hardcoded_subs(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
@@ -439,42 +441,15 @@ fn language(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failur
     })
 }
 
-/// Radarr's `MaximumSizeSpecification`.
-fn maximum_size(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
-    let maximum = i64::from(facts.settings.indexer.maximum_size) * 1024 * 1024;
-    (maximum > 0 && subject.size > maximum).then(|| {
-        (
-            "maximumSizeExceeded",
-            format!(
-                "{} is too big, maximum size is {} (Settings->Indexers->Maximum Size)",
-                size_suffix(subject.size),
-                size_suffix(maximum)
-            ),
-        )
-    })
-}
-
 /// Radarr's `MinimumAgeSpecification` (temporary): a usenet release
 /// younger than the minimum age in minutes.
 fn minimum_age(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
-    let minimum = facts.settings.indexer.minimum_age;
-    if !subject.usenet || minimum == 0 {
-        return None;
-    }
-    #[expect(clippy::cast_precision_loss, reason = "minutes for a message")]
-    let age = (subject.now - subject.publish_date).num_seconds() as f64 / 60.0;
-    (age < f64::from(minimum)).then(|| {
-        (
-            "minimumAge",
-            format!("Only {age:.1} minutes old, minimum age is {minimum} minutes"),
-        )
-    })
-}
-
-/// Radarr's `NotSampleSpecification`.
-fn not_sample(subject: &MovieSubject<'_>) -> Option<Failure> {
-    (subject.title.to_lowercase().contains("sample") && subject.size < SAMPLE_SIZE)
-        .then(|| ("sample", "Sample".to_owned()))
+    common_specs::minimum_age(
+        subject.usenet,
+        facts.settings.indexer.minimum_age,
+        subject.now - subject.publish_date,
+    )
+    .map(|message| ("minimumAge", message))
 }
 
 /// Radarr's `ProtocolSpecification`: the delay profile allows the protocol.
@@ -489,17 +464,6 @@ fn protocol(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failur
         (
             "protocolDisabled",
             "Torrent is not enabled for this movie".to_owned(),
-        )
-    })
-}
-
-/// Radarr's `QualityAllowedByProfileSpecification`.
-fn quality_allowed(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
-    let index = facts.profile.index_of(subject.quality.quality.id, false);
-    (!facts.profile.items[index.index].allowed).then(|| {
-        (
-            "qualityNotWanted",
-            format!("{} is not wanted in profile", subject.quality.quality.name),
         )
     })
 }
@@ -521,17 +485,6 @@ fn raw_disk(subject: &MovieSubject<'_>) -> Option<Failure> {
         .then(|| ("raw", "Raw Bluray/DVD release".to_owned()))
 }
 
-/// Radarr's `ReleaseRestrictionsSpecification`: the movie's enabled
-/// release profiles for its tags and the indexer.
-fn release_restrictions(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
-    let profiles: Vec<&ReleaseProfile> = facts
-        .release_profiles
-        .iter()
-        .filter(|profile| profile.applies(&facts.movie.tags, subject.source.id))
-        .collect();
-    release_profile::restriction_rejection(&profiles, subject.title)
-}
-
 /// Radarr's `RepackSpecification`: a repack of the file's quality only
 /// from the file's release group, and only when propers are upgraded.
 fn repack(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
@@ -541,42 +494,13 @@ fn repack(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure>
         return None;
     }
     let file = facts.file?;
-    if !is_revision_upgrade(&file.quality, subject.quality) {
-        return None;
-    }
-    if facts.settings.propers == ProperDownloadTypes::DoNotUpgrade {
-        return Some((
-            "repackDisabled",
-            "Repack downloading is disabled".to_owned(),
-        ));
-    }
-    let Some(file_group) = file
-        .release_group
-        .as_deref()
-        .filter(|group| !group.trim().is_empty())
-    else {
-        return Some((
-            "repackUnknownReleaseGroup",
-            "Unable to determine release group for the existing file".to_owned(),
-        ));
-    };
-    let Some(group) = subject
-        .release_group
-        .filter(|group| !group.trim().is_empty())
-    else {
-        return Some((
-            "repackUnknownReleaseGroup",
-            "Unable to determine release group for this release".to_owned(),
-        ));
-    };
-    (!file_group.eq_ignore_ascii_case(group)).then(|| {
-        (
-            "repackReleaseGroupDoesNotMatch",
-            format!(
-                "Release is a repack for a different release group. Release Group: {group}. File release group: {file_group}"
-            ),
-        )
-    })
+    common_specs::repack_against(
+        &file.quality,
+        file.release_group.as_deref(),
+        subject.quality,
+        subject.release_group,
+        facts.settings.propers,
+    )
 }
 
 /// Radarr's `RequiredIndexerFlagsSpecification`: a Torznab indexer's
@@ -654,14 +578,6 @@ pub(crate) fn flag_bits(text: &str) -> i32 {
     bits
 }
 
-/// Radarr's `RetentionSpecification`: usenet older than the retention days.
-fn retention(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
-    let retention = facts.settings.indexer.retention;
-    let age = (subject.now - subject.publish_date).num_days();
-    (subject.usenet && retention > 0 && age > i64::from(retention))
-        .then(|| ("maximumAge", "Older than configured retention".to_owned()))
-}
-
 /// Radarr's `RssSync/AvailabilitySpecification`: not for searches the user
 /// started.
 fn availability(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
@@ -695,16 +611,10 @@ fn movie_name(movie: &MovieFacts) -> String {
 /// Radarr's `RssSync/IndexerTagSpecification`: an indexer with tags only
 /// for movies with one of them. In every mode, as Radarr.
 fn indexer_tag(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
-    let tags = subject.source.tags;
-    (subject.source.id != 0
-        && !tags.is_empty()
-        && !tags.iter().any(|tag| facts.movie.tags.contains(tag)))
-    .then(|| {
-        (
-            "noMatchingTag",
-            "Movie tags do not match any of the indexer tags".to_owned(),
-        )
-    })
+    if subject.source.id == 0 {
+        return None;
+    }
+    common_specs::indexer_tag("Movie", subject.source.tags, &facts.movie.tags)
 }
 
 /// Radarr's `RssSync/MonitoredMovieSpecification`: not for searches the
@@ -722,18 +632,13 @@ fn proper(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure>
         return None;
     }
     let file = facts.file?;
-    if !is_revision_upgrade(&file.quality, subject.quality) {
-        return None;
-    }
-    if facts.settings.propers == ProperDownloadTypes::DoNotUpgrade {
-        return Some((
-            "propersDisabled",
-            "Proper downloading is disabled".to_owned(),
-        ));
-    }
-    let today = subject.now.date_naive();
-    (file.date_added.date_naive() < today - Duration::days(7))
-        .then(|| ("properForOldFile", "Proper for old file".to_owned()))
+    common_specs::proper_against(
+        &file.quality,
+        file.date_added,
+        subject.quality,
+        facts.settings.propers,
+        subject.now,
+    )
 }
 
 /// Radarr's `Search/MovieSpecification`: a search's release must be of
@@ -741,18 +646,6 @@ fn proper(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure>
 fn wrong_movie(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
     let searched = subject.searched_movie?;
     (searched != facts.movie.id).then(|| ("wrongMovie", "Wrong movie".to_owned()))
-}
-
-/// Radarr's `TorrentSeedingSpecification`.
-fn torrent_seeding(subject: &MovieSubject<'_>) -> Option<Failure> {
-    let minimum = subject.source.minimum_seeders?;
-    let seeders = subject.seeders?;
-    (!subject.usenet && subject.source.id != 0 && seeders < minimum).then(|| {
-        (
-            "minimumSeeders",
-            format!("Not enough seeders: {seeders}. Minimum seeders: {minimum}"),
-        )
-    })
 }
 
 /// Radarr's `UpgradeAllowedSpecification`.
@@ -790,57 +683,12 @@ fn upgrade_disk(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Fa
             facts.settings.propers,
         )
         .err()?;
-    Some(match rejection {
-        UpgradeRejection::BetterQuality => (
-            "diskHigherPreference",
-            format!(
-                "Existing file on disk is of equal or higher preference: {}",
-                quality_label(&file.quality)
-            ),
-        ),
-        UpgradeRejection::BetterRevision => (
-            "diskHigherRevision",
-            format!(
-                "Existing file on disk is of equal or higher revision: {}",
-                revision_label(&file.quality.revision)
-            ),
-        ),
-        UpgradeRejection::QualityCutoff => (
-            "diskCutoffMet",
-            format!(
-                "Existing file on disk meets quality cutoff: {}",
-                profile.cutoff_entry().label()
-            ),
-        ),
-        UpgradeRejection::CustomFormatCutoff => (
-            "diskCustomFormatCutoffMet",
-            format!(
-                "Existing file on disk meets Custom Format cutoff: {}",
-                profile.cutoff_format_score
-            ),
-        ),
-        UpgradeRejection::CustomFormatScore => (
-            "diskCustomFormatScore",
-            format!(
-                "Existing file on disk has a equal or higher Custom Format score: {}",
-                file.format_score
-            ),
-        ),
-        UpgradeRejection::MinCustomFormatScore => (
-            "diskCustomFormatScoreIncrement",
-            format!(
-                "Existing file on disk has Custom Format score within Custom Format score increment: {}",
-                profile.min_upgrade_format_score
-            ),
-        ),
-        UpgradeRejection::UpgradesNotAllowed => (
-            "diskUpgradesNotAllowed",
-            format!(
-                "Existing file on disk and Quality Profile '{}' does not allow upgrades",
-                profile.name
-            ),
-        ),
-    })
+    Some(common_specs::upgrade_failure(
+        Place::Disk,
+        profile,
+        file_scored(file),
+        rejection,
+    ))
 }
 
 /// Radarr's `AlreadyImportedSpecification` (completed download handling
@@ -972,60 +820,19 @@ fn history(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure
     let rejection = profile
         .is_upgradable(recorded, release_scored(subject), facts.settings.propers)
         .err()?;
-    Some(match rejection {
-        UpgradeRejection::BetterQuality => (
-            "historyHigherPreference",
-            format!("Recent grab event in history is of equal or higher preference: {label}"),
-        ),
-        UpgradeRejection::BetterRevision => (
-            "historyHigherRevision",
-            format!(
-                "Recent grab event in history is of equal or higher revision: {}",
-                revision_label(&event.quality.revision)
-            ),
-        ),
-        UpgradeRejection::QualityCutoff => (
-            "historyCutoffMet",
-            format!(
-                "Recent grab event in history meets quality cutoff: {}",
-                profile.cutoff_entry().label()
-            ),
-        ),
-        UpgradeRejection::CustomFormatCutoff => (
-            "historyCustomFormatCutoffMet",
-            format!(
-                "Recent grab event in history meets Custom Format cutoff: {}",
-                profile.cutoff_format_score
-            ),
-        ),
-        UpgradeRejection::CustomFormatScore => (
-            "historyCustomFormatScore",
-            format!(
-                "Recent grab event in history has an equal or higher Custom Format score: {}",
-                event.format_score
-            ),
-        ),
-        UpgradeRejection::MinCustomFormatScore => (
-            "historyCustomFormatScoreIncrement",
-            format!(
-                "Recent grab event in history has Custom Format score within Custom Format score increment: {}",
-                profile.min_upgrade_format_score
-            ),
-        ),
-        UpgradeRejection::UpgradesNotAllowed => (
-            "historyUpgradesNotAllowed",
-            format!(
-                "Recent grab event in history and Quality Profile '{}' does not allow upgrades",
-                profile.name
-            ),
-        ),
-    })
+    Some(common_specs::upgrade_failure(
+        Place::History,
+        profile,
+        recorded,
+        rejection,
+    ))
 }
 
 /// Radarr's `QueueSpecification`: a download of the movie already in a
 /// client at the cutoff, or not worse, keeps the release back.
 fn queue(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
     let profile = facts.profile;
+    let propers = facts.settings.propers;
     for queued in facts.queued.iter().filter(|queued| !queued.failed_pending) {
         let label = quality_label(&queued.quality);
         let recorded = Scored {
@@ -1038,64 +845,16 @@ fn queue(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> 
                 format!("Quality for release in queue already meets cutoff: {label}"),
             ));
         }
-        let failure = match profile.is_upgradable(
-            recorded,
-            release_scored(subject),
-            facts.settings.propers,
-        ) {
-            Ok(()) => None,
-            Err(UpgradeRejection::BetterQuality) => Some((
-                "queueHigherPreference",
-                format!("Release in queue is of equal or higher preference: {label}"),
-            )),
-            Err(UpgradeRejection::BetterRevision) => Some((
-                "queueHigherRevision",
-                format!(
-                    "Release in queue is of equal or higher revision: {}",
-                    revision_label(&queued.quality.revision)
-                ),
-            )),
-            Err(UpgradeRejection::QualityCutoff) => Some((
-                "queueCutoffMet",
-                format!(
-                    "Release in queue meets quality cutoff: {}",
-                    profile.cutoff_entry().label()
-                ),
-            )),
-            Err(UpgradeRejection::CustomFormatCutoff) => Some((
-                "queueCustomFormatCutoffMet",
-                format!(
-                    "Release in queue meets Custom Format cutoff: {}",
-                    profile.cutoff_format_score
-                ),
-            )),
-            Err(UpgradeRejection::CustomFormatScore) => Some((
-                "queueCustomFormatScore",
-                format!(
-                    "Release in queue has an equal or higher Custom Format score: {}",
-                    queued.format_score
-                ),
-            )),
-            Err(UpgradeRejection::MinCustomFormatScore) => Some((
-                "queueCustomFormatScoreIncrement",
-                format!(
-                    "Release in queue has Custom Format score within Custom Format score increment: {}",
-                    profile.min_upgrade_format_score
-                ),
-            )),
-            Err(UpgradeRejection::UpgradesNotAllowed) => Some((
-                "queueUpgradesNotAllowed",
-                format!(
-                    "Release in queue and Quality Profile '{}' does not allow upgrades",
-                    profile.name
-                ),
-            )),
-        };
-        if failure.is_some() {
-            return failure;
+        if let Err(rejection) = profile.is_upgradable(recorded, release_scored(subject), propers) {
+            return Some(common_specs::upgrade_failure(
+                Place::Queue,
+                profile,
+                recorded,
+                rejection,
+            ));
         }
         if is_revision_upgrade(&queued.quality, subject.quality)
-            && facts.settings.propers == ProperDownloadTypes::DoNotUpgrade
+            && propers == ProperDownloadTypes::DoNotUpgrade
         {
             return Some((
                 "queuePropersDisabled",
@@ -1104,28 +863,6 @@ fn queue(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> 
         }
     }
     None
-}
-
-/// Radarr's `FreeSpaceSpecification`.
-fn free_space(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
-    let space = facts.free_space?;
-    let remaining = space.available - subject.size;
-    if remaining <= 0 {
-        return Some((
-            "minimumFreeSpace",
-            "Importing after download will exceed available disk space".to_owned(),
-        ));
-    }
-    (remaining < space.minimum).then(|| {
-        (
-            "minimumFreeSpace",
-            format!(
-                "Not enough free space ({}) to import after download: {}. (Settings: Media Management: Minimum Free Space)",
-                size_suffix(space.minimum),
-                size_suffix(remaining)
-            ),
-        )
-    })
 }
 
 #[cfg(test)]

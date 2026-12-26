@@ -8,7 +8,8 @@ use denkeeper_db::client_settings::IndexerSettings;
 use denkeeper_db::library::{EpisodeView, SeriesType};
 use denkeeper_profiles::release_profile::{self, ReleaseProfile};
 
-use crate::search::profile_specs::{Failure, size_suffix};
+use crate::search::common_specs;
+use crate::search::profile_specs::Failure;
 
 /// Bytes below which a release named "sample" is one (upstream: 70 MB).
 const SAMPLE_SIZE: i64 = 70 * 1024 * 1024;
@@ -77,15 +78,19 @@ pub fn release_rejections(facts: &ReleaseFacts<'_>) -> Vec<Failure> {
     [
         full_season(facts),
         release_profile::restriction_rejection(facts.release_profiles, facts.title),
-        not_sample(facts),
+        common_specs::not_sample(facts.title, facts.size, SAMPLE_SIZE),
         multi_season(facts),
         season_pack_only(facts),
         monitored_episode(facts),
         indexer_tag(facts),
         air_date(facts),
-        maximum_size(facts),
-        retention(facts),
-        free_space(facts),
+        common_specs::maximum_size(facts.size, facts.indexer_settings.maximum_size, size_text),
+        common_specs::retention(
+            facts.usenet,
+            facts.indexer_settings.retention,
+            facts.now - facts.publish_date,
+        ),
+        common_specs::free_space(facts.free_space, facts.size),
     ]
     .into_iter()
     .flatten()
@@ -131,34 +136,6 @@ fn air_date(facts: &ReleaseFacts<'_>) -> Option<Failure> {
         }
     }
     None
-}
-
-/// Upstream's `FreeSpaceSpecification`: the release must fit, leaving the
-/// media management settings' minimum free space.
-fn free_space(facts: &ReleaseFacts<'_>) -> Option<Failure> {
-    let space = facts.free_space?;
-    let remaining = space.available - facts.size;
-    if remaining <= 0 {
-        return Some((
-            "minimumFreeSpace",
-            "Importing after download will exceed available disk space".to_owned(),
-        ));
-    }
-    (remaining < space.minimum).then(|| {
-        (
-            "minimumFreeSpace",
-            format!(
-                "Not enough free space ({}) to import after download: {}. (Settings: Media Management: Minimum Free Space)",
-                size_suffix(space.minimum),
-                size_suffix(remaining)
-            ),
-        )
-    })
-}
-
-fn not_sample(facts: &ReleaseFacts<'_>) -> Option<Failure> {
-    (facts.title.to_lowercase().contains("sample") && facts.size < SAMPLE_SIZE)
-        .then(|| ("sample", "Sample".to_owned()))
 }
 
 fn multi_season(facts: &ReleaseFacts<'_>) -> Option<Failure> {
@@ -228,65 +205,21 @@ fn monitored_episode(facts: &ReleaseFacts<'_>) -> Option<Failure> {
 
 /// RSS only: searches already skip indexers whose tags the series lacks.
 fn indexer_tag(facts: &ReleaseFacts<'_>) -> Option<Failure> {
-    (facts.mode == Mode::Rss
-        && !facts.indexer_tags.is_empty()
-        && !facts
-            .indexer_tags
-            .iter()
-            .any(|tag| facts.series_tags.contains(tag)))
-    .then(|| {
-        (
-            "noMatchingTag",
-            "Series tags do not match any of the indexer tags".to_owned(),
-        )
-    })
-}
-
-/// Upstream's `MaximumSizeSpecification`: bigger than the indexer
-/// settings' maximum (MB); a release of unknown size passes.
-fn maximum_size(facts: &ReleaseFacts<'_>) -> Option<Failure> {
-    let maximum = i64::from(facts.indexer_settings.maximum_size) * 1024 * 1024;
-    (maximum > 0 && facts.size > maximum).then(|| {
-        (
-            "maximumSizeExceeded",
-            format!(
-                "{} is too big, maximum size is {} (Settings->Indexers->Maximum Size)",
-                size_text(facts.size),
-                size_text(maximum)
-            ),
-        )
-    })
-}
-
-/// Upstream's `RetentionSpecification`: a usenet release older than the
-/// retention (days).
-fn retention(facts: &ReleaseFacts<'_>) -> Option<Failure> {
-    let retention = facts.indexer_settings.retention;
-    let age_days = (facts.now - facts.publish_date).num_days();
-    (facts.usenet && retention > 0 && age_days > i64::from(retention))
-        .then(|| ("maximumAge", "Older than configured retention".to_owned()))
+    if facts.mode != Mode::Rss {
+        return None;
+    }
+    common_specs::indexer_tag("Series", facts.indexer_tags, facts.series_tags)
 }
 
 /// Upstream's `MinimumAgeSpecification` (a temporary rejection): a usenet
 /// release younger than the minimum age (minutes).
 #[must_use]
 pub fn minimum_age(facts: &ReleaseFacts<'_>) -> Option<String> {
-    let minimum = facts.indexer_settings.minimum_age;
-    if !facts.usenet || minimum == 0 {
-        return None;
-    }
-    let age_seconds = (facts.now - facts.publish_date).num_seconds();
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "minutes for a message, one decimal"
-    )]
-    let age_minutes = age_seconds as f64 / 60.0;
-    (age_minutes < f64::from(minimum)).then(|| {
-        format!(
-            "Only {:.1} minutes old, minimum age is {minimum} minutes",
-            age_minutes
-        )
-    })
+    common_specs::minimum_age(
+        facts.usenet,
+        facts.indexer_settings.minimum_age,
+        facts.now - facts.publish_date,
+    )
 }
 
 /// Upstream's `SizeSuffix` (binary units, one decimal).

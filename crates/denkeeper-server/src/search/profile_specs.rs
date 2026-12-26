@@ -10,8 +10,10 @@ use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::library::EpisodeView;
 use denkeeper_parser::quality::{Quality, QualityModel, Revision};
 use denkeeper_profiles::upgradable::{Scored, is_revision_upgrade};
-use denkeeper_profiles::{ProperDownloadTypes, QualityProfile, UpgradeRejection};
+use denkeeper_profiles::{ProperDownloadTypes, QualityProfile};
 use serde_json::Value;
+
+use crate::search::common_specs::{self, Place};
 
 /// Minutes upstream assumes for a new show's first season with no runtime.
 const NEW_SHOW_RUNTIME: i32 = 45;
@@ -87,8 +89,16 @@ pub fn profile_rejections(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Vec
         .filter_map(|id| facts.episodes.get(id))
         .collect();
     let mut failures = Vec::new();
-    failures.extend(format_minimum(facts.profile, subject));
-    failures.extend(quality_allowed(facts.profile, subject.quality));
+    failures.extend(common_specs::format_minimum(
+        "Series",
+        subject.format_names,
+        subject.format_score,
+        facts.profile.min_format_score,
+    ));
+    failures.extend(common_specs::quality_allowed(
+        facts.profile,
+        subject.quality,
+    ));
     failures.extend(acceptable_size(facts, subject, &episodes));
     failures.extend(upgrade_allowed(facts, subject, &episodes));
     failures.extend(upgrade_disk(facts, subject, &episodes));
@@ -127,30 +137,6 @@ pub fn revision_label(revision: &Revision) -> String {
     } else {
         format!("v{}", revision.version)
     }
-}
-
-/// Upstream's `CustomFormatAllowedByProfileSpecification`.
-fn format_minimum(profile: &QualityProfile, subject: &Subject<'_>) -> Option<Failure> {
-    (subject.format_score < profile.min_format_score).then(|| {
-        (
-            "customFormatMinimumScore",
-            format!(
-                "Custom Formats {} have score {} below Series profile minimum {}",
-                subject.format_names.join(", "),
-                subject.format_score,
-                profile.min_format_score
-            ),
-        )
-    })
-}
-
-fn quality_allowed(profile: &QualityProfile, quality: &QualityModel) -> Option<Failure> {
-    (!profile.entry_for(quality.quality).allowed).then(|| {
-        (
-            "qualityNotWanted",
-            format!("{} is not wanted in profile", quality.quality.name),
-        )
-    })
 }
 
 /// MB to bytes, as upstream's `Megabytes()` on a double.
@@ -369,7 +355,12 @@ fn upgrade_disk(
             ));
         }
         if let Err(rejection) = profile.is_upgradable(file, release(subject), facts.propers) {
-            return Some(disk_failure(profile, &file, rejection));
+            return Some(common_specs::upgrade_failure(
+                Place::Disk,
+                profile,
+                file,
+                rejection,
+            ));
         }
     }
     None
@@ -379,64 +370,6 @@ fn upgrade_disk(
 fn trim_percentage(value: f64) -> String {
     let text = format!("{value:.2}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-fn disk_failure(
-    profile: &QualityProfile,
-    file: &Scored<'_>,
-    rejection: UpgradeRejection,
-) -> Failure {
-    match rejection {
-        UpgradeRejection::BetterQuality => (
-            "diskHigherPreference",
-            format!(
-                "Existing file on disk is of equal or higher preference: {}",
-                quality_label(file.quality)
-            ),
-        ),
-        UpgradeRejection::BetterRevision => (
-            "diskHigherRevision",
-            format!(
-                "Existing file on disk is of equal or higher revision: {}",
-                revision_label(&file.quality.revision)
-            ),
-        ),
-        UpgradeRejection::QualityCutoff => (
-            "diskCutoffMet",
-            format!(
-                "Existing file on disk meets quality cutoff: {}",
-                profile.cutoff_entry().label()
-            ),
-        ),
-        UpgradeRejection::CustomFormatCutoff => (
-            "diskCustomFormatCutoffMet",
-            format!(
-                "Existing file on disk meets Custom Format cutoff: {}",
-                profile.cutoff_format_score
-            ),
-        ),
-        UpgradeRejection::CustomFormatScore => (
-            "diskCustomFormatScore",
-            format!(
-                "Existing file on disk has a equal or higher Custom Format score: {}",
-                file.format_score
-            ),
-        ),
-        UpgradeRejection::MinCustomFormatScore => (
-            "diskCustomFormatScoreIncrement",
-            format!(
-                "Existing file on disk has Custom Format score within Custom Format score increment: {}",
-                profile.min_upgrade_format_score
-            ),
-        ),
-        UpgradeRejection::UpgradesNotAllowed => (
-            "diskUpgradesNotAllowed",
-            format!(
-                "Existing file on disk and Quality Profile '{}' does not allow upgrades",
-                profile.name
-            ),
-        ),
-    }
 }
 
 /// Upstream's `QueueSpecification`, except that the release is rejected
@@ -477,70 +410,20 @@ fn queued_failure(
 ) -> Option<Failure> {
     let profile = facts.profile;
     let label = quality_label(&queued.quality);
-    if !profile.cutoff_not_met(
-        scored(&queued.quality, queued.format_score),
-        Some(subject.quality),
-    ) {
+    let held = scored(&queued.quality, queued.format_score);
+    if !profile.cutoff_not_met(held, Some(subject.quality)) {
         return Some((
             "queueCutoffMet",
             format!("Release in queue already meets cutoff: {label}"),
         ));
     }
-    let failure = match profile.is_upgradable(
-        scored(&queued.quality, queued.format_score),
-        release(subject),
-        facts.propers,
-    ) {
-        Ok(()) => None,
-        Err(UpgradeRejection::BetterQuality) => Some((
-            "queueHigherPreference",
-            format!("Release in queue is of equal or higher preference: {label}"),
-        )),
-        Err(UpgradeRejection::BetterRevision) => Some((
-            "queueHigherRevision",
-            format!(
-                "Release in queue is of equal or higher revision: {}",
-                revision_label(&queued.quality.revision)
-            ),
-        )),
-        Err(UpgradeRejection::QualityCutoff) => Some((
-            "queueCutoffMet",
-            format!(
-                "Release in queue meets quality cutoff: {}",
-                profile.cutoff_entry().label()
-            ),
-        )),
-        Err(UpgradeRejection::CustomFormatCutoff) => Some((
-            "queueCustomFormatCutoffMet",
-            format!(
-                "Release in queue meets Custom Format cutoff: {}",
-                profile.cutoff_format_score
-            ),
-        )),
-        Err(UpgradeRejection::CustomFormatScore) => Some((
-            "queueCustomFormatScore",
-            format!(
-                "Release in queue has an equal or higher Custom Format score: {}",
-                queued.format_score
-            ),
-        )),
-        Err(UpgradeRejection::MinCustomFormatScore) => Some((
-            "queueCustomFormatScoreIncrement",
-            format!(
-                "Release in queue has Custom Format score within Custom Format score increment: {}",
-                profile.min_upgrade_format_score
-            ),
-        )),
-        Err(UpgradeRejection::UpgradesNotAllowed) => Some((
-            "queueUpgradesNotAllowed",
-            format!(
-                "Release in queue and Quality Profile '{}' does not allow upgrades",
-                profile.name
-            ),
-        )),
-    };
-    if failure.is_some() {
-        return failure;
+    if let Err(rejection) = profile.is_upgradable(held, release(subject), facts.propers) {
+        return Some(common_specs::upgrade_failure(
+            Place::Queue,
+            profile,
+            held,
+            rejection,
+        ));
     }
     if is_revision_upgrade(&queued.quality, subject.quality)
         && facts.propers == ProperDownloadTypes::DoNotUpgrade
@@ -563,52 +446,18 @@ fn repack(
     if !subject.quality.revision.is_repack || facts.propers == ProperDownloadTypes::DoNotPrefer {
         return None;
     }
-    for file_id in episodes
+    episodes
         .iter()
         .filter_map(|episode| episode.episode_file_id)
-    {
-        let Some(file) = facts.file_qualities.get(&file_id) else {
-            continue;
-        };
-        if !is_revision_upgrade(file, subject.quality) {
-            continue;
-        }
-        if facts.propers == ProperDownloadTypes::DoNotUpgrade {
-            return Some((
-                "repackDisabled",
-                "Repack downloading is disabled".to_owned(),
-            ));
-        }
-        let file_group = facts
-            .file_release_groups
-            .get(&file_id)
-            .map(String::as_str)
-            .filter(|group| !group.trim().is_empty());
-        let Some(file_group) = file_group else {
-            return Some((
-                "repackUnknownReleaseGroup",
-                "Unable to determine release group for the existing file".to_owned(),
-            ));
-        };
-        let Some(group) = subject
-            .release_group
-            .filter(|group| !group.trim().is_empty())
-        else {
-            return Some((
-                "repackUnknownReleaseGroup",
-                "Unable to determine release group for this release".to_owned(),
-            ));
-        };
-        if !file_group.eq_ignore_ascii_case(group) {
-            return Some((
-                "repackReleaseGroupDoesNotMatch",
-                format!(
-                    "Release is a repack for a different release group. Release Group: {group}. File release group: {file_group}"
-                ),
-            ));
-        }
-    }
-    None
+        .find_map(|file_id| {
+            common_specs::repack_against(
+                facts.file_qualities.get(&file_id)?,
+                facts.file_release_groups.get(&file_id).map(String::as_str),
+                subject.quality,
+                subject.release_group,
+                facts.propers,
+            )
+        })
 }
 
 /// Upstream's `HistorySpecification` (RSS only): a grab in the last 12
@@ -624,70 +473,20 @@ fn history(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
             continue;
         }
         let label = quality_label(&event.quality);
-        if !profile.cutoff_not_met(
-            scored(&event.quality, event.format_score),
-            Some(subject.quality),
-        ) {
+        let held = scored(&event.quality, event.format_score);
+        if !profile.cutoff_not_met(held, Some(subject.quality)) {
             return Some((
                 "historyRecentCutoffMet",
                 format!("Recent grab event in history already meets cutoff: {label}"),
             ));
         }
-        let failure = match profile.is_upgradable(
-            scored(&event.quality, event.format_score),
-            release(subject),
-            facts.propers,
-        ) {
-            Ok(()) => None,
-            Err(UpgradeRejection::BetterQuality) => Some((
-                "historyHigherPreference",
-                format!("Recent grab event in history is of equal or higher preference: {label}"),
-            )),
-            Err(UpgradeRejection::BetterRevision) => Some((
-                "historyHigherRevision",
-                format!(
-                    "Recent grab event in history is of equal or higher revision: {}",
-                    revision_label(&event.quality.revision)
-                ),
-            )),
-            Err(UpgradeRejection::QualityCutoff) => Some((
-                "historyCutoffMet",
-                format!(
-                    "Recent grab event in history meets quality cutoff: {}",
-                    profile.cutoff_entry().label()
-                ),
-            )),
-            Err(UpgradeRejection::CustomFormatCutoff) => Some((
-                "historyCustomFormatCutoffMet",
-                format!(
-                    "Recent grab event in history meets Custom Format cutoff: {}",
-                    profile.cutoff_format_score
-                ),
-            )),
-            Err(UpgradeRejection::CustomFormatScore) => Some((
-                "historyCustomFormatScore",
-                format!(
-                    "Recent grab event in history has an equal or higher Custom Format score: {}",
-                    event.format_score
-                ),
-            )),
-            Err(UpgradeRejection::MinCustomFormatScore) => Some((
-                "historyCustomFormatScoreIncrement",
-                format!(
-                    "Recent grab event in history has Custom Format score within Custom Format score increment: {}",
-                    profile.min_upgrade_format_score
-                ),
-            )),
-            Err(UpgradeRejection::UpgradesNotAllowed) => Some((
-                "historyUpgradesNotAllowed",
-                format!(
-                    "Recent grab event in history and Quality Profile '{}' does not allow upgrades",
-                    profile.name
-                ),
-            )),
-        };
-        if failure.is_some() {
-            return failure;
+        if let Err(rejection) = profile.is_upgradable(held, release(subject), facts.propers) {
+            return Some(common_specs::upgrade_failure(
+                Place::History,
+                profile,
+                held,
+                rejection,
+            ));
         }
     }
     None

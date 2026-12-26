@@ -1,6 +1,7 @@
 //! Release searching (D23): interactive search and the results kept for
 //! grabbing.
 
+pub mod common_specs;
 pub mod grab;
 pub mod indexer_health;
 pub mod languages;
