@@ -3662,11 +3662,15 @@ async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
     assert_eq!(row["episode"]["id"], episode);
     assert_eq!(row["quality"]["quality"]["name"], "HDTV-720p");
 
-    // The magnet, declared by the user to hold S01E01 and S01E02 (D14).
+    // The magnet, declared by the user to hold S01E01 and S01E02 (D14), at
+    // the quality and languages they say (upstream's override).
     let first = episode_id(&app, show.series, 1, 1).await;
     let second = episode_id(&app, show.series, 1, 2).await;
     let body = json!({"guid": "magnet", "indexerId": indexer,
-                      "override": {"seriesId": show.series, "episodeIds": [first, second]}});
+                      "override": {"seriesId": show.series, "episodeIds": [first, second],
+                                   "quality": {"quality": {"id": 9},
+                                               "revision": {"version": 2, "real": 0}},
+                                   "languages": [{"id": 2}]}});
     let grabbed = send(&app, "POST", "/api/v5/release", Some(body)).await;
     assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
     let added = transmission.calls("torrent-add");
@@ -3696,6 +3700,21 @@ async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
         .collect();
     assert_eq!(declared.len(), 2, "a row per declared episode");
     assert!(declared.iter().all(|row| row["data"]["declared"] == "true"));
+    for row in &declared {
+        assert_eq!(
+            row["quality"]["quality"]["name"], "HDTV-1080p",
+            "the override's quality: {row}"
+        );
+        assert_eq!(
+            row["quality"]["revision"]["version"], 2,
+            "the override's revision: {row}"
+        );
+        assert_eq!(
+            row["languages"],
+            json!([{"id": 2, "name": "French"}]),
+            "the override's languages: {row}"
+        );
+    }
     let episode_history = send(
         &app,
         "GET",

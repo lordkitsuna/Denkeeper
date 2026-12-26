@@ -182,7 +182,8 @@ pub struct OverrideReleaseResource {
     pub episode_ids: Option<Vec<i32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download_client_id: Option<i32>,
-    /// Kept as sent; applied once quality profiles exist.
+    /// Upstream's `QualityModel`, in place of the parsed quality; the
+    /// languages (`[{id}]`) in place of the release's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quality: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]

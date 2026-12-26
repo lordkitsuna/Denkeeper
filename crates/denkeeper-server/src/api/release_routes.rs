@@ -7,19 +7,21 @@ use axum::extract::{RawQuery, State};
 use axum::http::HeaderMap;
 use chrono::Utc;
 use denkeeper_api::{
-    DownloadRejectionResource, ReleaseDecisionResource, ReleaseEpisodeResource,
-    ReleaseGrabResource, ReleaseInfoResource, ReleaseParsedInfoResource, ReleaseResource,
-    ValidationFailure,
+    DownloadRejectionResource, OverrideReleaseResource, ReleaseDecisionResource,
+    ReleaseEpisodeResource, ReleaseGrabResource, ReleaseInfoResource, ReleaseParsedInfoResource,
+    ReleaseResource, ValidationFailure,
 };
 use denkeeper_db::library::{self, EpisodeFilter, EpisodeView};
 use denkeeper_parser::language::Language;
-use serde_json::json;
+use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
+use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
 use crate::api::series_edit::read_body;
 use crate::search::grab::{GrabError, GrabRequest, ReleaseSource, grab};
+use crate::search::profile_specs::file_quality;
 use crate::search::release_search::{
     ReleaseDecision, SearchError, SearchTarget, interactive_search,
 };
@@ -223,7 +225,7 @@ pub async fn grab_release(
     if !failures.is_empty() {
         return Err(ApiError::Validation(failures));
     }
-    let Some(decision) = api
+    let Some(mut decision) = api
         .releases
         .find(request.indexer_id, guid.unwrap_or_default())
         .await
@@ -235,6 +237,9 @@ pub async fn grab_release(
     };
 
     let (series_id, episode_ids, declared) = contents(&api, &request, &decision).await?;
+    if let Some(chosen) = &request.override_release {
+        apply_override(&mut decision, chosen);
+    }
     let filter = EpisodeFilter {
         series_ids: Some(vec![series_id]),
         episode_ids: Some(episode_ids.clone()),
@@ -276,6 +281,29 @@ pub async fn grab_release(
         Err(GrabError::Client(message)) => Err(ApiError::Unavailable(message)),
         Err(GrabError::Planned) => Err(ApiError::Conflict(GrabError::Planned.to_string())),
         Err(GrabError::Database(error)) => Err(error.into()),
+    }
+}
+
+/// Upstream's override (`ReleaseController.DownloadRelease`): the user's
+/// quality in place of the parsed one and their languages in place of the
+/// release's, each where given; a quality of no known id keeps the parsed
+/// one, and languages of no known id are left out. A title that didn't
+/// parse gets a bare reading to hold the quality, as upstream's decision
+/// always has one (`DownloadDecisionMaker`).
+fn apply_override(decision: &mut ReleaseDecision, chosen: &OverrideReleaseResource) {
+    if let Some(quality) = chosen.quality.as_ref().and_then(file_quality) {
+        let title = &decision.release.title;
+        decision
+            .parsed
+            .get_or_insert_with(|| ParsedEpisodeInfo::new(title))
+            .quality = quality;
+    }
+    if let Some(languages) = chosen.languages.as_ref().and_then(Value::as_array) {
+        decision.languages = languages
+            .iter()
+            .filter_map(|language| language["id"].as_i64())
+            .filter_map(|id| Language::by_id(i32::try_from(id).ok()?))
+            .collect();
     }
 }
 
