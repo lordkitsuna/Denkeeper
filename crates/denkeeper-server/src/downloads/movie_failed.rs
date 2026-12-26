@@ -255,12 +255,7 @@ pub async fn process_failed_movies(pool: &PgPool, client_id: i32) -> Result<usiz
         else {
             continue;
         };
-        let message = tracked
-            .view
-            .client_message
-            .clone()
-            .filter(|message| tracked.view.client_status == "failed" && !message.trim().is_empty())
-            .unwrap_or_else(|| "Failed download detected".to_owned());
+        let message = crate::downloads::failed::failure_message(&tracked);
         mark_movie_failed(
             pool,
             &FailedMovieDownload {

@@ -341,12 +341,7 @@ pub async fn process_failed(pool: &PgPool, client_id: i32) -> Result<usize, sqlx
         if grabbed.is_empty() {
             continue;
         }
-        let message = tracked
-            .view
-            .client_message
-            .clone()
-            .filter(|message| !message.trim().is_empty())
-            .unwrap_or_else(|| "Failed download detected".to_owned());
+        let message = crate::downloads::failed::failure_message(&tracked);
         mark_failed(
             pool,
             &FailedDownload {
@@ -362,6 +357,20 @@ pub async fn process_failed(pool: &PgPool, client_id: i32) -> Result<usize, sqlx
         failed += 1;
     }
     Ok(failed)
+}
+
+/// The failed history's message for a download that reached
+/// `failedPending`: the client's message, else upstream's "Failed download
+/// detected". Whatever the client's status: a stalled download (D187) is
+/// failed with its own message while the client still says downloading.
+pub(crate) fn failure_message(tracked: &TrackedDownload) -> String {
+    message_or_default(tracked.view.client_message.as_deref())
+}
+
+fn message_or_default(message: Option<&str>) -> String {
+    message
+        .filter(|message| !message.trim().is_empty())
+        .map_or_else(|| "Failed download detected".to_owned(), str::to_owned)
 }
 
 #[cfg(test)]
@@ -381,5 +390,15 @@ mod tests {
                 ("EpisodeSearch", json!({"episodeIds": [20, 21]})),
             ]
         );
+    }
+
+    #[test]
+    fn a_failure_keeps_the_clients_or_the_stalls_message() {
+        assert_eq!(
+            message_or_default(Some("Download stalled: no progress for 60 minutes")),
+            "Download stalled: no progress for 60 minutes"
+        );
+        assert_eq!(message_or_default(Some("  ")), "Failed download detected");
+        assert_eq!(message_or_default(None), "Failed download detected");
     }
 }
