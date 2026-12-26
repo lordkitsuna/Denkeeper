@@ -47,6 +47,9 @@ struct ImportRow {
     revision_real: i64,
     language_id: i64,
     release_group: String,
+    /// The listing's `indexerFlags` (the grab's), posted back so the
+    /// import keeps them.
+    indexer_flags: i64,
     rejections: Vec<String>,
 }
 
@@ -110,6 +113,7 @@ fn row_of(index: usize, item: &Value) -> ImportRow {
             .unwrap_or_default(),
         language_id: item["languages"][0]["id"].as_i64().unwrap_or_default(),
         release_group: text("releaseGroup"),
+        indexer_flags: item["indexerFlags"].as_i64().unwrap_or_default(),
         rejections,
     }
 }
@@ -229,6 +233,7 @@ struct PostedRow {
     revision_real: i64,
     language_id: i64,
     release_group: String,
+    indexer_flags: i64,
 }
 
 fn posted_rows(fields: &[(String, String)]) -> Vec<PostedRow> {
@@ -254,6 +259,7 @@ fn posted_rows(fields: &[(String, String)]) -> Vec<PostedRow> {
             "revisionReal" => row.revision_real = number(),
             "language" => row.language_id = number(),
             "releaseGroup" => row.release_group = value.trim().to_owned(),
+            "indexerFlags" => row.indexer_flags = number(),
             _ => {}
         }
     }
@@ -312,6 +318,7 @@ pub async fn submit(
                 revision_real: row.revision_real,
                 language_id: row.language_id,
                 release_group: row.release_group.clone(),
+                indexer_flags: row.indexer_flags,
                 rejections: Vec::new(),
             })
             .collect();
@@ -345,6 +352,7 @@ pub async fn submit(
                     "quality": quality_of(row),
                     "languages": [{"id": row.language_id}],
                     "releaseGroup": row.release_group,
+                    "indexerFlags": row.indexer_flags,
                     "downloadId": (!row.download_id.is_empty()).then_some(&row.download_id),
                 })
             })
@@ -374,6 +382,7 @@ pub async fn submit(
                 "quality": quality_of(row),
                 "languages": [{"id": row.language_id}],
                 "releaseGroup": (!row.release_group.is_empty()).then_some(&row.release_group),
+                "indexerFlags": row.indexer_flags,
                 "downloadId": (!row.download_id.is_empty()).then_some(&row.download_id),
             })
         })

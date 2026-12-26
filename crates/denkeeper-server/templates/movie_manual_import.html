@@ -33,6 +33,7 @@
             <input type="hidden" name="downloadId_{{ row.index }}" value="{{ row.download_id }}">
             <input type="hidden" name="revisionVersion_{{ row.index }}" value="{{ row.revision_version }}">
             <input type="hidden" name="revisionReal_{{ row.index }}" value="{{ row.revision_real }}">
+            <input type="hidden" name="indexerFlags_{{ row.index }}" value="{{ row.indexer_flags }}">
           </td>
           <td class="release-title">{{ row.relative_path }}
             {% for rejection in row.rejections %}<div class="row-message">{{ rejection }}</div>{% endfor %}

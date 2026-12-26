@@ -6233,6 +6233,8 @@ async fn manual_import_lists_rechecks_and_queues(pool: PgPool) {
             pair(&format!("episodes_{known}"), "1x02"),
             pair(&format!("quality_{known}"), "4"),
             pair(&format!("language_{known}"), "1"),
+            // The listing's flags (a grab's), carried in a hidden field.
+            pair(&format!("indexerFlags_{known}"), "9"),
             pair(&format!("path_{unknown}"), &format!("{root}/mystery.mkv")),
             pair(&format!("relativePath_{unknown}"), "mystery.mkv"),
             pair(&format!("series_{unknown}"), &series.to_string()),
@@ -6264,6 +6266,13 @@ async fn manual_import_lists_rechecks_and_queues(pool: PgPool) {
     assert!(
         rechecked.body.contains(r#"value="1x01""#),
         "{}",
+        rechecked.body
+    );
+    assert!(
+        rechecked.body.contains(&format!(
+            r#"<input type="hidden" name="indexerFlags_{known}" value="9">"#
+        )),
+        "the rechecked row keeps its indexer flags: {}",
         rechecked.body
     );
     // A code the series doesn't have.
@@ -6325,6 +6334,10 @@ async fn manual_import_lists_rechecks_and_queues(pool: PgPool) {
     let picked = file(format!("{root}/{named}"));
     assert_eq!(picked["seriesId"], series);
     assert_eq!(picked["quality"]["quality"]["id"], 4);
+    assert_eq!(
+        picked["indexerFlags"], 9,
+        "the row's indexer flags are posted: {picked}"
+    );
     let mystery = file(format!("{root}/mystery.mkv"));
     assert_eq!(mystery["episodeIds"].as_array().unwrap().len(), 1);
 }
@@ -8631,7 +8644,7 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     let encode =
         |text: &str| -> String { url::form_urlencoded::byte_serialize(text.as_bytes()).collect() };
     let rows = format!(
-        "folder={}&downloadId=&movieId=0&import_0=on&path_0={}&relativePath_0={}&folderName_0={release}&downloadId_0=&revisionVersion_0=1&revisionReal_0=0&movie_0={movie_id}&quality_0=7&language_0=1&releaseGroup_0=GROUP&path_1={}&relativePath_1=Unrelated.Film.1999.720p.mkv&folderName_1=&downloadId_1=&revisionVersion_1=1&revisionReal_1=0&movie_1=0&quality_1=4&language_1=1&releaseGroup_1=&importMode=copy",
+        "folder={}&downloadId=&movieId=0&import_0=on&path_0={}&relativePath_0={}&folderName_0={release}&downloadId_0=&revisionVersion_0=1&revisionReal_0=0&movie_0={movie_id}&quality_0=7&language_0=1&releaseGroup_0=GROUP&indexerFlags_0=9&path_1={}&relativePath_1=Unrelated.Film.1999.720p.mkv&folderName_1=&downloadId_1=&revisionVersion_1=1&revisionReal_1=0&movie_1=0&quality_1=4&language_1=1&releaseGroup_1=&importMode=copy",
         encode(&path),
         encode(&file),
         encode(&format!("{release}/{release}.mkv")),
@@ -8654,6 +8667,13 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     assert!(
         rechecked.body.contains("Bluray-1080p"),
         "{}",
+        rechecked.body
+    );
+    assert!(
+        rechecked
+            .body
+            .contains(r#"<input type="hidden" name="indexerFlags_0" value="9">"#),
+        "the rechecked row keeps its indexer flags: {}",
         rechecked.body
     );
     let imported = signed_in(
@@ -8680,6 +8700,10 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
         .clone();
     let body = queued["body"].clone();
     assert_eq!(body["files"][0]["movieId"], movie_id);
+    assert_eq!(
+        body["files"][0]["indexerFlags"], 9,
+        "the row's indexer flags are posted: {body}"
+    );
     assert_eq!(body["files"].as_array().unwrap().len(), 1);
 
     // Run it as the worker would; the file shows on the movie's page.
