@@ -6005,6 +6005,33 @@ async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
         .unwrap();
     assert_eq!((scanned.added, scanned.removed), (0, 1));
     assert!(!episode_has_file(&app, show.series, 2, 1).await);
+    // Sonarr's `HistoryService` writes its `episodeFileDeleted` row.
+    let deleted = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/series?seriesId={}&eventType=episodeFileDeleted",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    let missing: Vec<&Value> = deleted
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["data"]["reason"] == "MissingFromDisk")
+        .collect();
+    assert_eq!(missing.len(), 1, "one row for S02E01: {}", deleted.body);
+    assert!(
+        missing[0]["sourceTitle"]
+            .as_str()
+            .unwrap()
+            .ends_with("Season 2/Possible.Agents.S02E01.720p.HDTV.x264-OLD.mkv"),
+        "the full path: {}",
+        missing[0]
+    );
 
     let notices = queued_notices(&pool).await;
     let deletes: Vec<(String, Value, Value)> = notices

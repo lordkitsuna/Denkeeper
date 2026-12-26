@@ -4,12 +4,13 @@
 
 use std::path::Path;
 
-use denkeeper_db::library::{self, Coverage, ImportedFile};
+use denkeeper_db::history::NewHistory;
+use denkeeper_db::library::{self, Coverage, EpisodeFileRow, ImportedFile};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_matching::episode_match::match_episodes;
 use denkeeper_parser::language::Language;
 use denkeeper_parser::title_parser::parse_path;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 use std::collections::HashMap;
 
@@ -124,13 +125,21 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         .collect();
     if !gone.is_empty() {
         // Upstream's `MediaFileTableCleanupService`: each file goes with
-        // reason `MissingFromDisk`, and connections hear of it.
+        // reason `MissingFromDisk`, with `episodeFileDeleted` history
+        // (`HistoryService`'s `EpisodeFileDeletedEvent` handler), and
+        // connections hear of it.
         let extras = library::episode_files_extras(pool, &gone).await?;
+        let rows = library::episode_file_rows(pool, Some(series_id), Some(&gone)).await?;
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
         result.removed =
             usize::try_from(library::delete_episode_files(&mut *transaction, &gone).await?)
                 .unwrap_or(0);
+        for row in rows.iter().filter(|row| !row.episode_ids.is_empty()) {
+            missing_file_history(&folder, row)
+                .insert(&mut transaction)
+                .await?;
+        }
         for file in stored
             .iter()
             .filter(|file| gone.contains(&file.id) && !file.episode_ids.is_empty())
@@ -345,4 +354,34 @@ async fn apply_settings_after_scan(
     })
     .await;
     Ok(())
+}
+
+/// Sonarr's `episodeFileDeleted` history for a file gone from disk
+/// (`HistoryService.Handle(EpisodeFileDeletedEvent)`, reason
+/// `MissingFromDisk`): a row per episode, the full path as its source.
+fn missing_file_history(folder: &Path, row: &EpisodeFileRow) -> NewHistory {
+    let mut data = Map::new();
+    data.insert("reason".to_owned(), json!("MissingFromDisk"));
+    if let Some(group) = &row.release_group {
+        data.insert("releaseGroup".to_owned(), json!(group));
+    }
+    data.insert("size".to_owned(), json!(row.size.to_string()));
+    data.insert(
+        "indexerFlags".to_owned(),
+        json!(row.indexer_flags.to_string()),
+    );
+    data.insert("releaseType".to_owned(), json!(row.release_type));
+    NewHistory {
+        series_id: row.series_id,
+        episode_ids: row.episode_ids.clone(),
+        source_title: folder
+            .join(&row.relative_path)
+            .to_string_lossy()
+            .into_owned(),
+        quality: row.quality.clone(),
+        languages: row.languages.clone(),
+        event_type: "episodeFileDeleted",
+        download_id: None,
+        data: Value::Object(data),
+    }
 }
