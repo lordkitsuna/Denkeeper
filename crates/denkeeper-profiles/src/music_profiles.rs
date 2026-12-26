@@ -13,8 +13,11 @@ use denkeeper_parser::music_quality_parser::MusicQualityModel;
 use denkeeper_parser::quality::{Quality, QualityModel, QualitySource};
 use serde::{Deserialize, Serialize};
 
-use crate::movie_profiles::MovieProfileItem;
-use crate::quality_profile::{FormatItem, ProfileItem, QualityProfile};
+use crate::movie_profiles::{
+    DefaultMember, MovieProfileItem, default_profile_from_groups, stored_items,
+    stored_quality_profile,
+};
+use crate::quality_profile::QualityProfile;
 
 /// One row of Lidarr's defaults. Sizes in kilobits a second (upstream's
 /// `AcceptableSizeSpecification` multiplies them by an album's length).
@@ -349,41 +352,17 @@ pub fn music_as_quality_profile(
     format_items: &[(i32, i32)],
     sizes: &MusicSizes,
 ) -> QualityProfile {
-    fn item(music: &MusicProfileItem, sizes: &MusicSizes) -> ProfileItem {
-        let quality = music
-            .quality
-            .and_then(MusicQuality::find_by_id)
-            .map(music_as_quality);
-        let (min_size, max_size, preferred_size) = music.quality.map_or((None, None, None), sizes);
-        ProfileItem {
-            id: music.id,
-            name: music.name.clone(),
-            quality,
-            items: music.items.iter().map(|inner| item(inner, sizes)).collect(),
-            allowed: music.allowed,
-            min_size,
-            max_size,
-            preferred_size,
-        }
-    }
-    let (min_format_score, cutoff_format_score, min_upgrade_format_score) = scores;
-    QualityProfile {
+    let to_quality = |id| MusicQuality::find_by_id(id).map(music_as_quality);
+    let items = stored_items(items, sizes, &to_quality);
+    stored_quality_profile(
         id,
-        name: name.to_owned(),
+        name,
         upgrade_allowed,
         cutoff,
-        items: items.iter().map(|music| item(music, sizes)).collect(),
-        min_format_score,
-        cutoff_format_score,
-        min_upgrade_format_score,
-        format_items: format_items
-            .iter()
-            .map(|(format_id, score)| FormatItem {
-                format_id: *format_id,
-                score: *score,
-            })
-            .collect(),
-    }
+        items,
+        scores,
+        format_items,
+    )
 }
 
 /// A default profile as Lidarr installs it.
@@ -404,61 +383,30 @@ pub fn music_default_profile(
     cutoff: MusicQuality,
     allowed: &[MusicQuality],
 ) -> MusicDefaultProfile {
-    let mut items = Vec::new();
-    let mut group_id = 1000;
-    let mut profile_cutoff = cutoff.id;
     let mut weights: Vec<i32> = Vec::new();
     for definition in &DEFAULTS {
         if !weights.contains(&definition.group_weight) {
             weights.push(definition.group_weight);
         }
     }
+    let mut groups: Vec<Vec<DefaultMember>> = Vec::with_capacity(weights.len());
     for weight in weights {
-        let group: Vec<&MusicDefinition> = DEFAULTS
+        let group: Vec<DefaultMember> = DEFAULTS
             .iter()
             .filter(|definition| definition.group_weight == weight)
+            .map(|definition| DefaultMember {
+                quality_id: definition.quality.id,
+                group_name: definition.group_name,
+                allowed: allowed.contains(&definition.quality),
+            })
             .collect();
-        if let [single] = group.as_slice() {
-            items.push(MusicProfileItem {
-                id: 0,
-                name: None,
-                quality: Some(single.quality.id),
-                items: Vec::new(),
-                allowed: allowed.contains(&single.quality),
-            });
-            continue;
-        }
-        let group_allowed = group
-            .iter()
-            .any(|definition| allowed.contains(&definition.quality));
-        items.push(MusicProfileItem {
-            id: group_id,
-            name: group[0].group_name.map(str::to_owned),
-            quality: None,
-            items: group
-                .iter()
-                .map(|definition| MusicProfileItem {
-                    id: 0,
-                    name: None,
-                    quality: Some(definition.quality.id),
-                    items: Vec::new(),
-                    allowed: group_allowed,
-                })
-                .collect(),
-            allowed: group_allowed,
-        });
-        if group
-            .iter()
-            .any(|definition| definition.quality.id == profile_cutoff)
-        {
-            profile_cutoff = group_id;
-        }
-        group_id += 1;
+        groups.push(group);
     }
+    let profile = default_profile_from_groups(name, cutoff.id, &groups);
     MusicDefaultProfile {
         name,
-        cutoff: profile_cutoff,
-        items,
+        cutoff: profile.cutoff,
+        items: profile.items,
     }
 }
 

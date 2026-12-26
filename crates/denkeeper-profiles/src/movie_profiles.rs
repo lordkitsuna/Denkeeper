@@ -110,40 +110,70 @@ pub fn movie_default_profile(
     cutoff: MovieQuality,
     allowed: &[MovieQuality],
 ) -> MovieDefaultProfile {
+    let mut groups: Vec<Vec<DefaultMember>> = Vec::new();
+    for run in DEFAULTS.chunk_by(|first, next| first.weight == next.weight) {
+        let group: Vec<DefaultMember> = run
+            .iter()
+            .map(|definition| DefaultMember {
+                quality_id: definition.quality.id,
+                group_name: definition.group_name,
+                allowed: allowed.contains(&definition.quality),
+            })
+            .collect();
+        groups.push(group);
+    }
+    default_profile_from_groups(name, cutoff.id, &groups)
+}
+
+/// One quality of a default profile's group, as
+/// [`default_profile_from_groups`] reads it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DefaultMember {
+    pub(crate) quality_id: i32,
+    /// The group's name, read from its first member.
+    pub(crate) group_name: Option<&'static str>,
+    /// Whether the profile allows this quality.
+    pub(crate) allowed: bool,
+}
+
+/// Radarr's and Lidarr's `GetDefaultProfile` once the definitions are
+/// grouped (they group them differently): a lone quality is an item of
+/// its own; a group gets an id from 1000 up and its first member's name,
+/// and is allowed, with every member, when any member is; `cutoff` (a
+/// quality id) moves to the group holding it.
+pub(crate) fn default_profile_from_groups(
+    name: &'static str,
+    cutoff: i32,
+    groups: &[Vec<DefaultMember>],
+) -> MovieDefaultProfile {
     let mut items = Vec::new();
     let mut group_id = 1000;
-    let mut profile_cutoff = cutoff.id;
-    let mut index = 0;
-    while index < DEFAULTS.len() {
-        let weight = DEFAULTS[index].weight;
-        let group: Vec<&MovieDefinition> = DEFAULTS[index..]
-            .iter()
-            .take_while(|definition| definition.weight == weight)
-            .collect();
-        index += group.len();
+    let mut profile_cutoff = cutoff;
+    for group in groups {
         if let [single] = group.as_slice() {
             items.push(MovieProfileItem {
                 id: 0,
                 name: None,
-                quality: Some(single.quality.id),
+                quality: Some(single.quality_id),
                 items: Vec::new(),
-                allowed: allowed.contains(&single.quality),
+                allowed: single.allowed,
             });
             continue;
         }
-        let group_allowed = group
-            .iter()
-            .any(|definition| allowed.contains(&definition.quality));
+        let group_allowed = group.iter().any(|member| member.allowed);
         items.push(MovieProfileItem {
             id: group_id,
-            name: group[0].group_name.map(str::to_owned),
+            name: group
+                .first()
+                .and_then(|member| member.group_name)
+                .map(str::to_owned),
             quality: None,
             items: group
                 .iter()
-                .map(|definition| MovieProfileItem {
+                .map(|member| MovieProfileItem {
                     id: 0,
                     name: None,
-                    quality: Some(definition.quality.id),
+                    quality: Some(member.quality_id),
                     items: Vec::new(),
                     allowed: group_allowed,
                 })
@@ -152,7 +182,7 @@ pub fn movie_default_profile(
         });
         if group
             .iter()
-            .any(|definition| definition.quality.id == profile_cutoff)
+            .any(|member| member.quality_id == profile_cutoff)
         {
             profile_cutoff = group_id;
         }
@@ -422,30 +452,65 @@ pub fn as_quality_profile(
     format_items: &[(i32, i32)],
     sizes: &MovieSizes,
 ) -> QualityProfile {
-    fn item(movie: &MovieProfileItem, sizes: &MovieSizes) -> ProfileItem {
-        let quality = movie
-            .quality
-            .and_then(MovieQuality::find_by_id)
-            .map(as_quality);
-        let (min_size, max_size, preferred_size) = movie.quality.map_or((None, None, None), sizes);
-        ProfileItem {
-            id: movie.id,
-            name: movie.name.clone(),
+    let to_quality = |id| MovieQuality::find_by_id(id).map(as_quality);
+    let items = stored_items(items, sizes, &to_quality);
+    stored_quality_profile(
+        id,
+        name,
+        upgrade_allowed,
+        cutoff,
+        items,
+        scores,
+        format_items,
+    )
+}
+
+/// Stored Radarr or Lidarr profile items as [`ProfileItem`]s, groups
+/// with their members: `to_quality` reads a quality id as the library's
+/// quality (`None` when it knows none), `sizes` gives its sizes.
+pub(crate) fn stored_items(
+    items: &[MovieProfileItem],
+    sizes: &MovieSizes,
+    to_quality: &dyn Fn(i32) -> Option<Quality>,
+) -> Vec<ProfileItem> {
+    let mut converted = Vec::with_capacity(items.len());
+    for stored in items {
+        let quality = stored.quality.and_then(to_quality);
+        let (min_size, max_size, preferred_size) = stored.quality.map_or((None, None, None), sizes);
+        converted.push(ProfileItem {
+            id: stored.id,
+            name: stored.name.clone(),
             quality,
-            items: movie.items.iter().map(|inner| item(inner, sizes)).collect(),
-            allowed: movie.allowed,
+            items: stored_items(&stored.items, sizes, to_quality),
+            allowed: stored.allowed,
             min_size,
             max_size,
             preferred_size,
-        }
+        });
     }
+    converted
+}
+
+/// A stored Radarr or Lidarr profile row, its items already converted
+/// ([`stored_items`]), as a [`QualityProfile`]; `scores` are the minimum,
+/// cutoff and minimum upgrade format scores, `format_items` the
+/// `(format id, score)` pairs.
+pub(crate) fn stored_quality_profile(
+    id: i32,
+    name: &str,
+    upgrade_allowed: bool,
+    cutoff: i32,
+    items: Vec<ProfileItem>,
+    scores: (i32, i32, i32),
+    format_items: &[(i32, i32)],
+) -> QualityProfile {
     let (min_format_score, cutoff_format_score, min_upgrade_format_score) = scores;
     QualityProfile {
         id,
         name: name.to_owned(),
         upgrade_allowed,
         cutoff,
-        items: items.iter().map(|movie| item(movie, sizes)).collect(),
+        items,
         min_format_score,
         cutoff_format_score,
         min_upgrade_format_score,
