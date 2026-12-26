@@ -8675,6 +8675,131 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     assert!(!waiting_folder.exists(), "{message}");
 }
 
+/// An artist's library added for the rescan tests: the fake MusicBrainz
+/// artist under a new root folder, refreshed. The root's folder, the
+/// artist's id and its folder.
+async fn rescan_library(pool: &PgPool) -> (tempfile::TempDir, i64, std::path::PathBuf) {
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    let created = send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let artist = added.body["id"].as_i64().unwrap();
+    let artist_path = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    (music, artist, artist_path)
+}
+
+/// Lidarr's `UpdateTrackFileService` on `ArtistScannedEvent`: with the
+/// album release date as the file date, a rescan of the artist dates
+/// its files by their album's release.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_rescan_dates_the_artists_files_by_release(pool: PgPool) {
+    let (_music, artist, artist_path) = rescan_library(&pool).await;
+    let app = app_with(pool.clone(), None);
+    let track = artist_path.join("First (2001)/01 One.flac");
+    std::fs::create_dir_all(track.parent().unwrap()).unwrap();
+    tagged_flac(&track, "Made Up Band", "First", "One", 1);
+    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let rescan = |body: Value| {
+        let registry = &registry;
+        async move {
+            registry
+                .get("RescanFolders")
+                .unwrap()
+                .start(command("RescanFolders", body))
+                .await
+                .unwrap()
+        }
+    };
+    let folders = json!({"folders": [artist_path.display().to_string()]});
+    rescan(folders).await;
+    let recorded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM track_files WHERE path = $1 AND album_id IS NOT NULL",
+    )
+    .bind(track.to_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(recorded, 1, "the file is the album's");
+
+    let mut media = send(&app, "GET", "/api/v1/config/mediamanagement", None)
+        .await
+        .body;
+    media["fileDate"] = json!("albumReleaseDate");
+    let saved = send(&app, "PUT", "/api/v1/config/mediamanagement/1", Some(media)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let released: chrono::NaiveDate =
+        sqlx::query_scalar("SELECT release_date FROM albums WHERE title = 'First'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let wanted = u64::try_from(
+        released
+            .and_time(chrono::NaiveTime::MIN)
+            .and_utc()
+            .timestamp(),
+    )
+    .unwrap();
+    let modified = || {
+        std::fs::metadata(&track)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    assert_ne!(modified(), wanted, "written now, not in {released}");
+    rescan(json!({"artistIds": [artist]})).await;
+    assert_eq!(modified(), wanted, "dated by First's release, {released}");
+}
+
 /// D181: a music import's leftover folder check (no audio left) never
 /// deletes another library's folder, which holds no audio either.
 /// A single-file album with its cue sheet (D191, 21e): the image cut

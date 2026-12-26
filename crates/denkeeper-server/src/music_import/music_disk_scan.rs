@@ -5,16 +5,19 @@
 //! found, keeps those it can't match as unmapped files and brings the
 //! size, date and quality of changed ones up to date.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use denkeeper_db::commands::Command;
-use denkeeper_db::music::{self, NewTrackFile, ScannedTrackFile, TrackFileRow, TrackFileSelection};
+use denkeeper_db::music::{
+    self, AlbumSelection, NewTrackFile, ScannedTrackFile, TrackFileRow, TrackFileSelection,
+};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::import::file_attributes;
 use crate::import::transfer::Mode;
 use crate::metadata_files::music_writer;
 use crate::music_import::identification::IdentificationConfig;
@@ -312,8 +315,14 @@ pub async fn scan(
         }
     }
     transaction.commit().await?;
+    let file_date = if artists.is_empty() {
+        String::new()
+    } else {
+        crate::media_settings::music_placing(pool).await?.file_date
+    };
     for artist in &artists {
         tracing::info!(artist = %artist.name, "completed scanning disk");
+        redate_artist_files(pool, artist.id, &file_date).await?;
         forget_missing_extras(pool, artist.id, Path::new(&artist.path)).await?;
         // Lidarr's `ArtistScannedEvent`: the metadata files found, then
         // the consumers' written.
@@ -322,6 +331,48 @@ pub async fn scan(
         music_writer::write_artist(pool, artist.id).await?;
     }
     Ok(outcome)
+}
+
+/// Lidarr's `UpdateTrackFileService` on `ArtistScannedEvent`: with the
+/// album release date as the file date (`file_date` as
+/// [`crate::media_settings::music_placing`] gives it), each of the
+/// artist's track files is dated by its album's release (the epoch for
+/// one before it); a file of an album without a date is left. Nothing in
+/// a dry run.
+async fn redate_artist_files(
+    pool: &PgPool,
+    artist_id: i32,
+    file_date: &str,
+) -> Result<(), sqlx::Error> {
+    if file_date.is_empty() || file_date == "none" {
+        return Ok(());
+    }
+    let selection = AlbumSelection {
+        artist_id: Some(artist_id),
+        ..AlbumSelection::default()
+    };
+    let released: HashMap<i32, NaiveDate> = music::album_views(pool, &selection)
+        .await?
+        .into_iter()
+        .filter_map(|album| Some((album.id, album.release_date?)))
+        .collect();
+    let mut dates = Vec::new();
+    for file in music::track_files(pool, &TrackFileSelection::Artist(artist_id)).await? {
+        let release = file
+            .album_id
+            .and_then(|album_id| released.get(&album_id))
+            .map(|date| date.and_time(NaiveTime::MIN).and_utc());
+        if let Some(when) = file_attributes::file_date(file_date, release) {
+            dates.push((PathBuf::from(file.path), when));
+        }
+    }
+    let _ = tokio::task::spawn_blocking(move || {
+        for (path, when) in dates {
+            file_attributes::set_file_date(&path, when);
+        }
+    })
+    .await;
+    Ok(())
 }
 
 /// The decisions once per path (an album's existing files count with
