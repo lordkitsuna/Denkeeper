@@ -911,7 +911,7 @@ impl MovieManualImport<'_> {
         let mut quality = parse_movie_quality(&file.path);
         if let Some(given) = &file.quality {
             let mut chosen = quality;
-            crate::api::movie_release_routes::overridden_quality(&mut chosen, given);
+            crate::movie_search::movie_json::overridden_quality(&mut chosen, given);
             if chosen.quality != MovieQuality::UNKNOWN {
                 quality = chosen;
             }
@@ -1203,10 +1203,8 @@ pub async fn run_downloaded_movies_scan(pool: &PgPool, command: &Command) -> Han
                 path: item.path.to_string_lossy().into_owned(),
                 folder_name: item.folder_name,
                 movie_id,
-                quality: Some(crate::api::movie_release_routes::quality_json(
-                    &item.quality,
-                )),
-                languages: Some(crate::api::movie_history_routes::languages_json(
+                quality: Some(crate::movie_search::movie_json::quality_json(&item.quality)),
+                languages: Some(crate::movie_search::movie_json::languages_json(
                     &item.languages,
                 )),
                 release_group: item.release_group,

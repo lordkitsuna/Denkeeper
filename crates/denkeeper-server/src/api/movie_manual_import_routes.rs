@@ -25,10 +25,9 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::body::read_body;
-use crate::api::movie_history_routes::languages_json;
-use crate::api::movie_release_routes::{overridden_quality, quality_json};
 use crate::api::query::Query;
 use crate::import::movie_manual_import::{MovieManualImport, MovieManualItem, Reprocess};
+use crate::movie_search::movie_json::{languages_json, overridden_quality, quality_json};
 use crate::upstream_hash::hash_int31;
 
 /// The files to choose from: a movie's (`movieId` without `downloadId`),

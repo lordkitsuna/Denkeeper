@@ -209,7 +209,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `CutoffUnmetMoviesSearch`, D141), `movie_version_search.rs`
     (extra versions judged on a movie's search and RSS results,
     `MovieVersionsSearch`; D186), `movie_rss_sync.rs`
-    (RSS sync for movies; D140).
+    (RSS sync for movies; D140), `movie_json.rs` (Radarr's quality and
+    language JSON, shared by the API and the `ManualImport` files).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `movie_poll.rs` (a movie client's poll; D138; its imports, D142),
     `music_poll.rs` (a music client's poll and its imports; D177), `music_failed.rs`

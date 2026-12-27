@@ -4,6 +4,7 @@
 
 pub mod movie_decision;
 pub mod movie_grab;
+pub mod movie_json;
 pub mod movie_languages;
 pub mod movie_process;
 pub mod movie_release_search;

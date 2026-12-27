@@ -15,7 +15,6 @@ use denkeeper_db::movies::{
     MovieRow,
 };
 use denkeeper_db::profiles;
-use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::movie_profiles::as_quality_model;
@@ -24,12 +23,12 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::movie_release_routes::quality_json;
 use crate::api::movie_routes;
 use crate::api::query::{self, Query, SortDirection};
 use crate::movie_search::movie_decision::{
     Recording, file_formats, recorded_formats, stored_quality,
 };
+use crate::movie_search::movie_json::{languages_json, quality_json};
 use crate::movie_search::movie_release_search::{
     history_flags, history_size, movie_facts, movie_profile,
 };
@@ -154,16 +153,6 @@ impl RecordedMovies {
                 profile.quality_cutoff_not_met(&as_quality_model(&recording.quality), None)
             })
     }
-}
-
-/// Radarr language ids as `{id, name}`.
-pub(crate) fn languages_json(ids: &[i32]) -> Vec<Value> {
-    ids.iter()
-        .map(|id| {
-            let language = MovieLanguage::by_id(*id).unwrap_or(MovieLanguage::UNKNOWN);
-            json!({ "id": language.id, "name": language.name })
-        })
-        .collect()
 }
 
 /// Radarr's sort keys (case ignored); anything else is the date.

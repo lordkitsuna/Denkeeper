@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::body::read_body;
-use crate::api::movie_history_routes::{RecordedMovies, languages_json};
-use crate::api::movie_release_routes::quality_json;
+use crate::api::movie_history_routes::RecordedMovies;
 use crate::api::query::{self, Query, SortDirection};
 use crate::movie_search::movie_decision::{Recording, stored_quality};
+use crate::movie_search::movie_json::{languages_json, quality_json};
 
 /// Radarr's sort keys (case ignored); anything else is the date.
 fn sort(key: Option<&str>) -> (MovieBlocklistSort, &'static str) {

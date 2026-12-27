@@ -10,7 +10,7 @@ use denkeeper_api::{MovieReleaseResource, ValidationFailure};
 use denkeeper_db::movies::{self, MovieHistoryRow};
 use denkeeper_indexers::ReleaseInfo;
 use denkeeper_parser::movie_language::MovieLanguage;
-use denkeeper_parser::movie_quality_parser::{MovieQualityModel, parse_movie_quality};
+use denkeeper_parser::movie_quality_parser::parse_movie_quality;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -20,6 +20,7 @@ use crate::api::body::read_body;
 use crate::api::query::Query;
 use crate::movie_search::movie_decision::MovieDecision;
 use crate::movie_search::movie_grab::{MovieGrabRequest, grab_movie, is_recent_movie};
+use crate::movie_search::movie_json::{overridden_quality, quality_json};
 use crate::movie_search::movie_release_search::{MovieSearchError, interactive_movie_search};
 use crate::movie_search::movie_specs::flag_names;
 use crate::search::grab::{GrabError, ReleaseSource};
@@ -211,40 +212,6 @@ pub async fn grab(
     }
 }
 
-/// The user's quality in place of the parsed one: a known quality id and
-/// the revision's numbers, where given.
-pub(crate) fn overridden_quality(quality: &mut MovieQualityModel, given: &Value) {
-    if let Some(found) = given["quality"]["id"]
-        .as_i64()
-        .and_then(|id| i32::try_from(id).ok())
-        .and_then(denkeeper_parser::movie_quality::MovieQuality::find_by_id)
-    {
-        quality.quality = found;
-    }
-    let revision = &given["revision"];
-    let number = |key: &str| revision[key].as_i64().and_then(|n| i32::try_from(n).ok());
-    if let Some(version) = number("version") {
-        quality.revision.version = version;
-    }
-    if let Some(real) = number("real") {
-        quality.revision.real = real;
-    }
-    if let Some(repack) = revision["isRepack"].as_bool() {
-        quality.revision.is_repack = repack;
-    }
-}
-
-pub(crate) fn quality_json(quality: &MovieQualityModel) -> Value {
-    json!({
-        "quality": serde_json::to_value(quality.quality).unwrap_or(Value::Null),
-        "revision": {
-            "version": quality.revision.version,
-            "real": quality.revision.real,
-            "isRepack": quality.revision.is_repack,
-        },
-    })
-}
-
 /// Radarr's `ToResource` and `MapDecision`: `releaseWeight` is the place in
 /// the prioritized list; an unparsed release shows the quality its title
 /// reads as.
@@ -340,20 +307,5 @@ pub(crate) fn resource(
         } else {
             flag_names(flags).split(", ").map(str::to_owned).collect()
         },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use denkeeper_parser::movie_quality::MovieQuality;
-
-    #[test]
-    fn qualities_read_as_radarrs_model() {
-        let quality = parse_movie_quality("Movie.2020.1080p.BluRay.REAL.x264-GRP");
-        let value = quality_json(&quality);
-        assert_eq!(value["quality"]["id"], MovieQuality::BLURAY_1080P.id);
-        assert_eq!(value["revision"]["real"], 1);
-        assert_eq!(value["revision"]["isRepack"], false);
     }
 }

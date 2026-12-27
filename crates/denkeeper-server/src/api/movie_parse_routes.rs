@@ -15,10 +15,9 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::movie_history_routes::languages_json;
-use crate::api::movie_release_routes::quality_json;
 use crate::api::movie_routes::movie_resource;
 use crate::api::query::Query;
+use crate::movie_search::movie_json::{languages_json, quality_json};
 use crate::movie_search::movie_languages::{LanguageMovie, release_languages};
 use crate::movie_search::movie_release_search::load_movie;
 use crate::search::series_judge::formats_of;

@@ -25,12 +25,12 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::movie_history_routes::{RecordedMovies, languages_json};
-use crate::api::movie_release_routes::quality_json;
+use crate::api::movie_history_routes::RecordedMovies;
 use crate::api::query::{self, Query, SortDirection};
 use crate::api::queue_common::{self, BulkRequest, ClientStep, Removal, RssSchedule};
 use crate::downloads::movie_failed::{FailedMovieDownload, mark_movie_failed};
 use crate::movie_search::movie_decision::Recording;
+use crate::movie_search::movie_json::{languages_json, quality_json};
 use crate::movie_search::movie_languages::{LanguageMovie, release_languages};
 use crate::movie_search::movie_process::grab_pending_movie;
 use crate::movie_search::movie_release_search::history_flags;
