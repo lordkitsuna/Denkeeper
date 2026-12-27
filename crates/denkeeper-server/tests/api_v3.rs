@@ -7,8 +7,7 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -22,7 +21,8 @@ use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
 use denkeeper_test_support::http::send;
-use serde_json::{Map, Value, json};
+use denkeeper_test_support::spec::{Spec, Statuses};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
@@ -269,116 +269,14 @@ const UNLISTED_BUT_ROUTED: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Radarr's spec, parsed once per test binary ([`SPEC`]), with each response's
-/// JSON Schema validator compiled the first time a test needs it.
-struct Spec {
-    document: Value,
-    /// The spec's `components` as JSON Schema, with the patches [`SPEC`]
-    /// makes; every validator's `$ref`s point into them.
-    components: Value,
-    /// Compiled validators, by what they check (`method path status` for
-    /// a response).
-    validators: Mutex<HashMap<String, Arc<jsonschema::Validator>>>,
-}
-
-/// Parsing the spec and converting its components takes a while, and the
-/// tests check hundreds of responses: it is done once.
+/// Radarr's spec, prepared once per test binary (D208).
 static SPEC: LazyLock<Spec> = LazyLock::new(|| {
-    let document: Value = serde_json::from_str(denkeeper_api::OPENAPI_RADARR_V3).unwrap();
-    let mut components = document["components"].clone();
-    to_json_schema(&mut components);
-    // Upstream's spec lists only the base properties of `Command`, but real
-    // command bodies carry the command's own arguments too.
-    components["schemas"]["Command"]["additionalProperties"] = Value::Bool(true);
-    Spec {
-        document,
-        components,
-        validators: Mutex::default(),
-    }
+    Spec::new(
+        denkeeper_api::OPENAPI_RADARR_V3,
+        Statuses::AsDocumented,
+        |_| {},
+    )
 });
-
-impl Spec {
-    fn load() -> &'static Self {
-        &SPEC
-    }
-
-    fn has_operation(&self, method: &str, path: &str) -> bool {
-        self.document["paths"][path][method].is_object()
-    }
-
-    /// Checks `body` against the spec's JSON schema for this response.
-    fn check(&self, method: &str, path: &str, status: StatusCode, body: &Value) {
-        let response = &self.document["paths"][path][method]["responses"][status.as_str()];
-        assert!(
-            response.is_object(),
-            "spec has no {status} response for {method} {path}"
-        );
-        let Some(schema) = response["content"]["application/json"]["schema"].as_object() else {
-            assert!(
-                body.is_null(),
-                "{method} {path} {status}: spec says no body, got {body}"
-            );
-            return;
-        };
-        let validator = self.validator(&format!("{method} {path} {}", status.as_str()), schema);
-        let errors: Vec<String> = validator
-            .iter_errors(body)
-            .map(|error| format!("{error} at {}", error.instance_path()))
-            .collect();
-        assert!(
-            errors.is_empty(),
-            "{method} {path} {status} breaks the spec:\n{}\nbody: {body}",
-            errors.join("\n")
-        );
-    }
-
-    /// The validator for `schema`, its `$ref`s resolved against the
-    /// prepared components; compiled on the first call with `key`, and
-    /// the same one returned for that key afterwards. The lock isn't held
-    /// while compiling: two tests may both compile one, and the first
-    /// kept wins.
-    fn validator(&self, key: &str, schema: &Map<String, Value>) -> Arc<jsonschema::Validator> {
-        let cached = self.validators.lock().unwrap().get(key).cloned();
-        if let Some(validator) = cached {
-            return validator;
-        }
-        let mut root = schema.clone();
-        root.insert("components".to_owned(), self.components.clone());
-        let mut root = Value::Object(root);
-        to_json_schema(&mut root);
-        let compiled = Arc::new(jsonschema::draft202012::new(&root).unwrap());
-        let mut validators = self.validators.lock().unwrap();
-        Arc::clone(validators.entry(key.to_owned()).or_insert(compiled))
-    }
-}
-
-/// OpenAPI 3.0 `nullable: true` → JSON Schema's `null` type, everywhere.
-fn to_json_schema(value: &mut Value) {
-    match value {
-        Value::Object(object) => {
-            for child in object.values_mut() {
-                to_json_schema(child);
-            }
-            if object.remove("nullable") != Some(Value::Bool(true)) {
-                return;
-            }
-            if let Some(Value::String(kind)) = object.get("type").cloned() {
-                object.insert("type".to_owned(), json!([kind, "null"]));
-            } else {
-                let inner = Value::Object(std::mem::take(object));
-                let mut either = Map::new();
-                either.insert("anyOf".to_owned(), json!([inner, {"type": "null"}]));
-                *object = either;
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                to_json_schema(item);
-            }
-        }
-        _ => {}
-    }
-}
 
 /// The commands the tests queue here, with handlers that do nothing.
 const STUB_COMMANDS: &[&str] = &[
@@ -429,7 +327,7 @@ fn movie_details() -> Value {
 
 #[test]
 fn every_route_served_exists_in_the_spec() {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     for (method, path) in ROUTES {
         assert!(
             spec.has_operation(method, path),
@@ -446,10 +344,10 @@ fn every_route_served_exists_in_the_spec() {
 /// outside the API router, so they pass as unrouted here.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn every_operation_served_is_listed(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = api_router_alone(pool);
     let mut wrong = Vec::new();
-    for (path, item) in spec.document["paths"].as_object().unwrap() {
+    for (path, item) in spec.document()["paths"].as_object().unwrap() {
         let path = path.as_str();
         for method in item.as_object().unwrap().keys() {
             let method = method.as_str();
@@ -510,7 +408,7 @@ async fn every_operation_served_is_listed(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn status_says_radarr_and_the_qualities_are_radarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool, None);
     let status = send(&app, "GET", "/api/v3/system/status", None).await;
     assert_eq!(status.status, StatusCode::OK);
@@ -587,7 +485,7 @@ async fn status_says_radarr_and_the_qualities_are_radarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movies_are_looked_up_added_edited_and_deleted(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeTmdb::start().await;
     fake.serve(&format!("/movie/{MOVIE}"), movie_details());
     fake.serve(
@@ -805,7 +703,7 @@ async fn movies_are_looked_up_added_edited_and_deleted(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_profiles_and_definitions_are_edited(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone(), None);
 
     let limits = send(&app, "GET", "/api/v3/qualitydefinition/limits", None).await;
@@ -988,7 +886,7 @@ async fn movie_profiles_and_definitions_are_edited(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_custom_formats_are_their_own_and_score_in_movie_profiles(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool, None);
 
     let schema = send(&app, "GET", "/api/v3/customformat/schema", None).await;
@@ -1167,7 +1065,7 @@ async fn movie_custom_formats_are_their_own_and_score_in_movie_profiles(pool: Pg
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_language_conditions_take_radarrs_languages(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool, None);
 
     // The schema offers Radarr's list: Any first, Radarr's 45 is Telugu.
@@ -1247,7 +1145,7 @@ async fn movie_language_conditions_take_radarrs_languages(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_delay_and_release_profiles_are_their_own(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool, None);
     let tag = send(&app, "POST", "/api/v3/tag", Some(json!({"label": "kids"}))).await;
     let tag_id = tag.body["id"].as_i64().unwrap();
@@ -1456,7 +1354,7 @@ fn torznab(name: &str, categories: Value) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn indexers_are_each_librarys_copy_linked(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool, None);
 
     // Radarr's fields, presets and info link.
@@ -1771,7 +1669,7 @@ fn transmission(name: &str, category: (&str, &str)) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn download_clients_are_each_librarys_copy_linked(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool, None);
 
     // Radarr's names, defaults and help texts.
@@ -1960,7 +1858,7 @@ fn discord(name: &str, grab_fields: Value) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn connections_are_each_librarys_copy_linked(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool, None);
 
     // Radarr's events and fields.
@@ -2130,7 +2028,7 @@ async fn connections_are_each_librarys_copy_linked(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_import_lists_are_radarrs(pool: PgPool) {
     let app = app(pool.clone(), None);
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let schema = send(&app, "GET", "/api/v3/importlist/schema", None).await;
     spec.check(
         "get",
@@ -2382,7 +2280,7 @@ async fn tmdb_lists_are_read_through_tmdb(pool: PgPool) {
     let client = tmdb_client(&tmdb);
     let app = app(pool.clone(), Some(client.clone()));
     let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -2721,7 +2619,7 @@ async fn movie_lists_sync_add_and_clean(pool: PgPool) {
             {"id": 920_020, "title": "Second Heist", "release_date": "2022-07-01"}
         ]}),
     );
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let discover = send(
         &app,
         "GET",
@@ -2803,7 +2701,7 @@ async fn movie_lists_sync_add_and_clean(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_metadata_consumers_are_radarrs(pool: PgPool) {
     let app = app(pool.clone(), None);
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let schema = send(&app, "GET", "/api/v3/metadata/schema", None).await;
     spec.check(
         "get",
@@ -2917,7 +2815,7 @@ async fn movie_metadata_consumers_are_radarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_indexer_options_share_the_shows_and_add_radarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool, None);
     let config = send(&app, "GET", "/api/v3/config/indexer", None).await;
     spec.check("get", "/api/v3/config/indexer", config.status, &config.body);
@@ -2971,7 +2869,7 @@ async fn the_indexer_options_share_the_shows_and_add_radarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_naming_is_radarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool, None);
 
     let config = send(&app, "GET", "/api/v3/config/naming", None).await;
@@ -3110,7 +3008,7 @@ async fn movie_naming_is_radarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeTmdb::start().await;
     fake.serve(&format!("/movie/{MOVIE}"), movie_details());
     let app = app(pool.clone(), Some(tmdb_client(&fake)));
@@ -3566,7 +3464,7 @@ async fn a_movie_import_script_places_the_file_and_can_refuse(pool: PgPool) {
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     // Saved through Radarr's resource, which has the shared fields.
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let mut media = send(&app, "GET", "/api/v3/config/mediamanagement", None)
         .await
         .body;
@@ -3819,7 +3717,7 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
                 None,
             )
             .await;
-            Spec::load().check("get", "/api/v3/extrafile", listed.status, &listed.body);
+            SPEC.check("get", "/api/v3/extrafile", listed.status, &listed.body);
             listed.body
         }
     };
@@ -4039,7 +3937,7 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     );
 
     // Renaming (D143): a new format, previewed, then each command.
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     sqlx::query(
         "UPDATE movie_naming_config SET standard_movie_format = '{Movie Title} [{Quality Title}]'",
     )
@@ -5186,7 +5084,7 @@ async fn movie_collections_are_kept_refreshed_and_edited(pool: PgPool) {
             .unwrap()
             .start(command("RefreshMovie", json!({"movieIds": [id]})))
     };
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -5580,7 +5478,7 @@ async fn monitored_collections_add_their_missing_movies(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_exclusions_are_radarrs(pool: PgPool) {
     let app = app(pool.clone(), None);
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let created = send(
         &app,
         "POST",
@@ -5742,7 +5640,7 @@ async fn alternative_titles_and_the_certification_country(pool: PgPool) {
     tmdb.serve(&format!("/movie/{MOVIE}"), details);
     let client = tmdb_client(&tmdb);
     let app = app(pool.clone(), Some(client.clone()));
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -5896,7 +5794,7 @@ async fn movie_calendar_feed_and_wanted(pool: PgPool) {
         {"type": 5, "release_date": "2022-07-01T00:00:00.000Z", "certification": "R"}]}]});
     tmdb.serve(&format!("/movie/{}", MOVIE + 1), other);
     let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -6106,7 +6004,7 @@ async fn new_movies_are_searched_and_movies_are_edited_in_bulk(pool: PgPool) {
     tmdb.serve(&format!("/movie/{}", MOVIE + 1), other);
     let client = tmdb_client(&tmdb);
     let app = app(pool.clone(), Some(client.clone()));
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     let elsewhere = tempfile::tempdir().unwrap();
@@ -6377,7 +6275,7 @@ async fn credits_and_covers_come_with_a_refresh(pool: PgPool) {
     };
     refresh().await;
 
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let credits = send(
         &app,
         "GET",
@@ -6528,7 +6426,7 @@ async fn the_movie_list_translates_and_can_leave_local_covers_out(pool: PgPool) 
             .join(movie_id.to_string());
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("poster.jpg"), b"poster").unwrap();
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
 
     let plain = send(&app, "GET", "/api/v3/movie", None).await;
     assert_eq!(plain.status, StatusCode::OK, "{}", plain.body);
@@ -6944,7 +6842,7 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
     let client = tmdb_client(&tmdb);
     let app = app(pool.clone(), Some(client.clone()));
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -7387,7 +7285,7 @@ async fn a_look_at_the_movie_feeds_fetches_one_page(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
     let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
@@ -8723,7 +8621,7 @@ async fn a_held_movie_release_stays_while_its_indexer_fails_and_goes_once_gone(p
 /// A command as the worker hands it to a handler.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn radarrs_system_routes_read_the_shared_state(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     denkeeper_db::client_settings::save_general_settings(
@@ -8797,7 +8695,7 @@ async fn radarrs_system_routes_read_the_shared_state(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn radarrs_shared_settings_routes(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone(), None);
 
     // Radarr's languages and flags.
@@ -8924,7 +8822,7 @@ async fn radarrs_import_parse_folder_and_filters(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeTmdb::start().await;
     fake.serve(&format!("/movie/{MOVIE}"), movie_details());
     let mut other = movie_details();
@@ -9112,7 +9010,7 @@ async fn movie_auto_tagging_has_radarrs_rules(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeTmdb::start().await;
     fake.serve(&format!("/movie/{MOVIE}"), movie_details());
     let app = app(pool.clone(), Some(tmdb_client(&fake)));
@@ -9301,7 +9199,7 @@ async fn movie_auto_tagging_has_radarrs_rules(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn radarrs_settings_keep_their_own_fields(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone(), None);
 
     // Media management: the shared fields, Radarr's own beside them.
@@ -9409,7 +9307,7 @@ async fn radarrs_settings_keep_their_own_fields(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_health_is_radarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone(), None);
     let movies = tempfile::tempdir().unwrap();
     let root = movies.path().join("Films");

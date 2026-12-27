@@ -834,7 +834,11 @@ file updates its line here. Decision numbers (`D186`) point into
   that answered); `src/http.rs` (API requests: `send`, `Caller` for
   another key or a `User-Agent`, `status_with`, `Reply` with the body as
   JSON); `src/page.rs` (UI requests: `Call`, `send`, `sign_in`,
-  `PASSWORD`, `REMOTE`, `Reply` with the page as text).
+  `PASSWORD`, `REMOTE`, `Reply` with the page as text); `src/spec.rs`
+  (`Spec`: a vendored OpenAPI spec prepared once per binary, each
+  response's validator compiled once, D208; `Statuses` for Lidarr's
+  201/202 fallback to 200; `to_json_schema`). Each API suite keeps its
+  own `static SPEC` with its spec and patches.
 - `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
     `connect_then` runs a step before the migrations).

@@ -7,8 +7,7 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -22,7 +21,8 @@ use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
 use denkeeper_test_support::http::send;
-use serde_json::{Map, Value, json};
+use denkeeper_test_support::spec::{Spec, Statuses};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
@@ -268,127 +268,15 @@ const UNLISTED_BUT_ROUTED: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Lidarr's spec, parsed once per test binary ([`SPEC`]), with each response's
-/// JSON Schema validator compiled the first time a test needs it.
-struct Spec {
-    document: Value,
-    /// The spec's `components` as JSON Schema, with the patches [`SPEC`]
-    /// makes; every validator's `$ref`s point into them.
-    components: Value,
-    /// Compiled validators, by what they check (`method path status` for
-    /// a response).
-    validators: Mutex<HashMap<String, Arc<jsonschema::Validator>>>,
-}
-
-/// Parsing the spec and converting its components takes a while, and the
-/// tests check hundreds of responses: it is done once.
+/// Lidarr's spec, prepared once per test binary (D208); it lists only
+/// 200 where Lidarr's controllers answer 201 or 202.
 static SPEC: LazyLock<Spec> = LazyLock::new(|| {
-    let document: Value = serde_json::from_str(denkeeper_api::OPENAPI_LIDARR_V1).unwrap();
-    let mut components = document["components"].clone();
-    to_json_schema(&mut components);
-    // Upstream's spec lists only the base properties of `Command`, but real
-    // command bodies carry the command's own arguments too.
-    components["schemas"]["Command"]["additionalProperties"] = Value::Bool(true);
-    Spec {
-        document,
-        components,
-        validators: Mutex::default(),
-    }
+    Spec::new(
+        denkeeper_api::OPENAPI_LIDARR_V1,
+        Statuses::CreatedAndAcceptedAs200,
+        |_| {},
+    )
 });
-
-impl Spec {
-    fn load() -> &'static Self {
-        &SPEC
-    }
-
-    fn has_operation(&self, method: &str, path: &str) -> bool {
-        self.document["paths"][path][method].is_object()
-    }
-
-    /// Checks `body` against the spec's JSON schema for this response.
-    /// Lidarr's spec lists only 200 where its controllers answer
-    /// `Created` (201) or `Accepted` (202); those are checked against
-    /// the 200 schema.
-    fn check(&self, method: &str, path: &str, status: StatusCode, body: &Value) {
-        let responses = &self.document["paths"][path][method]["responses"];
-        let documented = if responses[status.as_str()].is_object()
-            || !matches!(status, StatusCode::CREATED | StatusCode::ACCEPTED)
-        {
-            status.as_str()
-        } else {
-            "200"
-        };
-        let response = &responses[documented];
-        assert!(
-            response.is_object(),
-            "spec has no {status} response for {method} {path}"
-        );
-        let Some(schema) = response["content"]["application/json"]["schema"].as_object() else {
-            assert!(
-                body.is_null(),
-                "{method} {path} {status}: spec says no body, got {body}"
-            );
-            return;
-        };
-        let validator = self.validator(&format!("{method} {path} {documented}"), schema);
-        let errors: Vec<String> = validator
-            .iter_errors(body)
-            .map(|error| format!("{error} at {}", error.instance_path()))
-            .collect();
-        assert!(
-            errors.is_empty(),
-            "{method} {path} {status} breaks the spec:\n{}\nbody: {body}",
-            errors.join("\n")
-        );
-    }
-
-    /// The validator for `schema`, its `$ref`s resolved against the
-    /// prepared components; compiled on the first call with `key`, and
-    /// the same one returned for that key afterwards. The lock isn't held
-    /// while compiling: two tests may both compile one, and the first
-    /// kept wins.
-    fn validator(&self, key: &str, schema: &Map<String, Value>) -> Arc<jsonschema::Validator> {
-        let cached = self.validators.lock().unwrap().get(key).cloned();
-        if let Some(validator) = cached {
-            return validator;
-        }
-        let mut root = schema.clone();
-        root.insert("components".to_owned(), self.components.clone());
-        let mut root = Value::Object(root);
-        to_json_schema(&mut root);
-        let compiled = Arc::new(jsonschema::draft202012::new(&root).unwrap());
-        let mut validators = self.validators.lock().unwrap();
-        Arc::clone(validators.entry(key.to_owned()).or_insert(compiled))
-    }
-}
-
-/// OpenAPI 3.0 `nullable: true` → JSON Schema's `null` type, everywhere.
-fn to_json_schema(value: &mut Value) {
-    match value {
-        Value::Object(object) => {
-            for child in object.values_mut() {
-                to_json_schema(child);
-            }
-            if object.remove("nullable") != Some(Value::Bool(true)) {
-                return;
-            }
-            if let Some(Value::String(kind)) = object.get("type").cloned() {
-                object.insert("type".to_owned(), json!([kind, "null"]));
-            } else {
-                let inner = Value::Object(std::mem::take(object));
-                let mut either = Map::new();
-                either.insert("anyOf".to_owned(), json!([inner, {"type": "null"}]));
-                *object = either;
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                to_json_schema(item);
-            }
-        }
-        _ => {}
-    }
-}
 
 fn app(pool: PgPool) -> Router {
     app_with(pool, None)
@@ -425,7 +313,7 @@ fn names(body: &Value) -> Vec<&str> {
 
 #[test]
 fn every_route_served_exists_in_the_spec() {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     for (method, path) in ROUTES {
         assert!(
             spec.has_operation(method, path),
@@ -442,10 +330,10 @@ fn every_route_served_exists_in_the_spec() {
 /// outside the API router, so they pass as unrouted here.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn every_operation_served_is_listed(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = api_router_alone(pool);
     let mut wrong = Vec::new();
-    for (path, item) in spec.document["paths"].as_object().unwrap() {
+    for (path, item) in spec.document()["paths"].as_object().unwrap() {
         let path = path.as_str();
         for method in item.as_object().unwrap().keys() {
             let method = method.as_str();
@@ -506,7 +394,7 @@ async fn every_operation_served_is_listed(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn status_says_lidarr_and_the_profiles_are_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let status = send(&app, "GET", "/api/v1/system/status", None).await;
     spec.check("get", "/api/v1/system/status", status.status, &status.body);
@@ -641,7 +529,7 @@ fn allow(profile: &mut Value, quality: &str) -> i64 {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn profiles_and_definitions_are_edited_as_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
 
     // Definitions: Lidarr checks no sizes; an empty title keeps the old.
@@ -939,7 +827,7 @@ fn scene_format(name: &str, flag: i64) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_custom_formats_are_lidarrs_and_scored_by_music_profiles(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let schema = send(&app, "GET", "/api/v1/customformat/schema", None).await;
     // The spec has no body here: Lidarr's `GetTemplates` returns `object`.
@@ -1109,7 +997,7 @@ fn delay(tags: Value, usenet_delay: i64) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_delay_and_release_profiles_are_the_music_librarys(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let tag = |label: &'static str| {
         let app = app.clone();
@@ -1321,7 +1209,7 @@ async fn music_delay_and_release_profiles_are_the_music_librarys(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_root_folders_carry_lidarrs_settings(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().to_str().unwrap().to_owned();
@@ -1546,7 +1434,7 @@ fn command(name: &str, body: Value) -> denkeeper_db::commands::Command {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -2171,7 +2059,7 @@ fn tagged_flac(path: &std::path::Path, artist: &str, album: &str, title: &str, t
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn albums_are_added_as_lidarrs(pool: PgPool) {
     const OTHER: &str = "77777777-2222-3333-4444-555555555555";
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let credited = |group: &str, title: &str, artist: &str| {
@@ -2406,7 +2294,7 @@ async fn albums_are_added_as_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let other = "99999999-8888-7777-6666-555555555555";
@@ -3226,7 +3114,7 @@ fn torznab(name: &str, categories: Value) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_indexers_are_lidarrs_and_linked_to_the_other_copies(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
 
     // Lidarr's fields, presets and info link.
@@ -3484,7 +3372,7 @@ fn transmission(name: &str, category: (&str, &str)) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_download_clients_are_lidarrs_and_linked_to_the_other_copies(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
 
     // Lidarr's names, defaults and help texts.
@@ -3734,7 +3622,7 @@ fn telegram(name: &str, chat: &str) -> Value {
 /// Lidarr's metadata consumers are the music's own (D177).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_metadata_consumers_are_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let schema = send(&app, "GET", "/api/v1/metadata/schema", None).await;
     spec.check(
@@ -3828,7 +3716,7 @@ async fn music_metadata_consumers_are_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_connections_have_lidarrs_events_and_link_to_the_other_copies(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
 
     // Lidarr's events, fields and links.
@@ -4004,7 +3892,7 @@ const MUSIC_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab
 /// decisions, as Lidarr's `/api/v1/release` shows them.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -5233,7 +5121,7 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -5708,7 +5596,7 @@ async fn album_studio_monitors_artists_and_albums(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -6102,7 +5990,7 @@ async fn music_lists_sync_as_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_import_lists_are_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let schema = send(&app, "GET", "/api/v1/importlist/schema", None).await;
     spec.check(
@@ -6279,7 +6167,7 @@ async fn music_import_lists_are_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_auto_tagging_has_lidarrs_rules(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -6500,7 +6388,7 @@ async fn music_auto_tagging_has_lidarrs_rules(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_exclusions_are_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -6707,7 +6595,7 @@ async fn music_exclusions_are_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_health_is_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -6824,7 +6712,7 @@ async fn music_health_is_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_music_calendar_is_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -6998,7 +6886,7 @@ async fn the_music_calendar_is_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn lidarrs_system_routes_read_the_shared_state(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     denkeeper_db::client_settings::save_general_settings(
@@ -7131,7 +7019,7 @@ async fn lidarrs_system_routes_read_the_shared_state(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_settings_are_lidarrs(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     for section in ["host", "mediamanagement", "metadataprovider", "ui"] {
         let path = format!("/api/v1/config/{section}");
@@ -7243,7 +7131,7 @@ async fn music_settings_are_lidarrs(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_naming_is_lidarrs(pool: PgPool) {
     use chrono::Datelike;
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let year = chrono::Local::now().year();
 
@@ -7725,7 +7613,7 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
     drifted.title = Some("Wrong".to_owned());
     denkeeper_server::music_import::audio_tag_write::write_audio_tag(&placed, &drifted, None)
         .unwrap();
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let previews = send(
         &app,
         "GET",
@@ -7926,7 +7814,7 @@ async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     // Saved through Lidarr's resource, which has the shared fields.
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let mut media = send(&app, "GET", "/api/v1/config/mediamanagement", None)
         .await
         .body;
@@ -8323,7 +8211,7 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         .unwrap()
         .clone();
     assert_eq!(failed["trackedDownloadState"], "importFailed");
-    Spec::load().check("get", "/api/v1/queue", queue.status, &queue.body);
+    SPEC.check("get", "/api/v1/queue", queue.status, &queue.body);
 
     // No audio files: still pending, with Lidarr's warning.
     let (empty, folder) = finish("Made Up Band - First (2001) [MP3]", &[]).await;
@@ -8491,7 +8379,7 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     // Lidarr's Wanted lists: an album that lost a track file is missing;
     // one with a file below its artist's profile's cutoff is cutoff
     // unmet, and `CutoffUnmetAlbumSearch` searches it.
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let nothing = send(&app, "GET", "/api/v1/wanted/missing", None).await;
     assert_eq!(nothing.status, StatusCode::OK, "{}", nothing.body);
     spec.check(

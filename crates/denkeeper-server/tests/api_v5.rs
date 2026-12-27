@@ -6,8 +6,7 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -28,7 +27,8 @@ use denkeeper_server::api::limited_key;
 use denkeeper_server::lifecycle::Lifecycle;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
 use denkeeper_test_support::http::{Caller, Reply, status_with};
-use serde_json::{Map, Value, json};
+use denkeeper_test_support::spec::{Spec, Statuses, to_json_schema};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -268,119 +268,18 @@ const UNLISTED_BUT_ROUTED: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Sonarr's spec, parsed once per test binary ([`SPEC`]), with each response's
-/// JSON Schema validator compiled the first time a test needs it.
-struct Spec {
-    document: Value,
-    /// The spec's `components` as JSON Schema, with the patches [`SPEC`]
-    /// makes; every validator's `$ref`s point into them.
-    components: Value,
-    /// Compiled validators, by what they check (`method path status` for
-    /// a response).
-    validators: Mutex<HashMap<String, Arc<jsonschema::Validator>>>,
-}
-
-/// Parsing the spec and converting its components takes a while, and the
-/// tests check hundreds of responses: it is done once.
+/// Sonarr's spec, prepared once per test binary (D208).
 static SPEC: LazyLock<Spec> = LazyLock::new(|| {
-    let document: Value = serde_json::from_str(denkeeper_api::OPENAPI_V5).unwrap();
-    let mut components = document["components"].clone();
-    to_json_schema(&mut components);
-    // Upstream's spec lists only the base properties of `Command`, but real
-    // command bodies carry the command's own arguments too.
-    components["schemas"]["Command"]["additionalProperties"] = Value::Bool(true);
-    // Exclusions carry `tmdbId` beside upstream's `tvdbId` (D46).
-    components["schemas"]["ImportListExclusionResource"]["properties"]["tmdbId"] =
-        json!({"type": "integer", "format": "int32"});
-    Spec {
-        document,
-        components,
-        validators: Mutex::default(),
-    }
+    Spec::new(
+        denkeeper_api::OPENAPI_V5,
+        Statuses::AsDocumented,
+        |components| {
+            // Exclusions carry `tmdbId` beside upstream's `tvdbId` (D46).
+            components["schemas"]["ImportListExclusionResource"]["properties"]["tmdbId"] =
+                json!({"type": "integer", "format": "int32"});
+        },
+    )
 });
-
-impl Spec {
-    fn load() -> &'static Self {
-        &SPEC
-    }
-
-    fn has_operation(&self, method: &str, path: &str) -> bool {
-        self.document["paths"][path][method].is_object()
-    }
-
-    /// Checks `body` against the spec's JSON schema for this response.
-    fn check(&self, method: &str, path: &str, status: StatusCode, body: &Value) {
-        let response = &self.document["paths"][path][method]["responses"][status.as_str()];
-        assert!(
-            response.is_object(),
-            "spec has no {status} response for {method} {path}"
-        );
-        let Some(schema) = response["content"]["application/json"]["schema"].as_object() else {
-            assert!(
-                body.is_null(),
-                "{method} {path} {status}: spec says no body, got {body}"
-            );
-            return;
-        };
-        let validator = self.validator(&format!("{method} {path} {}", status.as_str()), schema);
-        let errors: Vec<String> = validator
-            .iter_errors(body)
-            .map(|error| format!("{error} at {}", error.instance_path()))
-            .collect();
-        assert!(
-            errors.is_empty(),
-            "{method} {path} {status} breaks the spec:\n{}\nbody: {body}",
-            errors.join("\n")
-        );
-    }
-
-    /// The validator for `schema`, its `$ref`s resolved against the
-    /// prepared components; compiled on the first call with `key`, and
-    /// the same one returned for that key afterwards. The lock isn't held
-    /// while compiling: two tests may both compile one, and the first
-    /// kept wins.
-    fn validator(&self, key: &str, schema: &Map<String, Value>) -> Arc<jsonschema::Validator> {
-        let cached = self.validators.lock().unwrap().get(key).cloned();
-        if let Some(validator) = cached {
-            return validator;
-        }
-        let mut root = schema.clone();
-        root.insert("components".to_owned(), self.components.clone());
-        let mut root = Value::Object(root);
-        to_json_schema(&mut root);
-        let compiled = Arc::new(jsonschema::draft202012::new(&root).unwrap());
-        let mut validators = self.validators.lock().unwrap();
-        Arc::clone(validators.entry(key.to_owned()).or_insert(compiled))
-    }
-}
-
-/// OpenAPI 3.0 `nullable: true` → JSON Schema's `null` type, everywhere.
-fn to_json_schema(value: &mut Value) {
-    match value {
-        Value::Object(object) => {
-            for child in object.values_mut() {
-                to_json_schema(child);
-            }
-            if object.remove("nullable") != Some(Value::Bool(true)) {
-                return;
-            }
-            if let Some(Value::String(kind)) = object.get("type").cloned() {
-                object.insert("type".to_owned(), json!([kind, "null"]));
-            } else {
-                let inner = Value::Object(std::mem::take(object));
-                let mut either = Map::new();
-                either.insert("anyOf".to_owned(), json!([inner, {"type": "null"}]));
-                *object = either;
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                to_json_schema(item);
-            }
-        }
-        _ => {}
-    }
-}
 
 fn app(pool: PgPool) -> Router {
     app_with_tmdb(pool, None)
@@ -484,7 +383,7 @@ async fn the_limited_key_reads_the_library_and_queues_searches_only(pool: PgPool
 
 #[test]
 fn every_route_served_exists_in_the_spec() {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     for (method, path) in ROUTES {
         assert!(
             spec.has_operation(method, path),
@@ -501,10 +400,10 @@ fn every_route_served_exists_in_the_spec() {
 /// outside the API router, so they pass as unrouted here.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn every_operation_served_is_listed(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = api_router_alone(pool);
     let mut wrong = Vec::new();
-    for (path, item) in spec.document["paths"].as_object().unwrap() {
+    for (path, item) in spec.document()["paths"].as_object().unwrap() {
         let path = path.as_str();
         for method in item.as_object().unwrap().keys() {
             let method = method.as_str();
@@ -565,7 +464,7 @@ async fn every_operation_served_is_listed(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn api_info_matches_the_spec(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let reply = send(&app(pool), "GET", "/api", None).await;
     assert_eq!(reply.status, StatusCode::OK);
     spec.check("get", "/api", reply.status, &reply.body);
@@ -573,7 +472,7 @@ async fn api_info_matches_the_spec(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn queue_list_get_and_cancel_a_command(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
 
     let posted = send(
@@ -645,7 +544,7 @@ async fn queue_list_get_and_cancel_a_command(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn list_orders_started_first_and_shows_recently_ended(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let mut ids = Vec::new();
     for body in [
@@ -681,7 +580,7 @@ async fn list_orders_started_first_and_shows_recently_ended(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn errors_use_upstream_shapes(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
 
     // Blank name: a FluentValidation-style array, as upstream.
@@ -692,7 +591,7 @@ async fn errors_use_upstream_shapes(pool: PgPool) {
     let shape =
         json!({"type": "array", "items": {"$ref": "#/components/schemas/ValidationFailure"}});
     let mut schema = shape.as_object().unwrap().clone();
-    let mut components = spec.document["components"].clone();
+    let mut components = spec.document()["components"].clone();
     to_json_schema(&mut components);
     schema.insert("components".to_owned(), components);
     let validator = jsonschema::draft202012::new(&Value::Object(schema)).unwrap();
@@ -909,7 +808,7 @@ async fn library_with_show(pool: &PgPool) -> Library {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_reads_match_the_spec(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool);
 
@@ -983,7 +882,7 @@ async fn series_reads_match_the_spec(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn episode_reads_match_the_spec_and_follow_the_display_ordering(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let numbers = |body: &Value| -> Vec<(i64, i64)> {
@@ -1134,7 +1033,7 @@ async fn episode_reads_match_the_spec_and_follow_the_display_ordering(pool: PgPo
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn lookup_searches_tmdb_and_knows_library_series(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     show.fake.serve(
         "/search/tv",
@@ -1231,7 +1130,7 @@ fn first_validation_failure<'a>(spec: &Spec, body: &'a Value) -> &'a Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn root_folders_add_list_get_and_delete(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path().to_str().unwrap().to_owned();
@@ -1352,7 +1251,7 @@ async fn root_folders_add_list_get_and_delete(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn root_folder_paths_are_validated_in_upstream_order(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path().to_str().unwrap().to_owned();
     let app = app(pool.clone());
@@ -1485,7 +1384,7 @@ async fn new_series_folders_follow_the_series_folder_format(pool: PgPool) {
 /// a stored series, with the language it is named in.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_folder_follows_the_series_folder_format(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let path = format!("/api/v5/series/{}/folder", show.series);
@@ -1691,7 +1590,7 @@ async fn a_skipped_series_gets_its_metadata_files_from_the_scheduled_refresh(poo
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn add_refresh_and_delete_a_series(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeTmdb::start().await;
     serve_show(&fake);
     let tmdb = tmdb_client(&fake);
@@ -1837,7 +1736,7 @@ async fn add_refresh_and_delete_a_series(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn adding_a_series_is_validated_as_upstream(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeTmdb::start().await;
     serve_show(&fake);
     let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
@@ -2026,7 +1925,7 @@ async fn episode_flags(app: &Router, series: i32) -> Vec<(i64, i64, bool)> {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let tag: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('kids') RETURNING id")
         .fetch_one(&pool)
@@ -2176,7 +2075,7 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_database_log_is_paged_and_filtered_by_level(pool: PgPool) {
     use denkeeper_db::log_events::{self, NewLogEvent};
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let now = chrono::Utc::now();
     let event = |level: &'static str, message: &str, minutes: i64| NewLogEvent {
@@ -2249,7 +2148,7 @@ fn auto_tag_rule(name: &str, tag: i32, remove: bool, condition: Value) -> Value 
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn auto_tagging_rules_are_validated_and_tag_series(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let mut tags = Vec::new();
@@ -2400,7 +2299,7 @@ async fn auto_tagging_rules_are_validated_and_tag_series(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn season_pass_sets_flags_and_monitoring(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let series = show.series;
@@ -2509,7 +2408,7 @@ async fn season_pass_sets_flags_and_monitoring(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn season_and_episode_monitoring(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let season_uri = format!("/api/v5/series/{}/season", show.series);
@@ -2620,7 +2519,7 @@ async fn season_and_episode_monitoring(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn parse_matches_releases_to_the_library(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let spec = &spec;
@@ -2777,7 +2676,7 @@ fn field<'a>(resource: &'a Value, name: &str) -> &'a Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn download_clients_are_validated_tested_and_masked(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let fake = FakeTransmission::start().await;
     fake.with(|fake| fake.credentials = Some(("admin".to_owned(), "pass".to_owned())));
@@ -2991,7 +2890,7 @@ fn torrent(hash: &str, name: &str, label: &str, left: i64) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let fake = FakeTransmission::start().await;
@@ -3321,7 +3220,7 @@ fn torznab_indexer(base_url: &str) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn indexers_are_validated_tested_and_masked(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let fake = FakeIndexer::start().await;
     fake.with(|state| state.feed = TORZNAB_FEED.to_owned());
@@ -3520,7 +3419,7 @@ async fn episode_id(app: &Router, series: i32, season: i64, number: i64) -> i64 
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let fake = FakeIndexer::start().await;
@@ -3734,7 +3633,7 @@ const TORRENT: &[u8] =
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let transmission = FakeTransmission::start().await;
@@ -3987,7 +3886,7 @@ async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn quality_definitions_list_and_retitle(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let listed = send(&app, "GET", "/api/v5/qualitydefinition", None).await;
     assert_eq!(listed.status, StatusCode::OK);
@@ -4045,7 +3944,7 @@ async fn quality_definitions_list_and_retitle(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn quality_profiles_are_validated_and_kept_while_used(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let listed = send(&app, "GET", "/api/v5/qualityprofile", None).await;
     assert_eq!(listed.status, StatusCode::OK);
@@ -4342,7 +4241,7 @@ async fn rss_sync_grabs_the_best_release_per_episode_once(pool: PgPool) {
 /// grabbed by the listing, no mark moved (D192).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn releases_without_a_search_list_the_rss_feeds(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| {
         state.feed = torznab_feed(&[
@@ -4410,7 +4309,7 @@ async fn releases_without_a_search_list_the_rss_feeds(pool: PgPool) {
 /// season's.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn searched_releases_carry_their_grab_history(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| {
         state.feed = torznab_feed(&[
@@ -4822,7 +4721,7 @@ async fn queued_commands(pool: &PgPool) -> Vec<(String, Value)> {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn blocklisting_from_the_queue_fails_and_replaces_the_release(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| {
         state.feed = torznab_feed(&[
@@ -4996,7 +4895,7 @@ async fn an_imported_download_still_downloading_stays_in_the_client(pool: PgPool
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn failed_downloads_from_the_client_and_from_history(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| {
         state.feed = torznab_feed(&[
@@ -5733,7 +5632,7 @@ fn group_format(name: &str, pattern: &str) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn custom_formats_are_validated_and_scored_in_profiles(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let schema = send(&app, "GET", "/api/v5/customformat/schema", None).await;
     assert_eq!(schema.status, StatusCode::OK);
@@ -6589,7 +6488,7 @@ async fn imports_are_named_by_the_naming_settings(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn files_are_previewed_and_renamed_to_the_naming_settings(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let _receiver = hear_everything(&app).await;
@@ -7290,7 +7189,7 @@ async fn the_activity_pages_show_and_act_on_downloads(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn wanted_lists_match_the_spec(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
 
@@ -7476,7 +7375,7 @@ async fn wanted_lists_match_the_spec(pool: PgPool) {
 /// (`EpisodeRepository.BuildSeriesTagsWhereClause`), on both lists.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn wanted_lists_filter_by_series_tags(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let tagged: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('kept') RETURNING id")
         .fetch_one(&pool)
@@ -7778,7 +7677,7 @@ async fn provider_settings_pages_add_test_edit_and_remove(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn health_lists_failing_checks(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     // The show's folder, /tv/Possible Agents, sits in /tv, which this
     // machine doesn't have.
     library_with_show(&pool).await;
@@ -7958,7 +7857,7 @@ fn health_issue<'body>(body: &'body Value, source: &str) -> Option<&'body Value>
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn health_checks_the_recycle_bin(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let disk = tempfile::tempdir().unwrap();
     let bin = disk.path().join("Recycle");
@@ -8008,7 +7907,7 @@ async fn health_checks_the_recycle_bin(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn health_warns_while_completed_download_handling_is_off(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let health = send(&app, "GET", "/api/v5/health", None).await;
     assert!(
@@ -8079,7 +7978,7 @@ fn local_proxy(port: u16) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn health_tests_the_proxy_the_settings_turn_on(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     // Saved straight to the table: the settings route would put the proxy
     // in use for every test in this process (D97). Each step names another
@@ -8132,7 +8031,7 @@ async fn health_tests_the_proxy_the_settings_turn_on(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn system_and_calendar_reads_match_the_spec(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
 
@@ -8383,7 +8282,7 @@ async fn history_titles(app: &Router, spec: &Spec, query: &str) -> (Vec<String>,
 /// profile).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn paged_history_filters_by_language_and_quality_and_sorts(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     history_of_two_series(&pool, &show).await;
     let app = app(pool.clone());
@@ -8446,7 +8345,7 @@ async fn paged_history_filters_by_language_and_quality_and_sorts(pool: PgPool) {
 /// profile's `QualityCutoffNotMet` for the recorded quality.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn history_says_whether_a_quality_is_below_the_cutoff(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     history_of_two_series(&pool, &show).await;
     let app = app(pool.clone());
@@ -8509,7 +8408,7 @@ async fn history_says_whether_a_quality_is_below_the_cutoff(pool: PgPool) {
 /// when asked.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn season_history_is_one_seasons_rows(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let rows = [
@@ -8688,7 +8587,7 @@ fn discord_connection(url: &str) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn kodi_metadata_starts_off_and_can_be_turned_on(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
 
     let schema = send(&app, "GET", "/api/v5/metadata/schema", None).await;
@@ -8757,7 +8656,7 @@ async fn kodi_metadata_starts_off_and_can_be_turned_on(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn connections_are_validated_tested_and_saved(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let receiver = FakeReceiver::start().await;
 
@@ -9173,7 +9072,7 @@ fn delay_profile(tags: &[i32], torrent_delay: i32) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn delay_profiles_are_validated_ordered_and_kept(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let mut tags = Vec::new();
     for label in ["anime", "kids", "docs"] {
@@ -9725,7 +9624,7 @@ async fn a_held_releases_estimate_adds_the_rss_interval_as_set(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn pending_releases_show_in_the_queue_and_can_be_removed(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
     let saved = send(
         &app,
@@ -9806,7 +9705,7 @@ async fn pending_releases_show_in_the_queue_and_can_be_removed(pool: PgPool) {
 /// the lesser one held for the same episode goes with it.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn held_releases_are_grabbed_now_from_the_queue(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
     let saved = send(
         &app,
@@ -9896,7 +9795,7 @@ async fn held_releases_are_grabbed_now_from_the_queue(pool: PgPool) {
 /// keeping a release from an RSS grab.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn indexer_and_download_client_settings_are_kept_and_used(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
     let indexer = send(&app, "GET", "/api/v5/settings/indexer", None).await;
     spec.check(
@@ -10034,7 +9933,7 @@ async fn indexer_and_download_client_settings_are_kept_and_used(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn custom_filters_are_kept_as_sent(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let filters = json!([
         {"key": "monitored", "value": [true], "type": "equal"},
@@ -10103,7 +10002,7 @@ async fn custom_filters_are_kept_as_sent(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn tags_are_lower_case_reused_and_kept_while_used(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let created = send(&app, "POST", "/api/v5/tag", Some(json!({"label": "Anime"}))).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -10181,7 +10080,7 @@ async fn tags_are_lower_case_reused_and_kept_while_used(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn release_profiles_are_validated_and_show_in_tag_details(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let mut tags = Vec::new();
     for label in ["hd", "kids"] {
@@ -10322,7 +10221,7 @@ async fn release_profiles_are_validated_and_show_in_tag_details(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn import_lists_are_providers_with_series_options(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let (_disk, root) = root_folder(&app).await;
     let schema = send(&app, "GET", "/api/v5/importlist/schema", None).await;
@@ -10471,7 +10370,7 @@ async fn series_tags(pool: &PgPool, series: i32) -> Vec<i32> {
 /// the list loses the library's series and the clean library tags it.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn import_list_sync_adds_tags_excludes_and_cleans(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let fake = show.fake;
     let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
@@ -10800,7 +10699,7 @@ async fn import_lists_holding_the_same_series_each_tag_it(pool: PgPool) {
 /// `deleteFiles=true` deletes the folder after the series.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_folders_move_and_are_deleted_on_request(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let (_disk, root) = root_folder(&app).await;
@@ -10902,7 +10801,7 @@ async fn series_folders_move_and_are_deleted_on_request(pool: PgPool) {
 /// D50: `/api/v5/episodefile` lists, edits and deletes files.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn episode_files_are_listed_edited_and_deleted(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let (_disk, root) = root_folder(&app).await;
@@ -11050,7 +10949,7 @@ async fn episode_files_are_listed_edited_and_deleted(pool: PgPool) {
 /// would read as no file to the judges); a valid quality is stored whole.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn episode_file_edits_refuse_unknown_qualities_and_languages(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let path = format!("/api/v5/episodefile/{}", show.file);
@@ -11135,7 +11034,7 @@ async fn episode_file_edits_refuse_unknown_qualities_and_languages(pool: PgPool)
 /// D52: `/api/v5/series/editor` edits and deletes series in bulk.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_are_edited_and_deleted_in_bulk(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let (_old_disk, old_root) = root_folder(&app).await;
@@ -11279,7 +11178,7 @@ async fn series_are_edited_and_deleted_in_bulk(pool: PgPool) {
 /// recycle bin, and a deleted file's episodes are unmonitored on request.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let (_disk, root) = root_folder(&app).await;
@@ -11483,7 +11382,7 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
 /// D55: the UI settings, kept with upstream's defaults and rules.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn ui_settings_are_validated_and_kept(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let defaults = send(&app, "GET", "/api/v5/settings/ui", None).await;
     spec.check(
@@ -11544,7 +11443,7 @@ async fn ui_settings_are_validated_and_kept(pool: PgPool) {
 /// config file fields need a config file.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn general_settings_follow_option_b(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     // The settings row the server creates at start with the API key (D11).
     denkeeper_db::host_settings::api_key(&pool).await.unwrap();
@@ -11694,7 +11593,7 @@ async fn general_settings_follow_option_b(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn naming_settings_are_validated_and_give_examples(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let naming = send(&app, "GET", "/api/v5/settings/naming", None).await;
     spec.check(
@@ -11825,7 +11724,7 @@ async fn naming_settings_are_validated_and_give_examples(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn remote_path_mappings_are_validated_and_kept_as_directories(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let folder = tempfile::tempdir().unwrap();
     let local = folder.path().to_str().unwrap().to_owned();
@@ -12061,7 +11960,7 @@ async fn a_usenet_release_goes_to_sabnzbd_as_an_nzb(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn import_list_exclusions_are_paged_validated_and_added_on_delete(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool.clone());
     let path = "/api/v5/importlistexclusion";
     let empty = send(&app, "POST", path, Some(json!({"title": ""}))).await;
@@ -12186,7 +12085,7 @@ async fn import_list_exclusions_are_paged_validated_and_added_on_delete(pool: Pg
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn disk_space_lists_the_disks(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let disks = send(&app, "GET", "/api/v5/diskspace", None).await;
     spec.check("get", "/api/v5/diskspace", disks.status, &disks.body);
@@ -12199,7 +12098,7 @@ async fn disk_space_lists_the_disks(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn file_system_lists_folders_as_upstream(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let disk = tempfile::tempdir().unwrap();
     let base = disk.path().to_str().unwrap().to_owned();
@@ -12334,7 +12233,7 @@ async fn file_system_lists_folders_as_upstream(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn languages_are_listed_as_upstream(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let app = app(pool);
     let all = send(&app, "GET", "/api/v5/language", None).await;
     spec.check("get", "/api/v5/language", all.status, &all.body);
@@ -12358,7 +12257,7 @@ async fn languages_are_listed_as_upstream(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn shutdown_and_restart_stop_the_server(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let stopping = Lifecycle::default();
     let app = app_with(pool.clone(), None, stopping.clone());
     assert!(!stopping.stopping());
@@ -12384,7 +12283,7 @@ async fn shutdown_and_restart_stop_the_server(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn backups_are_listed_and_deleted(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     denkeeper_db::client_settings::save_general_settings(
@@ -12742,7 +12641,7 @@ async fn restore_requests_follow_upstream(pool: PgPool) {
         staging.starts_with(std::env::temp_dir()),
         "staged in a temporary folder: {staging:?}"
     );
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     denkeeper_db::client_settings::save_general_settings(&pool, &json!({"backupFolder": root}))
@@ -12877,7 +12776,7 @@ async fn restore_requests_follow_upstream(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_lists_and_reprocesses_files(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let folder = tempfile::tempdir().unwrap();
@@ -12996,7 +12895,7 @@ async fn manual_import_lists_and_reprocesses_files(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_lists_a_downloads_files(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let folder = tempfile::tempdir().unwrap();
@@ -13519,7 +13418,7 @@ async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_on_disk_are_imported_all_or_none(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let fake = FakeTmdb::start().await;
     serve_show(&fake);
     let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
@@ -14212,7 +14111,7 @@ async fn calendar_feed_is_icalendar_behind_the_api_key(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn pushed_releases_are_judged_grabbed_or_held(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let (show, app, transmission, _fake) = automatic_setup(&pool).await;
     let push = |title: &str, hash: u32| {
         json!({
@@ -14516,7 +14415,7 @@ async fn a_push_from_a_backed_off_indexer_waits(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn xem_names_are_the_series_alternate_titles(pool: PgPool) {
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let mut connection = pool.acquire().await.unwrap();
     denkeeper_db::library::replace_scene_titles(
@@ -14903,7 +14802,7 @@ async fn a_scanned_folder_goes_once_only_samples_are_left(pool: PgPool) {
 async fn season_and_episode_images_come_when_asked_for(pool: PgPool) {
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
-    let spec = Spec::load();
+    let spec: &Spec = &SPEC;
     let poster =
         json!([{"coverType": "poster", "remoteUrl": "https://image.tmdb.org/t/p/original/s1.jpg"}]);
     let still = json!([{"coverType": "screenshot", "remoteUrl": "https://image.tmdb.org/t/p/original/e1.jpg"}]);
