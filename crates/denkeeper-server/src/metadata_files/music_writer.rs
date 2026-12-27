@@ -470,23 +470,25 @@ async fn existing(
 
 /// Lidarr's `OtherExtraFileRenamer`: an other extra file imported with a
 /// track standing where a metadata file goes is kept as `…-orig`,
-/// recycling an older `-orig` first.
+/// recycling an older `-orig` first, never over a file no row knows there
+/// (Lidarr's `MoveFile` refuses one). Whether the place is clear of it:
+/// when it stays, nothing may be written there.
 async fn move_other_aside(
     pool: &PgPool,
     context: &mut Context,
     relative_path: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let Some(index) = context
         .extras
         .iter()
         .position(|extra| extra.kind == "other" && extra.relative_path == relative_path)
     else {
-        return Ok(());
+        return Ok(true);
     };
     let other = context.extras.swap_remove(index);
     let from = context.folder.join(relative_path);
     if !tokio::fs::try_exists(&from).await.unwrap_or(false) {
-        return Ok(());
+        return Ok(true);
     }
     let aside = format!("{relative_path}-orig");
     if let Some(older) = context
@@ -504,9 +506,10 @@ async fn move_other_aside(
         music::delete_music_extra_files(pool, &[older.id]).await?;
     }
     let to = context.folder.join(&aside);
-    if let Err(error) = tokio::fs::rename(&from, &to).await {
-        tracing::warn!(path = %from.display(), %error, "extra file not moved aside for metadata");
-        return Ok(());
+    if let Err(error) = move_unless_taken(&from, &to).await {
+        tracing::warn!(path = %from.display(), %error, "extra file not moved aside; metadata not written there");
+        context.extras.push(other);
+        return Ok(false);
     }
     music::move_music_extra_file(pool, other.id, &aside).await?;
     music::set_music_extra_file_extension(pool, other.id, &format!("{}-orig", other.extension))
@@ -516,7 +519,7 @@ async fn move_other_aside(
         extension: format!("{}-orig", other.extension),
         ..other
     });
-    Ok(())
+    Ok(true)
 }
 
 /// A metadata row to record.
@@ -567,7 +570,9 @@ async fn write_metadata(
     }) {
         return Ok(());
     }
-    move_other_aside(pool, context, &relative).await?;
+    if !move_other_aside(pool, context, &relative).await? {
+        return Ok(());
+    }
     let full = context.folder.join(&relative);
     if let Some(found) = &found
         && found.relative_path != relative
@@ -687,7 +692,9 @@ async fn track_metadata(
         return Ok(());
     };
     let full = context.folder.join(&relative);
-    move_other_aside(pool, context, &relative).await?;
+    if !move_other_aside(pool, context, &relative).await? {
+        return Ok(());
+    }
     let found = if fresh {
         None
     } else {
@@ -787,7 +794,9 @@ async fn write_images(
         let Some((_, source)) = kept.iter().find(|(kind, _)| *kind == cover_type) else {
             continue;
         };
-        move_other_aside(pool, context, &relative).await?;
+        if !move_other_aside(pool, context, &relative).await? {
+            continue;
+        }
         let found = existing(pool, context, |extra| {
             is_consumers(extra, consumer, metadata_type)
                 && extra.album_id == album_id

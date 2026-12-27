@@ -407,23 +407,25 @@ fn show(context: &Context) -> Show {
 
 /// Upstream's `OtherExtraFileRenamer`: an extra imported with the episode
 /// (a release's own `.nfo`) standing where a metadata file goes is kept as
-/// `…-orig`, recycling an older `-orig` first.
+/// `…-orig`, recycling an older `-orig` first, never over a file no row
+/// knows there (upstream's `MoveFile` refuses one). Whether the place is
+/// clear of it: when it stays, nothing may be written there.
 async fn move_other_aside(
     pool: &PgPool,
     context: &mut Context,
     relative_path: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let Some(index) = context
         .extras
         .iter()
         .position(|extra| extra.kind != "metadata" && extra.relative_path == relative_path)
     else {
-        return Ok(());
+        return Ok(true);
     };
     let other = context.extras.swap_remove(index);
     let from = context.folder.join(relative_path);
     if !tokio::fs::try_exists(&from).await.unwrap_or(false) {
-        return Ok(());
+        return Ok(true);
     }
     let aside = format!("{relative_path}-orig");
     if let Some(older) = context
@@ -441,9 +443,10 @@ async fn move_other_aside(
         library::delete_extra_files(pool, &[older.id]).await?;
     }
     let to = context.folder.join(&aside);
-    if let Err(error) = tokio::fs::rename(&from, &to).await {
-        tracing::warn!(path = %from.display(), %error, "extra file not moved aside for metadata");
-        return Ok(());
+    if let Err(error) = move_unless_taken(&from, &to).await {
+        tracing::warn!(path = %from.display(), %error, "extra file not moved aside; metadata not written there");
+        context.extras.push(other);
+        return Ok(false);
     }
     library::delete_extra_files(pool, &[other.id]).await?;
     library::upsert_extra_file(
@@ -465,7 +468,7 @@ async fn move_other_aside(
         },
     )
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 pub(super) async fn write_file(path: &Path, contents: &[u8]) -> bool {
@@ -496,7 +499,9 @@ async fn series_metadata(pool: &PgPool, context: &mut Context) -> Result<(), sql
     if unchanged && tokio::fs::try_exists(&path).await.unwrap_or(false) {
         return Ok(());
     }
-    move_other_aside(pool, context, SERIES_NFO).await?;
+    if !move_other_aside(pool, context, SERIES_NFO).await? {
+        return Ok(());
+    }
     tracing::debug!(path = %path.display(), "writing series metadata");
     if write_file(&path, contents.as_bytes()).await {
         library::upsert_extra_file(
@@ -536,7 +541,9 @@ async fn series_images(
         let Some(source) = crate::media_cover::cover_file(covers, context.series.id, name) else {
             continue;
         };
-        move_other_aside(pool, context, name).await?;
+        if !move_other_aside(pool, context, name).await? {
+            continue;
+        }
         if let Err(error) = tokio::fs::copy(&source, &target).await {
             tracing::warn!(path = %target.display(), %error, "series image not written");
             continue;
@@ -584,7 +591,9 @@ async fn episode_metadata(
             // Upstream's order: a release's `.nfo` at the new name is
             // moved aside first, then the NFO follows, never over a file
             // no row knows (D206).
-            move_other_aside(pool, context, &target).await?;
+            if !move_other_aside(pool, context, &target).await? {
+                return Ok(());
+            }
             let from = context.folder.join(&existing.relative_path);
             match follow_to_new_name(&from, &path).await {
                 Followed::Moved => {}
@@ -593,8 +602,8 @@ async fn episode_metadata(
             }
             library::move_extra_file(pool, existing.id, &target, existing.copy).await?;
         }
-    } else {
-        move_other_aside(pool, context, &target).await?;
+    } else if !move_other_aside(pool, context, &target).await? {
+        return Ok(());
     }
     let watched = tokio::fs::read_to_string(&path)
         .await
@@ -683,7 +692,9 @@ async fn season_images(
         if tokio::fs::try_exists(&target).await.unwrap_or(true) {
             continue;
         }
-        move_other_aside(pool, context, &name).await?;
+        if !move_other_aside(pool, context, &name).await? {
+            continue;
+        }
         if download(tmdb, &url, &target).await {
             library::upsert_extra_file(
                 pool,
@@ -733,7 +744,9 @@ async fn episode_image(
     if tokio::fs::try_exists(&path).await.unwrap_or(true) {
         return Ok(());
     }
-    move_other_aside(pool, context, &target).await?;
+    if !move_other_aside(pool, context, &target).await? {
+        return Ok(());
+    }
     let existing = context
         .extras
         .iter()

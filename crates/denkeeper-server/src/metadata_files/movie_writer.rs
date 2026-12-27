@@ -271,23 +271,25 @@ async fn existing(
 
 /// Radarr's `OtherExtraFileRenamer`: an extra imported with the movie (a
 /// release's own `.nfo`) standing where a metadata file goes is kept as
-/// `…-orig`, recycling an older `-orig` first.
+/// `…-orig`, recycling an older `-orig` first, never over a file no row
+/// knows there (Radarr's `MoveFile` refuses one). Whether the place is
+/// clear of it: when it stays, nothing may be written there.
 async fn move_other_aside(
     pool: &PgPool,
     context: &mut Context,
     relative_path: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let Some(index) = context
         .extras
         .iter()
         .position(|extra| extra.kind != "metadata" && extra.relative_path == relative_path)
     else {
-        return Ok(());
+        return Ok(true);
     };
     let other = context.extras.swap_remove(index);
     let from = context.folder.join(relative_path);
     if !tokio::fs::try_exists(&from).await.unwrap_or(false) {
-        return Ok(());
+        return Ok(true);
     }
     let aside = format!("{relative_path}-orig");
     if let Some(older) = context
@@ -305,9 +307,10 @@ async fn move_other_aside(
         movies::delete_movie_extra_files(pool, &[older.id]).await?;
     }
     let to = context.folder.join(&aside);
-    if let Err(error) = tokio::fs::rename(&from, &to).await {
-        tracing::warn!(path = %from.display(), %error, "extra file not moved aside for metadata");
-        return Ok(());
+    if let Err(error) = move_unless_taken(&from, &to).await {
+        tracing::warn!(path = %from.display(), %error, "extra file not moved aside; metadata not written there");
+        context.extras.push(other);
+        return Ok(false);
     }
     movies::delete_movie_extra_files(pool, &[other.id]).await?;
     let id = movies::upsert_movie_extra_file(
@@ -333,7 +336,7 @@ async fn move_other_aside(
         relative_path: aside,
         ..other
     });
-    Ok(())
+    Ok(true)
 }
 
 /// What the files are written from: the translation in the Kodi
@@ -429,7 +432,9 @@ async fn movie_metadata(
     let Some(contents) = consumer.metadata(&context.facts, watched) else {
         return Ok(());
     };
-    move_other_aside(pool, context, &relative).await?;
+    if !move_other_aside(pool, context, &relative).await? {
+        return Ok(());
+    }
     let found = if fresh {
         None
     } else {
@@ -495,7 +500,9 @@ async fn movie_images(
         if tokio::fs::try_exists(&full).await.unwrap_or(true) {
             continue;
         }
-        move_other_aside(pool, context, &relative).await?;
+        if !move_other_aside(pool, context, &relative).await? {
+            continue;
+        }
         let found = existing(pool, context, |extra| {
             is_consumers(extra, consumer, MOVIE_IMAGE) && extra.relative_path == relative
         })

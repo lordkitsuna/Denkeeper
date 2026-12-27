@@ -600,6 +600,16 @@ async fn written_for(
     show: &crate::common::Library,
     consumer: &str,
 ) -> (tempfile::TempDir, std::path::PathBuf) {
+    let (folder, series_folder) = folder_for(pool, consumer).await;
+    denkeeper_server::metadata_files::write_series(pool, server_folders, show.series, None)
+        .await
+        .unwrap();
+    (folder, series_folder)
+}
+
+/// A series folder for the show, with `consumer` turned on and nothing
+/// written yet; the folder's holder and path.
+async fn folder_for(pool: &PgPool, consumer: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let folder = tempfile::tempdir().unwrap();
     let series_folder = folder.path().join("Possible Agents");
     std::fs::create_dir_all(series_folder.join("Season 1")).unwrap();
@@ -616,9 +626,6 @@ async fn written_for(
     .execute(pool)
     .await
     .unwrap();
-    denkeeper_server::metadata_files::write_series(pool, server_folders, show.series, None)
-        .await
-        .unwrap();
     (folder, series_folder)
 }
 
@@ -835,6 +842,62 @@ async fn a_players_episode_file_never_takes_a_new_name_another_file_holds(pool: 
         read(old)
     );
     assert_eq!(recorded().await, [old]);
+}
+
+/// The release's own `.nfo` where Kodi's NFO goes is moved aside as
+/// `-orig` with upstream's `MoveFile`, which never replaces a file: one no
+/// row knows at `-orig` keeps what it holds, the release's file stays
+/// where it is, and no NFO is written over it.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_releases_nfo_is_never_moved_aside_over_another_file(pool: PgPool) {
+    use denkeeper_server::metadata_files::write_series;
+    let server_folders = TestFolders::new();
+    let show = library_with_show(&pool).await;
+    let (_folder, series_folder) = folder_for(&pool, "XbmcMetadata").await;
+    let (nfo, aside) = ("Season 1/s01e01.nfo", "Season 1/s01e01.nfo-orig");
+    std::fs::write(series_folder.join(nfo), b"release info").unwrap();
+    std::fs::write(series_folder.join(aside), b"mine").unwrap();
+    sqlx::query(
+        "INSERT INTO extra_files (series_id, episode_file_id, season_number, kind,
+                                  relative_path, extension)
+         VALUES ($1, $2, 1, 'other', $3, '.nfo')",
+    )
+    .bind(show.series)
+    .bind(show.file)
+    .bind(nfo)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    write_series(&pool, &server_folders, show.series, None)
+        .await
+        .unwrap();
+    let read = |relative: &str| {
+        std::fs::read_to_string(series_folder.join(relative)).unwrap_or_else(|error| {
+            panic!(
+                "{relative}: {error}; folder holds {:?}",
+                walk(&series_folder)
+            )
+        })
+    };
+    assert_eq!(
+        read(aside),
+        "mine",
+        "the file at -orig is not replaced by the release's"
+    );
+    assert_eq!(
+        read(nfo),
+        "release info",
+        "the release's file stays, no NFO written over it"
+    );
+    let rows = sqlx::query_as::<_, (String, String)>(
+        "SELECT kind, relative_path FROM extra_files WHERE episode_file_id = $1",
+    )
+    .bind(show.file)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [("other".to_owned(), nfo.to_owned())]);
 }
 
 /// Every file under `root`, relative, for failure messages.
