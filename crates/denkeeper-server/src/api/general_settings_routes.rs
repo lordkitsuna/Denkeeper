@@ -2,8 +2,10 @@
 //! D56). The owner's option B: listening, the URL base, trusted networks,
 //! allowed hosts and the log level are written to the config file and
 //! apply after a restart (`GET` shows what runs); sign-in settings and
-//! the account change at once; instance name, application URL, proxy and certificate
-//! validation are kept for clients; the backup folder, interval and
+//! the account change at once; the proxy applies at once to every
+//! outbound request (D97); the application URL is kept and given to the
+//! import script (D96); instance name and certificate validation are kept
+//! for clients; the backup folder, interval and
 //! retention drive backups (D60); updates, SSL, OIDC and analytics are
 //! accepted and ignored. The API key can't be changed here
 //! (D11).

@@ -35,8 +35,8 @@ pub fn registry(
 ) -> Registry {
     crate::search::indexer_health::mark_started();
     let mut registry = Registry::new();
-    // Sonarr's `MessagingCleanupCommand`. Sonarr schedules it every 5 minutes;
-    // the scheduler arrives in a later step, until then it runs when pushed.
+    // Sonarr's `MessagingCleanupCommand`, every 5 minutes as Sonarr's
+    // (the scheduler's `TASKS`).
     let cleanup_pool = pool.clone();
     registry.register("MessagingCleanup", CommandFlags::default(), move |_| {
         let pool = cleanup_pool.clone();
