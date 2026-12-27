@@ -1,12 +1,10 @@
 //! Discord, Emby / Jellyfin, Telegram and Webhook against a fake receiver.
 #![allow(clippy::unwrap_used)]
 
-mod support;
-
 use axum::http::StatusCode;
+use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_notifications::{Connection, Event, Notice, NoticeArtist, NoticeSeries};
 use serde_json::{Map, Value, json};
-use support::FakeReceiver;
 
 fn settings(value: Value) -> Map<String, Value> {
     value.as_object().unwrap().clone()

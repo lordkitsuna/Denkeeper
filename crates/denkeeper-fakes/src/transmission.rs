@@ -1,5 +1,5 @@
 //! A fake Transmission RPC server: the session-id handshake, basic auth
-//! and the methods Denkeeper calls. Shared with the server's API tests.
+//! and the methods Denkeeper calls.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -133,6 +133,11 @@ pub struct FakeTransmission {
 }
 
 impl FakeTransmission {
+    /// Starts the fake on a free port of `127.0.0.1`.
+    ///
+    /// # Panics
+    ///
+    /// When no local port can be bound.
     pub async fn start() -> Self {
         let mut config = Map::new();
         config.insert(
@@ -160,11 +165,20 @@ impl FakeTransmission {
         }
     }
 
+    /// Changes what the fake answers, or reads what it was asked.
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn with(&self, change: impl FnOnce(&mut Fake)) {
         change(&mut self.state.lock().expect("fake state"));
     }
 
     /// The arguments of every call to `method`, in order.
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn calls(&self, method: &str) -> Vec<Value> {
         let fake = self.state.lock().expect("fake state");
         fake.calls
@@ -175,6 +189,10 @@ impl FakeTransmission {
     }
 
     /// Settings for a client of this fake, with the category blank.
+    ///
+    /// # Panics
+    ///
+    /// Never: the settings are written as a JSON object.
     pub fn settings(&self) -> Map<String, Value> {
         let settings = json!({
             "host": "127.0.0.1",

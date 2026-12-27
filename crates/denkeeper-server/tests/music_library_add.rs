@@ -10,19 +10,16 @@
 // the shared fake MusicBrainz.
 #![allow(clippy::unwrap_used)]
 
-#[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
-mod music_brainz;
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use denkeeper_db::music::{self, MusicRootFolderSettings};
+use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::cover_art::CoverArtClient;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
 use denkeeper_server::downloads::cleanup;
 use denkeeper_server::music_library_import::add_job;
-use music_brainz::FakeMusicBrainz;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 

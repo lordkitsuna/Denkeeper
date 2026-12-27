@@ -1,8 +1,6 @@
 //! Transmission against a fake RPC server, with the cases of upstream's
 //! `TransmissionFixture` (`NzbDrone.Core.Test/Download/DownloadClientTests`).
 
-mod support;
-
 use std::time::Duration;
 
 use denkeeper_download::AddRequest;
@@ -11,11 +9,11 @@ use denkeeper_download::DownloadItemStatus;
 use denkeeper_download::DownloadSource;
 use denkeeper_download::RemoveData;
 use denkeeper_download::SeedGoal;
+use denkeeper_fakes::transmission::Fake;
+use denkeeper_fakes::transmission::FakeTransmission;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
-use support::Fake;
-use support::FakeTransmission;
 
 const TITLE: &str = "Droned.S01E01.Pilot.1080p.WEB-DL-DRONE";
 

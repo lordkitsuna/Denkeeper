@@ -6,35 +6,6 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
-// The fake TMDB lives with the metadata crate's tests; the library here is
-// filled by the real refresh code reading from it.
-#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
-mod support;
-
-// The fake Transmission lives with the download crate's tests.
-#[path = "../../denkeeper-download/tests/support/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "shared with denkeeper-download's tests, which use more of it"
-)]
-mod transmission_support;
-
-// The fake indexer lives with the indexer crate's tests.
-#[path = "../../denkeeper-indexers/tests/support/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "shared with denkeeper-indexers' tests, which use more of it"
-)]
-mod indexer_support;
-
-// The fake webhook receiver lives with the notification crate's tests.
-#[path = "../../denkeeper-notifications/tests/support/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "shared with denkeeper-notifications' tests, which use more of it"
-)]
-mod receiver_support;
-
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -51,6 +22,10 @@ use denkeeper_db::history::HistoryEventType;
 use denkeeper_db::library::{
     self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries, SeriesType,
 };
+use denkeeper_fakes::indexer::FakeIndexer;
+use denkeeper_fakes::tmdb::FakeTmdb;
+use denkeeper_fakes::transmission::FakeTransmission;
+use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::ApiState;
 use denkeeper_server::api::limited_key::{self, LimitedKey};
@@ -61,7 +36,6 @@ use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::ui_state::UiState;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-use support::FakeTmdb;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -2931,7 +2905,7 @@ fn field<'a>(resource: &'a Value, name: &str) -> &'a Value {
 async fn download_clients_are_validated_tested_and_masked(pool: PgPool) {
     let spec = Spec::load();
     let app = app(pool.clone());
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     fake.with(|fake| fake.credentials = Some(("admin".to_owned(), "pass".to_owned())));
 
     let schema = send(&app, "GET", "/api/v5/downloadclient/schema", None).await;
@@ -3146,7 +3120,7 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
     let spec = Spec::load();
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     fake.with(|fake| {
         fake.torrents = vec![
             torrent(
@@ -3374,7 +3348,7 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
 async fn an_ignored_queue_item_is_recorded_in_history(pool: PgPool) {
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     fake.with(|fake| {
         fake.torrents = vec![torrent(
             "aaa",
@@ -3475,7 +3449,7 @@ fn torznab_indexer(base_url: &str) -> Value {
 async fn indexers_are_validated_tested_and_masked(pool: PgPool) {
     let spec = Spec::load();
     let app = app(pool.clone());
-    let fake = indexer_support::FakeIndexer::start().await;
+    let fake = FakeIndexer::start().await;
     fake.with(|state| state.feed = TORZNAB_FEED.to_owned());
 
     let schema = send(&app, "GET", "/api/v5/indexer/schema", None).await;
@@ -3675,7 +3649,7 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
     let spec = Spec::load();
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
-    let fake = indexer_support::FakeIndexer::start().await;
+    let fake = FakeIndexer::start().await;
     fake.with(|state| {
         state.feed = torznab_feed(&[
             torznab_item("wanted", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 50),
@@ -3889,8 +3863,8 @@ async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
     let spec = Spec::load();
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
-    let transmission = transmission_support::FakeTransmission::start().await;
-    let fake = indexer_support::FakeIndexer::start().await;
+    let transmission = FakeTransmission::start().await;
+    let fake = FakeIndexer::start().await;
     let magnet = "magnet:?xt=urn:btih:9fb267cff5ae5603f07a347676ec3bf3e35f75e1&dn=x";
     let file_item = format!(
         r#"<item><title>Possible.Agents.S01E03.720p.HDTV.x264-GRP</title><guid>file</guid>
@@ -4398,14 +4372,7 @@ fn magnet_item(guid: &str, title: &str, n: u8) -> String {
 }
 
 /// The show monitored throughout, a Transmission and a Jackett indexer.
-async fn automatic_setup(
-    pool: &PgPool,
-) -> (
-    Library,
-    Router,
-    transmission_support::FakeTransmission,
-    indexer_support::FakeIndexer,
-) {
+async fn automatic_setup(pool: &PgPool) -> (Library, Router, FakeTransmission, FakeIndexer) {
     let show = library_with_show(pool).await;
     sqlx::query("UPDATE episodes SET monitored = true WHERE series_id = $1")
         .bind(show.series)
@@ -4413,8 +4380,8 @@ async fn automatic_setup(
         .await
         .unwrap();
     let app = app(pool.clone());
-    let transmission = transmission_support::FakeTransmission::start().await;
-    let fake = indexer_support::FakeIndexer::start().await;
+    let transmission = FakeTransmission::start().await;
+    let fake = FakeIndexer::start().await;
     let client = send(
         &app,
         "POST",
@@ -4821,7 +4788,7 @@ async fn cutoff_unmet_search_upgrades_files_below_the_cutoff(pool: PgPool) {
 async fn anime_seasons_search_packs_first(pool: PgPool) {
     let (show, _app, transmission, fake) = automatic_setup(&pool).await;
     make_anime(&pool, show.series).await;
-    let anime_queries = |fake: &indexer_support::FakeIndexer| -> Vec<String> {
+    let anime_queries = |fake: &FakeIndexer| -> Vec<String> {
         fake.requests()
             .into_iter()
             .filter(|query| !query.contains("t=caps"))
@@ -5806,7 +5773,7 @@ async fn a_deleted_series_downloads_leave_the_client(pool: PgPool) {
 async fn a_failing_indexer_rests_then_recovers(pool: PgPool) {
     let (_show, _app, _transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| state.status = Some(503));
-    let feeds = |fake: &indexer_support::FakeIndexer| {
+    let feeds = |fake: &FakeIndexer| {
         fake.requests()
             .iter()
             .filter(|query| query.contains("t=search") || query.contains("t=tvsearch"))
@@ -6357,8 +6324,8 @@ async fn episode_has_file(app: &Router, series: i32, season: i64, number: i64) -
 
 /// A Webhook connection on every event; the receiver keeps it alive for
 /// the save's test message.
-async fn hear_everything(app: &Router) -> receiver_support::FakeReceiver {
-    let receiver = receiver_support::FakeReceiver::start().await;
+async fn hear_everything(app: &Router) -> FakeReceiver {
+    let receiver = FakeReceiver::start().await;
     let mut webhook = json!({
         "name": "Everything",
         "implementation": "Webhook",
@@ -7728,8 +7695,8 @@ fn form_body(pairs: &[(&str, &str)]) -> String {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn provider_settings_pages_add_test_edit_and_remove(pool: PgPool) {
-    let transmission = transmission_support::FakeTransmission::start().await;
-    let fake = indexer_support::FakeIndexer::start().await;
+    let transmission = FakeTransmission::start().await;
+    let fake = FakeIndexer::start().await;
     // Saving tests the indexer, which reads a feed.
     fake.with(|state| {
         state.feed = torznab_feed(&[magnet_item("one", "Some.Show.S01E01.720p.HDTV-GRP", 1)]);
@@ -8765,7 +8732,7 @@ async fn season_history_is_one_seasons_rows(pool: PgPool) {
 async fn the_poll_stores_client_folders_for_the_health_checks(pool: PgPool) {
     library_with_show(&pool).await;
     let app = app(pool.clone());
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     // Transmission 3: the category is a subfolder of the download folder,
     // and the incomplete folder sits inside it.
     fake.with(|fake| {
@@ -8918,7 +8885,7 @@ async fn kodi_metadata_starts_off_and_can_be_turned_on(pool: PgPool) {
 async fn connections_are_validated_tested_and_saved(pool: PgPool) {
     let spec = Spec::load();
     let app = app(pool.clone());
-    let receiver = receiver_support::FakeReceiver::start().await;
+    let receiver = FakeReceiver::start().await;
 
     let schema = send(&app, "GET", "/api/v5/connection/schema", None).await;
     assert_eq!(schema.status, StatusCode::OK);
@@ -9030,7 +8997,7 @@ async fn connections_are_validated_tested_and_saved(pool: PgPool) {
 async fn connections_hear_about_grabs_health_and_deletes(pool: PgPool) {
     use denkeeper_server::notifications::{delivery, health_announce};
     let (show, app, _transmission, fake) = automatic_setup(&pool).await;
-    let receiver = receiver_support::FakeReceiver::start().await;
+    let receiver = FakeReceiver::start().await;
     let mut discord = discord_connection(&receiver.url("/hook"));
     discord["onSeriesDelete"] = json!(true);
     discord["onHealthRestored"] = json!(true);
@@ -9674,12 +9641,7 @@ async fn held_releases_go_when_due_without_an_rss_sync(pool: PgPool) {
 
 /// `torznab_item` published `minutes_ago`, its torrent file at the fake
 /// indexer's `/download/{guid}.torrent`.
-fn fresh_torrent_item(
-    fake: &indexer_support::FakeIndexer,
-    guid: &str,
-    title: &str,
-    minutes_ago: i64,
-) -> String {
+fn fresh_torrent_item(fake: &FakeIndexer, guid: &str, title: &str, minutes_ago: i64) -> String {
     let published = (chrono::Utc::now() - chrono::Duration::minutes(minutes_ago)).to_rfc2822();
     torznab_item(guid, title, 9)
         .replace("Sat, 14 Mar 2015 17:10:42 -0400", &published)
@@ -12174,7 +12136,7 @@ async fn a_usenet_release_goes_to_sabnzbd_as_an_nzb(pool: PgPool) {
     )
     .await;
     assert_eq!(client.status, StatusCode::CREATED, "{}", client.body);
-    let fake = indexer_support::FakeIndexer::start().await;
+    let fake = FakeIndexer::start().await;
     let mut newznab = torznab_indexer(&fake.base_url());
     newznab["name"] = json!("Usenet indexer");
     newznab["implementation"] = json!("Newznab");
@@ -13169,7 +13131,7 @@ async fn manual_import_lists_a_downloads_files(pool: PgPool) {
     // A file whose numbering the orderings disagree on: the import blocks.
     std::fs::create_dir_all(format!("{root}/{release}")).unwrap();
     std::fs::write(format!("{root}/{release}/episode.two.mkv"), b"video").unwrap();
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     fake.with(|fake| {
         let mut item = torrent("aaa", release, "tv-sonarr", 0);
         item["downloadDir"] = json!(root);
@@ -13614,7 +13576,7 @@ async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
     std::fs::create_dir_all(format!("{root}/downloads/{release}")).unwrap();
     let file = format!("{root}/downloads/{release}/episode.two.mkv");
     std::fs::write(&file, b"video").unwrap();
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     fake.with(|fake| {
         let mut item = torrent("aaa", release, "tv-sonarr", 0);
         item["downloadDir"] = json!(format!("{root}/downloads"));
@@ -14736,7 +14698,7 @@ async fn a_torrent_blackhole_takes_magnets_as_files_and_tracks_nothing(pool: PgP
         .await
         .unwrap();
     let app = app(pool.clone());
-    let fake = indexer_support::FakeIndexer::start().await;
+    let fake = FakeIndexer::start().await;
     let indexer = send(
         &app,
         "POST",
@@ -15563,10 +15525,7 @@ async fn a_tba_episode_title_holds_the_import_while_the_name_needs_it(pool: PgPo
 /// An interactive search's grab of a torrent file holding `setup.exe`,
 /// the indexer's "Reject Torrent Files with Blocked Extensions" ticked or
 /// not.
-async fn grab_an_executable(
-    pool: &PgPool,
-    check_files: bool,
-) -> (Reply, transmission_support::FakeTransmission) {
+async fn grab_an_executable(pool: &PgPool, check_files: bool) -> (Reply, FakeTransmission) {
     let (show, app, transmission, fake) = automatic_setup(pool).await;
     sqlx::query(
         "UPDATE indexers SET settings = settings || jsonb_build_object(

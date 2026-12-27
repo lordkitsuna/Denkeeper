@@ -5,17 +5,14 @@
 // helper functions.
 #![allow(clippy::unwrap_used)]
 
-#[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
-mod music_brainz;
-
 use std::time::Duration;
 
 use denkeeper_db::music;
+use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_profiles::Library;
 use denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import;
 use denkeeper_server::lidarr_import::test_fixture::{LIBRARY_ROWS, PROVIDER_ROWS, lidarr_database};
-use music_brainz::FakeMusicBrainz;
 use serde_json::json;
 use sqlx::PgPool;
 

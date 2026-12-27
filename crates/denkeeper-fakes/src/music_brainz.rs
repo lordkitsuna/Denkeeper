@@ -2,8 +2,6 @@
 //! `fmt`, parameters sorted), error statuses first when told, and every
 //! request recorded with its User-Agent. Outside `/ws/2` it also stands
 //! in for the Cover Art Archive and fanart.tv, with bytes per key.
-// Shared by several test binaries; each uses only part of it.
-#![allow(dead_code)]
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -35,6 +33,11 @@ pub struct FakeMusicBrainz {
 }
 
 /// `path?a=1&b=2`: the query decoded, without `fmt`, sorted.
+///
+/// # Panics
+///
+/// When the query has a `%` escape that isn't hex, or decodes to bytes
+/// that aren't UTF-8.
 pub fn route_key(path: &str, query: &str) -> String {
     let mut pairs: Vec<(String, String)> = url_pairs(query)
         .into_iter()
@@ -65,18 +68,24 @@ fn decode(text: &str) -> String {
     let mut at = 0;
     while at < bytes.len() {
         if bytes[at] == b'%' && at + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[at + 1..at + 3]).unwrap();
-            out.push(u8::from_str_radix(hex, 16).unwrap());
+            let hex = std::str::from_utf8(&bytes[at + 1..at + 3]).expect("a text escape");
+            out.push(u8::from_str_radix(hex, 16).expect("a hex escape"));
             at += 3;
         } else {
             out.push(bytes[at]);
             at += 1;
         }
     }
-    String::from_utf8(out).unwrap()
+    String::from_utf8(out).expect("a UTF-8 query")
 }
 
 impl FakeMusicBrainz {
+    /// Starts the fake on a free port of `127.0.0.1`; [`Self::base_url`]
+    /// ends in `/ws/2`.
+    ///
+    /// # Panics
+    ///
+    /// When no local port can be bound.
     pub async fn start() -> Self {
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
@@ -84,28 +93,47 @@ impl FakeMusicBrainz {
             let state = shared.clone();
             async move { answer(&state, &uri, &headers) }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base_url = format!("http://{}/ws/2", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a local port for the fake MusicBrainz");
+        let base_url = format!(
+            "http://{}/ws/2",
+            listener
+                .local_addr()
+                .expect("the fake MusicBrainz's address")
+        );
+        tokio::spawn(async move {
+            axum::serve(listener, app)
+                .await
+                .expect("the fake MusicBrainz serves");
+        });
         Self { base_url, state }
     }
 
     /// Serves `body` for `key` (see [`route_key`]; the path without
     /// `/ws/2`).
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn serve(&self, key: &str, body: Value) {
         self.state
             .lock()
-            .unwrap()
+            .expect("fake state")
             .routes
             .insert(key.to_owned(), body);
     }
 
     /// Serves `body` as an image for `key` (the full path, `?`, the
     /// query).
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn serve_bytes(&self, key: &str, body: &[u8]) {
         self.state
             .lock()
-            .unwrap()
+            .expect("fake state")
             .bytes
             .insert(key.to_owned(), body.to_vec());
     }
@@ -115,22 +143,37 @@ impl FakeMusicBrainz {
         self.base_url.trim_end_matches("/ws/2").to_owned()
     }
 
+    /// Answers the next requests with `statuses`, one each, before
+    /// serving routes again.
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn fail_next(&self, statuses: &[StatusCode]) {
         self.state
             .lock()
-            .unwrap()
+            .expect("fake state")
             .script
             .extend(statuses.iter().copied());
     }
 
+    /// Every request so far, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn seen(&self) -> Vec<Seen> {
-        self.state.lock().unwrap().seen.clone()
+        self.state.lock().expect("fake state").seen.clone()
     }
 
     /// Serves a release group (`group`, with its `id`) as a lookup
     /// answers it, and `releases` as one page of its releases' browse.
+    ///
+    /// # Panics
+    ///
+    /// When `group` has no text `id`.
     pub fn serve_release_group(&self, group: Value, releases: Vec<Value>) {
-        let id = group["id"].as_str().unwrap().to_owned();
+        let id = group["id"].as_str().expect("a release group id").to_owned();
         let count = releases.len();
         self.serve(&format!("/release-group/{id}?inc=artist-credits"), group);
         self.serve(
@@ -142,8 +185,12 @@ impl FakeMusicBrainz {
     }
 
     /// Serves a release (with its `id`) as a lookup by id answers it.
+    ///
+    /// # Panics
+    ///
+    /// When `release` has no text `id`.
     pub fn serve_release(&self, release: Value) {
-        let id = release["id"].as_str().unwrap().to_owned();
+        let id = release["id"].as_str().expect("a release id").to_owned();
         self.serve(
             &format!("/release/{id}?inc=media+recordings+artist-credits+labels+release-groups"),
             release,
@@ -161,7 +208,7 @@ impl FakeMusicBrainz {
 }
 
 fn answer(state: &Mutex<State>, uri: &Uri, headers: &HeaderMap) -> Response {
-    let mut state = state.lock().unwrap();
+    let mut state = state.lock().expect("fake state");
     let path = uri.path().trim_start_matches("/ws/2");
     let key = route_key(path, uri.query().unwrap_or_default());
     state.seen.push(Seen {

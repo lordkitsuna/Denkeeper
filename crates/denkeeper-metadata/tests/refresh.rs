@@ -5,8 +5,6 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
-mod support;
-
 use std::time::Duration;
 
 use denkeeper_db::Secret;
@@ -14,11 +12,11 @@ use denkeeper_db::library::{
     self, Coverage, ExternalProvider, MetadataProvider, MonitorType, NewEpisodeFile, NewSeries,
     OrderingProvider, PendingAdd, SeriesStatus, SeriesType,
 };
+use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_metadata::{RefreshError, refresh_series};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use support::FakeTmdb;
 
 /// A fictional show; nothing here is real TMDB data.
 const SHOW: i64 = 900_001;

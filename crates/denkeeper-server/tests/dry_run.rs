@@ -7,17 +7,6 @@
 // Test code, which STYLE.md exempts from `expect` over `unwrap`.
 #![allow(clippy::unwrap_used)]
 
-// The fake TMDB lives with the metadata crate's tests.
-#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
-mod support;
-// The fake Transmission lives with the download crate's tests.
-#[path = "../../denkeeper-download/tests/support/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "shared with denkeeper-download's tests, which use more of it"
-)]
-mod transmission_support;
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +21,8 @@ use denkeeper_db::library::{
     self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries, SeriesType,
 };
 use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_fakes::tmdb::FakeTmdb;
+use denkeeper_fakes::transmission::FakeTransmission;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_profiles::Library;
 use denkeeper_server::api::ApiState;
@@ -42,7 +33,6 @@ use denkeeper_server::dry_run::Enforcement;
 use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::ui_state::UiState;
 use serde_json::{Value, json};
-use support::FakeTmdb;
 use tower::ServiceExt;
 
 const KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -221,7 +211,7 @@ async fn a_grab_is_planned_and_never_sent(pool: PgPool) {
     let disk = tempfile::tempdir().unwrap();
     show_in(&pool, disk.path()).await;
     let app = app(&pool);
-    let transmission = transmission_support::FakeTransmission::start().await;
+    let transmission = FakeTransmission::start().await;
     let client = send(
         &app,
         "POST",

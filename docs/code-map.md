@@ -652,11 +652,10 @@ file updates its line here. Decision numbers (`D186`) point into
     (`scene_numbers.rs`: upstream's mapping and extrapolation, pure) and
     `update_scene_numbering` (`update.rs`: the scene ordering, run after
     each refresh; D77).
-  - `tests/support/`: fake TMDB server (also serves as a fake XEM) and
-    `music_brainz.rs`, a fake MusicBrainz; `tests/refresh.rs`,
-    `tests/movies.rs` and `tests/music_refresh.rs` (`db-tests`);
-    `tests/musicbrainz.rs`; `tests/tmdb_client.rs` (the TMDB client
-    against the fake: auth, pacing, retries, errors).
+  - `tests/refresh.rs`, `tests/movies.rs` and `tests/music_refresh.rs`
+    (`db-tests`); `tests/musicbrainz.rs`; `tests/tmdb_client.rs` (the
+    TMDB client against the fake: auth, pacing, retries, errors); the
+    fakes are `denkeeper-fakes`'.
 - `crates/denkeeper-parser/`: release and file name parsing, ported from
   upstream (D20). Pure functions, no I/O.
   - `src/upstream_regex.rs`: upstream's .NET patterns on fancy-regex, with
@@ -781,9 +780,9 @@ file updates its line here. Decision numbers (`D186`) point into
   watch folder scan; D82), `src/nzb_fetch.rs` (fetching and checking NZBs),
   `src/remote_path.rs` (remote path mappings; D41),
   `src/torrent_info.rs` (info hashes, file names), `src/torrent_fetch.rs`;
-  `tests/support/` is the fake Transmission (`tests/transmission.rs`), `tests/qbittorrent.rs`,
-  `tests/sabnzbd.rs`, `tests/nzbget.rs`, `tests/deluge.rs` and
-  `tests/rtorrent.rs` have their own fakes.
+  `tests/transmission.rs` runs against `denkeeper-fakes`' Transmission;
+  `tests/qbittorrent.rs`, `tests/sabnzbd.rs`, `tests/nzbget.rs`,
+  `tests/deluge.rs` and `tests/rtorrent.rs` have their own fakes.
 - `crates/denkeeper-notifications/`: connections (D37). `src/implementation.rs`
   (what `schema` lists, supported events), `src/discord.rs`,
   `src/telegram.rs` (D83), `src/media_browser.rs` (Emby / Jellyfin,
@@ -798,8 +797,8 @@ file updates its line here. Decision numbers (`D186`) point into
   D131), `src/music_connections.rs` (Lidarr's; D177), `src/notice.rs`
   (what a message says, stored in the outbox), `src/discord_messages.rs`
   and `src/webhook_messages.rs` (upstream's embeds and payloads per
-  event); `tests/support/`
-  is a fake webhook receiver.
+  event); `tests/connections.rs` against `denkeeper-fakes`' webhook
+  receiver.
 - `crates/denkeeper-indexers/`: Newznab and Torznab (D23). `src/request_generator.rs`
   (search and feed URLs), `src/rss_parser.rs` (feeds), `src/newznab_capabilities.rs`,
   `src/newznab_settings.rs` (fields, validators; Sonarr's and Radarr's,
@@ -813,7 +812,15 @@ file updates its line here. Decision numbers (`D186`) point into
   `tests/indexers.rs` (against the fake indexer), `tests/requests.rs`,
   `tests/movie_requests.rs` and `tests/music_requests.rs` (upstream's
   search and feed URL cases); `tests/fixtures/` holds
-  upstream's feed files, `tests/support/` the fake indexer.
+  upstream's feed files; the fake indexer is `denkeeper-fakes`'.
+- `crates/denkeeper-fakes/`: fake outside services for tests (dev-only,
+  `publish = false`, no workspace crates, so every crate's tests can use
+  it): `src/tmdb.rs` (`FakeTmdb`, also a fake XEM and image host),
+  `src/music_brainz.rs` (`FakeMusicBrainz`, also the Cover Art Archive
+  and fanart.tv), `src/transmission.rs` (`FakeTransmission`),
+  `src/indexer.rs` (`FakeIndexer`, Newznab/Torznab) and
+  `src/webhook.rs` (`FakeReceiver`). Used by the metadata, download,
+  indexer, notification and server tests.
 - `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
     `connect_then` runs a step before the migrations).

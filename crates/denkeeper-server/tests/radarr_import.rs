@@ -5,19 +5,16 @@
 // helper functions.
 #![allow(clippy::unwrap_used)]
 
-#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
-mod support;
-
 use std::time::Duration;
 
 use denkeeper_db::Secret;
 use denkeeper_db::movies;
+use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::radarr_import::radarr_run::run_radarr_import;
 use denkeeper_server::radarr_import::test_fixture::radarr_database;
 use serde_json::json;
 use sqlx::PgPool;
-use support::FakeTmdb;
 
 fn tmdb_client(fake: &FakeTmdb) -> TmdbClient {
     TmdbClient::with_base_url(

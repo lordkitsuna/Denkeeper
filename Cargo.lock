@@ -530,6 +530,7 @@ name = "denkeeper-download"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "denkeeper-fakes",
  "denkeeper-http",
  "denkeeper-profiles",
  "denkeeper-provider",
@@ -541,6 +542,15 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "denkeeper-fakes"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -577,6 +587,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "chrono",
+ "denkeeper-fakes",
  "denkeeper-http",
  "denkeeper-parser",
  "denkeeper-profiles",
@@ -608,6 +619,7 @@ dependencies = [
  "axum",
  "chrono",
  "denkeeper-db",
+ "denkeeper-fakes",
  "denkeeper-http",
  "denkeeper-parser",
  "denkeeper-profiles",
@@ -626,6 +638,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "chrono",
+ "denkeeper-fakes",
  "denkeeper-http",
  "denkeeper-profiles",
  "denkeeper-provider",
@@ -686,6 +699,7 @@ dependencies = [
  "denkeeper-api",
  "denkeeper-db",
  "denkeeper-download",
+ "denkeeper-fakes",
  "denkeeper-http",
  "denkeeper-importlists",
  "denkeeper-indexers",
@@ -696,6 +710,7 @@ dependencies = [
  "denkeeper-parser",
  "denkeeper-profiles",
  "denkeeper-provider",
+ "denkeeper-test-support",
  "flacenc",
  "form_urlencoded",
  "getrandom 0.4.4",
@@ -728,6 +743,22 @@ dependencies = [
  "url",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "denkeeper-test-support"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "denkeeper-db",
+ "denkeeper-fakes",
+ "denkeeper-metadata",
+ "denkeeper-server",
+ "jsonschema",
+ "lofty",
+ "serde_json",
+ "tower",
 ]
 
 [[package]]

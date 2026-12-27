@@ -2,22 +2,19 @@
 //! (`db-tests`). Needs the `sqlite3` program; each test passes without it.
 #![cfg(feature = "db-tests")]
 // Unwrapping is fine in tests; clippy's in-test allowance doesn't reach
-// helper functions or the shared fake TMDB.
+// helper functions.
 #![allow(clippy::unwrap_used)]
-
-#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
-mod support;
 
 use std::time::Duration;
 
 use denkeeper_db::Secret;
+use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::sonarr_import::dry_run::dry_run;
 use denkeeper_server::sonarr_import::test_fixture::sonarr_database;
 use denkeeper_server::upstream_import::plan_item::Action;
 use serde_json::json;
 use sqlx::PgPool;
-use support::FakeTmdb;
 
 fn tmdb_client(fake: &FakeTmdb) -> TmdbClient {
     TmdbClient::with_base_url(

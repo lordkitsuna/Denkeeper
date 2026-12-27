@@ -1,6 +1,5 @@
 //! A fake Newznab/Torznab indexer: on any path, answers `t=caps` with its caps document
 //! and every other request with its feed, and records each request.
-//! Shared with the server's API tests.
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -91,6 +90,12 @@ async fn download(
 }
 
 impl FakeIndexer {
+    /// Starts the fake on a free port of `127.0.0.1`, with
+    /// [`DEFAULT_CAPS`] and an empty feed.
+    ///
+    /// # Panics
+    ///
+    /// When no local port can be bound.
     pub async fn start() -> Self {
         let state = Arc::new(Mutex::new(FakeState {
             caps: DEFAULT_CAPS.to_owned(),
@@ -112,10 +117,20 @@ impl FakeIndexer {
         format!("http://127.0.0.1:{}", self.port)
     }
 
+    /// Changes what the fake answers, or reads what it was asked.
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn with(&self, change: impl FnOnce(&mut FakeState)) {
         change(&mut self.state.lock().expect("fake state"));
     }
 
+    /// Every request's query string so far, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn requests(&self) -> Vec<String> {
         self.state.lock().expect("fake state").requests.clone()
     }

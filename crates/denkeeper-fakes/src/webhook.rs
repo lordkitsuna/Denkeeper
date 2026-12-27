@@ -1,5 +1,5 @@
 //! A fake webhook receiver: records every request and answers with a
-//! status the test sets, or with JSON set for a path. Shared with the server's API tests.
+//! status the test sets, or with JSON set for a path.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -61,6 +61,12 @@ pub struct FakeReceiver {
 }
 
 impl FakeReceiver {
+    /// Starts the fake on a free port of `127.0.0.1`; it answers 204
+    /// until told otherwise.
+    ///
+    /// # Panics
+    ///
+    /// When no local port can be bound.
     pub async fn start() -> Self {
         let state: Shared = Arc::default();
         let app = Router::new()
@@ -81,10 +87,20 @@ impl FakeReceiver {
         format!("http://127.0.0.1:{}{path}", self.port)
     }
 
+    /// Answers every request with `status` from now on.
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn answer(&self, status: StatusCode) {
         self.state.lock().expect("fake state").status = Some(status);
     }
 
+    /// Answers `path` with `body` and 200 from now on.
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn reply(&self, path: &str, body: Value) {
         self.state
             .lock()
@@ -93,6 +109,11 @@ impl FakeReceiver {
             .insert(path.to_owned(), body);
     }
 
+    /// Every request so far, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// When a request handler panicked while holding the fake's state.
     pub fn received(&self) -> Vec<Received> {
         self.state.lock().expect("fake state").received.clone()
     }

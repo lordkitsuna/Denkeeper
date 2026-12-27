@@ -6,16 +6,13 @@
 #![cfg(feature = "db-tests")]
 #![allow(clippy::unwrap_used)]
 
-#[path = "support/music_brainz.rs"]
-mod fake;
-
 use std::sync::Mutex;
 use std::time::Duration;
 
 use denkeeper_db::music::{self, ArtistMetadataInput, NewArtist};
+use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::{AlbumRefreshOutcome, RemovedAlbums, refresh_album, refresh_artist};
-use fake::FakeMusicBrainz;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 

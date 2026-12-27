@@ -3,17 +3,14 @@
 //! the metadata profile's filter, retries and the User-Agent.
 #![allow(clippy::unwrap_used)]
 
-#[path = "support/music_brainz.rs"]
-mod fake;
-
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 use denkeeper_metadata::{
     AlbumFilter, SeriesAlbum, artist_details, search_albums_by, search_artists, series_albums,
 };
-use fake::FakeMusicBrainz;
 use serde_json::json;
 
 const ARTIST: &str = "11111111-2222-3333-4444-555555555555";

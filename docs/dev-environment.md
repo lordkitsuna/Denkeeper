@@ -69,11 +69,12 @@ per test binary (the hook is set once). Without it the restore stages in
 the crate's folder, and `no_test_stages_in_the_crate_directory` fails on
 the next run.
 
-No test calls a real outside service. `tests/support` folders hold fakes:
-TMDB, XEM and MusicBrainz (denkeeper-metadata), Transmission and the
-other download clients (denkeeper-download), Newznab/Torznab
-(denkeeper-indexers) and a webhook receiver (denkeeper-notifications). The server's suites
-include them by path.
+No test calls a real outside service. The fakes several crates' tests
+share are in `crates/denkeeper-fakes` (dev-only): TMDB (also XEM),
+MusicBrainz (also the cover services), Transmission, a Newznab/Torznab
+indexer and a webhook receiver. A crate's tests depend on it as a
+dev-dependency. Fakes only one test file needs stay in that file (the
+other download clients', AcoustID's, the import lists').
 
 ## Migrations and the offline query data
 

@@ -9,9 +9,6 @@
 // the shared fake MusicBrainz.
 #![allow(clippy::unwrap_used)]
 
-#[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
-mod music_brainz;
-
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +20,7 @@ use axum::http::{Request, StatusCode, header};
 use denkeeper_db::Secret;
 use denkeeper_db::commands::{CommandFlags, Registry};
 use denkeeper_db::music::{self, ArtistMetadataInput, NewArtist};
+use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::{AlbumRefreshOutcome, refresh_album, refresh_artist};
 use denkeeper_server::api::ApiState;
@@ -33,7 +31,6 @@ use denkeeper_server::credentials;
 use denkeeper_server::music_artists::AlbumDeleteNotices;
 use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::ui_state::UiState;
-use music_brainz::FakeMusicBrainz;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;

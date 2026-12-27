@@ -5,38 +5,6 @@
 // Test code, which STYLE.md exempts from `expect` over `unwrap`.
 #![allow(clippy::unwrap_used)]
 
-// The fake TMDB lives with the metadata crate's tests.
-#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
-mod support;
-
-// The fake MusicBrainz too.
-#[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
-mod music_brainz;
-
-// The fake Transmission lives with the download crate's tests.
-#[path = "../../denkeeper-download/tests/support/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "shared with denkeeper-download's tests, which use more of it"
-)]
-mod transmission_support;
-
-// The fake Newznab/Torznab server lives with the indexer crate's tests.
-#[path = "../../denkeeper-indexers/tests/support/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "shared with denkeeper-indexers' tests, which use more of it"
-)]
-mod indexer_support;
-
-// The fake webhook receiver lives with the notification crate's tests.
-#[path = "../../denkeeper-notifications/tests/support/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "shared with denkeeper-notifications' tests, which use more of it"
-)]
-mod receiver_support;
-
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +17,11 @@ use denkeeper_db::Secret;
 use denkeeper_db::commands::{CommandFlags, Registry};
 use denkeeper_db::history::HistoryEventType;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_fakes::indexer::FakeIndexer;
+use denkeeper_fakes::music_brainz::FakeMusicBrainz;
+use denkeeper_fakes::tmdb::FakeTmdb;
+use denkeeper_fakes::transmission::FakeTransmission;
+use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::ApiState;
@@ -60,7 +33,6 @@ use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::ui_state::UiState;
 use serde_json::{Value, json};
-use support::FakeTmdb;
 use tower::ServiceExt;
 
 const PASSWORD: &str = "correct horse battery";
@@ -1097,7 +1069,7 @@ async fn the_queue_sorts_filters_refreshes_and_removes_in_bulk(pool: PgPool) {
     add_series(&pool, "Zebra Show", true).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     let client = denkeeper_db::downloads::insert_download_client(
         &pool,
         denkeeper_profiles::Library::Series,
@@ -2448,7 +2420,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         .as_i64()
         .unwrap();
 
-    let transmission = transmission_support::FakeTransmission::start().await;
+    let transmission = FakeTransmission::start().await;
     denkeeper_db::downloads::insert_download_client(
         &pool,
         denkeeper_profiles::Library::Series,
@@ -2522,7 +2494,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
             "{uri}"
         );
     }
-    let indexer = indexer_support::FakeIndexer::start().await;
+    let indexer = FakeIndexer::start().await;
     let item = |guid: &str, title: &str| {
         format!(
             r#"<item><title>{title}</title><guid>{guid}</guid>
@@ -4881,7 +4853,7 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
     let downloads = folder.path().join("downloads");
     std::fs::create_dir(&downloads).unwrap();
     let dir = downloads.to_string_lossy().into_owned();
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     let mut settings = fake.settings();
     settings.insert("tvDirectory".to_owned(), json!(dir));
     let client = denkeeper_db::downloads::insert_download_client(
@@ -5036,7 +5008,7 @@ async fn cleanup_lists_a_movie_copy_by_its_own_category(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     let mut settings = fake.settings();
     settings.remove("tvCategory");
     settings.insert("movieCategory".to_owned(), json!("radarr"));
@@ -5105,7 +5077,7 @@ async fn cleanup_keeps_downloads_imported_as_a_version(pool: PgPool) {
     std::fs::create_dir_all(&downloads).unwrap();
     std::fs::create_dir_all(&movie_folder).unwrap();
     let dir = downloads.to_string_lossy().into_owned();
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     let mut settings = fake.settings();
     settings.remove("tvCategory");
     settings.insert("movieCategory".to_owned(), json!("radarr"));
@@ -5260,7 +5232,7 @@ async fn cleanup_offers_no_stranger_from_a_client_without_a_category(pool: PgPoo
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     let client = denkeeper_db::downloads::insert_download_client(
         &pool,
         denkeeper_profiles::Library::Series,
@@ -5333,7 +5305,7 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
     let downloads = folder.path().join("downloads");
     std::fs::create_dir(&downloads).unwrap();
     let dir = downloads.to_string_lossy().into_owned();
-    let fake = transmission_support::FakeTransmission::start().await;
+    let fake = FakeTransmission::start().await;
     let mut settings = fake.settings();
     settings.insert("tvDirectory".to_owned(), json!(dir));
     let client = denkeeper_db::downloads::insert_download_client(
@@ -5717,7 +5689,7 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let receiver = receiver_support::FakeReceiver::start().await;
+    let receiver = FakeReceiver::start().await;
 
     let page = signed_in(&app, "GET", "/settings/connect", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
@@ -5789,7 +5761,7 @@ async fn a_connection_is_kept_for_both_libraries_from_one_form(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let receiver = receiver_support::FakeReceiver::start().await;
+    let receiver = FakeReceiver::start().await;
     let url = form_urlencoded::byte_serialize(receiver.url("/hook").as_bytes()).collect::<String>();
     let form = |id: i64, other: bool| {
         format!(
@@ -7759,7 +7731,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert!(stale.body.contains("try searching again"), "{}", stale.body);
 
     // A release blocklisted from the results (D191).
-    let indexer = indexer_support::FakeIndexer::start().await;
+    let indexer = FakeIndexer::start().await;
     indexer.with(|state| {
         state.feed = format!(
             r#"<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item><title>Possible.Heist.2021.1080p.WEB-DL-GRP</title><guid>heist</guid>
@@ -10101,7 +10073,7 @@ const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) {
     setup(&pool).await;
-    let fake = music_brainz::FakeMusicBrainz::start().await;
+    let fake = FakeMusicBrainz::start().await;
     fake.serve(
         "/artist?limit=25&query=made up band",
         json!({"artists": [{"id": ARTIST, "name": "Made Up Band", "disambiguation": "UK",
@@ -11263,7 +11235,7 @@ async fn the_music_library_import_page_reviews_albums_before_adding(pool: PgPool
     use denkeeper_db::music::{self, FolderAlbumIdentification, FoundFolderAlbum};
     const RELEASE: &str = "21111111-2222-3333-4444-555555555555";
     setup(&pool).await;
-    let fake = music_brainz::FakeMusicBrainz::start().await;
+    let fake = FakeMusicBrainz::start().await;
     let client =
         Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
     let app = app_with_musicbrainz(&pool, client);

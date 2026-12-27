@@ -6,17 +6,15 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
-mod support;
-
 use std::time::Duration;
 
 use denkeeper_db::Secret;
 use denkeeper_db::movies::{self, NewMovie};
+use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_metadata::{MovieRefreshError, lookup_movies, refresh_movie};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use support::FakeTmdb;
 
 /// A fictional movie; nothing here is real TMDB data.
 const MOVIE: i64 = 910_001;

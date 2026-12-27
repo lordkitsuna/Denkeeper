@@ -7,20 +7,6 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
-// The fake TMDB lives with the metadata crate's tests.
-#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
-mod support;
-// The fake Newznab/Torznab lives with the indexer crate's tests.
-#[path = "../../denkeeper-indexers/tests/support/mod.rs"]
-mod indexer_support;
-// The fake webhook receiver lives with the notification crate's tests.
-#[path = "../../denkeeper-notifications/tests/support/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "shared with denkeeper-notifications' tests, which use more of it"
-)]
-mod receiver_support;
-
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -34,6 +20,9 @@ use axum::response::Response;
 use denkeeper_db::Secret;
 use denkeeper_db::commands::Registry;
 use denkeeper_db::movies::MovieHistoryEvent;
+use denkeeper_fakes::indexer::FakeIndexer;
+use denkeeper_fakes::tmdb::FakeTmdb;
+use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::ApiState;
 use denkeeper_server::api::limited_key::LimitedKey;
@@ -44,7 +33,6 @@ use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::ui_state::UiState;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-use support::FakeTmdb;
 use tower::ServiceExt;
 
 const KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -7462,7 +7450,7 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_look_at_the_movie_feeds_fetches_one_page(pool: PgPool) {
     let app = app(pool.clone(), None);
-    let fake = indexer_support::FakeIndexer::start().await;
+    let fake = FakeIndexer::start().await;
     fake.with(|state| {
         // Pages of two: the four-item feed is a full page, so a sync with
         // an old mark would page on.
@@ -7549,7 +7537,7 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
     let movie_id = added.body["id"].as_i64().unwrap();
 
-    let fake = indexer_support::FakeIndexer::start().await;
+    let fake = FakeIndexer::start().await;
     let downloads = format!("{}/download", fake.base_url());
     fake.with(|state| {
         state.caps = MOVIE_CAPS.to_owned();
@@ -8725,7 +8713,7 @@ async fn a_held_movie_release_stays_while_its_indexer_fails_and_goes_once_gone(p
     )
     .await;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
-    let fake = indexer_support::FakeIndexer::start().await;
+    let fake = FakeIndexer::start().await;
     fake.with(|state| state.caps = MOVIE_CAPS.to_owned());
     let settings = json!({"baseUrl": fake.base_url(), "apiPath": "/api", "apiKey": "movie-key",
                           "categories": [2000]});
@@ -9637,7 +9625,7 @@ async fn movie_connections_hear_radarrs_messages(pool: PgPool) {
     assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
 
     // Saving tests it with Radarr's test payload.
-    let receiver = receiver_support::FakeReceiver::start().await;
+    let receiver = FakeReceiver::start().await;
     let created = send(
         &app,
         "POST",

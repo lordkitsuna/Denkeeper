@@ -3,10 +3,10 @@
 //! on upstream's feed files (`tests/fixtures`, from
 //! `NzbDrone.Core.Test/Files/Indexers`).
 
-mod support;
-
 use chrono::TimeZone;
 use chrono::Utc;
+use denkeeper_fakes::indexer;
+use denkeeper_fakes::indexer::FakeIndexer;
 use denkeeper_indexers::DownloadProtocol;
 use denkeeper_indexers::Indexer;
 use denkeeper_indexers::IndexerError;
@@ -16,7 +16,6 @@ use denkeeper_parser::language::Language;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
-use support::FakeIndexer;
 
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(format!(
@@ -457,7 +456,7 @@ fn dated_feed(guids: &[&str], first_hour: i64) -> String {
 async fn paging_fake() -> FakeIndexer {
     let fake = FakeIndexer::start().await;
     fake.with(|state| {
-        state.caps = support::DEFAULT_CAPS.replace(
+        state.caps = indexer::DEFAULT_CAPS.replace(
             r#"<limits max="100" default="100"/>"#,
             r#"<limits max="2" default="2"/>"#,
         );

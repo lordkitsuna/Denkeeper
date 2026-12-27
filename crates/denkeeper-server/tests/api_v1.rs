@@ -7,19 +7,6 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
-// The fake MusicBrainz lives with the metadata crate's tests.
-#[path = "../../denkeeper-indexers/tests/support/mod.rs"]
-mod indexer_support;
-#[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
-mod music_brainz;
-// The fake webhook receiver lives with the notification crate's tests.
-#[path = "../../denkeeper-notifications/tests/support/mod.rs"]
-#[allow(
-    dead_code,
-    reason = "shared with denkeeper-notifications' tests, which use more of it"
-)]
-mod receiver_support;
-
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -32,6 +19,9 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use denkeeper_db::Secret;
 use denkeeper_db::commands::Registry;
+use denkeeper_fakes::indexer::FakeIndexer;
+use denkeeper_fakes::music_brainz::FakeMusicBrainz;
+use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_server::api::ApiState;
 use denkeeper_server::api::limited_key::LimitedKey;
@@ -40,7 +30,6 @@ use denkeeper_server::config::Config;
 use denkeeper_server::lifecycle::Lifecycle;
 use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::ui_state::UiState;
-use music_brainz::FakeMusicBrainz;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -2159,8 +2148,8 @@ async fn an_album_a_refresh_removes_is_told_as_lidarrs(pool: PgPool) {
 
 /// A music Webhook hearing every Lidarr event, posting to a fake
 /// receiver; its save test is the receiver's first request.
-async fn music_hook(app: &Router) -> receiver_support::FakeReceiver {
-    let receiver = receiver_support::FakeReceiver::start().await;
+async fn music_hook(app: &Router) -> FakeReceiver {
+    let receiver = FakeReceiver::start().await;
     let events = [
         "onGrab",
         "onReleaseImport",
@@ -2193,7 +2182,7 @@ async fn music_hook(app: &Router) -> receiver_support::FakeReceiver {
 
 /// The payloads the music hook got, past its save test, after the
 /// outbox is delivered.
-async fn delivered(pool: &PgPool, receiver: &receiver_support::FakeReceiver) -> Vec<Value> {
+async fn delivered(pool: &PgPool, receiver: &FakeReceiver) -> Vec<Value> {
     denkeeper_server::notifications::delivery::deliver_due(pool)
         .await
         .unwrap();
@@ -4194,7 +4183,7 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
             .unwrap();
     assert_eq!(searches, [json!({"artistId": artist})]);
 
-    let indexer = indexer_support::FakeIndexer::start().await;
+    let indexer = FakeIndexer::start().await;
     let downloads = format!("{}/download", indexer.base_url());
     indexer.with(|state| {
         state.caps = MUSIC_CAPS.to_owned();

@@ -3,15 +3,13 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
-mod support;
-
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use denkeeper_db::Secret;
+use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
 use serde_json::json;
-use support::FakeTmdb;
 
 const V3_KEY: &str = "0123456789abcdef0123456789abcdef";
 const V4_TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.test.token";
