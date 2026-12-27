@@ -442,7 +442,10 @@ fn album_distances_are_lidarrs() {
 
     let mut other = release.clone();
     other.album_artist_name = "different artist".to_owned();
-    assert!(album_distance(&files, &other, &given_mapping(&files, &tracks)) > 0.0);
+    assert!(
+        album_distance(&files, &other, &given_mapping(&files, &tracks)) > 0.0,
+        "a different album artist adds distance"
+    );
 
     let mut various = release.clone();
     various.album_artist_name = "Various Artists".to_owned();
@@ -517,7 +520,10 @@ fn files_map_to_tracks_as_lidarrs() {
     let files: Vec<LocalTrack> = [0, 2, 1].iter().map(|&i| files[i].clone()).collect();
     let mapping = map_release_tracks(&files, &tracks);
     assert_eq!(pairs(&mapping), [(0, 0), (1, 2), (2, 1)]);
-    assert!(mapping.local_extra.is_empty() && mapping.mb_extra.is_empty());
+    assert!(
+        mapping.local_extra.is_empty() && mapping.mb_extra.is_empty(),
+        "reordered files map to their tracks with nothing left over: {mapping:?}"
+    );
 
     // test_order_works_with_invalid_track_numbers.
     let mut files = mapping_files(&tracks);
@@ -532,7 +538,10 @@ fn files_map_to_tracks_as_lidarrs() {
     files.remove(1);
     let mapping = map_release_tracks(&files, &tracks);
     assert_eq!(pairs(&mapping), [(0, 0), (1, 2)]);
-    assert!(mapping.local_extra.is_empty());
+    assert!(
+        mapping.local_extra.is_empty(),
+        "every file still maps when a track is missing: {mapping:?}"
+    );
     assert_eq!(mapping.mb_extra, [1]);
 
     // test_order_works_with_extra_tracks.
@@ -542,7 +551,10 @@ fn files_map_to_tracks_as_lidarrs() {
     let mapping = map_release_tracks(&files, &fewer);
     assert_eq!(pairs(&mapping), [(0, 0), (2, 1)]);
     assert_eq!(mapping.local_extra, [1]);
-    assert!(mapping.mb_extra.is_empty());
+    assert!(
+        mapping.mb_extra.is_empty(),
+        "every track has a file: {mapping:?}"
+    );
 }
 
 /// Not upstream's: `GetBestRelease` picks the closest candidate, takes a
@@ -576,7 +588,14 @@ fn the_closest_candidate_is_the_best_release() {
     assert_eq!(found.files.len(), 3, "the existing file with the two");
     assert_eq!(found.existing, 1);
     assert_eq!(found.mapping.mapping.len(), 3);
-    assert!(found.distance.normalized_distance() < 0.1);
+    assert!(
+        found.distance.normalized_distance() < 0.1,
+        "the closest candidate is near: {}",
+        found.distance.normalized_distance()
+    );
 
-    assert!(best_release(&files, &[], today().year()).is_none());
+    assert!(
+        best_release(&files, &[], today().year()).is_none(),
+        "no candidates give no release"
+    );
 }

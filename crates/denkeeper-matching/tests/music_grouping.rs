@@ -83,7 +83,10 @@ fn sizes(groups: &[Vec<LocalTrack>]) -> Vec<usize> {
 fn single_artist_is_not_various_artists() {
     for count in [1, 2, 10] {
         let tracks = given_tracks("/music/incoming", "artist", "album", count);
-        assert!(!is_various_artists(&tracks));
+        assert!(
+            !is_various_artists(&tracks),
+            "{count} tracks by one artist are not various artists"
+        );
     }
 }
 
@@ -91,7 +94,10 @@ fn single_artist_is_not_various_artists() {
 fn all_different_artists_is_various_artists() {
     repeated(|random| {
         let tracks = given_va_tracks(random, 10);
-        assert!(is_various_artists(&tracks));
+        assert!(
+            is_various_artists(&tracks),
+            "ten tracks by ten artists are various artists"
+        );
     });
 }
 
@@ -99,7 +105,10 @@ fn all_different_artists_is_various_artists() {
 fn two_artists_is_not_various_artists() {
     let mut tracks = given_tracks("/music/incoming", "artist1", "album", 10);
     tracks.extend(given_tracks("/music/incoming", "artist2", "album", 10));
-    assert!(!is_various_artists(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "two artists are not various artists"
+    );
 }
 
 #[test]
@@ -107,7 +116,10 @@ fn mostly_different_artists_is_various_artists() {
     repeated(|random| {
         let mut tracks = given_va_tracks(random, 10);
         tracks.extend(given_tracks("/music/incoming", "single_artist", "album", 2));
-        assert!(is_various_artists(&tracks));
+        assert!(
+            is_various_artists(&tracks),
+            "a few tracks by one artist among many artists is still various artists"
+        );
     });
 }
 
@@ -131,8 +143,14 @@ fn va_in_artist_name_is_not_various_artists() {
 fn should_group_single_artist_album() {
     for count in [1, 2, 10] {
         let tracks = given_tracks("/music/incoming", "artist", "album", count);
-        assert!(!is_various_artists(&tracks));
-        assert!(looks_like_single_release(&tracks));
+        assert!(
+            !is_various_artists(&tracks),
+            "{count} tracks by one artist are not various artists"
+        );
+        assert!(
+            looks_like_single_release(&tracks),
+            "{count} tracks of one album are one release"
+        );
         assert_eq!(sizes(&group_tracks(tracks)), [count]);
     }
 }
@@ -152,8 +170,14 @@ fn should_group_multi_disc_release() {
             "album",
             5,
         ));
-        assert!(!is_various_artists(&tracks));
-        assert!(looks_like_single_release(&tracks));
+        assert!(
+            !is_various_artists(&tracks),
+            "an album split into {media} folders is not various artists"
+        );
+        assert!(
+            looks_like_single_release(&tracks),
+            "an album split into {media} folders is one release"
+        );
         assert_eq!(sizes(&group_tracks(tracks)), [15], "{media}");
     }
 }
@@ -167,8 +191,14 @@ fn should_not_group_two_different_albums_by_same_artist() {
         "album2",
         5,
     ));
-    assert!(!is_various_artists(&tracks));
-    assert!(!looks_like_single_release(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "two albums by one artist are not various artists"
+    );
+    assert!(
+        !looks_like_single_release(&tracks),
+        "two albums by one artist are two releases"
+    );
     assert_eq!(sizes(&group_tracks(tracks)), [10, 5]);
 }
 
@@ -186,8 +216,14 @@ fn should_group_albums_with_typos() {
         "Rastaman Vibration (Remastered",
         5,
     ));
-    assert!(!is_various_artists(&tracks));
-    assert!(looks_like_single_release(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "an album with a typo in some tags is not various artists"
+    );
+    assert!(
+        looks_like_single_release(&tracks),
+        "an album with a typo in some tags is still one release"
+    );
     assert_eq!(sizes(&group_tracks(tracks)), [15]);
 }
 
@@ -195,8 +231,14 @@ fn should_group_albums_with_typos() {
 fn should_not_group_two_different_tracks_in_same_directory() {
     let mut tracks = given_tracks("/music/incoming", "artist", "album1", 1);
     tracks.extend(given_tracks("/music/incoming", "artist", "album2", 1));
-    assert!(!is_various_artists(&tracks));
-    assert!(!looks_like_single_release(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "two single tracks by one artist are not various artists"
+    );
+    assert!(
+        !looks_like_single_release(&tracks),
+        "two single tracks from different albums are two releases"
+    );
     assert_eq!(sizes(&group_tracks(tracks)), [1, 1]);
 }
 
@@ -209,8 +251,14 @@ fn should_separate_two_albums_in_same_directory() {
         "album2",
         5,
     ));
-    assert!(!is_various_artists(&tracks));
-    assert!(!looks_like_single_release(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "two albums by one artist in one folder are not various artists"
+    );
+    assert!(
+        !looks_like_single_release(&tracks),
+        "two albums in one folder are two releases"
+    );
     assert_eq!(sizes(&group_tracks(tracks)), [10, 5]);
 }
 
@@ -225,18 +273,30 @@ fn should_separate_many_albums_in_same_directory() {
             10,
         ));
     }
-    assert!(!looks_like_single_release(&tracks));
+    assert!(
+        !looks_like_single_release(&tracks),
+        "a hundred albums in one folder are not one release"
+    );
     let groups = group_tracks(tracks);
     assert_eq!(groups.len(), 100);
-    assert!(groups.iter().all(|group| group.len() == 10));
+    assert!(
+        groups.iter().all(|group| group.len() == 10),
+        "every album keeps its ten tracks"
+    );
 }
 
 #[test]
 fn should_separate_two_albums_by_different_artists_in_same_directory() {
     let mut tracks = given_tracks("/music/incoming", "artist1", "album1", 10);
     tracks.extend(given_tracks("/music/incoming", "artist2", "album2", 5));
-    assert!(!is_various_artists(&tracks));
-    assert!(!looks_like_single_release(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "two artists are not various artists"
+    );
+    assert!(
+        !looks_like_single_release(&tracks),
+        "two artists' albums in one folder are two releases"
+    );
     assert_eq!(sizes(&group_tracks(tracks)), [10, 5]);
 }
 
@@ -244,8 +304,14 @@ fn should_separate_two_albums_by_different_artists_in_same_directory() {
 fn should_group_va_release() {
     repeated(|random| {
         let tracks = given_va_tracks(random, 10);
-        assert!(is_various_artists(&tracks));
-        assert!(looks_like_single_release(&tracks));
+        assert!(
+            is_various_artists(&tracks),
+            "ten tracks by ten artists are various artists"
+        );
+        assert!(
+            looks_like_single_release(&tracks),
+            "a various artists album is one release"
+        );
         assert_eq!(sizes(&group_tracks(tracks)), [10]);
     });
 }
@@ -254,16 +320,28 @@ fn should_group_va_release() {
 fn should_not_group_two_albums_by_different_artists_with_same_title() {
     let mut tracks = given_tracks("/music/incoming/album", "artist1", "album", 10);
     tracks.extend(given_tracks("/music/incoming/album", "artist2", "album", 5));
-    assert!(!is_various_artists(&tracks));
-    assert!(!looks_like_single_release(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "two artists with one album title are not various artists"
+    );
+    assert!(
+        !looks_like_single_release(&tracks),
+        "two artists' albums of one title are two releases"
+    );
     assert_eq!(sizes(&group_tracks(tracks)), [10, 5]);
 }
 
 #[test]
 fn should_not_fail_if_all_tags_null() {
     let tracks = given_tracks_with_no_tags("/music/incoming/album", 10);
-    assert!(!is_various_artists(&tracks));
-    assert!(looks_like_single_release(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "untagged tracks are not various artists"
+    );
+    assert!(
+        looks_like_single_release(&tracks),
+        "untagged tracks in one folder are one release"
+    );
     assert_eq!(sizes(&group_tracks(tracks)), [10]);
 }
 
@@ -271,8 +349,14 @@ fn should_not_fail_if_all_tags_null() {
 fn should_not_fail_if_some_tags_null() {
     let mut tracks = given_tracks("/music/incoming/album", "artist1", "album", 10);
     tracks.extend(given_tracks_with_no_tags("/music/incoming/album", 2));
-    assert!(!is_various_artists(&tracks));
-    assert!(looks_like_single_release(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "a few untagged tracks are not various artists"
+    );
+    assert!(
+        looks_like_single_release(&tracks),
+        "a few untagged tracks join the tagged album"
+    );
     assert_eq!(sizes(&group_tracks(tracks)), [12]);
 }
 
@@ -285,8 +369,14 @@ fn should_cope_with_one_album_in_subfolder_of_another() {
         "album2",
         10,
     ));
-    assert!(!is_various_artists(&tracks));
-    assert!(!looks_like_single_release(&tracks));
+    assert!(
+        !is_various_artists(&tracks),
+        "an album nested in another's folder is not various artists"
+    );
+    assert!(
+        !looks_like_single_release(&tracks),
+        "an album nested in another's folder is a release of its own"
+    );
     assert_eq!(sizes(&group_tracks(tracks)), [10, 10]);
 }
 

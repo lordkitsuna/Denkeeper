@@ -98,7 +98,10 @@ fn orderings_that_agree_settle_it() {
     );
     assert_eq!(ids(&found), vec![4]);
     assert_eq!(found.decided_by, Decision::Agreement);
-    assert!(!found.is_ambiguous());
+    assert!(
+        !found.is_ambiguous(),
+        "orderings that agree leave nothing to choose: {found:?}"
+    );
     // The whole season holds the same episodes in both orders.
     let pack = matched(
         "Possible.Agents.S01.1080p.BluRay.x264-GRP",
@@ -120,7 +123,10 @@ fn an_episode_title_picks_the_ordering_the_release_used() {
     assert_eq!(found.decided_by, Decision::EpisodeTitle);
     assert_eq!(found.ordering_id, Some(20));
     assert_eq!(ids(&found), vec![3]);
-    assert!(!found.is_ambiguous());
+    assert!(
+        !found.is_ambiguous(),
+        "the episode title settles the ordering: {found:?}"
+    );
 
     // The DVD's merged S01E01 is both halves of the premiere.
     let merged = matched(
@@ -237,7 +243,10 @@ fn a_part_two_pack_is_the_block_after_the_break() {
         Decision::DisplayOrdering,
         "the readings differ: 13-24 or 11-24"
     );
-    assert!(by_title.is_ambiguous());
+    assert!(
+        by_title.is_ambiguous(),
+        "the display ordering is only a default here: {by_title:?}"
+    );
 }
 
 #[test]
@@ -274,5 +283,8 @@ fn specials_by_title_and_daily_rules() {
 fn nothing_fits() {
     let found = matched("Possible.Agents.S05E01.720p.HDTV-GRP", &two_parter(false));
     assert_eq!(found.decided_by, Decision::NoMatch);
-    assert!(found.episodes.is_empty());
+    assert!(
+        found.episodes.is_empty(),
+        "a season the series lacks matches no episode: {found:?}"
+    );
 }

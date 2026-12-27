@@ -245,7 +245,10 @@ fn find_by_name_inexact_fixture() {
     }
     // should_find_artist_when_the_is_omitted_from_start
     let artists = vec![artist(1, "Black Keys"), artist(2, "The Black Eyed Peas")];
-    assert!(find_artist_by_name_inexact(&artists, "The Black Keys").is_some());
+    assert!(
+        find_artist_by_name_inexact(&artists, "The Black Keys").is_some(),
+        "the inexact search finds an artist when the release adds The"
+    );
     // should_not_find_artist_in_db_by_ambiguous_name
     assert_eq!(
         find_artist_by_name_inexact(&black_artists(), "The Black Peas"),
@@ -326,7 +329,10 @@ fn album_service_year_matching_fixture() {
     assert_eq!(inexact("Greatest Hits", Some(2020)), Some(2));
     assert_eq!(inexact("Peppermint Winter", Some(2012)), Some(4));
     assert_eq!(inexact("Peppermint Winter", Some(2022)), Some(5));
-    assert!(inexact("Peppermint Wintr", None).is_some());
+    assert!(
+        inexact("Peppermint Wintr", None).is_some(),
+        "without a year the misspelt album is still found"
+    );
     assert_eq!(
         inexact("Completely Unknown Album Title XYZ", Some(2012)),
         None
@@ -334,7 +340,10 @@ fn album_service_year_matching_fixture() {
     assert_eq!(inexact("Album Without Date", Some(2015)), Some(6));
     let candidates = album_candidates(&albums, "Greatest Hits", Some(2010));
     assert_eq!(candidates[0].release_date, date(2010, 6, 15));
-    assert!(!album_candidates(&albums, "Greatest Hits", None).is_empty());
+    assert!(
+        !album_candidates(&albums, "Greatest Hits", None).is_empty(),
+        "without a year every Greatest Hits is a candidate"
+    );
     assert_eq!(inexact("Greatest Hits", Some(2011)), Some(1));
     assert_eq!(inexact("Greatest Hits Vol. 2", Some(2015)), Some(3));
 }
@@ -343,16 +352,22 @@ fn album_service_year_matching_fixture() {
 fn album_year_matcher_fixture() {
     use year_options::{CLOSE_YEAR_BONUS, EXACT_YEAR_BONUS};
     let result = year_match(date(2020, 1, 1), None);
-    assert!(result.is_match && result.year_difference.is_none());
+    assert!(
+        result.is_match && result.year_difference.is_none(),
+        "an album without a release date matches with no difference: {result:?}"
+    );
     assert_eq!(result.score_adjustment, 0.0);
     let result = year_match(None, Some(2020));
-    assert!(result.is_match);
+    assert!(
+        result.is_match,
+        "a parsed year with no release date still matches: {result:?}"
+    );
     assert_eq!(
         (result.year_difference, result.confidence),
         (Some(0), YearConfidence::Low)
     );
     let result = year_match(date(2020, 6, 15), Some(2020));
-    assert!(result.is_match);
+    assert!(result.is_match, "the same year matches: {result:?}");
     assert_eq!(
         (
             result.year_difference,
@@ -371,13 +386,17 @@ fn album_year_matcher_fixture() {
         (Some(1), CLOSE_YEAR_BONUS, YearConfidence::High)
     );
     let result = year_match(date(2020, 6, 15), Some(2022));
-    assert!(result.is_match && result.year_difference == Some(2) && result.score_adjustment < 0.0);
+    assert!(
+        result.is_match && result.year_difference == Some(2) && result.score_adjustment < 0.0,
+        "two years off matches with a penalty: {result:?}"
+    );
     assert!(
         year_match(date(2020, 6, 15), Some(2023)).score_adjustment
-            > year_match(date(2020, 6, 15), Some(2024)).score_adjustment
+            > year_match(date(2020, 6, 15), Some(2024)).score_adjustment,
+        "the penalty grows with the year difference"
     );
     let result = year_match(date(2020, 6, 15), Some(2010));
-    assert!(!result.is_match);
+    assert!(!result.is_match, "ten years off does not match: {result:?}");
     assert_eq!(result.year_difference, Some(10));
     let result = year_match(date(2020, 6, 15), Some(2014));
     assert_eq!((result.is_match, result.year_difference), (false, Some(6)));
@@ -410,7 +429,10 @@ fn album_year_matcher_fixture() {
     assert_eq!(year_match(date(2020, 1, 1), None).score_adjustment, 0.0);
     assert_eq!(year_match(None, Some(2020)).score_adjustment, 0.0);
     let test = album(1, "Test", "test", date(2020, 1, 1));
-    assert!(album_year_match(&test, None).is_match);
+    assert!(
+        album_year_match(&test, None).is_match,
+        "an album with a date matches a release without a year"
+    );
     assert_eq!(
         album_year_match(&test, Some(2020)).score_adjustment,
         EXACT_YEAR_BONUS
@@ -460,11 +482,15 @@ fn get_albums_fixture() {
             &albums,
             Some(criteria)
         )
-        .is_empty()
+        .is_empty(),
+        "two albums of the same title stay ambiguous, so none is picked"
     );
     // should_return_empty_when_album_title_is_null (no title reads as an
     // empty one, which no album has)
-    assert!(get_albums(&parsed("", None), &searched, &[], None).is_empty());
+    assert!(
+        get_albums(&parsed("", None), &searched, &[], None).is_empty(),
+        "an empty title matches no album"
+    );
     // should_use_year_for_disambiguation
     let albums = vec![album(1, "TestAlbum", "testalbum", None)];
     let found = get_albums(&parsed("TestAlbum", Some(2020)), &searched, &albums, None);
@@ -596,7 +622,10 @@ fn an_alias_maps_to_the_searched_artist() {
     assert_eq!(mapped.albums.iter().map(|a| a.id).collect::<Vec<_>>(), [1]);
     let other = parse_album_title("Someone Else - First Light (2020) FLAC").unwrap();
     let mapped = map_release(&other, &[], Some(criteria), |_| albums.clone()).unwrap();
-    assert!(mapped.artist.is_none());
+    assert!(
+        mapped.artist.is_none(),
+        "an unknown artist does not map to the searched one"
+    );
     // Another library artist named what the searched one is also called
     // keeps its releases (D192): the alias is only the fallback.
     let namesake = MusicArtistIdentity::new(
