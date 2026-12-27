@@ -195,6 +195,12 @@ pub struct HealthInput {
     pub missing_collection_roots: Vec<(String, Vec<String>)>,
     /// The command queue paused on System > Tasks (D191).
     pub tasks_paused: bool,
+    /// The recycle bin folder as set (blank: none). One bin serves every
+    /// library.
+    pub recycle_bin: String,
+    /// A probe file couldn't be written in the recycle bin; false when no
+    /// bin is set.
+    pub recycle_bin_unwritable: bool,
 }
 
 /// Every failing check, in upstream's order.
@@ -206,6 +212,7 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
         indexer_rss_check(input),
         indexer_search_check(input),
         indexer_status_check(input),
+        recycling_bin_check(input),
         root_folder_check(input),
         collection_root_folder_check(input),
         removed_movie_check(input),
@@ -362,6 +369,23 @@ fn indexer_status_check(input: &HealthInput) -> Option<HealthIssue> {
                 failing.join(", ")
             ),
             "#indexers-are-unavailable-due-to-failures",
+        )
+    })
+}
+
+/// Upstream's `RecyclingBinCheck`: only a bin that is set is checked.
+/// Denkeeper has one bin for every library, so each report says so.
+fn recycling_bin_check(input: &HealthInput) -> Option<HealthIssue> {
+    (!input.recycle_bin.trim().is_empty() && input.recycle_bin_unwritable).then(|| {
+        HealthIssue::new(
+            "RecyclingBinCheck",
+            IssueKind::Error,
+            "recycleBinUnableToWrite",
+            format!(
+                "Unable to write to configured recycling bin folder: {}. Ensure this path exists and is writable by the user running {APP_NAME}",
+                input.recycle_bin
+            ),
+            "#cannot-write-recycle-bin",
         )
     })
 }
@@ -743,7 +767,11 @@ pub async fn health_report(
         })
         .collect();
     let known_roots = roots.clone();
-    let (root_folders, clients, missing_collection_roots) =
+    let recycle_bin = crate::media_settings::media_management(pool)
+        .await?
+        .recycle_bin;
+    let bin = recycle_bin.trim().to_owned();
+    let (root_folders, clients, missing_collection_roots, recycle_bin_unwritable) =
         tokio::task::spawn_blocking(move || {
             let root_folders = folders
                 .into_iter()
@@ -766,6 +794,7 @@ pub async fn health_report(
                 root_folders,
                 clients,
                 missing_collection_roots(&known_roots, collections),
+                !bin.is_empty() && !disk::folder_writable(&bin),
             )
         })
         .await
@@ -801,6 +830,8 @@ pub async fn health_report(
         removed_artists,
         missing_collection_roots,
         tasks_paused: denkeeper_db::commands::paused(pool).await?,
+        recycle_bin,
+        recycle_bin_unwritable,
     });
     let wiki_app = match library {
         Library::Series => "sonarr",
@@ -1010,6 +1041,8 @@ mod tests {
             removed_artists: Vec::new(),
             missing_collection_roots: Vec::new(),
             tasks_paused: false,
+            recycle_bin: String::new(),
+            recycle_bin_unwritable: false,
         }
     }
 
@@ -1065,6 +1098,42 @@ mod tests {
                 "{library:?}: {sources:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_unwritable_recycle_bin_is_an_error_in_every_library() {
+        for library in [Library::Series, Library::Movies, Library::Music] {
+            let mut input = healthy();
+            input.library = library;
+            input.recycle_bin = "/recycle".to_owned();
+            assert!(
+                run_checks(&input).is_empty(),
+                "{library:?}: a writable bin is fine"
+            );
+            input.recycle_bin_unwritable = true;
+            let issues = run_checks(&input);
+            assert_eq!(issues.len(), 1, "{library:?}: {issues:?}");
+            assert_eq!(issues[0].source, "RecyclingBinCheck", "{library:?}");
+            assert_eq!(issues[0].kind, IssueKind::Error, "{library:?}");
+            assert_eq!(issues[0].reason, "recycleBinUnableToWrite", "{library:?}");
+            assert_eq!(
+                issues[0].message,
+                "Unable to write to configured recycling bin folder: /recycle. Ensure this path exists and is writable by the user running Denkeeper",
+                "{library:?}: upstream's message"
+            );
+            assert_eq!(
+                issues[0].resource().wiki_url,
+                "https://wiki.servarr.com/sonarr/system#cannot-write-recycle-bin",
+                "{library:?}: upstream's wiki link"
+            );
+        }
+        let mut input = healthy();
+        input.recycle_bin = "  ".to_owned();
+        input.recycle_bin_unwritable = true;
+        assert!(
+            run_checks(&input).is_empty(),
+            "no bin set: nothing to check, as upstream"
+        );
     }
 
     #[test]

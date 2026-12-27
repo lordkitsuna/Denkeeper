@@ -7305,6 +7305,63 @@ async fn health_lists_failing_checks(pool: PgPool) {
     );
 }
 
+/// The issue of `source` in a health report, if it is there.
+fn health_issue<'body>(body: &'body Value, source: &str) -> Option<&'body Value> {
+    body.as_array()?
+        .iter()
+        .find(|issue| issue["source"] == source)
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn health_checks_the_recycle_bin(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let disk = tempfile::tempdir().unwrap();
+    let bin = disk.path().join("Recycle");
+    let bin_path = bin.display().to_string();
+    // A bin that went away after it was saved.
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"recycleBin": &bin_path}),
+    )
+    .await
+    .unwrap();
+    let health = send(&app, "GET", "/api/v5/health", None).await;
+    spec.check("get", "/api/v5/health", health.status, &health.body);
+    let issue = health_issue(&health.body, "RecyclingBinCheck")
+        .unwrap_or_else(|| panic!("a missing bin isn't writable: {}", health.body));
+    let message = format!(
+        "Unable to write to configured recycling bin folder: {bin_path}. Ensure this path exists and is writable by the user running Denkeeper"
+    );
+    assert_eq!(issue["type"], "error", "{issue}");
+    assert_eq!(issue["reason"], "recycleBinUnableToWrite", "{issue}");
+    assert_eq!(issue["message"], message, "upstream's message");
+    assert_eq!(
+        issue["wikiUrl"], "https://wiki.servarr.com/sonarr/system#cannot-write-recycle-bin",
+        "upstream's wiki link"
+    );
+    for (path, wiki) in [("/api/v3/health", "radarr"), ("/api/v1/health", "lidarr")] {
+        let other = send(&app, "GET", path, None).await;
+        let issue = health_issue(&other.body, "RecyclingBinCheck")
+            .unwrap_or_else(|| panic!("{path}: {}", other.body));
+        assert_eq!(
+            issue["wikiUrl"],
+            format!("https://wiki.servarr.com/{wiki}/system#cannot-write-recycle-bin"),
+            "{path}: its own wiki"
+        );
+    }
+
+    std::fs::create_dir(&bin).unwrap();
+    let health = send(&app, "GET", "/api/v5/health", None).await;
+    assert!(
+        health_issue(&health.body, "RecyclingBinCheck").is_none(),
+        "a writable bin is fine: {}",
+        health.body
+    );
+    let probes: Vec<_> = std::fs::read_dir(&bin).unwrap().collect();
+    assert!(probes.is_empty(), "the probe file is removed: {probes:?}");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn system_and_calendar_reads_match_the_spec(pool: PgPool) {
     let spec = Spec::load();
