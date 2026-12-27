@@ -613,7 +613,12 @@ file updates its line here. Decision numbers (`D186`) point into
     `disk_scan`, `manual_import`, `naming`, `metadata`, `history`,
     `wanted`, `calendar`, `health`, `connections`, `import_lists`,
     `settings`, `system` and `backup`.
-    `tests/api_v3.rs`: the same for Radarr's `/api/v3` (D101);
+    `tests/api_v3/`: the same for Radarr's `/api/v3` (D101), one binary:
+    `main.rs` holds `ROUTES`, the two route checks and the shared
+    helpers, and a module per area (`system`, `settings`, `movies`,
+    `profiles`, `providers`, `import_lists`, `metadata`, `files`,
+    `downloads_import`, `manual_import`, `collections`, `calendar`,
+    `search`) holds its tests;
     `tests/api_v1.rs` for Lidarr's `/api/v1` (D177).
   - The test binaries build their app with `denkeeper-test-support`'s
     `TestApp` (none writes an `AppState` itself), send API and page
