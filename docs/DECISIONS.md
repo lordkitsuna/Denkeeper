@@ -4598,6 +4598,11 @@ owner's choices:
 - No test calls MusicBrainz, the Cover Art Archive, fanart.tv,
   TheAudioDB, AcoustID or Last.fm: each gets a fake under
   `tests/support`.
+- **The sub-steps** below (19b1 to 19l3) are the rules each part of
+  step 19 settled, where Lidarr is followed and where not. HISTORY.md's
+  entries 19a to 19l4 log what each part built and tested; the pages
+  of 19h5e4 (Settings > Music > Naming), 19i11b (the music's Wanted
+  lists) and 19l4 (Import from Lidarr) are described there only.
 - **The third library (19b1)**: `Library::Music`, stored as `music` in
   every per-library table (migration 77). Until a part builds music's
   side, its arm gives nothing (no events, no delay profiles, no auto
@@ -5192,9 +5197,6 @@ owner's choices:
   has none). `/{id}` is the album with its artist. `CutoffUnmetAlbumSearch`
   searches the monitored ones not in the queue as the missing search
   does, its `artistId` ignored as Lidarr's.
-- **Settings > Music > Naming (19h5e4)**: the movies' naming page
-  (D152) over `/api/v1/config/naming`, with Lidarr's colon replacement
-  numbers and its three formats; an empty example shows as none.
 - **Renaming track files (19h6a)**: Lidarr's `RenameTrackFileService`.
   A file's place comes from the same builder as an import's
   (`track_naming.rs`), over the release its first track belongs to;
@@ -5543,12 +5545,6 @@ owner's choices:
   and not downloading, monitored or not, as Lidarr's
   `createMissingAlbumIdsSelector`. A Music iCal feed button beside the
   others.
-- **The music's Wanted lists (19i11b):** their own pages
-  (`/wanted/music/...`), as the movies' are, with Lidarr's visible
-  columns (artist, album, type, release date), its Search All
-  (`MissingAlbumSearch`, `CutoffUnmetAlbumSearch`), row searches and
-  Search / (Un)monitor Selected; Episodes / Movies / Music buttons on
-  every list.
 - **Writing audio tags (19j1):** with `lofty`, where Lidarr uses
   TagLib. Each format's own tag (ID3v2 for MP3, AAC, AIFF and WAV;
   Vorbis comments for FLAC, Opus, Ogg Vorbis and Speex; MP4's ilst;
@@ -5711,13 +5707,6 @@ owner's choices:
   indexer names its copy and stays enabled; only one whose indexer
   didn't come is added disabled. Lidarr's history and blocklist are
   still not imported (counted in the report), as the other imports'.
-- **Import from Lidarr (19l4):** Settings > Import from Lidarr at
-  `/settings/music/import`, the Radarr page's form and live report for
-  `ImportLidarr` (`path`, `dryRun`; long running), registered with the
-  MusicBrainz client the music's refreshes use. The page says it needs
-  MusicBrainz reachable rather than a TMDB key. The import stays
-  checked only against the derived schema until the owner's own
-  `lidarr.db` comes.
 
 - Amended by D205: a music import keeps the files it replaces until the
   new ones are in.

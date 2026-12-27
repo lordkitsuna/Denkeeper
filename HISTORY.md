@@ -2776,6 +2776,11 @@ Lidarr's examples), linked from Settings > Music. Tests: ui's
 `music_naming_is_shown_with_examples_and_saved` (defaults and examples,
 an empty format refused, a save read back through the API).
 
+**Settings > Music > Naming (19h5e4)** (moved from D177): the movies'
+naming page (D152) over `/api/v1/config/naming`, with Lidarr's colon
+replacement numbers and its three formats; an empty example shows as
+none.
+
 ## 2026-12-21: 19h6a, renaming track files
 D177. `music_import/track_naming.rs` (a stored or imported file's place,
 now used by the import too), `music_import/track_rename.rs` (previews,
@@ -3045,6 +3050,13 @@ on the episodes' and movies' lists. Test: ui
 `an_artist_is_looked_up_and_added_through_the_music_pages` (the Wanted
 part).
 
+**The music's Wanted lists (19i11b)** (moved from D177): their own
+pages (`/wanted/music/...`), as the movies' are, with Lidarr's visible
+columns (artist, album, type, release date), its Search All
+(`MissingAlbumSearch`, `CutoffUnmetAlbumSearch`), row searches and
+Search / (Un)monitor Selected; Episodes / Movies / Music buttons on
+every list.
+
 ## 2026-12-22: 19j1, writing a file's tags
 D177. `music_import/audio_tag_write.rs`: `write_audio_tag` (each
 format's tag split into `lofty`'s common one, set, merged back, then
@@ -3189,6 +3201,14 @@ Tests: `tests/ui.rs`'s `the_lidarr_import_page_queues_its_own_command`,
 `tests/lidarr_import.rs`'s
 `the_lidarr_import_command_reports_as_its_message`. Step 19l, and with
 it step 19, is done.
+
+**Import from Lidarr (19l4)** (moved from D177): Settings > Import from
+Lidarr at `/settings/music/import`, the Radarr page's form and live
+report for `ImportLidarr` (`path`, `dryRun`; long running), registered
+with the MusicBrainz client the music's refreshes use. The page says it
+needs MusicBrainz reachable rather than a TMDB key. The import stays
+checked only against the derived schema until the owner's own
+`lidarr.db` comes.
 
 ## 2026-12-22: Dry run mode
 D178. Migration 100: `host_settings.dry_run`, `planned_actions`
