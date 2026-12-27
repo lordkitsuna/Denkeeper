@@ -22,6 +22,8 @@ use crate::config_file;
 const STAGING_FOLDER: &str = "denkeeper-restore";
 /// The end of an uploaded backup's name in the staging folder.
 const UPLOAD_SUFFIX: &str = ".upload~";
+/// The end of what [`stage`] writes before putting it in place.
+const PARTIAL_SUFFIX: &str = ".partial~";
 
 /// What psql gets before `pg_restore`'s script (see [`restore_dump`]).
 /// `DROP SCHEMA` needs every object's lock, and another session holding
@@ -162,13 +164,15 @@ pub fn stage(
     stage_alone(zip, staging, config_target, setup)
 }
 
-/// [`stage`], [`RESTORING`] held.
+/// [`stage`], [`RESTORING`] held: what a restore cut short left is put
+/// in order first ([`recover`]).
 fn stage_alone(
     zip: &Path,
     staging: &Path,
     config_target: Option<&Path>,
     setup: &RestoreSetup,
 ) -> Result<Staged, RestoreError> {
+    recover(staging, config_target);
     let not_backup = |detail: String| RestoreError::NotBackup(detail);
     let file =
         File::open(zip).map_err(|error| RestoreError::Io(zip.display().to_string(), error))?;
@@ -258,9 +262,13 @@ impl Partials {
     /// one can't be put in place, and is removed when it is, even by a
     /// restore without a dump, so the next start applies what was
     /// restored last.
+    ///
+    /// A failure puts the earlier dump back before the partial files go,
+    /// so a crash between the two still reads as a restore that didn't
+    /// finish ([`recover`]).
     fn commit(self, staging: &Path) -> Result<Staged, RestoreError> {
         let staged_dump = staging.join(DUMP_NAME);
-        let earlier = staging.join(format!("{DUMP_NAME}.earlier~"));
+        let earlier = earlier_dump(staging);
         let had_earlier = match fs::rename(&staged_dump, &earlier) {
             Ok(()) => true,
             Err(error) if error.kind() == io::ErrorKind::NotFound => false,
@@ -277,18 +285,18 @@ impl Partials {
         if let Some(partial) = &self.dump
             && let Err(error) = fs::rename(partial, &staged_dump)
         {
-            self.discard();
             put_back();
+            self.discard();
             return Err(RestoreError::Io(staged_dump.display().to_string(), error));
         }
         if let Some((partial, target)) = &self.config
             && let Err(error) = fs::rename(partial, target)
         {
-            self.discard();
             if self.dump.is_some() {
                 let _ = fs::remove_file(&staged_dump);
             }
             put_back();
+            self.discard();
             return Err(RestoreError::Io(target.display().to_string(), error));
         }
         if had_earlier && let Err(error) = fs::remove_file(&earlier) {
@@ -299,6 +307,78 @@ impl Partials {
             database: self.dump.is_some(),
         })
     }
+}
+
+/// Where [`Partials::commit`] sets aside the dump staged before.
+fn earlier_dump(staging: &Path) -> PathBuf {
+    staging.join(format!("{DUMP_NAME}.earlier~"))
+}
+
+/// Where [`stage`] writes the config file before putting it in place.
+fn config_partial(target: &Path) -> PathBuf {
+    target.with_extension(format!("toml{PARTIAL_SUFFIX}"))
+}
+
+/// Blocking: puts `staging` in order after a restore cut short (a crash
+/// or a power cut while [`stage`] ran). A dump that [`Partials::commit`]
+/// set aside comes back when that restore hadn't finished, and goes when
+/// it had (the last restore wins). It had finished once nothing it wrote
+/// is left beside where it goes: the commit puts the dump, then the config
+/// file, in place before it removes the set-aside dump, and a failure puts
+/// that dump back before removing the partial files. Then the partial
+/// files go. Only while no restore stages: under [`RESTORING`], or at
+/// start.
+fn recover(staging: &Path, config_target: Option<&Path>) {
+    let earlier = earlier_dump(staging);
+    let partial_config = config_target.map(config_partial);
+    if earlier.is_file() {
+        let unfinished = staging
+            .join(format!("{DUMP_NAME}{PARTIAL_SUFFIX}"))
+            .exists()
+            || partial_config.as_deref().is_some_and(Path::exists);
+        let recovered = if unfinished {
+            fs::rename(&earlier, staging.join(DUMP_NAME))
+        } else {
+            fs::remove_file(&earlier)
+        };
+        match recovered {
+            Ok(()) if unfinished => {
+                tracing::warn!(
+                    "a restore was cut short; the dump staged before it is staged again"
+                );
+            }
+            Ok(()) => tracing::info!("a restore was cut short after it was in place; it stays"),
+            Err(error) => tracing::warn!(%error, "could not recover a restore cut short"),
+        }
+    }
+    remove_ending(staging, PARTIAL_SUFFIX);
+    if let Some(partial) = partial_config
+        && let Err(error) = fs::remove_file(&partial)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "could not remove a partial config file");
+    }
+}
+
+/// Blocking: removes the files in `folder` whose names end in `suffix`.
+fn remove_ending(folder: &Path, suffix: &str) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().ends_with(suffix)
+            && let Err(error) = fs::remove_file(entry.path())
+        {
+            tracing::warn!(%error, file = %entry.path().display(), "could not remove a leftover file");
+        }
+    }
+}
+
+/// Blocking: [`recover`] at start, when nothing stages or uploads yet, so
+/// uploads cut short go too.
+fn tidy_at_start(staging: &Path, config_target: Option<&Path>) {
+    recover(staging, config_target);
+    remove_ending(staging, UPLOAD_SUFFIX);
 }
 
 /// Writes the backup's dump and config file beside where they go, each
@@ -319,7 +399,7 @@ fn write_partials(
     };
     if let Some(index) = entries.dump {
         fs::create_dir_all(staging).map_err(io_error(staging))?;
-        let partial = staging.join(format!("{DUMP_NAME}.partial~"));
+        let partial = staging.join(format!("{DUMP_NAME}{PARTIAL_SUFFIX}"));
         let mut entry = archive.by_index(index).map_err(not_backup)?;
         let mut out = backup::private_file(&partial).map_err(io_error(&partial))?;
         partials.dump = Some(partial.clone());
@@ -336,7 +416,7 @@ fn write_partials(
             .map_err(not_backup)?
             .read_to_end(&mut text)
             .map_err(io_error(target))?;
-        let partial = target.with_extension("toml.partial~");
+        let partial = config_partial(target);
         let mut out = backup::private_file(&partial).map_err(io_error(&partial))?;
         partials.config = Some((partial.clone(), target.to_path_buf()));
         out.write_all(&text)
@@ -471,10 +551,14 @@ fn postgres_version(text: &str) -> Option<(u32, u32)> {
 /// it was, the dump is renamed `.failed` so it isn't tried again, and the
 /// health check says why until the next start.
 ///
+/// First the staging folder is put in order (`tidy_at_start`): a
+/// restore cut short is undone or finished, and partial files and uploads
+/// left behind go.
+///
 /// Not in dry run mode (D178): a dump staged before it was turned on
-/// waits until it's off, and the health check says so (D181). The choice
-/// is read as the schema stands, before the migrations; a schema without
-/// it has dry run off.
+/// waits until it's off, and the health check says so (D181); the staging
+/// folder isn't touched. The choice is read as the schema stands, before
+/// the migrations; a schema without it has dry run off.
 pub async fn apply_staged(pool: denkeeper_db::sqlx::PgPool) {
     let Some(setup) = SETUP.get().cloned() else {
         return;
@@ -496,7 +580,12 @@ pub async fn apply_staged(pool: denkeeper_db::sqlx::PgPool) {
         }
         return;
     }
-    let applied = tokio::task::spawn_blocking(move || apply_from(&staging, &setup)).await;
+    let config = config_file::path();
+    let applied = tokio::task::spawn_blocking(move || {
+        tidy_at_start(&staging, config.as_deref());
+        apply_from(&staging, &setup)
+    })
+    .await;
     let failure = match applied {
         Ok(Ok(false)) => return,
         Ok(Ok(true)) => None,
@@ -978,6 +1067,113 @@ mod tests {
                 && !one.to_string_lossy().ends_with(".partial~"),
             "in the staging folder, never taken for a partial file: {one:?}"
         );
+    }
+
+    /// What `Partials::commit` leaves when it's cut short at each step,
+    /// and what the next restore or start makes of it.
+    #[test]
+    fn a_restore_cut_short_is_undone_or_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let staging = folder.path().join(STAGING_FOLDER);
+        fs::create_dir_all(&staging).unwrap();
+        let config = folder.path().join("denkeeper.toml");
+        let staged = staging.join(DUMP_NAME);
+        let earlier = earlier_dump(&staging);
+        let dump_partial = staging.join(format!("{DUMP_NAME}{PARTIAL_SUFFIX}"));
+        let partial_config = config_partial(&config);
+        let staged_text = || fs::read_to_string(&staged).unwrap();
+
+        // Before the new dump was in place: the one staged before comes back.
+        fs::write(&earlier, "earlier").unwrap();
+        fs::write(&dump_partial, "new").unwrap();
+        fs::write(&partial_config, "new config").unwrap();
+        recover(&staging, Some(&config));
+        assert_eq!(staged_text(), "earlier", "the dump staged before is back");
+        assert_eq!(names(&staging), [DUMP_NAME], "nothing else is left");
+        assert!(!partial_config.exists(), "the partial config is gone");
+
+        // The new dump in place, not the config file: undone as well.
+        fs::rename(&staged, &earlier).unwrap();
+        fs::write(&staged, "new").unwrap();
+        fs::write(&partial_config, "new config").unwrap();
+        recover(&staging, Some(&config));
+        assert_eq!(staged_text(), "earlier", "a half restore is undone");
+        assert_eq!(names(&staging), [DUMP_NAME], "nothing else is left");
+        assert!(!partial_config.exists(), "the partial config is gone");
+
+        // Both in place: the restore had finished, and it stays.
+        fs::rename(&staged, &earlier).unwrap();
+        fs::write(&staged, "new").unwrap();
+        recover(&staging, Some(&config));
+        assert_eq!(staged_text(), "new", "the last restore is kept");
+        assert_eq!(names(&staging), [DUMP_NAME], "the set-aside dump goes");
+
+        // A restore of only a config file, before and after it was in place.
+        fs::rename(&staged, &earlier).unwrap();
+        fs::write(&partial_config, "new config").unwrap();
+        recover(&staging, Some(&config));
+        assert_eq!(staged_text(), "new", "before: the staged dump is back");
+        fs::rename(&staged, &earlier).unwrap();
+        recover(&staging, Some(&config));
+        assert!(
+            names(&staging).is_empty(),
+            "after: no dump of another backup stays staged: {:?}",
+            names(&staging)
+        );
+    }
+
+    #[test]
+    fn leftovers_go_before_a_restore_and_at_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let staging = folder.path().join(STAGING_FOLDER);
+        fs::create_dir_all(&staging).unwrap();
+        let upload = upload_file(&staging);
+        let upload_name = upload.file_name().unwrap().to_string_lossy().into_owned();
+        let failed = format!("{DUMP_NAME}.failed");
+        for name in [DUMP_NAME, failed.as_str(), "denkeeper.dump.partial~"] {
+            fs::write(staging.join(name), name).unwrap();
+        }
+        fs::write(&upload, "zip").unwrap();
+        // Before a restore an upload may be on its way: it stays.
+        recover(&staging, None);
+        let mut kept = vec![upload_name, DUMP_NAME.to_owned(), failed.clone()];
+        kept.sort();
+        assert_eq!(names(&staging), kept, "only the partial dump goes");
+        tidy_at_start(&staging, None);
+        assert_eq!(
+            names(&staging),
+            [DUMP_NAME.to_owned(), failed],
+            "at start an upload cut short goes too"
+        );
+        assert_eq!(
+            fs::read_to_string(staging.join(DUMP_NAME)).unwrap(),
+            DUMP_NAME,
+            "the staged dump is untouched"
+        );
+        // A folder not there yet is fine.
+        tidy_at_start(&folder.path().join("missing"), None);
+    }
+
+    #[test]
+    fn a_restore_recovers_one_cut_short_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let setup = listing_setup(folder.path());
+        let staging = folder.path().join(STAGING_FOLDER);
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(earlier_dump(&staging), "earlier").unwrap();
+        fs::write(staging.join(format!("{DUMP_NAME}{PARTIAL_SUFFIX}")), "new").unwrap();
+        fs::write(folder.path().join("plain.zip"), b"not a zip").unwrap();
+        let refused = stage(&folder.path().join("plain.zip"), &staging, None, &setup).unwrap_err();
+        assert!(
+            matches!(refused, RestoreError::NotBackup(_)),
+            "not a backup: {refused}"
+        );
+        assert_eq!(
+            fs::read_to_string(staging.join(DUMP_NAME)).unwrap(),
+            "earlier",
+            "the dump staged before the cut-short restore is staged again"
+        );
+        assert_eq!(names(&staging), [DUMP_NAME], "nothing else is left");
     }
 
     #[test]
