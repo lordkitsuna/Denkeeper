@@ -1348,6 +1348,22 @@ async fn music_root_folders_carry_lidarrs_settings(pool: PgPool) {
     );
     assert_eq!(created.body["accessible"], true);
 
+    // A root folder's default tag holds the tag in use, as Lidarr's
+    // `TagDetails.InUse` counts root folders.
+    let refused = send(&app, "DELETE", &format!("/api/v1/tag/{tag}"), None).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::CONFLICT,
+        "a root folder's default tag can't be deleted: {}",
+        refused.body
+    );
+    let kept = send(&app, "GET", &format!("/api/v1/rootfolder/{id}"), None).await;
+    assert_eq!(
+        kept.body["defaultTags"],
+        json!([tag]),
+        "the refused delete left the folder's tags"
+    );
+
     let again = send(
         &app,
         "POST",
