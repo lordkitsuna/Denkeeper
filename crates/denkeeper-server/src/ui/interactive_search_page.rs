@@ -22,7 +22,7 @@ use crate::client_info::ClientInfo;
 use crate::movie_search::movie_decision::prioritize_movies;
 use crate::movie_search::movie_grab::{self, MovieGrabRequest, is_recent_movie};
 use crate::movie_search::movie_release_search::{load_movie_version, search_movie};
-use crate::search::grab::{GrabError, GrabRequest, ReleaseSource};
+use crate::search::grab::{GrabError, GrabRequest, RECENT_EPISODE_WINDOW, ReleaseSource};
 use crate::search::release_search::{
     ReleaseDecision, SearchTarget, interactive_search_for, interactive_search_text,
 };
@@ -871,7 +871,7 @@ pub async fn grab_series_version(
         )
             .into_response();
     }
-    let recent_since = Utc::now() - chrono::Duration::days(14);
+    let recent_since = Utc::now() - RECENT_EPISODE_WINDOW;
     let series_tags = match denkeeper_db::library::series_search_info(&ui.pool, series_id).await {
         Ok(info) => info.map(|info| info.tags).unwrap_or_default(),
         Err(error) => return page_frame::server_error(&error),

@@ -22,8 +22,8 @@ use crate::ui::ui_state::UiState;
 
 const PATH: &str = "/activity/cleanup";
 
-/// Items on a page of the list.
-const PAGE_SIZE: usize = 50;
+/// Items on a page of the list: [`page_frame::PAGE_SIZE`], as an index.
+const PAGE_SIZE: usize = page_frame::PAGE_SIZE as usize;
 
 /// Rows the confirmation shows; it removes all it was given, and says how
 /// many more there are.

@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use denkeeper_db::client_settings::IndexerSettings;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
 use denkeeper_db::downloads::{self, TrackedDownload};
@@ -20,7 +20,7 @@ use denkeeper_indexers::ReleaseInfo;
 use denkeeper_matching::library::SeriesIdentity;
 use serde::Deserialize;
 
-use crate::search::grab::{GrabError, GrabRequest, ReleaseSource, grab};
+use crate::search::grab::{GrabError, GrabRequest, RECENT_EPISODE_WINDOW, ReleaseSource, grab};
 use crate::search::release_search::{
     DecisionContext, DecisionOrder, ReleaseDecision, Search, SearchMemos, Source, decide, dedupe,
     episode_searches, memos_for, prioritize, run_search, search_indexers, season_searches,
@@ -61,7 +61,7 @@ pub async fn grab_for_version(
     prioritize(&mut decisions, order);
     let mut taken: HashSet<i32> = HashSet::new();
     let mut grabs = 0;
-    let two_weeks_ago = Utc::now() - Duration::days(14);
+    let two_weeks_ago = Utc::now() - RECENT_EPISODE_WINDOW;
     for decision in decisions {
         if decision.episode_ids.iter().any(|id| taken.contains(id)) {
             continue;

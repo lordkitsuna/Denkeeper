@@ -164,15 +164,13 @@ pub fn common_folder(paths: &[String]) -> Option<String> {
 }
 
 fn movie(row: MovieForNotice) -> NoticeMovie {
-    // Radarr's `PhysicalReleaseDate()`: the physical release, else 90
-    // days after the cinema one, else `DateTime.MaxValue`.
-    let release_date = row
-        .physical_release
-        .or_else(|| row.in_cinemas.map(|date| date + chrono::Duration::days(90)))
-        .map_or_else(
-            || "9999-12-31".to_owned(),
-            |date| date.format("%Y-%m-%d").to_string(),
-        );
+    // Radarr's `PhysicalReleaseDate()`, else `DateTime.MaxValue`.
+    let release_date =
+        denkeeper_metadata::physical_release_date(row.physical_release, row.in_cinemas)
+            .map_or_else(
+                || "9999-12-31".to_owned(),
+                |date| date.format("%Y-%m-%d").to_string(),
+            );
     let language = row
         .original_language
         .as_deref()

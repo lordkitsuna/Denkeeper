@@ -7,6 +7,7 @@
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::client_settings::IndexerSettings;
 use denkeeper_db::profiles::DelayProfile;
+use denkeeper_metadata::RELEASE_AFTER_CINEMAS;
 use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::quality::QualityModel;
 use denkeeper_profiles::quality_profile::QualityProfile;
@@ -88,7 +89,7 @@ impl MovieFacts {
             _ => match (self.physical_release, self.digital_release) {
                 (Some(physical), Some(digital)) => Some(physical.min(digital)),
                 (Some(date), None) | (None, Some(date)) => Some(date),
-                (None, None) => self.in_cinemas.map(|date| date + Duration::days(90)),
+                (None, None) => self.in_cinemas.map(|date| date + RELEASE_AFTER_CINEMAS),
             },
         };
         date.is_some_and(|date| now >= date + Duration::days(i64::from(delay)))

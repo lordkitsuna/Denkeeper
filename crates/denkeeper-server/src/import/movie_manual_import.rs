@@ -206,7 +206,7 @@ impl<'a> MovieManualImport<'a> {
                 .map(str::to_owned)
                 .collect(),
             minimum_free_space: (!media.skip_free_space_check_when_importing)
-                .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),
+                .then(|| crate::media_settings::minimum_free_space_bytes(&media)),
             propers: crate::media_settings::propers(&media),
             copy_using_hardlinks: media.copy_using_hardlinks,
             hardlinks_only: crate::media_settings::hardlinks_only(pool).await?,

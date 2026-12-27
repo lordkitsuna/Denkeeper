@@ -10,6 +10,9 @@ use crate::ui::assets;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
+/// Rows on a page of the UI's paged lists.
+pub const PAGE_SIZE: i32 = 50;
+
 /// A sidebar section, as upstream's `PageSidebar` (paths without the URL
 /// base).
 struct NavSection {

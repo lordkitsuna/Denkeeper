@@ -78,7 +78,7 @@ pub(crate) async fn import_settings(pool: &PgPool) -> Result<MusicImportSettings
         fingerprinting: acoustid_client().map(|client| Fingerprinting { client, allow }),
         propers: crate::media_settings::propers(&media),
         minimum_free_space: (!media.skip_free_space_check_when_importing)
-            .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),
+            .then(|| crate::media_settings::minimum_free_space_bytes(&media)),
         working_folders,
     })
 }

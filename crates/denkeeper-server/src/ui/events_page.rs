@@ -13,11 +13,9 @@ use serde_json::json;
 
 use crate::client_info::ClientInfo;
 use crate::ui::activity_pages::Pager;
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PAGE_SIZE, PageFrame};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
-
-const PAGE_SIZE: i32 = 50;
 
 /// Upstream's filter menu: `(key, label)`; the key is `/api/v5/log`'s
 /// `level`, which shows that level and the ones above it.

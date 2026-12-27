@@ -2,7 +2,7 @@
 //! TMDB's own movie details (Radarr asks its own metadata server, which
 //! reads TMDB), the movie lookup and the movie refresh.
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, TimeZone, Utc};
 use denkeeper_db::movies::{self, MovieMetadata, MovieTranslation, NewMovieCredit};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
@@ -228,6 +228,20 @@ fn translations(details: &MovieDetails) -> Vec<MovieTranslation> {
         .collect()
 }
 
+/// How long after its cinema release Radarr takes a movie with neither a
+/// physical nor a digital release date to be released.
+pub const RELEASE_AFTER_CINEMAS: TimeDelta = TimeDelta::days(90);
+
+/// Radarr's `PhysicalReleaseDate()`: the physical release, else
+/// [`RELEASE_AFTER_CINEMAS`] after the cinema one.
+#[must_use]
+pub fn physical_release_date(
+    physical: Option<DateTime<Utc>>,
+    in_cinemas: Option<DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    physical.or_else(|| in_cinemas.map(|date| date + RELEASE_AFTER_CINEMAS))
+}
+
 /// Upstream's status rule (`MapMovie`).
 fn status(
     in_cinemas: Option<DateTime<Utc>>,
@@ -240,7 +254,7 @@ fn status(
         && now > cinemas
     {
         status = "inCinemas";
-        if physical.is_none() && digital.is_none() && now > cinemas + chrono::Duration::days(90) {
+        if physical.is_none() && digital.is_none() && now > cinemas + RELEASE_AFTER_CINEMAS {
             status = "released";
         }
     }

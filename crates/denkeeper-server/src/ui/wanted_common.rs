@@ -16,12 +16,10 @@ use crate::ui::activity_pages::{Pager, SortHeader, sort_headers};
 use crate::ui::form::{field, posted};
 use crate::ui::movie_wanted_pages;
 use crate::ui::music_wanted_pages;
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PAGE_SIZE, PageFrame};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 use crate::ui::wanted_pages;
-
-const PAGE_SIZE: i32 = 50;
 
 /// One of a library's two Wanted lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

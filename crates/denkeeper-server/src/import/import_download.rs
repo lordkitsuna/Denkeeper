@@ -318,7 +318,7 @@ pub async fn import_download(
         let media = crate::media_settings::media_management(pool).await?;
         let context = ImportContext {
             minimum_free_space: (!media.skip_free_space_check_when_importing)
-                .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),
+                .then(|| crate::media_settings::minimum_free_space_bytes(&media)),
             working_folders: &working_folders,
             judge: &judge,
             files: &stored,

@@ -125,6 +125,12 @@ pub fn propers(settings: &MediaManagementSettingsResource) -> ProperDownloadType
     }
 }
 
+/// `minimumFreeSpaceWhenImporting` in bytes; the setting is in MiB.
+#[must_use]
+pub fn minimum_free_space_bytes(settings: &MediaManagementSettingsResource) -> i64 {
+    i64::from(settings.minimum_free_space_when_importing) * 1024 * 1024
+}
+
 /// Upstream's `SeasonPackUpgradeType` with its threshold: when a season
 /// pack may replace files already there (D94).
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use chrono::TimeDelta;
 use denkeeper_db::blocklist::NewBlocklist;
 use denkeeper_db::downloads::{self, DownloadClientRow, Grab};
 use denkeeper_db::history::NewHistory;
@@ -28,6 +29,10 @@ use crate::client_cache;
 use crate::import::rejected_files;
 use crate::notifications::notice_builder;
 use crate::search::release_search::ReleaseDecision;
+
+/// How recently an episode aired to use the client's recent priority
+/// (upstream's `IsRecentEpisode`: the last 14 days).
+pub const RECENT_EPISODE_WINDOW: TimeDelta = TimeDelta::days(14);
 
 /// What to grab and what it holds.
 #[derive(Debug, Clone)]

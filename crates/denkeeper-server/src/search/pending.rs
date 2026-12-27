@@ -440,7 +440,7 @@ impl From<sqlx::Error> for GrabNowError {
 pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), GrabNowError> {
     use std::collections::HashMap;
 
-    use crate::search::grab::{GrabRequest, ReleaseSource, grab};
+    use crate::search::grab::{GrabRequest, RECENT_EPISODE_WINDOW, ReleaseSource, grab};
     use crate::search::release_search::{DecisionContext, decide};
     use crate::search::release_specs::Mode;
 
@@ -486,7 +486,7 @@ pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), Gra
         indexer_settings: denkeeper_db::client_settings::indexer_settings(pool).await?,
     };
     let decision = decide(&context, source, release);
-    let two_weeks_ago = Utc::now() - chrono::Duration::days(14);
+    let two_weeks_ago = Utc::now() - RECENT_EPISODE_WINDOW;
     let recent = pending.episode_ids.iter().any(|id| {
         judge
             .episodes

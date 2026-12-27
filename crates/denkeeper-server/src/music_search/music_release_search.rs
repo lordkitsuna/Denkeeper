@@ -213,7 +213,7 @@ pub async fn load_artist_in(
                 .flatten();
         available.map(|available| FreeSpace {
             available,
-            minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
+            minimum: crate::media_settings::minimum_free_space_bytes(media),
         })
     };
     let albums: Vec<AlbumMatchRow> = music::artist_album_matches(pool, artist_id)

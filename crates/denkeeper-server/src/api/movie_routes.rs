@@ -6,7 +6,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use denkeeper_api::{
     AlternativeTitleResource, MovieCollectionResource, MovieRequest, MovieResource,
     MovieStatisticsResource, parse_minimum_availability,
@@ -15,7 +15,7 @@ use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieFileRow, MovieRow};
 use denkeeper_db::sqlx::PgPool;
-use denkeeper_metadata::MovieCandidate;
+use denkeeper_metadata::{MovieCandidate, RELEASE_AFTER_CINEMAS};
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
 use denkeeper_parser::language::{IsoLanguage, Language};
 use denkeeper_parser::movie_language::MovieLanguage;
@@ -283,7 +283,7 @@ fn release_date(
     if digital.is_some() || physical.is_some() {
         return [digital, physical].into_iter().flatten().min();
     }
-    in_cinemas.map(|date| date + Duration::days(90))
+    in_cinemas.map(|date| date + RELEASE_AFTER_CINEMAS)
 }
 
 /// Upstream's `Movie.IsAvailable()` (no delay).
@@ -302,7 +302,7 @@ fn is_available(
     } else if physical.is_some() || digital.is_some() {
         [physical, digital].into_iter().flatten().min()
     } else {
-        in_cinemas.map(|date| date + Duration::days(90))
+        in_cinemas.map(|date| date + RELEASE_AFTER_CINEMAS)
     };
     from.is_some_and(|from| now >= from)
 }

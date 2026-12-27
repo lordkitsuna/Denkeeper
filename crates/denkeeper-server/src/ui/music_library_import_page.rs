@@ -33,8 +33,9 @@ use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
 const PATH: &str = "/music/libraryimport";
-/// Albums per page.
-const PAGE_SIZE: i64 = 50;
+/// Albums per page: [`page_frame::PAGE_SIZE`], as the albums' query
+/// takes it.
+const PAGE_SIZE: i64 = page_frame::PAGE_SIZE as i64;
 
 /// The status filter: its query value, label and the statuses it shows
 /// (all of them when empty).

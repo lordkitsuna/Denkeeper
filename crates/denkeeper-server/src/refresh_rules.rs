@@ -47,10 +47,10 @@ pub fn should_refresh_movie(movie: &MovieRow, now: DateTime<Utc>) -> bool {
     }
     match movie.status.as_str() {
         "announced" | "inCinemas" => true,
-        "released" => movie
-            .physical_release
-            .or_else(|| movie.in_cinemas.map(|date| date + TimeDelta::days(90)))
-            .is_some_and(|physical| physical >= now - TimeDelta::days(30)),
+        "released" => {
+            denkeeper_metadata::physical_release_date(movie.physical_release, movie.in_cinemas)
+                .is_some_and(|physical| physical >= now - TimeDelta::days(30))
+        }
         _ => false,
     }
 }

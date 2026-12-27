@@ -16,11 +16,9 @@ use serde_json::{Value, json};
 use crate::client_info::ClientInfo;
 use crate::ui::form::{field, posted};
 use crate::ui::format::format_bytes;
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PAGE_SIZE, PageFrame};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
-
-const PAGE_SIZE: i32 = 50;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -327,7 +327,7 @@ impl MovieBase {
             .flatten();
             available.map(|available| FreeSpace {
                 available,
-                minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
+                minimum: crate::media_settings::minimum_free_space_bytes(media),
             })
         };
         let blocklist = movies::movie_blocklist_of(pool, movie_id).await?;

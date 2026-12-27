@@ -21,7 +21,8 @@ use crate::ui::page_frame::PageFrame;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
-const PAGE_SIZE: i64 = 50;
+/// [`page_frame::PAGE_SIZE`] as the planned actions' query takes it.
+const PAGE_SIZE: i64 = page_frame::PAGE_SIZE as i64;
 
 /// One planned action as the table shows it.
 pub struct PlannedRow {

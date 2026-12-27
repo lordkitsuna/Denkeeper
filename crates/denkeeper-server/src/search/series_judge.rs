@@ -288,7 +288,7 @@ impl SeriesJudge {
             .flatten();
             available.map(|available| crate::search::release_specs::FreeSpace {
                 available,
-                minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
+                minimum: crate::media_settings::minimum_free_space_bytes(&media),
             })
         } else {
             None

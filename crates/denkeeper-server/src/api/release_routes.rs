@@ -22,17 +22,13 @@ use crate::api::api_state::ApiState;
 use crate::api::body::read_body;
 use crate::api::history_routes::season_history;
 use crate::api::query::Query;
-use crate::search::grab::{GrabError, GrabRequest, ReleaseSource, grab};
+use crate::search::grab::{GrabError, GrabRequest, RECENT_EPISODE_WINDOW, ReleaseSource, grab};
 use crate::search::profile_specs::file_quality;
 use crate::search::release_comparer::{HistoryRecord, release_grab};
 use crate::search::release_search::{
     ReleaseDecision, SearchError, SearchTarget, interactive_search,
 };
 use crate::search::rss_sync::rss_releases;
-
-/// How recently an episode aired to use the client's recent priority
-/// (upstream's `IsRecentEpisode`).
-const RECENT_DAYS: i64 = 14;
 
 /// Searches for an episode (`episodeId`) or a season (`seriesId` and
 /// `seasonNumber`); without either, upstream's `GetRss`: the feeds judged
@@ -286,7 +282,7 @@ pub async fn grab_release(
             "Episodes must belong to the series".to_owned(),
         ));
     }
-    let recent_since = Utc::now() - chrono::Duration::days(RECENT_DAYS);
+    let recent_since = Utc::now() - RECENT_EPISODE_WINDOW;
     let recent = views
         .iter()
         .any(|view| view.air_date_utc.is_some_and(|aired| aired >= recent_since));

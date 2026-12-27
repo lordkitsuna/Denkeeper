@@ -5,11 +5,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_indexers::DownloadProtocol;
 
-use crate::search::grab::{GrabError, GrabRequest, ReleaseSource, grab};
+use crate::search::grab::{GrabError, GrabRequest, RECENT_EPISODE_WINDOW, ReleaseSource, grab};
 use crate::search::pending;
 use crate::search::release_search::{DecisionOrder, ReleaseDecision, prioritize};
 use crate::search::series_judge::SeriesJudge;
@@ -187,7 +187,7 @@ pub async fn process_decisions(
             Step::Grab => {}
         }
         let protocol = decision.release.protocol;
-        let two_weeks_ago = Utc::now() - Duration::days(14);
+        let two_weeks_ago = Utc::now() - RECENT_EPISODE_WINDOW;
         let recent = decision.episode_ids.iter().any(|id| {
             judge
                 .episodes
