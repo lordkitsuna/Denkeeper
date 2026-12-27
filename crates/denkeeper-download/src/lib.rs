@@ -32,7 +32,9 @@ pub use transmission::Transmission;
 
 pub use download_client::{AddRequest, DownloadClient, DownloadSource, RemoveData, SeedGoal};
 pub use download_client_error::DownloadClientError;
-pub use download_client_item::{ClientFolders, DownloadClientItem, DownloadItemStatus};
+pub use download_client_item::{
+    ClientFolders, DownloadClientItem, DownloadItemStatus, UnknownItemStatus,
+};
 pub use fetch_error::FetchError;
 pub use implementation::{DownloadProtocol, Implementation, find_implementation, implementations};
 pub use movie_settings::{

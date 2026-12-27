@@ -13,7 +13,9 @@ use denkeeper_db::downloads::{
 use denkeeper_db::history::{self, HistoryEntry};
 use denkeeper_db::library;
 use denkeeper_db::sqlx::PgPool;
-use denkeeper_download::{DownloadClient, DownloadClientError, DownloadClientItem};
+use denkeeper_download::{
+    DownloadClient, DownloadClientError, DownloadClientItem, DownloadItemStatus,
+};
 use denkeeper_matching::library::SeriesIdentity;
 use denkeeper_profiles::Library;
 
@@ -370,12 +372,16 @@ pub(crate) async fn remove_imported(
 /// left. A manual import can make a download `imported` before the client
 /// finished it, and a client may call such a download removable (a
 /// stopped torrent under Transmission's global idle limit, a paused
-/// SABnzbd job): removing it would delete its data half downloaded.
+/// SABnzbd job): removing it would delete its data half downloaded. A
+/// stored status no [`DownloadItemStatus`] spells counts as finished.
 fn finished_in_client(view: &ClientView) -> bool {
+    let status = view.client_status.parse::<DownloadItemStatus>();
     view.remaining_size <= 0
         && !matches!(
-            view.client_status.as_str(),
-            "downloading" | "queued" | "paused"
+            status,
+            Ok(DownloadItemStatus::Downloading
+                | DownloadItemStatus::Queued
+                | DownloadItemStatus::Paused)
         )
 }
 
@@ -518,5 +524,48 @@ pub(crate) fn client_view(item: &DownloadClientItem) -> ClientView {
         can_be_removed: item.can_be_removed,
         can_move_files: item.can_move_files,
         has_post_import_category: item.has_post_import_category,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(client_status: &str, remaining_size: i64) -> ClientView {
+        ClientView {
+            download_id: "HASH".to_owned(),
+            title: "Droned.S01E01.1080p".to_owned(),
+            category: None,
+            output_path: "/downloads/Droned.S01E01.1080p".to_owned(),
+            total_size: 1000,
+            remaining_size,
+            remaining_ms: None,
+            seed_ratio: None,
+            client_status: client_status.to_owned(),
+            client_message: None,
+            can_be_removed: true,
+            can_move_files: true,
+            has_post_import_category: false,
+        }
+    }
+
+    #[test]
+    fn only_a_whole_download_the_client_is_done_with_is_finished() {
+        let cases = [
+            ("completed", 0, true),
+            ("warning", 0, true),
+            ("failed", 0, true),
+            ("downloading", 0, false),
+            ("queued", 0, false),
+            ("paused", 0, false),
+            ("completed", 1, false),
+        ];
+        for (status, remaining, finished) in cases {
+            assert_eq!(
+                finished_in_client(&view(status, remaining)),
+                finished,
+                "{status} with {remaining} bytes left"
+            );
+        }
     }
 }

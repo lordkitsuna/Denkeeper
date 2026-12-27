@@ -1,5 +1,6 @@
 //! [`DownloadClientItem`]: one download as the client reports it.
 
+use std::str::FromStr;
 use std::time::{Duration, SystemTime};
 
 /// Upstream's `DownloadClientItem`, without the client info it carries
@@ -64,6 +65,31 @@ impl DownloadItemStatus {
     }
 }
 
+impl FromStr for DownloadItemStatus {
+    type Err = UnknownItemStatus;
+
+    /// The API's spelling, as [`as_str`](Self::as_str) writes it (and
+    /// `tracked_downloads.client_status` stores it).
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        [
+            Self::Queued,
+            Self::Paused,
+            Self::Downloading,
+            Self::Completed,
+            Self::Failed,
+            Self::Warning,
+        ]
+        .into_iter()
+        .find(|status| status.as_str() == text)
+        .ok_or_else(|| UnknownItemStatus(text.to_owned()))
+    }
+}
+
+/// A status no [`DownloadItemStatus`] is spelled as.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown download item status {0:?}")]
+pub struct UnknownItemStatus(pub String);
+
 /// The folders a client keeps Denkeeper's downloads in, as the client sees
 /// them (D15): `completed` only when a directory or category folder is
 /// set, so it holds nothing else.
@@ -79,4 +105,32 @@ pub struct ClientFolders {
     /// Downloads inside `completed` that aren't Denkeeper's (another label
     /// or category): the folder is shared (a D15 health check).
     pub foreign_in_completed: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_reads_back_as_it_is_spelled() {
+        for status in [
+            DownloadItemStatus::Queued,
+            DownloadItemStatus::Paused,
+            DownloadItemStatus::Downloading,
+            DownloadItemStatus::Completed,
+            DownloadItemStatus::Failed,
+            DownloadItemStatus::Warning,
+        ] {
+            assert_eq!(
+                status.as_str().parse::<DownloadItemStatus>(),
+                Ok(status),
+                "{status:?}"
+            );
+        }
+        assert_eq!(
+            "Downloading".parse::<DownloadItemStatus>(),
+            Err(UnknownItemStatus("Downloading".to_owned())),
+            "the API's spelling only"
+        );
+    }
 }
