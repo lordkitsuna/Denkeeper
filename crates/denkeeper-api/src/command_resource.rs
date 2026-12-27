@@ -391,21 +391,33 @@ mod tests {
 
     #[test]
     fn request_without_a_name_is_a_blank_name() {
-        assert!(matches!(
-            CommandRequest::parse(json!({"priority": "normal"})),
-            Err(CommandRequestError::NameBlank(Value::Null))
-        ));
-        assert!(matches!(
-            CommandRequest::parse(json!({"name": "  "})),
-            Err(CommandRequestError::NameBlank(_))
-        ));
-        assert!(matches!(
-            CommandRequest::parse(json!(["name"])),
-            Err(CommandRequestError::Invalid(_))
-        ));
-        assert!(matches!(
-            CommandRequest::parse(json!({"name": "X", "priority": "urgent"})),
-            Err(CommandRequestError::Invalid(_))
-        ));
+        assert!(
+            matches!(
+                CommandRequest::parse(json!({"priority": "normal"})),
+                Err(CommandRequestError::NameBlank(Value::Null))
+            ),
+            "a request without a name is a blank name"
+        );
+        assert!(
+            matches!(
+                CommandRequest::parse(json!({"name": "  "})),
+                Err(CommandRequestError::NameBlank(_))
+            ),
+            "a name of spaces is a blank name"
+        );
+        assert!(
+            matches!(
+                CommandRequest::parse(json!(["name"])),
+                Err(CommandRequestError::Invalid(_))
+            ),
+            "a body that is no object is invalid"
+        );
+        assert!(
+            matches!(
+                CommandRequest::parse(json!({"name": "X", "priority": "urgent"})),
+                Err(CommandRequestError::Invalid(_))
+            ),
+            "an unknown priority is invalid"
+        );
     }
 }

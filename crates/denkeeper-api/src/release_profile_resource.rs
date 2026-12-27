@@ -127,6 +127,9 @@ mod tests {
             indexer_id: 0,
             tags: Vec::new(),
         };
-        assert!(serde_json::to_value(profile).unwrap().get("name").is_none());
+        assert!(
+            serde_json::to_value(profile).unwrap().get("name").is_none(),
+            "a profile without a name leaves the field out"
+        );
     }
 }
