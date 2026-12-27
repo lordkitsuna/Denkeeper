@@ -239,16 +239,6 @@ impl Indexer {
         Ok(self.fetch_rss(Library::Series, None).await?.releases)
     }
 
-    /// Radarr's RSS feed over the movie categories, its first page.
-    pub async fn fetch_recent_movies(&self) -> Result<Vec<ReleaseInfo>, IndexerError> {
-        Ok(self.fetch_rss(Library::Movies, None).await?.releases)
-    }
-
-    /// Lidarr's RSS feed over the music categories (D177), its first page.
-    pub async fn fetch_recent_music(&self) -> Result<Vec<ReleaseInfo>, IndexerError> {
-        Ok(self.fetch_rss(Library::Music, None).await?.releases)
-    }
-
     /// Upstream's `FetchReleases(isRecent)`: `library`'s RSS feed, paged
     /// until a page reaches `mark` (the last sync's newest release), one
     /// page without one (D192), so a sync asks for what is new rather

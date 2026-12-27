@@ -471,19 +471,6 @@ fn split_path(path: &str) -> (Option<&str>, &str) {
     (directory, file)
 }
 
-/// Upstream's `SimplifyTitle`: reversed titles turned around, website tags
-/// and torrent suffixes removed.
-#[must_use]
-pub fn simplify_title(title: &str) -> String {
-    if !validate_before_parsing(title) {
-        return title.to_owned();
-    }
-    let title = unreverse(title);
-    let simple = patterns::WEBSITE_PREFIX.replace(&title);
-    let simple = patterns::WEBSITE_POSTFIX.replace(&simple);
-    patterns::CLEAN_TORRENT_SUFFIX.replace(&simple)
-}
-
 /// The season a folder name stands for (`Season 2`, `S02`, a season pack name).
 #[must_use]
 pub fn parse_season_folder(folder_name: &str) -> Option<i32> {

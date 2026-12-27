@@ -168,13 +168,6 @@ pattern!(
     r"(?<=[._ \[])(?<releasegroup>(Silence|afm72|Panda|Ghost|MONOLITH|Tigole|Joy|ImE|UTR|t3nzin|Anime Time|Project Angel|Hakata Ramen|HONE|Vyndros|SEV|Garshasp|Kappa|Natty|RCVR|SAMPA|YOGI|r00t|EDGE2020|RZeroX)(?=\]|\)))",
     IGNORE_CASE
 );
-pattern!(PUNCTUATION, r"[^\w\s]", Options::NONE);
-pattern!(
-    SPECIAL_EPISODE_WORD,
-    r"\b(part|special|edition|christmas)\b\s?",
-    IGNORE_CASE
-);
-pattern!(DUPLICATE_SPACES, r"\s{2,}", Options::NONE);
 pattern!(REQUEST_INFO, r"\[.+?\]", Options::NONE);
 pattern!(
     COMMON_TAG_CREDIT,
@@ -421,16 +414,6 @@ pub fn remove_brackets_and_contents(album: &str) -> String {
 #[must_use]
 pub fn remove_after_dash(text: &str) -> String {
     AFTER_DASH.replace_all(text, "").trim().to_owned()
-}
-
-/// Upstream's `NormalizeTrackTitle`: `part`, `special`, `edition` and
-/// `christmas` dropped, punctuation as spaces, lowercase.
-#[must_use]
-pub fn normalize_track_title(title: &str) -> String {
-    let title = SPECIAL_EPISODE_WORD.replace_all(title, "");
-    let title = PUNCTUATION.replace_all(&title, " ");
-    let title = DUPLICATE_SPACES.replace_all(&title, " ");
-    title.trim().to_lowercase()
 }
 
 /// Upstream's `ValidateBeforeParsing`.
