@@ -264,7 +264,10 @@ mod tests {
         assert_eq!(view["fileDate"], "albumReleaseDate");
         assert_eq!(view["watchLibraryForChanges"], true);
         assert_eq!(view["allowFingerprinting"], "newFiles");
-        assert!(view.get("episodeTitleRequired").is_none());
+        assert!(
+            view.get("episodeTitleRequired").is_none(),
+            "Sonarr's episode fields are left out of Lidarr's view: {view}"
+        );
 
         let view = radarr_view(json!({"id": 1}), &json!({}), &METADATA);
         assert_eq!(
@@ -282,8 +285,14 @@ mod tests {
             Value::Object(own),
             json!({"musicMetadataSource": "", "writeAudioTags": "sync"})
         );
-        assert!(is_valid_url("https://api.example.org/api/v0.4/"));
-        assert!(!is_valid_url("not a url"));
-        assert!(!is_valid_url(" https://example.org"));
+        assert!(
+            is_valid_url("https://api.example.org/api/v0.4/"),
+            "an https URL with a path is a valid metadata source"
+        );
+        assert!(!is_valid_url("not a url"), "words are no URL");
+        assert!(
+            !is_valid_url(" https://example.org"),
+            "a URL with a leading space is refused"
+        );
     }
 }

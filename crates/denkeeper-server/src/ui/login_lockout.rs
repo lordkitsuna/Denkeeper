@@ -163,7 +163,10 @@ mod tests {
         let start = Instant::now();
         // Five sent at once, none finished: the sixth is refused.
         for _ in 0..5 {
-            assert!(lockout.begin_attempt(address, start).is_ok());
+            assert!(
+                lockout.begin_attempt(address, start).is_ok(),
+                "the first five attempts at once are let through"
+            );
         }
         assert_eq!(
             lockout.begin_attempt(address, start),
@@ -189,7 +192,10 @@ mod tests {
             lockout.record_failure(Some(address), start);
         }
         let same_64 = Some(IpAddr::from([0x2001, 0xdb8, 0, 1, 9, 9, 9, 9]));
-        assert!(lockout.locked_until(same_64, start).is_some());
+        assert!(
+            lockout.locked_until(same_64, start).is_some(),
+            "failures across one /64 lock its other addresses out"
+        );
         let other_64 = Some(IpAddr::from([0x2001, 0xdb8, 0, 2, 0, 0, 0, 1]));
         assert_eq!(lockout.locked_until(other_64, start), None);
         let mapped = "::ffff:192.0.2.1".parse().ok();

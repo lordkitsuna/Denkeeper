@@ -198,7 +198,10 @@ mod tests {
         fs::create_dir_all(root.join("CD2")).unwrap();
         fs::write(root.join("CD2/01 Track.flac"), "x").unwrap();
         assert!(!should_delete_music_folder(root), "a track is left");
-        assert!(!should_delete_music_folder(&root.join("gone")));
+        assert!(
+            !should_delete_music_folder(&root.join("gone")),
+            "a folder that is gone is not deleted again"
+        );
     }
 
     #[test]
@@ -225,8 +228,17 @@ mod tests {
     #[test]
     fn library_folders_are_never_deleted() {
         let library = ["/tv".to_owned(), "/tv/Show".to_owned()];
-        assert!(guarded(Path::new("/tv/Show/Season 1"), &library));
-        assert!(guarded(Path::new("/"), &library));
-        assert!(!guarded(Path::new("/downloads/Show.S01E01"), &library));
+        assert!(
+            guarded(Path::new("/tv/Show/Season 1"), &library),
+            "a folder inside a series' folder is guarded"
+        );
+        assert!(
+            guarded(Path::new("/"), &library),
+            "the system's root is guarded"
+        );
+        assert!(
+            !guarded(Path::new("/downloads/Show.S01E01"), &library),
+            "a download folder outside the library is not guarded"
+        );
     }
 }

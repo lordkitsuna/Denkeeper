@@ -430,11 +430,17 @@ mod tests {
             )
             .expect("recycled");
         }
-        assert!(bin.join("Show/Season 1/e1.mkv").is_file());
+        assert!(
+            bin.join("Show/Season 1/e1.mkv").is_file(),
+            "a recycled file keeps its path under the series' name in the bin"
+        );
         assert!(bin.join("Show/Season 1/e1_2.mkv").is_file(), "numbered");
         fs::write(series.join("Season 1/e2.mkv"), b"video").expect("written");
         recycle_folder(&bin_text, &series).expect("recycled");
-        assert!(!series.exists());
+        assert!(
+            !series.exists(),
+            "a recycled folder leaves the library: {series:?}"
+        );
         assert!(bin.join("Show/Season 1/e2.mkv").is_file(), "merged");
 
         let later = SystemTime::now() + Duration::from_secs(8 * 24 * 60 * 60);
@@ -454,7 +460,10 @@ mod tests {
         fs::write(series.join("Season 1/e3.mkv"), b"video").expect("written");
         recycle_file("", &series.join("Season 1/e3.mkv"), "").expect("deleted");
         recycle_folder(" ", &series).expect("deleted");
-        assert!(!series.exists());
+        assert!(
+            !series.exists(),
+            "without a recycle bin the folder is deleted: {series:?}"
+        );
     }
 
     #[test]
@@ -613,7 +622,10 @@ mod tests {
         let recycled = recycle_file_to(&bin_text, &file, "Show")
             .expect("recycled, though its time isn't set")
             .expect("into the bin");
-        assert!(recycled.is_file() && !file.exists());
+        assert!(
+            recycled.is_file() && !file.exists(),
+            "the file is moved into the bin though its time isn't set: {recycled:?}"
+        );
         let tomorrow = SystemTime::now() + Duration::from_secs(24 * 60 * 60);
         assert_eq!(
             clean_up(&bin, 7, tomorrow).expect("cleaned"),

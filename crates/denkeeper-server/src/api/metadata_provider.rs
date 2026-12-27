@@ -556,9 +556,18 @@ mod tests {
     fn enable_is_read_in_any_case_and_must_be_a_boolean() {
         let implementation = &MetadataConsumers::implementations()[0];
         let read = |body| MetadataConsumers::options_from_body(&body, implementation);
-        assert!(read(json!({"ENABLE": true})).unwrap().enable);
-        assert!(!read(json!({})).unwrap().enable);
-        assert!(read(json!({"enable": "yes"})).is_err());
+        assert!(
+            read(json!({"ENABLE": true})).unwrap().enable,
+            "enable is read in any letter case"
+        );
+        assert!(
+            !read(json!({})).unwrap().enable,
+            "no enable field means off"
+        );
+        assert!(
+            read(json!({"enable": "yes"})).is_err(),
+            "an enable that isn't a boolean is refused"
+        );
         assert_eq!(implementation.fields.len(), 8);
     }
 }

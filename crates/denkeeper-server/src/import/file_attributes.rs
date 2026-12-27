@@ -283,7 +283,10 @@ mod tests {
             (read.mode, read.keep_special, read.group),
             (0o2775, false, Some(100))
         );
-        assert!(Permissions::from_settings(&settings(true, "75x", "")).is_none());
+        assert!(
+            Permissions::from_settings(&settings(true, "75x", "")).is_none(),
+            "a mask that isn't octal is refused"
+        );
         assert_eq!(
             group_in("root:x:0:\nmedia:x:1234:alice,bob\n", "media"),
             Some(1234)
@@ -336,7 +339,10 @@ mod tests {
             file_date("localAirDate", Some(old)),
             Some(SystemTime::UNIX_EPOCH)
         );
-        assert!(file_date("utcAirDate", Some(air)).is_some());
+        assert!(
+            file_date("utcAirDate", Some(air)).is_some(),
+            "the UTC air date sets the file's date"
+        );
 
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("episode.mkv");
@@ -374,8 +380,14 @@ mod tests {
         fs::create_dir_all(series.join("Season 2")).unwrap();
         fs::write(series.join("Season 2/episode.mkv"), "x").unwrap();
         remove_empty_series_folder(&series);
-        assert!(!series.join("Season 1").exists());
-        assert!(series.join("Season 2/episode.mkv").exists());
+        assert!(
+            !series.join("Season 1").exists(),
+            "an empty season folder goes, with its empty subfolder"
+        );
+        assert!(
+            series.join("Season 2/episode.mkv").exists(),
+            "a season folder holding a file stays"
+        );
         fs::remove_file(series.join("Season 2/episode.mkv")).unwrap();
         remove_empty_series_folder(&series);
         assert!(!series.exists(), "nothing left: the series folder goes too");

@@ -1262,15 +1262,23 @@ mod tests {
 
     #[test]
     fn movie_bodies_are_told_from_series_bodies() {
-        assert!(is_movie_import(
-            &json!({"files": [{"path": "/x.mkv", "movieId": 3}]})
-        ));
-        assert!(is_movie_import(
-            &json!({"Files": [{"path": "/x.mkv", "MovieId": 3}]})
-        ));
-        assert!(!is_movie_import(
-            &json!({"files": [{"path": "/x.mkv", "seriesId": 3, "episodeIds": [1]}]})
-        ));
-        assert!(!is_movie_import(&json!({"files": []})));
+        assert!(
+            is_movie_import(&json!({"files": [{"path": "/x.mkv", "movieId": 3}]})),
+            "a file naming a movie is a movie import"
+        );
+        assert!(
+            is_movie_import(&json!({"Files": [{"path": "/x.mkv", "MovieId": 3}]})),
+            "the movie is read in any letter case"
+        );
+        assert!(
+            !is_movie_import(
+                &json!({"files": [{"path": "/x.mkv", "seriesId": 3, "episodeIds": [1]}]})
+            ),
+            "a file naming a series and episodes is no movie import"
+        );
+        assert!(
+            !is_movie_import(&json!({"files": []})),
+            "a body without files is no movie import"
+        );
     }
 }

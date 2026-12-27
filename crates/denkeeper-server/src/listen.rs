@@ -129,7 +129,10 @@ mod tests {
         let path = dir.path().join("s.sock");
         // A bound-then-dropped std listener leaves a socket file nobody answers on.
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
-        assert!(path.exists());
+        assert!(
+            path.exists(),
+            "the dropped listener leaves its socket file behind: {path:?}"
+        );
         let _binding = bind_unix(&path, 0o660).unwrap();
     }
 
@@ -138,11 +141,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.sock");
         let _other = std::os::unix::net::UnixListener::bind(&path).unwrap();
-        assert!(matches!(
-            bind_unix(&path, 0o660),
-            Err(ListenError::SocketInUse(_))
-        ));
-        assert!(path.exists());
+        assert!(
+            matches!(bind_unix(&path, 0o660), Err(ListenError::SocketInUse(_))),
+            "a socket another program answers on is refused, not taken"
+        );
+        assert!(path.exists(), "the live socket's file is kept: {path:?}");
     }
 
     #[tokio::test]
@@ -150,10 +153,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.sock");
         fs::write(&path, b"keep me").unwrap();
-        assert!(matches!(
-            bind_unix(&path, 0o660),
-            Err(ListenError::NotASocket(_))
-        ));
+        assert!(
+            matches!(bind_unix(&path, 0o660), Err(ListenError::NotASocket(_))),
+            "a regular file at the socket's path is refused, not deleted"
+        );
         assert_eq!(fs::read(&path).unwrap(), b"keep me");
     }
 }

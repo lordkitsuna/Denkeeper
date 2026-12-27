@@ -935,10 +935,22 @@ mod tests {
 
     #[test]
     fn rescans_after_refresh_follow_the_setting() {
-        assert!(rescan_after_refresh("always", Trigger::Scheduled));
-        assert!(rescan_after_refresh("afterManual", Trigger::Manual));
-        assert!(!rescan_after_refresh("afterManual", Trigger::Scheduled));
-        assert!(!rescan_after_refresh("never", Trigger::Manual));
+        assert!(
+            rescan_after_refresh("always", Trigger::Scheduled),
+            "always rescans after a scheduled refresh"
+        );
+        assert!(
+            rescan_after_refresh("afterManual", Trigger::Manual),
+            "afterManual rescans after a manual refresh"
+        );
+        assert!(
+            !rescan_after_refresh("afterManual", Trigger::Scheduled),
+            "afterManual skips the rescan after a scheduled refresh"
+        );
+        assert!(
+            !rescan_after_refresh("never", Trigger::Manual),
+            "never skips the rescan even after a manual refresh"
+        );
     }
 
     #[tokio::test]

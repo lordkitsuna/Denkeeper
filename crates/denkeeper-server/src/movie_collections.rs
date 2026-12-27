@@ -286,11 +286,20 @@ mod tests {
             last_info_sync: None,
             tags: Vec::new(),
         };
-        assert!(should_refresh_collection(&collection, now));
+        assert!(
+            should_refresh_collection(&collection, now),
+            "a collection never fetched is fetched"
+        );
         collection.last_info_sync = Some(now - TimeDelta::days(14));
-        assert!(!should_refresh_collection(&collection, now));
+        assert!(
+            !should_refresh_collection(&collection, now),
+            "a collection fetched 14 days ago waits"
+        );
         collection.last_info_sync = Some(now - TimeDelta::days(16));
-        assert!(should_refresh_collection(&collection, now));
+        assert!(
+            should_refresh_collection(&collection, now),
+            "a collection fetched 16 days ago is fetched again"
+        );
     }
 
     #[test]

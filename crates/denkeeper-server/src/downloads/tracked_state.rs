@@ -741,7 +741,11 @@ mod tests {
             (TrackedState::ImportBlocked, "warning")
         );
         let unknown = evaluate_movie(grabbed, &done, MovieTrack::default()).unwrap();
-        assert!(unknown.messages[0].messages[0].starts_with("Movie title mismatch"));
+        assert!(
+            unknown.messages[0].messages[0].starts_with("Movie title mismatch"),
+            "an unknown movie is told as a title mismatch: {}",
+            unknown.messages[0].messages[0]
+        );
         let failed = item(DownloadItemStatus::Failed, Some("radarr"));
         assert_eq!(
             evaluate_movie(grabbed, &failed, by_title).unwrap().state,
@@ -784,10 +788,18 @@ mod tests {
             (blocked.state, blocked.status),
             (TrackedState::ImportBlocked, "warning")
         );
-        assert!(blocked.messages[0].messages[0].starts_with("Artist name mismatch"));
+        assert!(
+            blocked.messages[0].messages[0].starts_with("Artist name mismatch"),
+            "an unknown artist is told as a name mismatch: {}",
+            blocked.messages[0].messages[0]
+        );
         let skipped = evaluate_music(stranger, &done, true).unwrap();
         assert_eq!(skipped.state, TrackedState::Downloading);
-        assert!(skipped.messages[0].messages[0].contains("not in a category"));
+        assert!(
+            skipped.messages[0].messages[0].contains("not in a category"),
+            "a download outside the category is told why it is skipped: {}",
+            skipped.messages[0].messages[0]
+        );
         let in_category = item(DownloadItemStatus::Completed, Some("music"));
         assert_eq!(
             evaluate_music(stranger, &in_category, true).unwrap().state,
@@ -806,6 +818,9 @@ mod tests {
             state: TrackedState::Imported,
             grabbed: true,
         };
-        assert!(evaluate_music(imported, &done, true).is_none());
+        assert!(
+            evaluate_music(imported, &done, true).is_none(),
+            "an imported music download needs no more checks"
+        );
     }
 }

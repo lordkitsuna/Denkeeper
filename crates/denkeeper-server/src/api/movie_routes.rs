@@ -921,9 +921,18 @@ mod tests {
         let cinemas = day("2026-01-01T00:00:00Z");
         let digital = day("2026-03-01T00:00:00Z");
         let now = day("2026-02-01T00:00:00Z").unwrap();
-        assert!(is_available("announced", None, None, None, now));
-        assert!(is_available("inCinemas", cinemas, digital, None, now));
-        assert!(!is_available("released", cinemas, digital, None, now));
+        assert!(
+            is_available("announced", None, None, None, now),
+            "a movie wanted once announced is always available"
+        );
+        assert!(
+            is_available("inCinemas", cinemas, digital, None, now),
+            "a movie in cinemas since January is available in February"
+        );
+        assert!(
+            !is_available("released", cinemas, digital, None, now),
+            "a movie out digitally only in March isn't released in February"
+        );
         assert!(
             !is_available("released", None, None, None, now),
             "no dates: never"

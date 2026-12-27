@@ -537,7 +537,10 @@ mod tests {
             Ok(vec![(1, 2), (1, 3), (2, 1)])
         );
         assert_eq!(parse_codes("  "), Ok(Vec::new()));
-        assert!(parse_codes("one").is_err());
+        assert!(
+            parse_codes("one").is_err(),
+            "a code that isn't one is refused"
+        );
     }
 
     #[test]
@@ -553,9 +556,9 @@ mod tests {
         let rows = posted_rows(&fields);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].path, "/a.mkv");
-        assert!(rows[0].checked);
+        assert!(rows[0].checked, "a row whose box was ticked is checked");
         assert_eq!(rows[0].series_id, 7);
         assert_eq!(rows[1].path, "/b.mkv");
-        assert!(!rows[1].checked);
+        assert!(!rows[1].checked, "a row whose box wasn't sent is unchecked");
     }
 }

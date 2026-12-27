@@ -1166,26 +1166,26 @@ mod tests {
     fn files_in_working_folders_are_still_unpacking() {
         let working = vec!["_UNPACK_".to_owned(), "_FAILED_".to_owned()];
         let path = |text: &str| std::path::PathBuf::from(text);
-        assert!(unpacking(
-            &path("/downloads/_UNPACK_Show.S01E01/show.mkv"),
-            &working
-        ));
-        assert!(unpacking(
-            &path("/downloads/Show/_FAILED_x/show.mkv"),
-            &working
-        ));
-        assert!(!unpacking(
-            &path("/downloads/Show.S01E01/show.mkv"),
-            &working
-        ));
+        assert!(
+            unpacking(&path("/downloads/_UNPACK_Show.S01E01/show.mkv"), &working),
+            "a file under a folder starting with a working prefix is still unpacking"
+        );
+        assert!(
+            unpacking(&path("/downloads/Show/_FAILED_x/show.mkv"), &working),
+            "a working folder deeper down counts too"
+        );
+        assert!(
+            !unpacking(&path("/downloads/Show.S01E01/show.mkv"), &working),
+            "a file in a plain folder is not unpacking"
+        );
         assert!(
             !unpacking(&path("/downloads/_UNPACK_.mkv"), &working),
             "the file's own name doesn't count"
         );
-        assert!(!unpacking(
-            &path("/downloads/_UNPACK_x/show.mkv"),
-            &[String::new()]
-        ));
+        assert!(
+            !unpacking(&path("/downloads/_UNPACK_x/show.mkv"), &[String::new()]),
+            "an empty working-folder name matches nothing"
+        );
     }
 
     #[test]

@@ -521,11 +521,20 @@ mod tests {
             ["poster", "fanart"]
         );
         kodi.movie_images = false;
-        assert!(movie_image_names(&movie().images, &kodi).is_empty());
+        assert!(
+            movie_image_names(&movie().images, &kodi).is_empty(),
+            "images turned off name no images"
+        );
         assert_eq!(kodi.language(7), 1, "English by default");
         kodi.movie_metadata_language = ORIGINAL_LANGUAGE;
         assert_eq!(kodi.language(7), 7);
-        assert!(was_watched("<movie>\n  <watched>true</watched>\n</movie>"));
-        assert!(!was_watched("<watched>false</watched>"));
+        assert!(
+            was_watched("<movie>\n  <watched>true</watched>\n</movie>"),
+            "a watched mark in the file is read"
+        );
+        assert!(
+            !was_watched("<watched>false</watched>"),
+            "watched false is not watched"
+        );
     }
 }

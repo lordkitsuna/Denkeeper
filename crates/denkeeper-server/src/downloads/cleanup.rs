@@ -1123,7 +1123,10 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         remove_path(&folder).unwrap();
         remove_path(&file).unwrap();
-        assert!(!folder.exists() && !file.exists());
+        assert!(
+            !folder.exists() && !file.exists(),
+            "a folder and a file both go, the link with the folder"
+        );
         assert!(keep.join("a.mkv").exists(), "the link's target stays");
         assert!(remove_path(&file).is_err(), "already gone");
     }
@@ -1223,7 +1226,10 @@ mod tests {
             outcomes: Vec::new(),
         }];
         let list = check_on_disk(&found, &[], None);
-        assert!(list.items.is_empty());
+        assert!(
+            list.items.is_empty(),
+            "a folder that can't be read lists nothing to clean up"
+        );
         assert_eq!(list.problems.len(), 1);
         assert!(
             list.problems[0].contains("/no/such/folder"),
@@ -1265,7 +1271,10 @@ mod tests {
             copy(3, 8, Vec::new()),
         ];
         let deleted: DeletedDownloads = [(7, "SHARED".to_owned()), (7, "OWN".to_owned())].into();
-        assert!(any_listed(&found, Some(&deleted)));
+        assert!(
+            any_listed(&found, Some(&deleted)),
+            "a deleted item's download that no copy still wants is listed"
+        );
         let list = check_on_disk(&found, &[], Some(&deleted));
         let listed: Vec<(i32, &str, CleanupReason)> = list
             .items

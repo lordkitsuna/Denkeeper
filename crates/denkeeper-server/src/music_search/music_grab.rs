@@ -369,13 +369,19 @@ mod tests {
     fn recent_albums_are_lidarrs() {
         let today = NaiveDate::from_ymd_opt(2026, 6, 15).unwrap();
         let day = |d| NaiveDate::from_ymd_opt(2026, 6, d);
-        assert!(is_recent_album(&[None, day(1)], today));
-        assert!(!is_recent_album(
-            &[day(1).map(|d| d.pred_opt().unwrap())],
-            today
-        ));
+        assert!(
+            is_recent_album(&[None, day(1)], today),
+            "one release 14 days back is enough for a recent album"
+        );
+        assert!(
+            !is_recent_album(&[day(1).map(|d| d.pred_opt().unwrap())], today),
+            "a release 15 days back is no longer recent"
+        );
         assert!(is_recent_album(&[day(30)], today), "announced");
-        assert!(!is_recent_album(&[None], today));
+        assert!(
+            !is_recent_album(&[None], today),
+            "an album without dates is never recent"
+        );
     }
 
     #[test]

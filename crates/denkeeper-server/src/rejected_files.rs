@@ -218,8 +218,17 @@ mod tests {
             fail_downloads(&settings(json!({"failDownloads": [0, 1]}))),
             [0, 1]
         );
-        assert!(fail_downloads(&settings(json!({}))).is_empty());
-        assert!(fails(Kind::UserRejected, &[2]));
-        assert!(!fails(Kind::Dangerous, &[0, 2]));
+        assert!(
+            fail_downloads(&settings(json!({}))).is_empty(),
+            "no stored choice fails no download"
+        );
+        assert!(
+            fails(Kind::UserRejected, &[2]),
+            "a user rejection fails the download when chosen"
+        );
+        assert!(
+            !fails(Kind::Dangerous, &[0, 2]),
+            "a dangerous file fails the download only when chosen"
+        );
     }
 }

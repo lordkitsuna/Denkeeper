@@ -394,7 +394,10 @@ mod tests {
         assert_eq!(names(true, true), ["SeriesSearch"]);
         assert_eq!(names(true, false), ["MissingEpisodeSearch"]);
         assert_eq!(names(false, true), ["CutoffUnmetEpisodeSearch"]);
-        assert!(names(false, false).is_empty());
+        assert!(
+            names(false, false).is_empty(),
+            "no search chosen queues none"
+        );
     }
 
     #[test]
@@ -409,6 +412,9 @@ mod tests {
             Vec::<i32>::new()
         );
         assert_eq!(series_to_refresh(&json!({})).unwrap(), Vec::<i32>::new());
-        assert!(series_to_refresh(&json!({"seriesIds": "all"})).is_err());
+        assert!(
+            series_to_refresh(&json!({"seriesIds": "all"})).is_err(),
+            "seriesIds must be a list"
+        );
     }
 }

@@ -449,10 +449,10 @@ mod tests {
         let rows = posted_rows(&fields);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].path, "/a.mkv");
-        assert!(rows[0].checked);
+        assert!(rows[0].checked, "a row whose box was ticked is checked");
         assert_eq!(rows[0].movie_id, 7);
         assert_eq!(rows[0].quality_id, 7);
         assert_eq!(rows[1].path, "/b.mkv");
-        assert!(!rows[1].checked);
+        assert!(!rows[1].checked, "a row whose box wasn't sent is unchecked");
     }
 }

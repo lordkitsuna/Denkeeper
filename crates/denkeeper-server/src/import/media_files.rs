@@ -410,7 +410,8 @@ mod tests {
         assert!(
             list_downloaded_audio_files(folder.path())
                 .unwrap()
-                .is_empty()
+                .is_empty(),
+            "a link in a download is never listed as audio"
         );
         // Lidarr's folders, not the videos' (D181).
         fs::create_dir_all(folder.path().join("Other")).unwrap();
@@ -423,7 +424,8 @@ mod tests {
         );
         assert!(
             !names(list_video_files(folder.path()).unwrap())
-                .contains(&"Other/Show.S01E03.mkv".to_owned())
+                .contains(&"Other/Show.S01E03.mkv".to_owned()),
+            "the video listing leaves out a video in the music folder"
         );
         assert_eq!(
             names(list_video_files(folder.path()).unwrap()),
@@ -555,8 +557,14 @@ mod tests {
 
     #[test]
     fn samples_and_folders() {
-        assert!(is_sample("Show.S01E01.720p-GRP-sample.mkv", false));
-        assert!(is_sample("Sample/Show.S01E01.mkv", false));
+        assert!(
+            is_sample("Show.S01E01.720p-GRP-sample.mkv", false),
+            "a name ending in -sample is a sample"
+        );
+        assert!(
+            is_sample("Sample/Show.S01E01.mkv", false),
+            "a file in a Sample folder is a sample"
+        );
         assert!(
             !is_sample("Show.S01E01.Samples.Of.Life.mkv", false),
             "a word, not a part"

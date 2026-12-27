@@ -490,12 +490,18 @@ mod tests {
             restore_target(&folders, "Gone Show/x.mkv").is_none(),
             "deleted item"
         );
-        assert!(restore_target(&folders, "loose.mkv").is_none());
+        assert!(
+            restore_target(&folders, "loose.mkv").is_none(),
+            "a file outside every item's folder has no target"
+        );
         assert!(
             restore_target(&folders, "Possible Agents/../../etc/passwd").is_none(),
             "never outside the item's folder"
         );
-        assert!(restore_target(&folders, "/Possible Agents/x.mkv").is_none());
+        assert!(
+            restore_target(&folders, "/Possible Agents/x.mkv").is_none(),
+            "an absolute path has no target"
+        );
     }
 
     #[test]

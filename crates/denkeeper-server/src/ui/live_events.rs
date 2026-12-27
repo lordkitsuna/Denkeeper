@@ -139,9 +139,12 @@ mod tests {
     fn only_known_topics_pass() {
         let live = LiveEvents::default();
         let mut receiver = live.subscribe();
-        assert!(live.publish("queue"));
-        assert!(!live.publish("<script>"));
-        assert!(live.publish("commands"));
+        assert!(live.publish("queue"), "the queue is a known topic");
+        assert!(
+            !live.publish("<script>"),
+            "markup is never published as a topic"
+        );
+        assert!(live.publish("commands"), "commands is a known topic");
         assert_eq!(receiver.try_recv().ok(), Some("queue"));
         assert_eq!(receiver.try_recv().ok(), Some("commands"));
         assert!(receiver.try_recv().is_err(), "nothing else");

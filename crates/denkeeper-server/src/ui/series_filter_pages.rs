@@ -1007,8 +1007,14 @@ mod tests {
             read("title", "greaterThan", "x").is_err(),
             "not a text type"
         );
-        assert!(read("tags", "contains", "nope").is_err());
-        assert!(read("nextAiring", "inNext", "soon").is_err());
+        assert!(
+            read("tags", "contains", "nope").is_err(),
+            "a tag that isn't an id is refused"
+        );
+        assert!(
+            read("nextAiring", "inNext", "soon").is_err(),
+            "a relative date that isn't one is refused"
+        );
         assert!(read("title", "contains", " ").is_err(), "no value");
     }
 
