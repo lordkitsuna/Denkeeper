@@ -600,10 +600,19 @@ file updates its line here. Decision numbers (`D186`) point into
     mode is on for the whole process.
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
-  - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
-    spec (`db-tests` feature); its `ROUTES` list must name every served route,
-    which `every_operation_served_is_listed` checks against the API router
-    (`UNLISTED_BUT_ROUTED` names the exceptions; api_v3 and api_v1 the same).
+  - `tests/api_v5/`: API against PostgreSQL, responses checked against the
+    spec (`db-tests` feature); one binary, `main.rs` holding `SPEC`, its
+    `ROUTES` list, which must name every served route and which
+    `every_operation_served_is_listed` checks against the API router
+    (`UNLISTED_BUT_ROUTED` names the exceptions; api_v3 and api_v1 the
+    same), `common.rs` the helpers several modules share (the app
+    builders, `send`, the library fixtures, the indexer and client
+    feeds), and one module per area: `commands`, `series`, `versions`,
+    `episodes`, `root_folders`, `tags`, `profiles`, `download_clients`,
+    `indexers`, `search`, `push`, `delays`, `queue`, `import`,
+    `disk_scan`, `manual_import`, `naming`, `metadata`, `history`,
+    `wanted`, `calendar`, `health`, `connections`, `import_lists`,
+    `settings`, `system` and `backup`.
     `tests/api_v3.rs`: the same for Radarr's `/api/v3` (D101);
     `tests/api_v1.rs` for Lidarr's `/api/v1` (D177).
   - The test binaries build their app with `denkeeper-test-support`'s
