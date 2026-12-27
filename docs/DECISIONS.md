@@ -83,6 +83,9 @@ Compatibility means same paths, methods, field names, casing, enum strings,
 status codes and auth (`X-Api-Key` header or `apikey` query). Behaviour behind
 the contract may differ where Sonarr's behaviour is a known bug.
 
+- Amended by D98: `/api/v3` serves Radarr's API v3; Sonarr's v3 still
+  isn't served.
+
 ## D3. Database: PostgreSQL 19 only (2026-12-06)
 No SQLite. One database for main data and logs, with separate schemas. The
 schema carries the integrity rules: foreign keys, unique constraints, `jsonb`,
@@ -379,6 +382,9 @@ How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
   it answered 400 until then); `addImportListExclusion` excludes the
   series (D46). An unknown id answers 404 (upstream fails with a 500).
 
+- Amended by D153: the searches after an add run, after the new series'
+  refresh and scan.
+
 ## D19. Editing series and monitoring (2026-12-06)
 - `PUT /api/v5/series/{id}` applies upstream's `ApplyChanges` fields in one
   transaction: path, quality profile, season folder, monitored, new-item
@@ -618,6 +624,9 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
 - The disk scan only adds files whose episodes have no file and removes rows
   whose file is gone; it doesn't re-judge or replace existing files.
 
+- Amended by D43: with renaming off a file takes its scene name, else its
+  own.
+
 ## D29. Web UI: askama, forms sign-in, sessions in the database (2026-12-07)
 Settles what D5 left open.
 - Templates: askama (Jinja-like files under `crates/sonarr-server/templates`,
@@ -707,6 +716,8 @@ into `log/archive.log.zst` and then deletes it.
   Files does the same (`/logfile/{name}` downloads). D3's database log
   (upstream's Events) is separate and not built yet.
 
+- Amended by D124: D3's database log is built (System > Events).
+
 ## D34. The schema answers to our access paths, not Sonarr's (2026-12-07)
 Only API v5 is a compatibility target; the database owes nothing to
 Sonarr's (already true since D3/D6: no Sonarr table shapes, integer enums or
@@ -794,6 +805,9 @@ handled; their other run's files stay unlinked.
 
 Sonarr's TMDB id is trusted, but if TMDB no longer has it (TMDB merges
 duplicates) the series is found again by its TVDB, then IMDb, id.
+
+- Amended by D206: the import also keeps a file's date added, original
+  path, release type and indexer flags, and the series' Added date.
 
 ## D36. Health checks run on request (2026-12-08)
 Upstream keeps health results in memory and reruns each check on events
@@ -916,6 +930,9 @@ and the UI with tags (14c).
   index fails with a 500). Settings > Profiles lists delay profiles in
   order with move up/down, and a form where tags are typed as labels; new
   labels become tags on save.
+
+- Amended by D205: a held release goes only on a 404 or 410; another fetch
+  failure skips it for the pass.
 
 ## D39. More download clients (2026-12-09)
 Step 15: the clients upstream users have most, after the owner's
@@ -1373,6 +1390,8 @@ upstream's defaults.
   options are API-only until Settings > Indexers and Download Clients get
   their options sections.
 
+- Amended by D191: `rssSyncInterval` allows 10 to 1,440 minutes.
+
 ## D54. Media management settings and the recycle bin (2026-12-09)
 From the owner's review: `/api/v5/settings/mediamanagement` was missing.
 Upstream's v5 `MediaManagementSettingsController` (its validators) and
@@ -1441,6 +1460,13 @@ From the owner's review, with the owner's choice of option B
 - Accepted and ignored: SSL (nginx terminates TLS), updates, backups,
   OIDC, analytics, launch browser, console log level, log size limit.
 - New dependency: `toml_edit` (pure Rust, the `toml` crate's family).
+
+- Amended by D60: backups are made; they are no longer accepted and
+  ignored.
+- Amended by D97: the outbound clients use the proxy settings.
+- Amended by D201: `allowedHosts` is a config file field.
+- Amended by D206: a change is taken against the config file, not what
+  runs; a field left out keeps its value.
 
 ## D57. Disk space and file system browsing (2026-12-14)
 From the owner's review list. Upstream's v5 `DiskSpaceController` and
@@ -1521,6 +1547,9 @@ backup; a warning in the UI when it's on and can't be used.
 - Restoring: D61.
 - D56's "backups accepted and ignored" no longer holds.
 
+- Amended by D206: retention runs only once the new backup is written, and
+  the newest backup holding a dump is kept whatever its age.
+
 ## D61. Restoring a backup, the database at the next start (2026-12-14)
 The owner's choice: automatic, at the next start.
 - `POST /system/backup/restore/{id}` and `/restore/upload` (a `.zip`, up
@@ -1550,6 +1579,14 @@ The owner's choice: automatic, at the next start.
   `BackupRestoreCheck` health error shows until the next start.
 - `[backup] pg_restore_command` and `psql_command` name the programs
   (`PATH` by default); they're needed only for restoring a dump.
+
+- Amended by D124: a restore drops the `logs` schema too.
+- Amended by D204: `COMMIT` goes only after `pg_restore` succeeded, and a
+  dump `pg_restore --list` can't read is refused at staging.
+- Amended by D206: staging is all or nothing, the last restore wins, and
+  the drops wait at most 30 seconds for locks.
+- Amended by D207: one restore at a time, and a restore cut short is put
+  right at the next start.
 
 ## D62. Manual import: listing and reprocessing (2026-12-15)
 First part of manual import, from the owner's review list (D63 imports).
@@ -1788,6 +1825,9 @@ SHA-256 of the contents, so an unchanged NFO isn't written again.
 - An upgraded or deleted episode file's NFO goes to the recycle bin with
   its other extras (D69), so `watched` doesn't survive an upgrade, as
   upstream.
+
+- Amended by D74: actors, episode ratings, stills and season posters are
+  written, from D73's data.
 
 ## D72. The metadata settings page (2026-12-15)
 `/settings/metadata` (sidebar and settings index, after Connect, as
@@ -2096,6 +2136,9 @@ the two projects look like one family.
   den with fox ears and a keyhole in the entrance. It is also the favicon.
   The final mark, wordmark and favicon set are still to be designed.
 
+- Amended by D125: no longer dark only: the theme setting picks Auto,
+  Light or Dark.
+
 ## D87. Extra files already on disk (2026-12-15)
 From the owner's list (2026-12-15), first. Upstream's
 `ExistingExtraFileService` with its metadata, subtitle and other
@@ -2229,6 +2272,8 @@ and folders, as upstream uses them.
 - Not covered: extra files keep their own permissions (upstream sets them
   on subtitles).
 
+- Amended by D201: four-digit masks pass the check on saving.
+
 ## D94. Media management: decisions (2026-12-16)
 The owner's leftovers, third: D54's stored-only fields that decide.
 - `seasonPackUpgrade` and `seasonPackUpgradeThreshold` (upstream's
@@ -2296,6 +2341,8 @@ DeferMove`.
   has none. Replaced files are recycled after the script here, so
   `Sonarr_DeletedRecycleBinPaths` is empty and `Sonarr_DeletedDateAdded`
   is not set.
+
+- Amended by D202: movies and music run the script too.
 
 ## D97. The outbound proxy (2026-12-16)
 The owner's leftovers, last: D56 kept the proxy settings without using
@@ -2377,6 +2424,9 @@ Denkeeper asks TMDB directly with the user's key (D13), so upstream's
 - Movies are their own tables (`movies`, `movie_tags`,
   `movie_alternative_titles`), not series rows; `root_folders` gains a
   `library` column (`series` or `movies`).
+
+- Amended by D127: translations are kept, and clean titles are Radarr's
+  `CleanMovieTitle`.
 
 ## D100. Movie qualities (2026-12-16)
 Step 17b2. Radarr's qualities are not the shows' with extras: the ids
@@ -2497,6 +2547,9 @@ serves the movies', both from the one `custom_formats` table.
   `Library` choosing the API and path. The schema marks Year's fields as
   ints (`isFloat` false, as Radarr's int properties) so the form posts
   whole numbers.
+
+- Amended by D207: a Language condition is checked against Radarr's
+  languages.
 
 ## D105. Movie delay and release profiles (2026-12-16)
 Step 17d3. Radarr's `/api/v3/delayprofile` and `/api/v3/releaseprofile`
@@ -3009,6 +3062,9 @@ Radarr's `/api/v3/downloadclient` the movies'.
   a client shared by both libraries once comes with the movie downloads
   (17h).
 
+- Amended by D131: the movie clients' URL base messages give the `/radarr`
+  example.
+
 ## D131. Connections per library, linked (2026-12-19)
 Step 17f3, as D129 and D130: migration 60 gives each connection a
 `library` and a `link_id` (existing ones are the shows'), names are
@@ -3090,6 +3146,9 @@ Step 17g1: the pure half of Radarr's `DownloadDecisionMaker`, in
   preferring indexer flags) are inputs with Radarr's defaults until
   `/api/v3/config/indexer` stores them (17g2). The indexers' own
   languages reach the aggregation once movie searches read them (17g2).
+
+- Amended by D141: the release title condition reads the simple release
+  title for every movie input.
 
 ## D134. Searching for a movie (2026-12-20)
 Step 17g2: Radarr's movie searches over the movie copies of the indexers.
@@ -3422,6 +3481,8 @@ and specifications, `ImportApprovedMovie` and `UpgradeMediaFileService`.
   (the shows' automatic import doesn't either; the client's removal does
   it), connection events (17i). The movie poll now also removes imported
   downloads when the client is set to (the shows' `remove_imported`).
+
+- Amended by D202: the import script runs for movies.
 
 ## D143. Renaming movie files (2026-12-20)
 Step 17h3a. Radarr's `RenameMovieFileService` and `RenameMovieController`.
@@ -4082,6 +4143,8 @@ serve the same state as Sonarr's, through the same handlers:
 - `/api/v3/update` and `/api/v3/system/routes` wait, as v5's do (no
   updater, no route listing).
 
+- Amended by D170: Radarr's backup delete answers 200, not v5's 204.
+
 ## D170. Radarr's shared settings routes (2026-12-21)
 17i5b8b1, after Radarr's `Radarr.Api.V3` controllers and contract:
 - Languages are Radarr's own (`MovieLanguage`), ordered as v5's;
@@ -4269,6 +4332,9 @@ by name and missing ones take Radarr's defaults.
   Radarr's settings) and their files; 17j3 the providers, lists,
   metadata consumers, path mappings and auto tagging; 17j4 the page.
   History and blocklist aren't imported, as with Sonarr's (D35).
+
+- Amended by D206: a new movie's refresh is queued only once its files and
+  dates are stored.
 
 ## D177. Music beside shows and movies (Lidarr) (2026-12-21)
 The owner: Denkeeper covers the third media type too. Plan: PLAN.md
@@ -5425,6 +5491,11 @@ owner's choices:
   checked only against the derived schema until the owner's own
   `lidarr.db` comes.
 
+- Amended by D205: a music import keeps the files it replaces until the
+  new ones are in.
+- Amended by D206: the Lidarr import queues a new artist's refresh only
+  once its files and dates are stored.
+
 ## D178. Dry run mode (2026-12-22)
 The owner asked for a switch in the settings that restarts Denkeeper
 into a mode where Linux Landlock makes writing to disk impossible,
@@ -5634,6 +5705,9 @@ to be fixed too. Each is its own commit; what each settles:
   nginx example) the `Origin`'s port, explicit or its scheme's default,
   must match; without one, names alone are compared as before, so an
   existing nginx setup keeps working.
+
+- Amended by D181: the rebinding check covers every host a request names,
+  forwarded ones included.
 
 ## D181. The final audit's fixes (2026-12-22)
 
@@ -5857,6 +5931,9 @@ by performance, after D179 and D180. What it found and what changed:
   the README; the developer documents stay as they are. They say only
   what the code does now: a behaviour change updates them in the same
   commit.
+
+- Amended by D182: a refresh's scans and tag writes take the disk lock
+  too.
 
 ## D182. The by-library audit's fixes (2026-12-22)
 
@@ -6197,6 +6274,9 @@ duplicated queries for the version files.
   for one. The missing and cutoff unmet searches don't go looking for
   episodes only a version misses: the version's Search and RSS do.
 - **Music** has no versions (D184).
+
+- Amended by D205: a version import's `download_files` rows link its
+  version file.
 
 ## D187. Stalled downloads failed as failed ones (2026-12-23)
 
@@ -6553,6 +6633,9 @@ one commit each, recorded here as they land.
   doesn't cut images yet: its rows are files on disk, and a cut track
   would be gone by the time the user picks it.
 
+- Amended by D192: cue sheets are split in a fresh
+  `.denkeeper-split-<random>` folder.
+
 ## D192. The fourth audit's fixes (2026-12-23)
 
 A read-only audit after step 21, split into eight sections (downloads,
@@ -6875,6 +6958,9 @@ that proposes and lets the user confirm over adding by itself.
   refresh can't sweep away a half-typed search. There is no API route:
   Lidarr has none for this.
 
+- Amended by D198: a folder is taken as albums, not an artist
+  (`music_folder_albums` replaces `music_folder_matches`).
+
 ## D197. Cleanup's long lists: pages, a reason filter, Clean All (2026-12-25)
 
 The owner's list held over 2,000 items, and the page offered no way to
@@ -6964,6 +7050,8 @@ copies with the other listed on Cleanup.
 - **The Albums view** (`/music?view=albums`): the albums with files as
   covers, by artist, date and title, filtered by origin, searchable,
   50 a page. The artist page can show only the albums with files.
+
+- Amended by D204: another copy's files are listed per track.
 
 ## D199. A limited API key, for a media server (2026-12-25)
 
@@ -7246,6 +7334,10 @@ The audit's medium findings (D204):
   Grabs archived before migration 137 aren't restored (open grabs stay
   out of the archive since D207); the finished state is since D206.
 
+- Amended by D206: a grab's fetch failure puts the indexer in back-off,
+  and a rebuilt download takes the state its later history left.
+- Amended by D207: open grabs stay out of the history archive.
+
 ## D206. Data safety audit, third round (2026-12-27)
 
 The audit's last findings (D204, D205):
@@ -7310,6 +7402,9 @@ The audit's last findings (D204, D205):
   (409, as Lidarr), where migration 80 said it isn't.
 - **A restore's config file** is put in place while no settings save
   runs.
+
+- Amended by D207: one restore at a time, and a restore cut short is put
+  right at the next start.
 
 ## D207. The audit's open items (2026-12-27)
 
