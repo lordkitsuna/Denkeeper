@@ -277,7 +277,8 @@ pub(crate) fn message(notice: &Notice, instance_name: &str) -> Option<Value> {
     if let Some(found) = &notice.movie {
         return movie_message(notice, found, payload);
     }
-    if notice.artist.is_some() {
+    // Lidarr's failures name no artist: sent though it is gone.
+    if notice.artist.is_some() || notice.event.is_lidarrs_own() {
         return crate::music_messages::webhook_payload(notice, payload);
     }
     let download = notice.download.clone().unwrap_or_default();
@@ -582,6 +583,23 @@ mod tests {
         let payload = message(&removed, "x").unwrap();
         assert_eq!(payload["eventType"], "MovieFileDelete");
         assert_eq!(payload["deleteReason"], "upgrade");
+    }
+
+    #[test]
+    fn a_music_failure_is_sent_without_its_artist() {
+        let mut failed = Notice::new(Event::DownloadFailure);
+        failed.release = Some(NoticeRelease {
+            title: "Band - Album (2001) [FLAC]".to_owned(),
+            quality: "FLAC".to_owned(),
+            ..NoticeRelease::default()
+        });
+        let payload = message(&failed, "x").unwrap();
+        assert_eq!(payload["eventType"], "DownloadFailure", "{payload}");
+        assert_eq!(payload["releaseTitle"], "Band - Album (2001) [FLAC]");
+        assert!(
+            Event::ImportFailure.is_lidarrs_own() && !Event::Grab.is_lidarrs_own(),
+            "only Lidarr's own events"
+        );
     }
 
     #[test]

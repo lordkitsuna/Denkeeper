@@ -98,6 +98,13 @@ impl Event {
         }
     }
 
+    /// Whether only Lidarr has the event (D177): its notice is a music
+    /// one whether or not its artist is still known.
+    #[must_use]
+    pub fn is_lidarrs_own(self) -> bool {
+        !Self::ALL.contains(&self) && !Self::MOVIES.contains(&self)
+    }
+
     /// The resource's flag without `on`/`supportsOn` (`Grab`, `SeriesAdd`).
     #[must_use]
     pub fn name(self) -> &'static str {

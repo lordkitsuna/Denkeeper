@@ -279,7 +279,7 @@ pub async fn import_music_download(
         )
         .await?;
         notice.download_title = Some(tracked.view.title.clone());
-        crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
+        crate::notifications::notice_builder::queue_for_music(&mut transaction, &notice).await?;
     }
     transaction.commit().await?;
     tracing::warn!(title = %tracked.view.title, "music download not imported completely");

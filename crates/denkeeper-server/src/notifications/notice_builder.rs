@@ -369,19 +369,24 @@ pub async fn series_notice(
 /// tags must match the series, health ignores tags and sends warnings only
 /// where asked).
 pub async fn queue(connection: &mut PgConnection, notice: &Notice) -> Result<(), sqlx::Error> {
+    enqueue(connection, notice, notice_library(notice)).await
+}
+
+/// The library whose connections hear `notice` (D166): a movie's notice
+/// the movies', an artist's or one of Lidarr's own events the music's
+/// (its artist may be gone by now), health and updates every library's
+/// once per linked pair (`None`), the rest the shows'.
+fn notice_library(notice: &Notice) -> Option<&'static str> {
     let health = matches!(notice.event, Event::HealthIssue | Event::HealthRestored);
-    // A movie's notice goes to the movies' connections, health and updates
-    // to both once per linked pair, the rest to the shows' (D166).
-    let library = if notice.movie.is_some() {
+    if notice.movie.is_some() {
         Some("movies")
-    } else if notice.artist.is_some() {
+    } else if notice.artist.is_some() || notice.event.is_lidarrs_own() {
         Some("music")
     } else if health || notice.event == Event::ApplicationUpdate {
         None
     } else {
         Some("series")
-    };
-    enqueue(connection, notice, library).await
+    }
 }
 
 /// [`queue`] for the music's connections, whether or not the artist is
@@ -467,6 +472,31 @@ async fn enqueue(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_music_notice_without_its_artist_goes_to_the_music() {
+        for event in [
+            Event::DownloadFailure,
+            Event::ImportFailure,
+            Event::AlbumDelete,
+        ] {
+            assert_eq!(
+                notice_library(&Notice::new(event)),
+                Some("music"),
+                "{event:?} is Lidarr's own"
+            );
+        }
+        assert_eq!(
+            notice_library(&Notice::new(Event::Grab)),
+            Some("series"),
+            "a shared event without its item"
+        );
+        assert_eq!(
+            notice_library(&Notice::new(Event::HealthIssue)),
+            None,
+            "health goes to every library"
+        );
+    }
 
     #[test]
     fn common_folders() {

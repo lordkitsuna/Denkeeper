@@ -260,7 +260,7 @@ pub(crate) fn message(
     if let Some(movie) = &notice.movie {
         return movie_message(settings, notice, movie, instance_name);
     }
-    if notice.artist.is_some() {
+    if notice.artist.is_some() || notice.event.is_lidarrs_own() {
         return music_message(settings, notice, instance_name);
     }
     // Upstream's Telegram titles Import Complete as a download.

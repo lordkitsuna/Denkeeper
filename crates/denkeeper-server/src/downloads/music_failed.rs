@@ -244,7 +244,7 @@ pub async fn mark_music_failed(
             download_id: event.download_id.clone(),
         });
         notice.failure_message = Some(failed.message.clone());
-        notice_builder::queue(&mut transaction, &notice).await?;
+        notice_builder::queue_for_music(&mut transaction, &notice).await?;
     }
     transaction.commit().await?;
     tracing::info!(title = %failed.event.source_title, message = %failed.message, "music download marked failed");
