@@ -4,6 +4,7 @@
 pub mod common_specs;
 pub mod cutoff_unmet;
 pub mod grab;
+pub mod held_common;
 pub mod indexer_dispatch;
 pub mod indexer_health;
 pub mod languages;

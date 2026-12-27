@@ -8,11 +8,9 @@ use std::collections::{HashMap, HashSet};
 use chrono::Utc;
 use denkeeper_db::movies::{self, MoviePendingRelease, NewMoviePendingRelease};
 use denkeeper_db::sqlx::{self, PgPool};
-use denkeeper_indexers::DownloadProtocol;
 use denkeeper_parser::movie_quality_parser::{MovieQualityModel, parse_movie_quality};
 use denkeeper_profiles::Library;
 use denkeeper_profiles::movie_profiles::as_quality_model;
-use serde_json::Value;
 
 use crate::movie_search::movie_decision::{
     MovieContext, MovieDecision, MovieJudge, MovieSource, prioritize_movies,
@@ -21,8 +19,9 @@ use crate::movie_search::movie_grab::{MovieGrabRequest, grab_movie, is_recent_mo
 use crate::movie_search::movie_release_search::{
     decide_movie_releases, load_movie, movie_decision_settings, movie_source,
 };
-use crate::search::grab::{GrabError, ReleaseSource};
-use crate::search::pending::{GrabNowError, release_from_json, release_json};
+use crate::search::grab::ReleaseSource;
+use crate::search::held_common::{self, GrabOutcome, HeldKey, Holds, Split};
+use crate::search::pending::{GrabNowError, release_from_json};
 use crate::search::release_specs::Mode;
 
 /// What a run did.
@@ -60,19 +59,19 @@ pub async fn process_movie_decisions(
     download_client_id: Option<i32>,
 ) -> Result<MovieProcessed, sqlx::Error> {
     let now = Utc::now();
-    let mut rejected: Vec<MovieDecision> = Vec::new();
-    let mut qualified: Vec<MovieDecision> = Vec::new();
-    for decision in decisions {
-        if (decision.approved() || decision.temporarily_rejected()) && decision.movie_id.is_some() {
-            qualified.push(decision);
-        } else if !decision.approved() && !decision.temporarily_rejected() {
-            rejected.push(decision);
-        }
-    }
+    let Split {
+        mut qualified,
+        mut rejected,
+    } = held_common::split_decisions(
+        decisions,
+        |decision| decision.approved() || decision.temporarily_rejected(),
+        |decision| decision.movie_id.is_some(),
+    );
     prioritize_movies(&mut qualified, now);
     let mut processed = MovieProcessed::default();
-    let mut failed_protocols: Vec<DownloadProtocol> = Vec::new();
-    let mut held: Vec<(MovieDecision, &'static str)> = Vec::new();
+    // Radarr's `PreparePending`: a movie already grabbed or held in this
+    // run keeps the release as a fallback.
+    let mut holds: Holds<MovieDecision> = Holds::new(movie_of);
     for decision in qualified {
         let Some((movie_id, judge)) = decision
             .movie_id
@@ -83,33 +82,9 @@ pub async fn process_movie_decisions(
         if processed.grabbed_movies.contains(&movie_id) {
             continue;
         }
-        // Radarr's `PreparePending`: a movie already grabbed or held in this
-        // run keeps the release as a fallback.
-        let hold_as =
-            |reason: &'static str, held: &[(MovieDecision, &str)], grabbed: &HashSet<i32>| {
-                if grabbed.contains(&movie_id)
-                    || held
-                        .iter()
-                        .any(|(other, _)| other.movie_id == Some(movie_id))
-                {
-                    "fallback"
-                } else {
-                    reason
-                }
-            };
-        if decision.temporarily_rejected() {
-            let reason = hold_as("delay", &held, &processed.grabbed_movies);
-            held.push((decision, reason));
-            continue;
-        }
         let protocol = decision.release.protocol;
-        if failed_protocols.contains(&protocol) {
-            let reason = hold_as(
-                "downloadClientUnavailable",
-                &held,
-                &processed.grabbed_movies,
-            );
-            held.push((decision, reason));
+        if let Some(reason) = holds.hold_reason(decision.temporarily_rejected(), protocol) {
+            holds.hold(decision, reason, &processed.grabbed_movies);
             continue;
         }
         let movie = &judge.movie;
@@ -129,8 +104,9 @@ pub async fn process_movie_decisions(
             ),
             source,
         };
-        match grab_movie(pool, &request).await {
-            Ok(_) => {
+        let result = grab_movie(pool, &request).await;
+        match held_common::grab_outcome(result, &title, held_common::RELEASE_GONE)? {
+            GrabOutcome::Grabbed => {
                 processed.grabbed += 1;
                 processed.grabbed_movies.insert(movie_id);
                 processed
@@ -140,35 +116,26 @@ pub async fn process_movie_decisions(
                     drop_grabbed(pool, judge, &quality).await?;
                 }
             }
-            Err(GrabError::Gone(message)) => {
-                tracing::warn!(%title, %message, "release not available");
+            GrabOutcome::Planned => {
+                processed.grabbed_movies.insert(movie_id);
+            }
+            GrabOutcome::Gone => {
                 processed.failed += 1;
                 rejected.push(decision);
             }
-            Err(GrabError::Release(message)) => {
-                // Radarr's `Skipped`: neither held nor rejected, so a held
-                // release stays for the next pass.
-                tracing::warn!(%title, %message, "couldn't get the release from the indexer");
+            GrabOutcome::Skipped => processed.failed += 1,
+            GrabOutcome::ClientFailed => {
+                holds.protocol_failed(protocol);
                 processed.failed += 1;
-            }
-            Err(GrabError::Client(message)) => {
-                tracing::warn!(%title, %message, "no download client took the release");
-                failed_protocols.push(protocol);
-                processed.failed += 1;
-                let reason = hold_as(
-                    "downloadClientUnavailable",
-                    &held,
+                holds.hold(
+                    decision,
+                    held_common::CLIENT_UNAVAILABLE,
                     &processed.grabbed_movies,
                 );
-                held.push((decision, reason));
             }
-            Err(GrabError::Planned) => {
-                // Dry run (D178): taken for this pass; held releases stay.
-                processed.grabbed_movies.insert(movie_id);
-            }
-            Err(GrabError::Database(error)) => return Err(error),
         }
     }
+    let held = holds.into_held();
     for (decision, reason) in &held {
         hold(pool, decision, reason).await?;
     }
@@ -179,20 +146,24 @@ pub async fn process_movie_decisions(
     Ok(processed)
 }
 
+/// A decision's targets for the `fallback` rule: its movie.
+fn movie_of(decision: &MovieDecision) -> &[i32] {
+    decision.movie_id.as_slice()
+}
+
 /// Holds a release for its movie (Radarr's `PendingReleaseService.Add`).
 async fn hold(pool: &PgPool, decision: &MovieDecision, reason: &str) -> Result<(), sqlx::Error> {
     let Some(movie_id) = decision.movie_id else {
         return Ok(());
     };
-    let mut release = release_json(&decision.release);
-    // Kept for a pushed release of no known indexer.
-    release["indexer"] = Value::from(decision.source.name.as_str());
+    // The indexer's name is kept for a pushed release of no known indexer.
+    let release = held_common::stored_release(&decision.release, &decision.source.name);
     let mut connection = pool.acquire().await?;
     movies::hold_movie_release(
         &mut connection,
         &NewMoviePendingRelease {
             movie_id,
-            indexer_id: (decision.source.id > 0).then_some(decision.source.id),
+            indexer_id: held_common::held_indexer_id(decision.source.id),
             title: &decision.release.title,
             publish_date: decision.release.publish_date,
             reason,
@@ -202,31 +173,23 @@ async fn hold(pool: &PgPool, decision: &MovieDecision, reason: &str) -> Result<(
     .await
 }
 
-/// Radarr's `MatchingReleasePredicate`: title, publish date and indexer.
-fn same_release(pending: &MoviePendingRelease, decision: &MovieDecision) -> bool {
-    pending.title == decision.release.title
-        && crate::search::pending::same_publish_date(
-            pending.publish_date,
-            decision.release.publish_date,
-        )
-        && pending.indexer_id.unwrap_or(0) == decision.source.id
-}
-
-/// Radarr's `RemoveRejected`: held releases now rejected for good go.
+/// Radarr's `RemoveRejected`: held releases now rejected for good go, by
+/// its `MatchingReleasePredicate` (title, publish date and indexer).
 async fn drop_rejected(pool: &PgPool, rejected: &[MovieDecision]) -> Result<(), sqlx::Error> {
     if rejected.is_empty() {
         return Ok(());
     }
-    let ids: Vec<i32> = movies::movie_pending_releases(pool)
-        .await?
+    let rejected: Vec<HeldKey<'_>> = rejected
         .iter()
-        .filter(|pending| {
-            rejected
-                .iter()
-                .any(|decision| same_release(pending, decision))
-        })
-        .map(|pending| pending.id)
+        .map(|decision| HeldKey::from_release(&decision.release, decision.source.id))
         .collect();
+    let held = movies::movie_pending_releases(pool).await?;
+    let ids = held_common::rejected_ids(
+        &held,
+        &rejected,
+        |pending| pending.id,
+        |pending| HeldKey::from_held(&pending.title, pending.publish_date, pending.indexer_id),
+    );
     if !ids.is_empty() {
         tracing::debug!(count = ids.len(), "pending releases now rejected; removed");
         movies::delete_movie_pending_releases(pool, &ids).await?;

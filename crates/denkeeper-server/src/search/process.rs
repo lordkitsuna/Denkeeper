@@ -7,9 +7,9 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use denkeeper_db::sqlx::PgPool;
-use denkeeper_indexers::DownloadProtocol;
 
-use crate::search::grab::{GrabError, GrabRequest, RECENT_EPISODE_WINDOW, ReleaseSource, grab};
+use crate::search::grab::{GrabRequest, RECENT_EPISODE_WINDOW, ReleaseSource, grab};
+use crate::search::held_common::{self, GrabOutcome, Holds, Split};
 use crate::search::pending;
 use crate::search::release_search::{DecisionOrder, ReleaseDecision, prioritize};
 use crate::search::series_judge::SeriesJudge;
@@ -40,10 +40,9 @@ enum Step {
     /// search; in a season search, also a single whose episodes a held
     /// pack covers (D195).
     Skip,
-    /// Temporarily rejected (the delay): held.
-    Delay,
-    /// A client of its protocol already failed in this run: held.
-    Unavailable,
+    /// Held for this reason: temporarily rejected (the delay), or a client
+    /// of its protocol already failed in this run.
+    Hold(&'static str),
     Grab,
 }
 
@@ -54,11 +53,14 @@ struct Run<'a> {
     /// for.
     already_grabbed: &'a HashSet<i32>,
     grabbed_episodes: HashSet<i32>,
-    grabbed: Vec<ReleaseDecision>,
-    held: Vec<(ReleaseDecision, &'static str)>,
+    holds: Holds<ReleaseDecision>,
     /// Episodes of season-covering releases held for the delay (D195).
     held_pack_episodes: HashSet<i32>,
-    failed_protocols: Vec<DownloadProtocol>,
+}
+
+/// A decision's targets for the `fallback` rule: its episodes.
+fn episodes_of(decision: &ReleaseDecision) -> &[i32] {
+    &decision.episode_ids
 }
 
 impl<'a> Run<'a> {
@@ -67,10 +69,8 @@ impl<'a> Run<'a> {
             order,
             already_grabbed,
             grabbed_episodes: HashSet::new(),
-            grabbed: Vec::new(),
-            held: Vec::new(),
+            holds: Holds::new(episodes_of),
             held_pack_episodes: HashSet::new(),
-            failed_protocols: Vec::new(),
         }
     }
 
@@ -89,43 +89,29 @@ impl<'a> Run<'a> {
         {
             return Step::Skip;
         }
-        if decision.temporarily_rejected() {
-            return Step::Delay;
+        match self
+            .holds
+            .hold_reason(decision.temporarily_rejected(), decision.release.protocol)
+        {
+            Some(reason) => Step::Hold(reason),
+            None => Step::Grab,
         }
-        if self.failed_protocols.contains(&decision.release.protocol) {
-            return Step::Unavailable;
-        }
-        Step::Grab
     }
 
     /// Holds `decision` for `reason`, or as a `fallback` when something
     /// in this run already took or holds one of its episodes (upstream's
     /// `PreparePending`).
     fn hold(&mut self, decision: ReleaseDecision, reason: &'static str) {
-        let shares = |other: &ReleaseDecision| {
-            other
-                .episode_ids
-                .iter()
-                .any(|id| decision.episode_ids.contains(id))
-        };
-        let in_grabbed = self.grabbed.iter().any(shares);
-        let in_held = self.held.iter().any(|(held, _)| shares(held));
         if decision.temporarily_rejected() && decision.covers_season() {
             self.held_pack_episodes
                 .extend(decision.episode_ids.iter().copied());
         }
-        let reason = if in_grabbed || in_held {
-            "fallback"
-        } else {
-            reason
-        };
-        self.held.push((decision, reason));
+        self.holds.hold(decision, reason, &self.grabbed_episodes);
     }
 
-    fn took(&mut self, decision: ReleaseDecision) {
+    fn took(&mut self, decision: &ReleaseDecision) {
         self.grabbed_episodes
             .extend(decision.episode_ids.iter().copied());
-        self.grabbed.push(decision);
     }
 }
 
@@ -153,17 +139,14 @@ pub async fn process_decisions(
     already_grabbed: &HashSet<i32>,
     download_client_id: Option<i32>,
 ) -> Result<Processed, denkeeper_db::sqlx::Error> {
-    let mut rejected: Vec<ReleaseDecision> = Vec::new();
-    let mut qualified: Vec<ReleaseDecision> = Vec::new();
-    for decision in decisions {
-        if (decision.approved() || decision.temporarily_rejected())
-            && !decision.episode_ids.is_empty()
-        {
-            qualified.push(decision);
-        } else if !decision.approved() && !decision.temporarily_rejected() {
-            rejected.push(decision);
-        }
-    }
+    let Split {
+        mut qualified,
+        mut rejected,
+    } = held_common::split_decisions(
+        decisions,
+        |decision| decision.approved() || decision.temporarily_rejected(),
+        |decision| !decision.episode_ids.is_empty(),
+    );
     prioritize(&mut qualified, order);
     let mut processed = Processed::default();
     let mut run = Run::new(order, already_grabbed);
@@ -176,12 +159,8 @@ pub async fn process_decisions(
         };
         match run.step(&decision) {
             Step::Skip => continue,
-            Step::Delay => {
-                run.hold(decision, "delay");
-                continue;
-            }
-            Step::Unavailable => {
-                run.hold(decision, "downloadClientUnavailable");
+            Step::Hold(reason) => {
+                run.hold(decision, reason);
                 continue;
             }
             Step::Grab => {}
@@ -209,8 +188,9 @@ pub async fn process_decisions(
             source,
             version_id: None,
         };
-        match grab(pool, &request).await {
-            Ok(_) => {
+        let result = grab(pool, &request).await;
+        match held_common::grab_outcome(result, &title, held_common::RELEASE_GONE)? {
+            GrabOutcome::Grabbed => {
                 processed.grabbed += 1;
                 processed
                     .grabbed_guids
@@ -218,41 +198,29 @@ pub async fn process_decisions(
                 if let Some(quality) = quality {
                     pending::drop_grabbed(pool, judge, &episode_ids, &quality).await?;
                 }
-                run.took(decision);
+                run.took(&decision);
             }
-            Err(GrabError::Gone(message)) => {
-                tracing::warn!(%title, %message, "release not available");
+            GrabOutcome::Planned => run.took(&decision),
+            GrabOutcome::Gone => {
                 processed.failed += 1;
                 rejected.push(decision);
             }
-            Err(GrabError::Release(message)) => {
-                // Upstream's `Skipped`: neither held nor rejected, so a held
-                // release stays for the next pass.
-                tracing::warn!(%title, %message, "couldn't get the release from the indexer");
+            GrabOutcome::Skipped => processed.failed += 1,
+            GrabOutcome::ClientFailed => {
+                run.holds.protocol_failed(protocol);
                 processed.failed += 1;
+                run.hold(decision, held_common::CLIENT_UNAVAILABLE);
             }
-            Err(GrabError::Client(message)) => {
-                tracing::warn!(%title, %message, "no download client took the release");
-                run.failed_protocols.push(protocol);
-                processed.failed += 1;
-                run.hold(decision, "downloadClientUnavailable");
-            }
-            Err(GrabError::Planned) => {
-                // Dry run (D178): taken for this pass; held releases stay.
-                run.took(decision);
-            }
-            Err(GrabError::Database(error)) => return Err(error),
         }
     }
     processed.grabbed_episodes = run.grabbed_episodes;
     processed.held_pack_episodes = run.held_pack_episodes;
-    let held = run.held;
+    let held = run.holds.into_held();
     for (decision, reason) in &held {
         pending::hold(pool, decision, reason).await?;
     }
     processed.pending = held.len();
     if source == ReleaseSource::Rss {
-        let rejected: Vec<&ReleaseDecision> = rejected.iter().collect();
         pending::drop_rejected(pool, &rejected).await?;
     }
     Ok(processed)
@@ -272,17 +240,19 @@ mod tests {
     ) -> (Vec<String>, Vec<(String, &'static str)>) {
         prioritize(&mut decisions, order);
         let mut run = Run::new(order, already_grabbed);
+        let mut grabbed: Vec<String> = Vec::new();
         for decision in decisions {
             match run.step(&decision) {
                 Step::Skip => {}
-                Step::Delay => run.hold(decision, "delay"),
-                Step::Unavailable => run.hold(decision, "downloadClientUnavailable"),
-                Step::Grab => run.took(decision),
+                Step::Hold(reason) => run.hold(decision, reason),
+                Step::Grab => {
+                    grabbed.push(guid(&decision));
+                    run.took(&decision);
+                }
             }
         }
-        let grabbed: Vec<String> = run.grabbed.iter().map(guid).collect();
         let mut held = Vec::new();
-        for (decision, reason) in &run.held {
+        for (decision, reason) in &run.holds.into_held() {
             held.push((guid(decision), *reason));
         }
         (grabbed, held)

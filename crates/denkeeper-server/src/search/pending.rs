@@ -15,6 +15,7 @@ use denkeeper_profiles::{ProperDownloadTypes, QualityProfile};
 use serde_json::{Value, json};
 
 use crate::client_cache;
+use crate::search::held_common::{self, HeldKey};
 use crate::search::release_search::{ReleaseDecision, Source};
 use crate::search::series_judge::SeriesJudge;
 
@@ -243,15 +244,15 @@ pub async fn hold(
     let Some(series_id) = decision.series_id else {
         return Ok(());
     };
-    let mut release = release_json(&decision.release);
-    // Kept for a pushed release whose indexer Sonarr doesn't have (D76).
-    release["indexer"] = Value::from(decision.indexer.as_str());
+    // The indexer's name is kept for a pushed release whose indexer Sonarr
+    // doesn't have (D76).
+    let release = held_common::stored_release(&decision.release, &decision.indexer);
     let mut connection = pool.acquire().await?;
     downloads::hold_release(
         &mut connection,
         &NewPendingRelease {
             series_id,
-            indexer_id: (decision.indexer_id > 0).then_some(decision.indexer_id),
+            indexer_id: held_common::held_indexer_id(decision.indexer_id),
             title: &decision.release.title,
             publish_date: decision.release.publish_date,
             reason,
@@ -262,30 +263,22 @@ pub async fn hold(
     .await
 }
 
-fn same_release(pending: &PendingRelease, decision: &ReleaseDecision) -> bool {
-    pending.title == decision.release.title
-        && same_publish_date(pending.publish_date, decision.release.publish_date)
-        && pending.indexer_id.unwrap_or(0) == decision.indexer_id
-}
-
 /// Upstream's `RemoveRejected`: held releases now rejected for good go.
-pub async fn drop_rejected(
-    pool: &PgPool,
-    rejected: &[&ReleaseDecision],
-) -> Result<(), sqlx::Error> {
+pub async fn drop_rejected(pool: &PgPool, rejected: &[ReleaseDecision]) -> Result<(), sqlx::Error> {
     if rejected.is_empty() {
         return Ok(());
     }
-    let ids: Vec<i32> = downloads::pending_releases(pool)
-        .await?
+    let rejected: Vec<HeldKey<'_>> = rejected
         .iter()
-        .filter(|pending| {
-            rejected
-                .iter()
-                .any(|decision| same_release(pending, decision))
-        })
-        .map(|pending| pending.id)
+        .map(|decision| HeldKey::from_release(&decision.release, decision.indexer_id))
         .collect();
+    let held = downloads::pending_releases(pool).await?;
+    let ids = held_common::rejected_ids(
+        &held,
+        &rejected,
+        |pending| pending.id,
+        |pending| HeldKey::from_held(&pending.title, pending.publish_date, pending.indexer_id),
+    );
     if !ids.is_empty() {
         tracing::debug!(count = ids.len(), "pending releases now rejected; removed");
         downloads::delete_pending_releases(pool, &ids).await?;

@@ -139,6 +139,10 @@ file updates its line here. Decision numbers (`D186`) point into
     `languages.rs` (upstream's language aggregation, releases and files;
     D27), `pending.rs` (the delay and pending releases, and what a release
     overlaps for upstream's `PendingSpecification`; D38, D202),
+    `held_common.rs` (what processing decisions does alike for shows,
+    movies and music: the split into tried and rejected, `Holds` with the
+    `fallback` rule, a grab's `GrabOutcome`, the stored release, and
+    `HeldKey` matching held releases to rejected ones; D200),
     `release_comparer.rs` (upstream's `ReleaseComparer` and
     `Blocklisted`, both libraries; a release's grab history, D136, D203).
   - `src/music_library_import/`: Music > Library Import, album-first

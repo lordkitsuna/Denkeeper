@@ -9,13 +9,11 @@ use std::collections::{HashMap, HashSet};
 use chrono::{NaiveDate, Utc};
 use denkeeper_db::music::{self, MusicPendingRelease, NewMusicPendingRelease};
 use denkeeper_db::sqlx::{self, PgPool};
-use denkeeper_indexers::DownloadProtocol;
 use denkeeper_parser::music_quality_parser::MusicQualityModel;
 use denkeeper_parser::music_title_parser::parse_album_title;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::music_profiles::music_quality_model;
 use denkeeper_profiles::quality_profile::QualityProfile;
-use serde_json::Value;
 
 use crate::music_search::music_decision::{
     MusicContext, MusicDecision, MusicSource, prioritize_music,
@@ -24,8 +22,9 @@ use crate::music_search::music_grab::{MusicGrabRequest, grab_music, is_recent_al
 use crate::music_search::music_release_search::{
     decide_music_releases, load_artist, music_decision_settings, music_profile, music_source,
 };
-use crate::search::grab::{GrabError, ReleaseSource};
-use crate::search::pending::{GrabNowError, release_from_json, release_json};
+use crate::search::grab::ReleaseSource;
+use crate::search::held_common::{self, GrabOutcome, HeldKey, Holds, Split};
+use crate::search::pending::{GrabNowError, release_from_json};
 use crate::search::release_specs::Mode;
 
 /// What a run did.
@@ -67,19 +66,19 @@ pub async fn process_music_decisions(
     download_client_id: Option<i32>,
 ) -> Result<MusicProcessed, sqlx::Error> {
     let today = Utc::now();
-    let mut rejected: Vec<MusicDecision> = Vec::new();
-    let mut qualified: Vec<MusicDecision> = Vec::new();
-    for decision in decisions {
-        if !decision.approved() && !decision.temporarily_rejected() {
-            rejected.push(decision);
-        } else if decision.artist_id.is_some() && !decision.album_ids.is_empty() {
-            qualified.push(decision);
-        }
-    }
+    let Split {
+        mut qualified,
+        mut rejected,
+    } = held_common::split_decisions(
+        decisions,
+        |decision| decision.approved() || decision.temporarily_rejected(),
+        |decision| decision.artist_id.is_some() && !decision.album_ids.is_empty(),
+    );
     prioritize_music(&mut qualified, today);
     let mut processed = MusicProcessed::default();
-    let mut held: Vec<(MusicDecision, &'static str)> = Vec::new();
-    let mut failed_protocols: Vec<DownloadProtocol> = Vec::new();
+    // Lidarr's `PreparePending`: a release whose albums were grabbed or
+    // held in this run is kept as a fallback.
+    let mut holds: Holds<MusicDecision> = Holds::new(albums_of);
     let mut artists: HashMap<i32, Option<GrabArtist>> = HashMap::new();
     for decision in qualified {
         let Some(artist_id) = decision.artist_id else {
@@ -93,15 +92,9 @@ pub async fn process_music_decisions(
         {
             continue;
         }
-        if decision.temporarily_rejected() {
-            let reason = hold_as("delay", &decision, &held, &processed);
-            held.push((decision, reason));
-            continue;
-        }
         let protocol = decision.release.protocol;
-        if failed_protocols.contains(&protocol) {
-            let reason = hold_as("downloadClientUnavailable", &decision, &held, &processed);
-            held.push((decision, reason));
+        if let Some(reason) = holds.hold_reason(decision.temporarily_rejected(), protocol) {
+            holds.hold(decision, reason, &processed.grabbed_albums);
             continue;
         }
         if let Entry::Vacant(entry) = artists.entry(artist_id) {
@@ -127,37 +120,33 @@ pub async fn process_music_decisions(
             recent: is_recent_album(&release_dates, today.date_naive()),
             source,
         };
-        match grab_music(pool, &request).await {
-            Ok(_) => {
+        let result = grab_music(pool, &request).await;
+        match held_common::grab_outcome(result, &title, RELEASE_GONE)? {
+            GrabOutcome::Grabbed => {
                 processed.grabbed += 1;
                 processed.grabbed_albums.extend(album_ids.iter().copied());
                 drop_grabbed(pool, artist_id, &artist.profile, &album_ids, &quality).await?;
             }
-            Err(GrabError::Gone(message)) => {
-                tracing::warn!(%title, %message, "failed to download release from indexer, no longer available");
+            GrabOutcome::Planned => {
+                processed.grabbed_albums.extend(album_ids.iter().copied());
+            }
+            GrabOutcome::Gone => {
                 processed.failed += 1;
                 rejected.push(decision);
             }
-            Err(GrabError::Release(message)) => {
-                // Lidarr's `Skipped`: neither held nor rejected, so a held
-                // release stays for the next pass.
-                tracing::warn!(%title, %message, "couldn't get the release from the indexer");
+            GrabOutcome::Skipped => processed.failed += 1,
+            GrabOutcome::ClientFailed => {
+                holds.protocol_failed(protocol);
                 processed.failed += 1;
+                holds.hold(
+                    decision,
+                    held_common::CLIENT_UNAVAILABLE,
+                    &processed.grabbed_albums,
+                );
             }
-            Err(GrabError::Client(message)) => {
-                tracing::warn!(%title, %message, "no download client took the release");
-                failed_protocols.push(protocol);
-                processed.failed += 1;
-                let reason = hold_as("downloadClientUnavailable", &decision, &held, &processed);
-                held.push((decision, reason));
-            }
-            Err(GrabError::Planned) => {
-                // Dry run (D178): taken for this pass; held releases stay.
-                processed.grabbed_albums.extend(album_ids.iter().copied());
-            }
-            Err(GrabError::Database(error)) => return Err(error),
         }
     }
+    let held = holds.into_held();
     for (decision, reason) in &held {
         hold(pool, decision, reason, source).await?;
     }
@@ -168,58 +157,38 @@ pub async fn process_music_decisions(
     Ok(processed)
 }
 
-/// Lidarr's `MatchingReleasePredicate`: title, publish date and indexer.
-fn same_release(pending: &MusicPendingRelease, decision: &MusicDecision) -> bool {
-    pending.title == decision.release.title
-        && crate::search::pending::same_publish_date(
-            pending.publish_date,
-            decision.release.publish_date,
-        )
-        && pending.indexer_id.unwrap_or(0) == decision.source.id
+/// Music's warning for a release the indexer no longer has, in its own
+/// words; the shows' and the movies' is [`held_common::RELEASE_GONE`].
+const RELEASE_GONE: &str = "failed to download release from indexer, no longer available";
+
+/// A decision's targets for the `fallback` rule: its albums.
+fn albums_of(decision: &MusicDecision) -> &[i32] {
+    &decision.album_ids
 }
 
 /// Lidarr's `RemoveRejected` (after an RSS sync): held releases now
-/// rejected for good go.
+/// rejected for good go, by its `MatchingReleasePredicate` (title,
+/// publish date and indexer).
 async fn drop_rejected(pool: &PgPool, rejected: &[MusicDecision]) -> Result<(), sqlx::Error> {
     if rejected.is_empty() {
         return Ok(());
     }
-    let ids: Vec<i32> = music::music_pending_releases(pool)
-        .await?
+    let rejected: Vec<HeldKey<'_>> = rejected
         .iter()
-        .filter(|pending| {
-            rejected
-                .iter()
-                .any(|decision| same_release(pending, decision))
-        })
-        .map(|pending| pending.id)
+        .map(|decision| HeldKey::from_release(&decision.release, decision.source.id))
         .collect();
+    let held = music::music_pending_releases(pool).await?;
+    let ids = held_common::rejected_ids(
+        &held,
+        &rejected,
+        |pending| pending.id,
+        |pending| HeldKey::from_held(&pending.title, pending.publish_date, pending.indexer_id),
+    );
     if !ids.is_empty() {
         tracing::debug!(count = ids.len(), "pending releases now rejected; removed");
         music::delete_music_pending_releases(pool, &ids).await?;
     }
     Ok(())
-}
-
-/// Lidarr's `PreparePending`: a release whose albums were grabbed or held
-/// in this run is kept as a fallback.
-fn hold_as(
-    reason: &'static str,
-    decision: &MusicDecision,
-    held: &[(MusicDecision, &str)],
-    processed: &MusicProcessed,
-) -> &'static str {
-    let shared = |ids: &[i32]| decision.album_ids.iter().any(|id| ids.contains(id));
-    if decision
-        .album_ids
-        .iter()
-        .any(|id| processed.grabbed_albums.contains(id))
-        || held.iter().any(|(other, _)| shared(&other.album_ids))
-    {
-        "fallback"
-    } else {
-        reason
-    }
 }
 
 /// Holds a release for its artist (Lidarr's `PendingReleaseService.Add`).
@@ -232,16 +201,15 @@ async fn hold(
     let Some(artist_id) = decision.artist_id else {
         return Ok(());
     };
-    let mut release = release_json(&decision.release);
-    // Kept for a pushed release of no known indexer.
-    release["indexer"] = Value::from(decision.source.name.as_str());
+    // The indexer's name is kept for a pushed release of no known indexer.
+    let release = held_common::stored_release(&decision.release, &decision.source.name);
     let mut connection = pool.acquire().await?;
     music::hold_music_release(
         &mut connection,
         &NewMusicPendingRelease {
             artist_id,
             album_ids: &decision.album_ids,
-            indexer_id: (decision.source.id > 0).then_some(decision.source.id),
+            indexer_id: held_common::held_indexer_id(decision.source.id),
             title: &decision.release.title,
             publish_date: decision.release.publish_date,
             reason,
