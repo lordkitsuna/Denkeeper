@@ -1570,6 +1570,60 @@ async fn a_new_series_is_searched_after_its_first_refresh(pool: PgPool) {
     assert_eq!(fetches(), before + 2, "a user's refresh fetches all");
 }
 
+/// A series the scheduled refresh skips is still scanned, and its metadata
+/// files are written after the scan as after any (upstream's
+/// `MetadataService.CreateAfterSeriesScan` on `SeriesScannedEvent`; D71,
+/// D156).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_skipped_series_gets_its_metadata_files_from_the_scheduled_refresh(pool: PgPool) {
+    // A series id no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 73000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let library_folder = folder.path().join("tv/Possible Agents");
+    std::fs::create_dir_all(&library_folder).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(library_folder.to_string_lossy().into_owned())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut kodi = send(&app, "GET", "/api/v5/metadata", None).await.body[0].clone();
+    kodi["enable"] = json!(true);
+    let id = kodi["id"].as_i64().unwrap();
+    let saved = send(&app, "PUT", &format!("/api/v5/metadata/{id}"), Some(kodi)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let fetches = || {
+        show.fake
+            .seen()
+            .iter()
+            .filter(|seen| seen.path == format!("/tv/{SHOW}"))
+            .count()
+    };
+    let before = fetches();
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), Some(tmdb_client(&show.fake)), None);
+    let mut scheduled = command("RefreshSeries", json!({}));
+    scheduled.trigger = denkeeper_db::commands::Trigger::Scheduled;
+    registry
+        .get("RefreshSeries")
+        .unwrap()
+        .start(scheduled)
+        .await
+        .unwrap();
+    assert_eq!(fetches(), before, "refreshed just now: skipped");
+    let tvshow = std::fs::read_to_string(library_folder.join("tvshow.nfo")).unwrap_or_default();
+    assert!(
+        tvshow.contains("<title>Possible Agents</title>"),
+        "the skipped series' NFO is written after its scan: {tvshow:?}"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn add_refresh_and_delete_a_series(pool: PgPool) {
     let spec = Spec::load();

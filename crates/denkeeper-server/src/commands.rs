@@ -1231,8 +1231,17 @@ async fn refresh(
         let rescan = crate::media_settings::media_management(pool)
             .await
             .is_ok_and(|media| rescan_after_refresh(&media.rescan_after_refresh, command.trigger));
-        if rescan && let Err(error) = scan_series_locked(pool, *id).await {
+        if !rescan {
+            continue;
+        }
+        if let Err(error) = scan_series_locked(pool, *id).await {
             tracing::warn!(series_id = id, %error, "series scan failed");
+            continue;
+        }
+        // Upstream's `MetadataService.CreateAfterSeriesScan` on the
+        // scan's `SeriesScannedEvent` (D71), as for a refreshed series.
+        if let Err(error) = crate::metadata_files::write_series(pool, *id, Some(tmdb)).await {
+            tracing::warn!(series_id = id, %error, "metadata files not written");
         }
     }
     // One series failing doesn't stop the others; the command fails at the end
