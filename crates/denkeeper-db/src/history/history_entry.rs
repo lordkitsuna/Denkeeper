@@ -25,6 +25,29 @@ pub struct HistoryEntry {
     pub data: Value,
 }
 
+/// `query_as!` for [`HistoryEntry`]: its columns, read from a row source
+/// named `entry` (the `history` table, `history_archive_entries` or a
+/// union of both), then `$tail`, the query from `FROM` on, and the
+/// arguments.
+macro_rules! history_entries {
+    ($tail:literal, $($args:tt)*) => {
+        sqlx::query_as!(
+            HistoryEntry,
+            r#"
+            SELECT entry.id AS "id!", entry.series_id AS "series_id!",
+                   entry.episode_id AS "episode_id!", entry.source_title AS "source_title!",
+                   history_quality_json(entry.quality_id, entry.revision_version,
+                                        entry.revision_real, entry.revision_is_repack)
+                       AS "quality!",
+                   entry.languages AS "languages!", entry.date AS "date!",
+                   entry.event_type AS "event_type!: HistoryEventType", entry.download_id,
+                   entry.data AS "data!"
+            "# + $tail,
+            $($args)*
+        )
+    };
+}
+
 /// One event for several episodes: a row per episode.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewHistory {
@@ -152,15 +175,8 @@ async fn scanned_page(
         HistorySort::SeriesSortTitle => ("series", &unranked),
         HistorySort::Quality(ranks) => ("quality", ranks),
     };
-    sqlx::query_as!(
-        HistoryEntry,
+    history_entries!(
         r#"
-        SELECT r.id AS "id!", r.series_id AS "series_id!", r.episode_id AS "episode_id!",
-               r.source_title AS "source_title!",
-               history_quality_json(r.quality_id, r.revision_version, r.revision_real,
-                                    r.revision_is_repack) AS "quality!",
-               r.languages AS "languages!", r.date AS "date!",
-               r.event_type AS "event_type!: HistoryEventType", r.download_id, r.data AS "data!"
         FROM (
             SELECT h.id, h.series_id, h.episode_id, h.event_type, h.date, h.quality_id,
                    h.revision_version, h.revision_real, h.revision_is_repack,
@@ -173,28 +189,28 @@ async fn scanned_page(
             WHERE (cardinality($4::int4[]) = 0 OR a.series_id = ANY($4))
               AND ($2::int4 IS NULL
                    OR a.series_id = (SELECT ep.series_id FROM episodes ep WHERE ep.id = $2))
-        ) r
-        JOIN series s ON s.id = r.series_id
+        ) entry
+        JOIN series s ON s.id = entry.series_id
         LEFT JOIN unnest($7::int4[], $8::int4[], $9::int4[])
                   AS ranked (profile_id, quality_id, rank)
-               ON ranked.profile_id = s.quality_profile_id AND ranked.quality_id = r.quality_id
+               ON ranked.profile_id = s.quality_profile_id AND ranked.quality_id = entry.quality_id
         WHERE (cardinality($1::history_event_type[]) = 0
-               OR r.event_type = ANY($1::history_event_type[]))
-          AND ($2::int4 IS NULL OR r.episode_id = $2)
-          AND ($3::text IS NULL OR r.download_id = $3)
+               OR entry.event_type = ANY($1::history_event_type[]))
+          AND ($2::int4 IS NULL OR entry.episode_id = $2)
+          AND ($3::text IS NULL OR entry.download_id = $3)
           AND (cardinality($5::int4[]) = 0
-               OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.languages) AS l
+               OR EXISTS (SELECT 1 FROM jsonb_array_elements(entry.languages) AS l
                           WHERE (l ->> 'id')::int4 = ANY($5)))
-          AND (cardinality($6::int4[]) = 0 OR r.quality_id = ANY($6))
+          AND (cardinality($6::int4[]) = 0 OR entry.quality_id = ANY($6))
         ORDER BY
             CASE WHEN $10 = 'series' AND $11 THEN s.sort_title END ASC,
             CASE WHEN $10 = 'series' AND NOT $11 THEN s.sort_title END DESC,
             CASE WHEN $10 = 'quality' AND $11 THEN coalesce(ranked.rank, -1) END ASC,
             CASE WHEN $10 = 'quality' AND NOT $11 THEN coalesce(ranked.rank, -1) END DESC,
-            CASE WHEN $11 THEN r.date END ASC,
-            CASE WHEN NOT $11 THEN r.date END DESC,
-            CASE WHEN $11 THEN r.id END ASC,
-            CASE WHEN NOT $11 THEN r.id END DESC
+            CASE WHEN $11 THEN entry.date END ASC,
+            CASE WHEN NOT $11 THEN entry.date END DESC,
+            CASE WHEN $11 THEN entry.id END ASC,
+            CASE WHEN NOT $11 THEN entry.id END DESC
         LIMIT $12 OFFSET $13
         "#,
         filter.event_types.as_slice() as &[HistoryEventType],
@@ -334,13 +350,8 @@ async fn recent_page(
     offset: i64,
 ) -> Result<Vec<HistoryEntry>, sqlx::Error> {
     if oldest_first {
-        sqlx::query_as!(
-            HistoryEntry,
+        history_entries!(
             r#"
-            SELECT h.id, h.series_id, h.episode_id, h.source_title,
-                   history_quality_json(h.quality_id, h.revision_version, h.revision_real,
-                                        h.revision_is_repack) AS "quality!",
-                   h.languages, h.date, h.event_type AS "event_type!: HistoryEventType", h.download_id, h.data
             FROM (
                 SELECT id, date FROM history
                 WHERE (cardinality($1::history_event_type[]) = 0 OR event_type = ANY($1::history_event_type[]))
@@ -351,7 +362,7 @@ async fn recent_page(
                 ORDER BY date, id
                 LIMIT $5 OFFSET $6
             ) page
-            JOIN history h ON h.id = page.id
+            JOIN history entry ON entry.id = page.id
             ORDER BY page.date, page.id
             "#,
             filter.event_types.as_slice() as &[HistoryEventType],
@@ -365,13 +376,8 @@ async fn recent_page(
         .fetch_all(pool)
         .await
     } else {
-        sqlx::query_as!(
-            HistoryEntry,
+        history_entries!(
             r#"
-            SELECT h.id, h.series_id, h.episode_id, h.source_title,
-                   history_quality_json(h.quality_id, h.revision_version, h.revision_real,
-                                        h.revision_is_repack) AS "quality!",
-                   h.languages, h.date, h.event_type AS "event_type!: HistoryEventType", h.download_id, h.data
             FROM (
                 SELECT id, date FROM history
                 WHERE (cardinality($1::history_event_type[]) = 0 OR event_type = ANY($1::history_event_type[]))
@@ -382,7 +388,7 @@ async fn recent_page(
                 ORDER BY date DESC, id DESC
                 LIMIT $5 OFFSET $6
             ) page
-            JOIN history h ON h.id = page.id
+            JOIN history entry ON entry.id = page.id
             ORDER BY page.date DESC, page.id DESC
             "#,
             filter.event_types.as_slice() as &[HistoryEventType],
@@ -414,15 +420,8 @@ async fn archive_page(
         return Ok(Vec::new());
     }
     if oldest_first {
-        sqlx::query_as!(
-            HistoryEntry,
+        history_entries!(
             r#"
-            SELECT id AS "id!", series_id AS "series_id!", episode_id AS "episode_id!",
-                   source_title AS "source_title!",
-                   history_quality_json(quality_id, revision_version, revision_real,
-                                        revision_is_repack) AS "quality!",
-                   languages AS "languages!", date AS "date!",
-                   event_type AS "event_type!: HistoryEventType", download_id, data AS "data!"
             FROM (
                 SELECT r.* FROM history_archive a
                 CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
@@ -439,11 +438,11 @@ async fn archive_page(
                   AND (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))
                   AND ($8::int2[] IS NULL
                        OR extract(year FROM h.date AT TIME ZONE 'UTC')::int2 = ANY($8))
-            ) r
+            ) entry
             WHERE (cardinality($1::history_event_type[]) = 0
-                   OR r.event_type = ANY($1::history_event_type[]))
-              AND ($2::int4 IS NULL OR r.episode_id = $2)
-              AND ($3::text IS NULL OR r.download_id = $3)
+                   OR entry.event_type = ANY($1::history_event_type[]))
+              AND ($2::int4 IS NULL OR entry.episode_id = $2)
+              AND ($3::text IS NULL OR entry.download_id = $3)
             ORDER BY date, id
             LIMIT $5 OFFSET $6
             "#,
@@ -459,15 +458,8 @@ async fn archive_page(
         .fetch_all(pool)
         .await
     } else {
-        sqlx::query_as!(
-            HistoryEntry,
+        history_entries!(
             r#"
-            SELECT id AS "id!", series_id AS "series_id!", episode_id AS "episode_id!",
-                   source_title AS "source_title!",
-                   history_quality_json(quality_id, revision_version, revision_real,
-                                        revision_is_repack) AS "quality!",
-                   languages AS "languages!", date AS "date!",
-                   event_type AS "event_type!: HistoryEventType", download_id, data AS "data!"
             FROM (
                 SELECT r.* FROM history_archive a
                 CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
@@ -484,11 +476,11 @@ async fn archive_page(
                   AND (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))
                   AND ($8::int2[] IS NULL
                        OR extract(year FROM h.date AT TIME ZONE 'UTC')::int2 = ANY($8))
-            ) r
+            ) entry
             WHERE (cardinality($1::history_event_type[]) = 0
-                   OR r.event_type = ANY($1::history_event_type[]))
-              AND ($2::int4 IS NULL OR r.episode_id = $2)
-              AND ($3::text IS NULL OR r.download_id = $3)
+                   OR entry.event_type = ANY($1::history_event_type[]))
+              AND ($2::int4 IS NULL OR entry.episode_id = $2)
+              AND ($3::text IS NULL OR entry.download_id = $3)
             ORDER BY date DESC, id DESC
             LIMIT $5 OFFSET $6
             "#,
@@ -686,29 +678,23 @@ pub async fn history_since(
     date: DateTime<Utc>,
     event_type: Option<HistoryEventType>,
 ) -> Result<Vec<HistoryEntry>, sqlx::Error> {
-    sqlx::query_as!(
-        HistoryEntry,
+    history_entries!(
         r#"
-        SELECT id AS "id!", series_id AS "series_id!", episode_id AS "episode_id!",
-               source_title AS "source_title!", quality AS "quality!", languages AS "languages!",
-               date AS "date!", event_type AS "event_type!: HistoryEventType", download_id, data AS "data!"
         FROM (
-            SELECT id, series_id, episode_id, source_title,
-                   history_quality_json(quality_id, revision_version, revision_real,
-                                        revision_is_repack) AS quality,
-                   languages, date, event_type, download_id, data
+            SELECT id, series_id, episode_id, source_title, quality_id, revision_version,
+                   revision_real, revision_is_repack, languages, date, event_type, download_id,
+                   data
             FROM history
             WHERE date >= $1 AND ($2::history_event_type IS NULL OR event_type = $2::history_event_type)
             UNION ALL
-            SELECT r.id, r.series_id, r.episode_id, r.source_title,
-                   history_quality_json(r.quality_id, r.revision_version, r.revision_real,
-                                        r.revision_is_repack),
-                   r.languages, r.date, r.event_type, r.download_id, r.data
+            SELECT r.id, r.series_id, r.episode_id, r.source_title, r.quality_id,
+                   r.revision_version, r.revision_real, r.revision_is_repack, r.languages,
+                   r.date, r.event_type, r.download_id, r.data
             FROM history_archive a
             CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
             WHERE a.last_date >= $1 AND r.date >= $1
               AND ($2::history_event_type IS NULL OR r.event_type = $2::history_event_type)
-        ) rows
+        ) entry
         ORDER BY date, id
         "#,
         date,
@@ -778,14 +764,9 @@ pub async fn latest_events_for(
 
 /// One row by id, recent or archived.
 pub async fn history_entry(pool: &PgPool, id: i32) -> Result<Option<HistoryEntry>, sqlx::Error> {
-    let recent = sqlx::query_as!(
-        HistoryEntry,
+    let recent = history_entries!(
         r#"
-        SELECT id, series_id, episode_id, source_title,
-               history_quality_json(quality_id, revision_version, revision_real,
-                                    revision_is_repack) AS "quality!",
-               languages, date, event_type AS "event_type!: HistoryEventType", download_id, data
-        FROM history WHERE id = $1
+        FROM history entry WHERE id = $1
         "#,
         id
     )
@@ -794,18 +775,11 @@ pub async fn history_entry(pool: &PgPool, id: i32) -> Result<Option<HistoryEntry
     if recent.is_some() {
         return Ok(recent);
     }
-    sqlx::query_as!(
-        HistoryEntry,
+    history_entries!(
         r#"
-        SELECT r.id AS "id!", r.series_id AS "series_id!", r.episode_id AS "episode_id!",
-                   r.source_title AS "source_title!",
-                   history_quality_json(r.quality_id, r.revision_version, r.revision_real,
-                                        r.revision_is_repack) AS "quality!",
-                   r.languages AS "languages!", r.date AS "date!",
-                   r.event_type AS "event_type!: HistoryEventType", r.download_id, r.data AS "data!"
         FROM history_archive a
-        CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
-        WHERE $1 BETWEEN a.min_id AND a.max_id AND r.id = $1
+        CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) entry
+        WHERE $1 BETWEEN a.min_id AND a.max_id AND entry.id = $1
         "#,
         id
     )
@@ -830,14 +804,9 @@ pub async fn grabbed_history(
     pool: &PgPool,
     download_id: &str,
 ) -> Result<Vec<HistoryEntry>, sqlx::Error> {
-    sqlx::query_as!(
-        HistoryEntry,
+    history_entries!(
         r#"
-        SELECT id, series_id, episode_id, source_title,
-               history_quality_json(quality_id, revision_version, revision_real,
-                                    revision_is_repack) AS "quality!",
-               languages, date, event_type AS "event_type!: HistoryEventType", download_id, data
-        FROM history WHERE download_id = $1 AND event_type = 'grabbed'
+        FROM history entry WHERE download_id = $1 AND event_type = 'grabbed'
         ORDER BY date DESC, id DESC
         "#,
         download_id
@@ -856,14 +825,9 @@ pub async fn grabbed_history_of_downloads(
     if download_ids.is_empty() {
         return Ok(Vec::new());
     }
-    sqlx::query_as!(
-        HistoryEntry,
+    history_entries!(
         r#"
-        SELECT id, series_id, episode_id, source_title,
-               history_quality_json(quality_id, revision_version, revision_real,
-                                    revision_is_repack) AS "quality!",
-               languages, date, event_type AS "event_type!: HistoryEventType", download_id, data
-        FROM history WHERE download_id = ANY($1) AND event_type = 'grabbed'
+        FROM history entry WHERE download_id = ANY($1) AND event_type = 'grabbed'
         ORDER BY date DESC, id
         "#,
         download_ids
@@ -883,14 +847,9 @@ pub async fn download_outcomes_of_downloads(
     if download_ids.is_empty() {
         return Ok(Vec::new());
     }
-    sqlx::query_as!(
-        HistoryEntry,
+    history_entries!(
         r#"
-        SELECT id, series_id, episode_id, source_title,
-               history_quality_json(quality_id, revision_version, revision_real,
-                                    revision_is_repack) AS "quality!",
-               languages, date, event_type AS "event_type!: HistoryEventType", download_id, data
-        FROM history
+        FROM history entry
         WHERE download_id = ANY($1)
           AND event_type IN ('downloadFolderImported', 'downloadFailed', 'downloadIgnored')
         "#,

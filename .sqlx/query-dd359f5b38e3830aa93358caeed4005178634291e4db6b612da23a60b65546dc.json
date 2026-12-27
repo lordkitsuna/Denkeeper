@@ -1,0 +1,117 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT entry.id AS \"id!\", entry.series_id AS \"series_id!\",\n                   entry.episode_id AS \"episode_id!\", entry.source_title AS \"source_title!\",\n                   history_quality_json(entry.quality_id, entry.revision_version,\n                                        entry.revision_real, entry.revision_is_repack)\n                       AS \"quality!\",\n                   entry.languages AS \"languages!\", entry.date AS \"date!\",\n                   entry.event_type AS \"event_type!: HistoryEventType\", entry.download_id,\n                   entry.data AS \"data!\"\n            \n        FROM (\n            SELECT id, series_id, episode_id, source_title, quality_id, revision_version,\n                   revision_real, revision_is_repack, languages, date, event_type, download_id,\n                   data\n            FROM history\n            WHERE date >= $1 AND ($2::history_event_type IS NULL OR event_type = $2::history_event_type)\n            UNION ALL\n            SELECT r.id, r.series_id, r.episode_id, r.source_title, r.quality_id,\n                   r.revision_version, r.revision_real, r.revision_is_repack, r.languages,\n                   r.date, r.event_type, r.download_id, r.data\n            FROM history_archive a\n            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r\n            WHERE a.last_date >= $1 AND r.date >= $1\n              AND ($2::history_event_type IS NULL OR r.event_type = $2::history_event_type)\n        ) entry\n        ORDER BY date, id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "source_title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "quality!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "languages!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "date!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "event_type!: HistoryEventType",
+        "type_info": {
+          "Custom": {
+            "name": "history_event_type",
+            "kind": {
+              "Enum": [
+                "grabbed",
+                "seriesFolderImported",
+                "downloadFolderImported",
+                "downloadFailed",
+                "episodeFileDeleted",
+                "episodeFileRenamed",
+                "downloadIgnored"
+              ]
+            }
+          }
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "data!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        {
+          "Custom": {
+            "name": "history_event_type",
+            "kind": {
+              "Enum": [
+                "grabbed",
+                "seriesFolderImported",
+                "downloadFolderImported",
+                "downloadFailed",
+                "episodeFileDeleted",
+                "episodeFileRenamed",
+                "downloadIgnored"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "dd359f5b38e3830aa93358caeed4005178634291e4db6b612da23a60b65546dc"
+}

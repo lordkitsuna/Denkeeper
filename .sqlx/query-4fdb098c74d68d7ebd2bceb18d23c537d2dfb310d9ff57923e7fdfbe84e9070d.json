@@ -1,0 +1,223 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n                   entry.id, entry.artist_id, entry.album_id, entry.track_id,\n                   entry.event_type AS \"event_type!: MusicHistoryEvent\", entry.date,\n                   entry.quality_id, entry.revision_version, entry.revision_real,\n                   entry.revision_is_repack, entry.source_title, entry.download_id,\n                   entry.data\n            \n        FROM music_history entry\n        JOIN artists a ON a.id = entry.artist_id\n        LEFT JOIN albums al ON al.id = entry.album_id\n        WHERE (cardinality($1::music_history_event[]) = 0 OR entry.event_type = ANY($1::music_history_event[]))\n          AND ($2::int4 IS NULL OR entry.album_id = $2)\n          AND ($3::text IS NULL OR entry.download_id = $3)\n          AND (cardinality($4::int4[]) = 0 OR entry.artist_id = ANY($4))\n          AND (cardinality($5::int4[]) = 0 OR entry.quality_id = ANY($5))\n        ORDER BY\n            CASE WHEN $6 = 'date' AND $7 THEN entry.date END ASC,\n            CASE WHEN $6 = 'date' AND NOT $7 THEN entry.date END DESC,\n            CASE WHEN $6 = 'artist' AND $7 THEN a.sort_name END ASC,\n            CASE WHEN $6 = 'artist' AND NOT $7 THEN a.sort_name END DESC,\n            CASE WHEN $6 = 'album' AND $7 THEN al.title END ASC,\n            CASE WHEN $6 = 'album' AND NOT $7 THEN al.title END DESC,\n            entry.id\n        LIMIT $8 OFFSET $9\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "track_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "event_type!: MusicHistoryEvent",
+        "type_info": {
+          "Custom": {
+            "name": "music_history_event",
+            "kind": {
+              "Enum": [
+                "grabbed",
+                "artistFolderImported",
+                "trackFileImported",
+                "downloadFailed",
+                "trackFileDeleted",
+                "trackFileRenamed",
+                "albumImportIncomplete",
+                "downloadImported",
+                "trackFileRetagged",
+                "downloadIgnored"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "event_type"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "data",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "music_history_event[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "music_history_event",
+                  "kind": {
+                    "Enum": [
+                      "grabbed",
+                      "artistFolderImported",
+                      "trackFileImported",
+                      "downloadFailed",
+                      "trackFileDeleted",
+                      "trackFileRenamed",
+                      "albumImportIncomplete",
+                      "downloadImported",
+                      "trackFileRetagged",
+                      "downloadIgnored"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Int4",
+        "Text",
+        "Int4Array",
+        "Int4Array",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "4fdb098c74d68d7ebd2bceb18d23c537d2dfb310d9ff57923e7fdfbe84e9070d"
+}

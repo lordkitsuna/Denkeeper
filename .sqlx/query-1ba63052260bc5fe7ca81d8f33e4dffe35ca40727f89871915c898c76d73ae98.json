@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT year AS \"year!\", sum(n)::int8 AS \"count!\"\n        FROM (\n            SELECT a.year, c.value::int8 AS n\n            FROM history_archive a, jsonb_each_text(a.event_counts) c\n            WHERE (cardinality($2::int4[]) = 0 OR a.series_id = ANY($2))\n              AND (cardinality($1::history_event_type[]) = 0 OR c.key = ANY($1::history_event_type[]::text[]))\n            UNION ALL\n            SELECT extract(year FROM date AT TIME ZONE 'UTC')::int2, 1 FROM history\n            WHERE date <= $3\n              AND (cardinality($2::int4[]) = 0 OR series_id = ANY($2))\n              AND (cardinality($1::history_event_type[]) = 0\n                   OR event_type = ANY($1::history_event_type[]))\n        ) counts\n        GROUP BY year\n        ORDER BY year\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "year!",
+        "type_info": "Int2",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "history_event_type[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "history_event_type",
+                  "kind": {
+                    "Enum": [
+                      "grabbed",
+                      "seriesFolderImported",
+                      "downloadFolderImported",
+                      "downloadFailed",
+                      "episodeFileDeleted",
+                      "episodeFileRenamed",
+                      "downloadIgnored"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Int4Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "1ba63052260bc5fe7ca81d8f33e4dffe35ca40727f89871915c898c76d73ae98"
+}

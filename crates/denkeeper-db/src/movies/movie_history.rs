@@ -27,6 +27,34 @@ pub struct MovieHistoryRow {
     pub data: Value,
 }
 
+/// `query_as!` for [`MovieHistoryRow`]: its columns, read from
+/// `movie_history` named `entry`, then `$tail`, the query from `FROM` on,
+/// and the arguments. `distinct_on_download` first selects `DISTINCT ON
+/// (download_id)`.
+macro_rules! movie_history_rows {
+    (@select $select:literal, $tail:literal, $($args:tt)*) => {
+        sqlx::query_as!(
+            MovieHistoryRow,
+            $select
+                + r#"
+                   entry.id, entry.movie_id, entry.event_type AS "event_type!: MovieHistoryEvent",
+                   entry.date, entry.quality_id, entry.revision_version, entry.revision_real,
+                   entry.revision_is_repack, entry.source_title, entry.download_id,
+                   entry.languages, entry.data
+            "#
+                + $tail,
+            $($args)*
+        )
+    };
+    (distinct_on_download, $tail:literal, $($args:tt)*) => {
+        movie_history_rows!(@select "SELECT DISTINCT ON (download_id)", $tail, $($args)*)
+    };
+    ($tail:literal, $($args:tt)*) => {
+        movie_history_rows!(@select "SELECT", $tail, $($args)*)
+    };
+}
+pub(crate) use movie_history_rows;
+
 /// A history row to write.
 #[derive(Debug, Clone)]
 pub struct NewMovieHistory {
@@ -138,28 +166,24 @@ pub async fn movie_history_page(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<MovieHistoryRow>, sqlx::Error> {
-    sqlx::query_as!(
-        MovieHistoryRow,
+    movie_history_rows!(
         r#"
-        SELECT h.id, h.movie_id, h.event_type AS "event_type!: MovieHistoryEvent", h.date, h.quality_id,
-               h.revision_version, h.revision_real, h.revision_is_repack, h.source_title,
-               h.download_id, h.languages, h.data
-        FROM movie_history h JOIN movies m ON m.id = h.movie_id
-        WHERE (cardinality($1::movie_history_event[]) = 0 OR h.event_type = ANY($1::movie_history_event[]))
-          AND ($2::text IS NULL OR h.download_id = $2)
-          AND (cardinality($3::int4[]) = 0 OR h.movie_id = ANY($3))
-          AND (cardinality($4::int4[]) = 0 OR h.languages && $4)
-          AND (cardinality($5::int4[]) = 0 OR h.quality_id = ANY($5))
+        FROM movie_history entry JOIN movies m ON m.id = entry.movie_id
+        WHERE (cardinality($1::movie_history_event[]) = 0 OR entry.event_type = ANY($1::movie_history_event[]))
+          AND ($2::text IS NULL OR entry.download_id = $2)
+          AND (cardinality($3::int4[]) = 0 OR entry.movie_id = ANY($3))
+          AND (cardinality($4::int4[]) = 0 OR entry.languages && $4)
+          AND (cardinality($5::int4[]) = 0 OR entry.quality_id = ANY($5))
         ORDER BY
-            CASE WHEN $6 = 'date' AND $7 THEN h.date END ASC,
-            CASE WHEN $6 = 'date' AND NOT $7 THEN h.date END DESC,
-            CASE WHEN $6 = 'languages' AND $7 THEN h.languages END ASC,
-            CASE WHEN $6 = 'languages' AND NOT $7 THEN h.languages END DESC,
+            CASE WHEN $6 = 'date' AND $7 THEN entry.date END ASC,
+            CASE WHEN $6 = 'date' AND NOT $7 THEN entry.date END DESC,
+            CASE WHEN $6 = 'languages' AND $7 THEN entry.languages END ASC,
+            CASE WHEN $6 = 'languages' AND NOT $7 THEN entry.languages END DESC,
             CASE WHEN $6 = 'sortTitle' AND $7 THEN m.sort_title END ASC,
             CASE WHEN $6 = 'sortTitle' AND NOT $7 THEN m.sort_title END DESC,
-            CASE WHEN $6 = 'quality' AND $7 THEN h.quality_id END ASC,
-            CASE WHEN $6 = 'quality' AND NOT $7 THEN h.quality_id END DESC,
-            h.id
+            CASE WHEN $6 = 'quality' AND $7 THEN entry.quality_id END ASC,
+            CASE WHEN $6 = 'quality' AND NOT $7 THEN entry.quality_id END DESC,
+            entry.id
         LIMIT $8 OFFSET $9
         "#,
         filter.event_types.as_slice() as &[MovieHistoryEvent],
@@ -182,13 +206,9 @@ pub async fn movie_history_since(
     since: DateTime<Utc>,
     event_type: Option<MovieHistoryEvent>,
 ) -> Result<Vec<MovieHistoryRow>, sqlx::Error> {
-    sqlx::query_as!(
-        MovieHistoryRow,
+    movie_history_rows!(
         r#"
-        SELECT id, movie_id, event_type AS "event_type!: MovieHistoryEvent", date, quality_id,
-               revision_version, revision_real, revision_is_repack, source_title, download_id,
-               languages, data
-        FROM movie_history
+        FROM movie_history entry
         WHERE date >= $1 AND ($2::movie_history_event IS NULL OR event_type = $2::movie_history_event)
         ORDER BY date, id
         "#,
@@ -207,15 +227,11 @@ pub async fn movie_history_of(
     movie_id: i32,
     event_type: Option<MovieHistoryEvent>,
 ) -> Result<Vec<MovieHistoryRow>, sqlx::Error> {
-    sqlx::query_as!(
-        MovieHistoryRow,
+    movie_history_rows!(
         r#"
-        SELECT id, movie_id, event_type AS "event_type!: MovieHistoryEvent", date, quality_id,
-               revision_version, revision_real, revision_is_repack, source_title, download_id,
-               languages, data
-        FROM movie_history
+        FROM movie_history entry
         WHERE movie_id = $1 AND ($2::movie_history_event IS NULL OR event_type = $2::movie_history_event)
-          AND NOT EXISTS (SELECT 1 FROM movie_history_versions v WHERE v.history_id = movie_history.id)
+          AND NOT EXISTS (SELECT 1 FROM movie_history_versions v WHERE v.history_id = entry.id)
         ORDER BY date DESC, id DESC
         "#,
         movie_id,
@@ -231,13 +247,9 @@ pub async fn movie_grab_of_download(
     pool: &PgPool,
     download_id: &str,
 ) -> Result<Option<MovieHistoryRow>, sqlx::Error> {
-    sqlx::query_as!(
-        MovieHistoryRow,
+    movie_history_rows!(
         r#"
-        SELECT id, movie_id, event_type AS "event_type!: MovieHistoryEvent", date, quality_id,
-               revision_version, revision_real, revision_is_repack, source_title, download_id,
-               languages, data
-        FROM movie_history
+        FROM movie_history entry
         WHERE download_id = $1 AND event_type = 'grabbed'
         ORDER BY date DESC, id DESC
         LIMIT 1
@@ -257,14 +269,10 @@ pub async fn movie_grabs_of_downloads(
     if download_ids.is_empty() {
         return Ok(Vec::new());
     }
-    sqlx::query_as!(
-        MovieHistoryRow,
+    movie_history_rows!(
+        distinct_on_download,
         r#"
-        SELECT DISTINCT ON (download_id)
-               id, movie_id, event_type AS "event_type!: MovieHistoryEvent", date, quality_id,
-               revision_version, revision_real, revision_is_repack, source_title, download_id,
-               languages, data
-        FROM movie_history
+        FROM movie_history entry
         WHERE download_id = ANY($1) AND event_type = 'grabbed'
         ORDER BY download_id, date DESC, id DESC
         "#,
@@ -284,13 +292,9 @@ pub async fn movie_outcomes_of_downloads(
     if download_ids.is_empty() {
         return Ok(Vec::new());
     }
-    sqlx::query_as!(
-        MovieHistoryRow,
+    movie_history_rows!(
         r#"
-        SELECT id, movie_id, event_type AS "event_type!: MovieHistoryEvent", date, quality_id,
-               revision_version, revision_real, revision_is_repack, source_title, download_id,
-               languages, data
-        FROM movie_history
+        FROM movie_history entry
         WHERE download_id = ANY($1)
           AND event_type IN ('downloadFolderImported', 'downloadFailed', 'downloadIgnored')
         "#,
@@ -305,13 +309,9 @@ pub async fn movie_history_entry(
     pool: &PgPool,
     id: i32,
 ) -> Result<Option<MovieHistoryRow>, sqlx::Error> {
-    sqlx::query_as!(
-        MovieHistoryRow,
+    movie_history_rows!(
         r#"
-        SELECT id, movie_id, event_type AS "event_type!: MovieHistoryEvent", date, quality_id,
-               revision_version, revision_real, revision_is_repack, source_title, download_id,
-               languages, data
-        FROM movie_history
+        FROM movie_history entry
         WHERE id = $1
         "#,
         id,

@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT entry.id AS \"id!\", entry.series_id AS \"series_id!\",\n                   entry.episode_id AS \"episode_id!\", entry.source_title AS \"source_title!\",\n                   history_quality_json(entry.quality_id, entry.revision_version,\n                                        entry.revision_real, entry.revision_is_repack)\n                       AS \"quality!\",\n                   entry.languages AS \"languages!\", entry.date AS \"date!\",\n                   entry.event_type AS \"event_type!: HistoryEventType\", entry.download_id,\n                   entry.data AS \"data!\"\n            \n        FROM history_archive a\n        CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) entry\n        WHERE $1 BETWEEN a.min_id AND a.max_id AND entry.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "source_title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "quality!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "languages!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "date!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "event_type!: HistoryEventType",
+        "type_info": {
+          "Custom": {
+            "name": "history_event_type",
+            "kind": {
+              "Enum": [
+                "grabbed",
+                "seriesFolderImported",
+                "downloadFolderImported",
+                "downloadFailed",
+                "episodeFileDeleted",
+                "episodeFileRenamed",
+                "downloadIgnored"
+              ]
+            }
+          }
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "data!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0bac6799e7b49eaa0ae64318860a8e4b988940dec1557d5c3fcd67306cb87ccd"
+}

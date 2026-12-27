@@ -1,0 +1,174 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT entry.id AS \"id!\", entry.series_id AS \"series_id!\",\n                   entry.episode_id AS \"episode_id!\", entry.source_title AS \"source_title!\",\n                   history_quality_json(entry.quality_id, entry.revision_version,\n                                        entry.revision_real, entry.revision_is_repack)\n                       AS \"quality!\",\n                   entry.languages AS \"languages!\", entry.date AS \"date!\",\n                   entry.event_type AS \"event_type!: HistoryEventType\", entry.download_id,\n                   entry.data AS \"data!\"\n            \n            FROM (\n                SELECT id, date FROM history\n                WHERE (cardinality($1::history_event_type[]) = 0 OR event_type = ANY($1::history_event_type[]))\n                  AND ($2::int4 IS NULL OR episode_id = $2)\n                  AND ($3::text IS NULL OR download_id = $3)\n                  AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))\n                  AND date > $7\n                ORDER BY date DESC, id DESC\n                LIMIT $5 OFFSET $6\n            ) page\n            JOIN history entry ON entry.id = page.id\n            ORDER BY page.date DESC, page.id DESC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "episode_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "source_title!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "quality!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "languages!",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "languages"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "date!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "event_type!: HistoryEventType",
+        "type_info": {
+          "Custom": {
+            "name": "history_event_type",
+            "kind": {
+              "Enum": [
+                "grabbed",
+                "seriesFolderImported",
+                "downloadFolderImported",
+                "downloadFailed",
+                "episodeFileDeleted",
+                "episodeFileRenamed",
+                "downloadIgnored"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "event_type"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "data!",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "history",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "history_event_type[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "history_event_type",
+                  "kind": {
+                    "Enum": [
+                      "grabbed",
+                      "seriesFolderImported",
+                      "downloadFolderImported",
+                      "downloadFailed",
+                      "episodeFileDeleted",
+                      "episodeFileRenamed",
+                      "downloadIgnored"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Int4",
+        "Text",
+        "Int4Array",
+        "Int8",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "8faa869fcb106030c9c47fe9b76d731ec45d47ed93fca881507231ddbcf33118"
+}

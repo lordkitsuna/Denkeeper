@@ -5,6 +5,7 @@
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
+use super::movie_history::movie_history_rows;
 use super::{MovieFileRow, MovieHistoryEvent, MovieHistoryRow, NewMovieFile};
 use crate::constraint;
 
@@ -410,15 +411,11 @@ pub async fn movie_version_history(
     executor: impl PgExecutor<'_>,
     version_id: i32,
 ) -> Result<Vec<MovieHistoryRow>, sqlx::Error> {
-    sqlx::query_as!(
-        MovieHistoryRow,
+    movie_history_rows!(
         r#"
-        SELECT h.id, h.movie_id, h.event_type AS "event_type!: MovieHistoryEvent", h.date, h.quality_id,
-               h.revision_version, h.revision_real, h.revision_is_repack, h.source_title,
-               h.download_id, h.languages, h.data
-        FROM movie_history h JOIN movie_history_versions v ON v.history_id = h.id
+        FROM movie_history entry JOIN movie_history_versions v ON v.history_id = entry.id
         WHERE v.version_id = $1
-        ORDER BY h.date DESC, h.id DESC
+        ORDER BY entry.date DESC, entry.id DESC
         "#,
         version_id,
     )

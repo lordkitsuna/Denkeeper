@@ -1,0 +1,205 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n                   entry.id, entry.movie_id, entry.event_type AS \"event_type!: MovieHistoryEvent\",\n                   entry.date, entry.quality_id, entry.revision_version, entry.revision_real,\n                   entry.revision_is_repack, entry.source_title, entry.download_id,\n                   entry.languages, entry.data\n            \n        FROM movie_history entry JOIN movies m ON m.id = entry.movie_id\n        WHERE (cardinality($1::movie_history_event[]) = 0 OR entry.event_type = ANY($1::movie_history_event[]))\n          AND ($2::text IS NULL OR entry.download_id = $2)\n          AND (cardinality($3::int4[]) = 0 OR entry.movie_id = ANY($3))\n          AND (cardinality($4::int4[]) = 0 OR entry.languages && $4)\n          AND (cardinality($5::int4[]) = 0 OR entry.quality_id = ANY($5))\n        ORDER BY\n            CASE WHEN $6 = 'date' AND $7 THEN entry.date END ASC,\n            CASE WHEN $6 = 'date' AND NOT $7 THEN entry.date END DESC,\n            CASE WHEN $6 = 'languages' AND $7 THEN entry.languages END ASC,\n            CASE WHEN $6 = 'languages' AND NOT $7 THEN entry.languages END DESC,\n            CASE WHEN $6 = 'sortTitle' AND $7 THEN m.sort_title END ASC,\n            CASE WHEN $6 = 'sortTitle' AND NOT $7 THEN m.sort_title END DESC,\n            CASE WHEN $6 = 'quality' AND $7 THEN entry.quality_id END ASC,\n            CASE WHEN $6 = 'quality' AND NOT $7 THEN entry.quality_id END DESC,\n            entry.id\n        LIMIT $8 OFFSET $9\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "event_type!: MovieHistoryEvent",
+        "type_info": {
+          "Custom": {
+            "name": "movie_history_event",
+            "kind": {
+              "Enum": [
+                "grabbed",
+                "downloadFolderImported",
+                "downloadFailed",
+                "movieFileDeleted",
+                "movieFolderImported",
+                "movieFileRenamed",
+                "downloadIgnored"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "event_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "languages",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "languages"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "data",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "movie_history_event[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "movie_history_event",
+                  "kind": {
+                    "Enum": [
+                      "grabbed",
+                      "downloadFolderImported",
+                      "downloadFailed",
+                      "movieFileDeleted",
+                      "movieFolderImported",
+                      "movieFileRenamed",
+                      "downloadIgnored"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Text",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "9318791e3f83fad80906777076e58628d015d563de78beef0375f20ef9a251da"
+}

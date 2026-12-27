@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT count(*) AS \"count!\" FROM movie_history\n        WHERE (cardinality($1::movie_history_event[]) = 0 OR event_type = ANY($1::movie_history_event[]))\n          AND ($2::text IS NULL OR download_id = $2)\n          AND (cardinality($3::int4[]) = 0 OR movie_id = ANY($3))\n          AND (cardinality($4::int4[]) = 0 OR languages && $4)\n          AND (cardinality($5::int4[]) = 0 OR quality_id = ANY($5))\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "movie_history_event[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "movie_history_event",
+                  "kind": {
+                    "Enum": [
+                      "grabbed",
+                      "downloadFolderImported",
+                      "downloadFailed",
+                      "movieFileDeleted",
+                      "movieFolderImported",
+                      "movieFileRenamed",
+                      "downloadIgnored"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Text",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "18137cb7615a0619a5d19eb0a40a51e6e3e9bb7e726bdf1be358a57196f0e69a"
+}

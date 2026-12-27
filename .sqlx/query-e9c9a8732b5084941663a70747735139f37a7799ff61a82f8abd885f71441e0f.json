@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT coalesce(sum(count), 0)::int8 AS \"count!\" FROM history_counts\n            WHERE cardinality($1::history_event_type[]) = 0 OR event_type = ANY($1::history_event_type[])\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "history_event_type[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "history_event_type",
+                  "kind": {
+                    "Enum": [
+                      "grabbed",
+                      "seriesFolderImported",
+                      "downloadFolderImported",
+                      "downloadFailed",
+                      "episodeFileDeleted",
+                      "episodeFileRenamed",
+                      "downloadIgnored"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e9c9a8732b5084941663a70747735139f37a7799ff61a82f8abd885f71441e0f"
+}

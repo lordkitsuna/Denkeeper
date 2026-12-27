@@ -1,0 +1,135 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT entry.id AS \"id!\", entry.series_id AS \"series_id!\",\n                   entry.episode_id AS \"episode_id!\", entry.source_title AS \"source_title!\",\n                   history_quality_json(entry.quality_id, entry.revision_version,\n                                        entry.revision_real, entry.revision_is_repack)\n                       AS \"quality!\",\n                   entry.languages AS \"languages!\", entry.date AS \"date!\",\n                   entry.event_type AS \"event_type!: HistoryEventType\", entry.download_id,\n                   entry.data AS \"data!\"\n            \n        FROM (\n            SELECT h.id, h.series_id, h.episode_id, h.event_type, h.date, h.quality_id,\n                   h.revision_version, h.revision_real, h.revision_is_repack,\n                   h.source_title, h.download_id, h.languages, h.data\n            FROM history h\n            WHERE (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))\n            UNION ALL\n            SELECT e.* FROM history_archive a\n            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) e\n            WHERE (cardinality($4::int4[]) = 0 OR a.series_id = ANY($4))\n              AND ($2::int4 IS NULL\n                   OR a.series_id = (SELECT ep.series_id FROM episodes ep WHERE ep.id = $2))\n        ) entry\n        JOIN series s ON s.id = entry.series_id\n        LEFT JOIN unnest($7::int4[], $8::int4[], $9::int4[])\n                  AS ranked (profile_id, quality_id, rank)\n               ON ranked.profile_id = s.quality_profile_id AND ranked.quality_id = entry.quality_id\n        WHERE (cardinality($1::history_event_type[]) = 0\n               OR entry.event_type = ANY($1::history_event_type[]))\n          AND ($2::int4 IS NULL OR entry.episode_id = $2)\n          AND ($3::text IS NULL OR entry.download_id = $3)\n          AND (cardinality($5::int4[]) = 0\n               OR EXISTS (SELECT 1 FROM jsonb_array_elements(entry.languages) AS l\n                          WHERE (l ->> 'id')::int4 = ANY($5)))\n          AND (cardinality($6::int4[]) = 0 OR entry.quality_id = ANY($6))\n        ORDER BY\n            CASE WHEN $10 = 'series' AND $11 THEN s.sort_title END ASC,\n            CASE WHEN $10 = 'series' AND NOT $11 THEN s.sort_title END DESC,\n            CASE WHEN $10 = 'quality' AND $11 THEN coalesce(ranked.rank, -1) END ASC,\n            CASE WHEN $10 = 'quality' AND NOT $11 THEN coalesce(ranked.rank, -1) END DESC,\n            CASE WHEN $11 THEN entry.date END ASC,\n            CASE WHEN NOT $11 THEN entry.date END DESC,\n            CASE WHEN $11 THEN entry.id END ASC,\n            CASE WHEN NOT $11 THEN entry.id END DESC\n        LIMIT $12 OFFSET $13\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "source_title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "quality!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "languages!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "date!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "event_type!: HistoryEventType",
+        "type_info": {
+          "Custom": {
+            "name": "history_event_type",
+            "kind": {
+              "Enum": [
+                "grabbed",
+                "seriesFolderImported",
+                "downloadFolderImported",
+                "downloadFailed",
+                "episodeFileDeleted",
+                "episodeFileRenamed",
+                "downloadIgnored"
+              ]
+            }
+          }
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "data!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "history_event_type[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "history_event_type",
+                  "kind": {
+                    "Enum": [
+                      "grabbed",
+                      "seriesFolderImported",
+                      "downloadFolderImported",
+                      "downloadFailed",
+                      "episodeFileDeleted",
+                      "episodeFileRenamed",
+                      "downloadIgnored"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Int4",
+        "Text",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b9f7bdc0c2de8f35ede995454af59672d6585007bffcb34af10443526c554f27"
+}
