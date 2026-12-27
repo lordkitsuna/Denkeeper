@@ -1,6 +1,7 @@
 //! Providers shared by the libraries (D129 to D131): connections,
 //! indexers, and remote path mappings.
 
+use axum::Router;
 use axum::http::StatusCode;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_fakes::webhook::FakeReceiver;
@@ -162,13 +163,31 @@ async fn a_connection_is_kept_for_both_libraries_from_one_form(pool: PgPool) {
         movie_form.body
     );
 
-    // Unticking removes the movies' copy; deleting the entry removes both.
+    // Unticking removes the movies' copy the form showed as linked;
+    // deleting the entry removes both.
+    let show_form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/connect/{show_id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(
+        html::input_value(&show_form.body, "linked.movies"),
+        Some(movie_id.to_string()),
+        "the form names the movies' copy it shows: {}",
+        show_form.body
+    );
     let saved = signed_in(
         &app,
         "POST",
         "/settings/connect/save",
         &cookie,
-        Some(&form(show_id, false)),
+        Some(&format!(
+            "{}&linked.movies={movie_id}",
+            form(show_id, false)
+        )),
     )
     .await;
     assert_eq!(
@@ -306,12 +325,18 @@ async fn an_indexer_is_kept_for_all_three_libraries_from_one_form(pool: PgPool) 
     );
 
     // Unticking Movies on the music's form removes only the movies' copy.
+    let mut shown = String::new();
+    for name in ["linked.series", "linked.movies"] {
+        let id = html::input_value(&music_form.body, name)
+            .unwrap_or_else(|| panic!("the form names its {name} copy: {}", music_form.body));
+        shown.push_str(&format!("&{name}={id}"));
+    }
     let saved = signed_in(
         &app,
         "POST",
         "/settings/indexers/save",
         &cookie,
-        Some(&form(music_id, "music", &["series"])),
+        Some(&format!("{}{shown}", form(music_id, "music", &["series"]))),
     )
     .await;
     assert_eq!(
@@ -348,6 +373,152 @@ async fn an_indexer_is_kept_for_all_three_libraries_from_one_form(pool: PgPool) 
     );
     assert_eq!(api_json(&app, "/api/v5/indexer").await, json!([]));
     assert_eq!(api_json(&app, "/api/v1/indexer").await, json!([]));
+}
+
+/// How many resources `path` lists.
+async fn count(app: &Router, path: &str) -> usize {
+    api_json(app, path).await.as_array().map_or(0, Vec::len)
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn unticking_removes_only_a_copy_the_form_showed(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    // No switch is on, so saving doesn't test it.
+    let form = |id: i64, library: &str| {
+        format!(
+            "id={id}&implementation=Torznab&library={library}&intent=save&name=Tracker\
+             &priority=25&downloadClientId=0&field.baseUrl=http%3A%2F%2F127.0.0.1%3A1%2F7%2F\
+             &field.apiPath=%2Fapi&field.apiKey=secret&field.categories=3000%2C+3010"
+        )
+    };
+    let save = "/settings/indexers/save";
+
+    // The movies have the tracker, on its own.
+    let saved = signed_in(&app, "POST", save, &cookie, Some(&form(0, "movies"))).await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/indexers?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let movie_id = api_json(&app, "/api/v3/indexer").await[0]["id"]
+        .as_i64()
+        .unwrap();
+
+    // A new form for the shows shows no copy elsewhere, so it names none.
+    let new_form = signed_in(
+        &app,
+        "GET",
+        "/settings/indexers/new?implementation=Torznab",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            html::checkbox_checked(&new_form.body, "copy.movies"),
+            html::input_value(&new_form.body, "linked.movies"),
+        ),
+        (Some(false), None),
+        "{}",
+        new_form.body
+    );
+
+    // Saved with Movies unticked: the API links the new copy to the movies'
+    // (same name and connection settings, D129), and that copy stays.
+    let saved = signed_in(&app, "POST", save, &cookie, Some(&form(0, "series"))).await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/indexers?notice=savedlinked"),
+        "{}",
+        saved.body
+    );
+    assert_eq!(
+        count(&app, "/api/v3/indexer").await,
+        1,
+        "the movies' existing copy is kept"
+    );
+    let listed = signed_in(
+        &app,
+        "GET",
+        "/settings/indexers?notice=savedlinked",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        listed.body.contains("is linked to it now and was kept"),
+        "the list says so: {}",
+        listed.body
+    );
+    let show_id = api_json(&app, "/api/v5/indexer").await[0]["id"]
+        .as_i64()
+        .unwrap();
+    let show_form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/indexers/{show_id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            html::checkbox_checked(&show_form.body, "copy.movies"),
+            html::input_value(&show_form.body, "linked.movies"),
+            html::input_value(&show_form.body, "linked.music"),
+        ),
+        (Some(true), Some(movie_id.to_string()), None),
+        "the shows' form shows the movies' copy, linked: {}",
+        show_form.body
+    );
+
+    // A form rendered before a copy was linked doesn't remove it either:
+    // the music's copy, added after the shows' form above, stays when that
+    // form is saved as it was rendered.
+    let saved = signed_in(&app, "POST", save, &cookie, Some(&form(0, "music"))).await;
+    assert!(
+        saved.location.is_some(),
+        "the music's copy is added: {}",
+        saved.body
+    );
+    assert_eq!(count(&app, "/api/v1/indexer").await, 1);
+    let as_rendered = format!(
+        "{}&copy.movies=on&linked.movies={movie_id}",
+        form(show_id, "series")
+    );
+    let saved = signed_in(&app, "POST", save, &cookie, Some(&as_rendered)).await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/indexers?notice=savedlinked"),
+        "{}",
+        saved.body
+    );
+    assert_eq!(
+        (
+            count(&app, "/api/v3/indexer").await,
+            count(&app, "/api/v1/indexer").await
+        ),
+        (1, 1),
+        "neither copy goes: the music's was never shown on that form"
+    );
+
+    // Unticking a copy the form showed still removes it (D132).
+    let unticked = format!("{}&linked.movies={movie_id}", form(show_id, "series"));
+    let saved = signed_in(&app, "POST", save, &cookie, Some(&unticked)).await;
+    assert!(saved.location.is_some(), "saved: {}", saved.body);
+    assert_eq!(
+        count(&app, "/api/v3/indexer").await,
+        0,
+        "the shown copy goes"
+    );
+    assert_eq!(
+        count(&app, "/api/v1/indexer").await,
+        1,
+        "the unshown one stays"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

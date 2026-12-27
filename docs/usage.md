@@ -19,7 +19,11 @@ checkbox per library. Installing it: [install.md](install.md).
    Custom formats and scores, delay profiles and release profiles are next
    to them.
 3. **Indexers.** Settings > Indexers: Newznab and Torznab. Tick the
-   libraries each one serves.
+   libraries each one serves. Unticking a library removes the copy the
+   form showed. A new one with the same name and connection settings as
+   another library's existing copy is linked to that copy (as Prowlarr
+   adds one to each app), which is kept, ticked or not; the page says
+   so. The same holds for download clients and connections.
 4. **Download clients.** Settings > Download Clients: qBittorrent,
    Transmission, Deluge, rTorrent, SABnzbd, NZBGet and the torrent and
    usenet blackholes. Tick the libraries each serves; give each library its

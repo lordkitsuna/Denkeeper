@@ -348,6 +348,10 @@ fn linked_copy(copies: &[LibraryCopy], id: i32, library: Library) -> Option<Libr
 fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
         "saved" => "Saved.",
+        "savedlinked" => {
+            "Saved. Another library's existing copy with the same name and connection settings \
+             is linked to it now and was kept; untick that library on the form to remove it."
+        }
         "deleted" => "Removed.",
         "synctag" => "Not saved: Keep and Tag needs a tag.",
         "excluded" => "Exclusion added.",
@@ -791,6 +795,9 @@ struct ProviderFormPage {
     selects: Vec<SelectField>,
     fields: Vec<FormField>,
     errors: Vec<String>,
+    /// What happened to the other libraries' copies that the user should
+    /// know of (a copy kept linked).
+    notices: Vec<String>,
     /// A test that passed.
     tested: bool,
 }
@@ -799,8 +806,13 @@ struct ProviderFormPage {
 struct OtherLibrary {
     /// The checkbox's name, `copy.<library>`.
     name: String,
+    /// The hidden field naming the copy shown as linked, `linked.<library>`.
+    shown_name: String,
     label: &'static str,
     checked: bool,
+    /// The copy linked when the form was rendered, posted back so that
+    /// unticking removes only that copy.
+    linked: Option<i32>,
     /// Its copy's form, when it has one.
     url: Option<String>,
 }
@@ -1023,12 +1035,12 @@ async fn music_import_list_selects(
     ])
 }
 
-/// What a form shows besides the resource: its library, which other
-/// libraries' boxes are ticked (`None`: as stored), its errors and whether
-/// a test passed.
+/// What a form shows besides the resource: its library, what the posted
+/// form said of the other libraries (`None`: a fresh form, as stored), its
+/// errors and whether a test passed.
 struct FormState {
     library: Library,
-    want_others: Option<Vec<Library>>,
+    others: Option<PostedOthers>,
     errors: Vec<String>,
     tested: bool,
 }
@@ -1037,11 +1049,55 @@ impl FormState {
     fn new(library: Library) -> Self {
         Self {
             library,
-            want_others: None,
+            others: None,
             errors: Vec::new(),
             tested: false,
         }
     }
+}
+
+/// The other libraries as a posted form had them.
+#[derive(Debug, Clone, Default)]
+struct PostedOthers {
+    /// The libraries whose boxes were ticked.
+    want: Vec<Library>,
+    /// The other libraries' copies the form showed as linked (its
+    /// `linked.<library>` fields), plus any the save itself added. Only
+    /// these may be removed by unticking: a copy linked since, or one the
+    /// API linked a new copy to (D129–D131), was never shown to the user.
+    shown: Vec<i32>,
+}
+
+impl PostedOthers {
+    fn from_form(kind: ProviderKind, library: Library, posted: &Posted) -> Self {
+        let mut others = Self::default();
+        for &other in kind.libraries().iter().filter(|other| **other != library) {
+            if posted
+                .first(&format!("copy.{}", library_key(other)))
+                .is_some()
+            {
+                others.want.push(other);
+            }
+            if let Some(id) = posted
+                .first(&format!("linked.{}", library_key(other)))
+                .and_then(|id| id.parse::<i32>().ok())
+            {
+                others.shown.push(id);
+            }
+        }
+        others
+    }
+}
+
+/// The notice for another library's copy that is linked but wasn't shown.
+fn kept_notice(other: Library) -> String {
+    format!(
+        "The {} copy is linked to this one now: an existing copy with the same name and \
+         connection settings, or one linked since the form was shown. It was kept; untick \
+         {} and save to remove it.",
+        library_label(other),
+        library_label(other)
+    )
 }
 
 async fn form_page(
@@ -1053,12 +1109,13 @@ async fn form_page(
 ) -> Response {
     let FormState {
         library,
-        want_others,
+        others: posted_others,
         errors,
         tested,
     } = state;
     let id = resource["id"].as_i64().unwrap_or_default();
     let mut others = Vec::new();
+    let mut notices = Vec::new();
     if kind.linked() {
         let copies = match copies(ui, kind).await {
             Ok(copies) => copies,
@@ -1068,12 +1125,22 @@ async fn form_page(
             let linked = i32::try_from(id)
                 .ok()
                 .and_then(|id| linked_copy(&copies, id, other));
+            let checked = match (&posted_others, linked) {
+                (None, _) => linked.is_some(),
+                // A copy the posted form didn't show is shown ticked now,
+                // as it is: the user hasn't chosen to remove it.
+                (Some(posted), Some(copy)) if !posted.shown.contains(&copy.id) => {
+                    notices.push(kept_notice(other));
+                    true
+                }
+                (Some(posted), _) => posted.want.contains(&other),
+            };
             others.push(OtherLibrary {
                 name: format!("copy.{}", library_key(other)),
+                shown_name: format!("linked.{}", library_key(other)),
                 label: library_label(other),
-                checked: want_others
-                    .as_ref()
-                    .map_or(linked.is_some(), |want| want.contains(&other)),
+                checked,
+                linked: linked.map(|copy| copy.id),
                 url: linked.map(|copy| format!("{}{}/{}", ui.url_base, kind.page(), copy.id)),
             });
         }
@@ -1155,6 +1222,7 @@ async fn form_page(
         selects,
         fields: field_form::form_fields(&fields, "field."),
         errors,
+        notices,
         tested,
     };
     page_frame::render(&page, status)
@@ -1396,20 +1464,10 @@ async fn save(
         // Presets are part of the schema entry, not of a provider.
         map.remove("presets");
     }
-    let want_others: Vec<Library> = kind
-        .libraries()
-        .iter()
-        .copied()
-        .filter(|&other| {
-            other != library
-                && posted
-                    .first(&format!("copy.{}", library_key(other)))
-                    .is_some()
-        })
-        .collect();
+    let others = PostedOthers::from_form(kind, library, &posted);
     let state = |errors: Vec<String>, tested: bool| FormState {
         library,
-        want_others: Some(want_others.clone()),
+        others: Some(others.clone()),
         errors,
         tested,
     };
@@ -1427,23 +1485,33 @@ async fn save(
     {
         Ok(_) if testing => form_page(ui, viewer, kind, &resource, state(Vec::new(), true)).await,
         Ok(saved) => {
+            let mut notice = "saved";
             if kind.linked() {
                 let saved_id =
                     i32::try_from(saved["id"].as_i64().unwrap_or_default()).unwrap_or(id);
                 let mut errors = Vec::new();
+                // The copies the re-rendered form shows: those shown, and
+                // those this save added.
+                let mut after = others.clone();
                 for &other in kind.libraries().iter().filter(|other| **other != library) {
-                    let want = want_others.contains(&other);
-                    if let Err(more) =
-                        other_copy(ui, client, kind, library, saved_id, other, want).await
-                    {
-                        errors.extend(more);
+                    match other_copy(ui, client, kind, library, saved_id, other, &others).await {
+                        Ok(OtherCopy::Added(id)) => after.shown.push(id),
+                        Ok(OtherCopy::Kept) => notice = "savedlinked",
+                        Ok(OtherCopy::AsAsked) => {}
+                        Err(more) => errors.extend(more),
                     }
                 }
                 if !errors.is_empty() {
-                    return form_page(ui, viewer, kind, &saved, state(errors, false)).await;
+                    let state = FormState {
+                        library,
+                        others: Some(after),
+                        errors,
+                        tested: false,
+                    };
+                    return form_page(ui, viewer, kind, &saved, state).await;
                 }
             }
-            Redirect::to(&format!("{}{}?notice=saved", ui.url_base, kind.page())).into_response()
+            Redirect::to(&format!("{}{}?notice={notice}", ui.url_base, kind.page())).into_response()
         }
         Err(ApiCallError::Validation(errors)) => {
             let messages = errors.into_iter().map(|error| error.message).collect();
@@ -1462,9 +1530,24 @@ async fn save(
     }
 }
 
+/// What [`other_copy`] did with another library's copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OtherCopy {
+    /// Nothing was needed, or the copy shown was removed as asked.
+    AsAsked,
+    /// A copy was added through the other library's API: its id.
+    Added(i32),
+    /// A copy the form didn't show is linked (the save joined an existing
+    /// copy, or one was linked since the form was shown): kept, ticked or
+    /// not.
+    Kept,
+}
+
 /// Adds or removes the `other` library's copy of the saved copy `id`, as
-/// its checkbox asks (D132). The errors say the save went through and what
-/// stopped the other copy.
+/// its checkbox in `posted` asks (D132). Unticking removes only the copy
+/// the form showed as linked: a copy the API linked this save to, or one
+/// linked since the form was rendered, is kept and reported. The errors
+/// say the save went through and what stopped the other copy.
 async fn other_copy(
     ui: &UiState,
     client: &ClientInfo,
@@ -1472,8 +1555,8 @@ async fn other_copy(
     library: Library,
     id: i32,
     other: Library,
-    want: bool,
-) -> Result<(), Vec<String>> {
+    posted: &PostedOthers,
+) -> Result<OtherCopy, Vec<String>> {
     let failed = |error: &dyn std::fmt::Display| {
         vec![format!(
             "Saved for {}; the {} copy was not changed: {error}",
@@ -1482,16 +1565,19 @@ async fn other_copy(
         )]
     };
     let copies = copies(ui, kind).await.map_err(|error| failed(&error))?;
-    match (want, linked_copy(&copies, id, other)) {
-        (true, None) => add_copy(ui, client, kind, library, id, other)
+    let want = posted.want.contains(&other);
+    match linked_copy(&copies, id, other) {
+        None if want => add_copy(ui, client, kind, library, id, other)
             .await
+            .map(OtherCopy::Added)
             .map_err(|errors| {
                 errors
                     .into_iter()
                     .flat_map(|error| failed(&error))
                     .collect()
             }),
-        (false, Some(copy)) => ui
+        Some(copy) if !posted.shown.contains(&copy.id) => Ok(OtherCopy::Kept),
+        Some(copy) if !want => ui
             .api()
             .send(
                 Method::DELETE,
@@ -1500,16 +1586,16 @@ async fn other_copy(
                 Some(client),
             )
             .await
-            .map(|_| ())
+            .map(|_| OtherCopy::AsAsked)
             .map_err(|error| failed(&error.summary())),
-        _ => Ok(()),
+        None | Some(_) => Ok(OtherCopy::AsAsked),
     }
 }
 
 /// Adds the `other` library's copy of copy `id` through that library's
 /// API: its schema entry with this copy's name, tags, switches both have,
 /// and the settings linked copies share, read as stored (not masked). The
-/// API links the two (D129–D131, D177).
+/// API links the two (D129–D131, D177). Returns the new copy's id.
 async fn add_copy(
     ui: &UiState,
     client: &ClientInfo,
@@ -1517,7 +1603,7 @@ async fn add_copy(
     library: Library,
     id: i32,
     other: Library,
-) -> Result<(), Vec<String>> {
+) -> Result<i32, Vec<String>> {
     let one = |error: &dyn std::fmt::Display| vec![error.to_string()];
     let source: Value = ui
         .api()
@@ -1564,7 +1650,10 @@ async fn add_copy(
         .send(Method::POST, kind.api(other), Some(&copy), Some(client))
         .await
     {
-        Ok(_) => Ok(()),
+        Ok(added) => Ok(added["id"]
+            .as_i64()
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or_default()),
         Err(ApiCallError::Validation(errors)) => {
             Err(errors.into_iter().map(|error| error.message).collect())
         }

@@ -10,6 +10,9 @@
     <div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
     {% endif %}
     {% if tested %}<div class="alert info" role="status">Test passed.</div>{% endif %}
+    {% if !notices.is_empty() %}
+    <div class="alert info" role="status">{% for notice in notices %}<div>{{ notice }}</div>{% endfor %}</div>
+    {% endif %}
     <input type="hidden" name="id" value="{{ id }}">
     <input type="hidden" name="implementation" value="{{ implementation }}">
     <input type="hidden" name="library" value="{{ library }}">
@@ -19,6 +22,7 @@
       <label class="checkbox"><input type="checkbox" checked disabled> {{ library_label }} (this copy)</label>
       {% for other in others %}
       <label class="checkbox"><input type="checkbox" name="{{ other.name }}" value="on"{% if other.checked %} checked{% endif %}> {{ other.label }}</label>
+      {% if let Some(linked) = other.linked %}<input type="hidden" name="{{ other.shown_name }}" value="{{ linked }}">{% endif %}
       {% endfor %}
       <span class="help">The copies share the name and the connection settings. Each has its own switches and library settings{% for other in others %}{% if let Some(url) = other.url %}; <a href="{{ url }}">edit the {{ other.label }} copy</a>{% endif %}{% endfor %}. Unticking a library removes its copy.</span>
     </fieldset>
