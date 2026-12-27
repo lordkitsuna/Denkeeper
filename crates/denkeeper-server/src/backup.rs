@@ -31,6 +31,13 @@ pub const DUMP_NAME: &str = "denkeeper.dump";
 pub const OLD_DUMP_NAME: &str = "sonarr-rs.dump";
 /// The version in backup names; the one `/system/status` reports.
 const VERSION: &str = "5.0.0.0";
+/// The suffix of a zip or dump while it is written.
+const PARTIAL_SUFFIX: &str = ".partial~";
+/// How long a partial file stays untouched before it counts as left by a
+/// crash. Backups run one at a time (a disk-access command), but one
+/// given up on keeps writing in its blocking task, so a recent partial
+/// may still be in use.
+const STALE_PARTIAL: Duration = Duration::from_secs(86_400);
 
 /// Upstream's `BackupType`: the subfolder and the API's `type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,12 +269,13 @@ pub fn create(
     let folder = root.join(kind.as_str());
     fs::create_dir_all(&folder)
         .map_err(|error| BackupError::Folder(folder.display().to_string(), error))?;
+    clean_up_partials(root, SystemTime::now());
     let name = format!(
         "sonarr_backup_v{VERSION}_{}.zip",
         now.format("%Y.%m.%d_%H.%M.%S")
     );
     let path = folder.join(&name);
-    let partial = folder.join(format!("{name}.partial~"));
+    let partial = folder.join(format!("{name}{PARTIAL_SUFFIX}"));
     let config = sources.config.as_deref();
     let (dump, dump_failure) = match &sources.dump {
         Some(setup) => match dump_database(setup, &folder) {
@@ -341,6 +349,43 @@ fn clean_up(folder: &Path, retention_days: i32, now: SystemTime, dumps: DumpBack
         tracing::debug!(backup = %name, "deleting old backup");
         if let Err(error) = fs::remove_file(path) {
             tracing::warn!(backup = %name, %error, "could not delete old backup");
+        }
+    }
+}
+
+/// A zip or dump [`create`] was writing: a backup's name or the dump's,
+/// with [`PARTIAL_SUFFIX`].
+fn is_partial_name(name: &str) -> bool {
+    name.strip_suffix(PARTIAL_SUFFIX)
+        .is_some_and(|written| written == DUMP_NAME || is_backup_name(written))
+}
+
+/// Removes the partial zips and dumps a crash left in `root`'s backup
+/// folders, once untouched for [`STALE_PARTIAL`]. Their names are no
+/// backup's, so retention never sees them; other files are left alone.
+fn clean_up_partials(root: &Path, now: SystemTime) {
+    for kind in BackupKind::ALL {
+        let Ok(entries) = fs::read_dir(root.join(kind.as_str())) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !is_partial_name(&name) {
+                continue;
+            }
+            let stale = entry.metadata().is_ok_and(|metadata| {
+                metadata.is_file()
+                    && metadata
+                        .modified()
+                        .is_ok_and(|modified| modified + STALE_PARTIAL < now)
+            });
+            if !stale {
+                continue;
+            }
+            tracing::info!(file = %name, "deleting a partial backup file left by a crash");
+            if let Err(error) = fs::remove_file(entry.path()) {
+                tracing::warn!(file = %name, %error, "could not delete a partial backup file");
+            }
         }
     }
 }
@@ -432,7 +477,7 @@ fn dump_database(setup: &DumpSetup, folder: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| "no database URL".to_owned())?;
     let (url, password) =
         libpq_url(url.expose()).ok_or_else(|| "the database URL can't be read".to_owned())?;
-    let dump = folder.join(format!("{DUMP_NAME}.partial~"));
+    let dump = folder.join(format!("{DUMP_NAME}{PARTIAL_SUFFIX}"));
     // Created first so the dump is owner-only from the start.
     private_file(&dump).map_err(|error| format!("{}: {error}", dump.display()))?;
     let mut process = Process::new(&setup.pg_dump_command);
@@ -799,6 +844,50 @@ mod tests {
         assert!(spared.exists(), "the newest backup with a dump is spared");
         clean_up(folder.path(), 7, SystemTime::now(), DumpBackups::AgeOut);
         assert!(!spared.exists(), "with dumps off it ages out too");
+    }
+
+    #[test]
+    fn partial_files_left_by_a_crash_are_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().join("denkeeper.toml");
+        fs::write(&config, b"[server]\n").unwrap();
+        let root = folder.path().join("Backups");
+        let mut stale = Vec::new();
+        let mut kept = Vec::new();
+        for kind in ["scheduled", "manual"] {
+            let kind_folder = root.join(kind);
+            fs::create_dir_all(&kind_folder).unwrap();
+            for name in [
+                "sonarr_backup_v5.0.0.0_2020.01.01_00.00.00.zip.partial~",
+                "denkeeper.dump.partial~",
+            ] {
+                let path = kind_folder.join(name);
+                fs::write(&path, b"x").unwrap();
+                set_age(&path, 2);
+                stale.push(path);
+            }
+            // Recent: a backup given up on may still be writing it.
+            let recent =
+                kind_folder.join("sonarr_backup_v5.0.0.0_2020.01.02_00.00.00.zip.partial~");
+            fs::write(&recent, b"x").unwrap();
+            kept.push(recent);
+            // Not a backup's: never touched.
+            let other = kind_folder.join("notes.txt.partial~");
+            fs::write(&other, b"x").unwrap();
+            set_age(&other, 2);
+            kept.push(other);
+        }
+        let sources = Sources {
+            config: Some(config),
+            dump: None,
+        };
+        create(&root, BackupKind::Manual, 7, Local::now(), &sources).unwrap();
+        for path in &stale {
+            assert!(!path.exists(), "a stale partial file is removed: {path:?}");
+        }
+        for path in &kept {
+            assert!(path.exists(), "kept: {path:?}");
+        }
     }
 
     fn unzip_names(path: &Path) -> Vec<String> {
