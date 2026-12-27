@@ -12319,6 +12319,79 @@ async fn a_failing_pg_restore_leaves_the_database_as_it_was(pool: PgPool) {
     fresh.close().await;
 }
 
+/// With psql at hand: another session's lock makes the restore's drops
+/// give up after the lock timeout instead of keeping the start waiting,
+/// and the database stays as it was (D61).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_restore_blocked_by_a_lock_gives_up_and_changes_nothing(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    use denkeeper_server::backup::DUMP_NAME;
+    use denkeeper_server::backup_restore::{self, RestoreSetup};
+    let bin = std::env::var("PG_BIN").unwrap_or_else(|_| "/usr/lib/postgresql/19/bin".to_owned());
+    let psql = format!("{bin}/psql");
+    if std::process::Command::new(&psql)
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no psql in {bin} (set PG_BIN); skipped");
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let pg_restore = folder.path().join("pg_restore");
+    std::fs::write(
+        &pg_restore,
+        "#!/bin/sh\n\
+         [ \"$1\" = --version ] && { echo 'pg_restore (PostgreSQL) 19.0'; exit 0; }\n\
+         echo 'CREATE TABLE never_restored (id integer);'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&pg_restore, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let staging = folder.path().join("staging");
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join(DUMP_NAME), b"PGDMP").unwrap();
+    let url = test_database_url(&pool);
+    let setup = RestoreSetup {
+        pg_restore_command: pg_restore.display().to_string(),
+        psql_command: psql,
+        database_url: Some(Secret::new(url.clone())),
+    };
+    // Another session holds a lock the drops need.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE series IN ACCESS SHARE MODE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let applied = tokio::time::timeout(
+        Duration::from_secs(120),
+        tokio::task::spawn_blocking(move || backup_restore::apply_from(&staging, &setup)),
+    )
+    .await
+    .expect("the restore gives up instead of waiting for the lock")
+    .unwrap();
+    holder.rollback().await.unwrap();
+    let failure = applied.unwrap_err();
+    assert!(
+        failure.contains("lock timeout"),
+        "the lock timeout is named: {failure}"
+    );
+
+    let fresh = PgPool::connect(&url).await.unwrap();
+    let series: bool = sqlx::query_scalar("SELECT to_regclass('public.series') IS NOT NULL")
+        .fetch_one(&fresh)
+        .await
+        .unwrap();
+    assert!(series, "the schema is still there");
+    let restored: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.never_restored') IS NOT NULL")
+            .fetch_one(&fresh)
+            .await
+            .unwrap();
+    assert!(!restored, "nothing of the dump was committed");
+    fresh.close().await;
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn restore_requests_follow_upstream(pool: PgPool) {
     let spec = Spec::load();

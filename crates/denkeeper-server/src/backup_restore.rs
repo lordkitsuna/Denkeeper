@@ -20,6 +20,15 @@ use crate::config_file;
 /// The staging folder's name, beside the config file.
 const STAGING_FOLDER: &str = "denkeeper-restore";
 
+/// What psql gets before `pg_restore`'s script (see [`restore_dump`]).
+/// `DROP SCHEMA` needs every object's lock, and another session holding
+/// one (a second instance, a psql shell) would keep the start waiting
+/// forever: after 30 seconds the drop fails instead, the transaction is
+/// rolled back and the database stays as it was. Only the drops wait on
+/// others; the script's own `SET lock_timeout = 0` comes after them, when
+/// all it does is fill the new, empty schema.
+const RESTORE_START: &[u8] = b"BEGIN;\nSET LOCAL lock_timeout = '30s';\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\n";
+
 /// What restoring a dump needs.
 #[derive(Debug, Clone)]
 pub struct RestoreSetup {
@@ -477,7 +486,8 @@ pub fn apply_from(staging: &Path, setup: &RestoreSetup) -> Result<bool, String> 
 /// script has no transaction commands of its own: it writes them only
 /// with `--single-transaction` or around large objects, which the schema
 /// has none of. A dump from before the log has no `logs` schema; its
-/// migration then makes it again.
+/// migration then makes it again. The drops wait at most
+/// [`RESTORE_START`]'s lock timeout for other sessions' locks.
 fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
     let url = setup
         .database_url
@@ -525,9 +535,7 @@ fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
         let input = input
             .as_mut()
             .ok_or_else(|| io::Error::other("no psql input"))?;
-        input.write_all(
-            b"BEGIN;\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\n",
-        )?;
+        input.write_all(RESTORE_START)?;
         if let Some(mut output) = script.stdout.take() {
             io::copy(&mut output, input)?;
         }
@@ -549,19 +557,28 @@ fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
         script_status.map_err(|error| format!("{} failed: {error}", setup.pg_restore_command))?;
     let script_errors = script_errors.join().unwrap_or_default();
     let psql_errors = psql_errors.join().unwrap_or_default();
-    if !script_status.success() {
-        return Err(format!(
+    let script_failure = (!script_status.success()).then(|| {
+        format!(
             "{} failed ({script_status}): {}",
             setup.pg_restore_command,
             script_errors.trim()
-        ));
-    }
+        )
+    });
     if !psql_status.success() {
-        return Err(format!(
+        // psql stopping (an SQL error, the lock timeout) is the cause; a
+        // pg_restore whose output it no longer read fails as well.
+        let mut failure = format!(
             "{} failed ({psql_status}): {}",
             setup.psql_command,
             psql_errors.trim()
-        ));
+        );
+        if let Some(script_failure) = script_failure {
+            failure = format!("{failure}; {script_failure}");
+        }
+        return Err(failure);
+    }
+    if let Some(failure) = script_failure {
+        return Err(failure);
     }
     piped
         .and(committed)
@@ -836,7 +853,7 @@ mod tests {
         assert_eq!(apply_from(&staging, &setup), Ok(true));
         assert_eq!(
             fs::read_to_string(&received).unwrap(),
-            "BEGIN;\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\nCOMMIT;\n"
+            "BEGIN;\nSET LOCAL lock_timeout = '30s';\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\nCOMMIT;\n"
         );
         let args = fs::read_to_string(format!("{}.args", received.display())).unwrap();
         assert!(args.contains("--set=ON_ERROR_STOP=1"), "{args}");
@@ -897,12 +914,47 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(&received).unwrap(),
-            "BEGIN;\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\n",
+            "BEGIN;\nSET LOCAL lock_timeout = '30s';\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\n",
             "psql's input ends without COMMIT"
         );
         assert!(
             staging.join(format!("{DUMP_NAME}.failed")).exists(),
             "the dump is set aside"
+        );
+    }
+
+    #[test]
+    fn psql_stopping_is_named_before_pg_restore_cut_off() {
+        let folder = tempfile::tempdir().unwrap();
+        let setup = RestoreSetup {
+            pg_restore_command: script(
+                folder.path(),
+                "pg_restore",
+                "[ \"$1\" = --version ] && { echo 'pg_restore (PostgreSQL) 19.0'; exit 0; }\n\
+                 echo 'CREATE TABLE t ();'\n\
+                 echo 'pg_restore: error: could not write to output file: Broken pipe' >&2\n\
+                 exit 1",
+            ),
+            psql_command: script(
+                folder.path(),
+                "psql",
+                "cat > /dev/null\n\
+                 echo 'psql:<stdin>:3: ERROR:  canceling statement due to lock timeout' >&2\n\
+                 exit 3",
+            ),
+            database_url: Some(Secret::new("postgres://u@db/sonarr".to_owned())),
+        };
+        let staging = folder.path().join(STAGING_FOLDER);
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(DUMP_NAME), b"PGDMP").unwrap();
+        let failure = apply_from(&staging, &setup).unwrap_err();
+        assert!(
+            failure.starts_with(&format!("{} failed", setup.psql_command)),
+            "psql's failure comes first: {failure}"
+        );
+        assert!(
+            failure.contains("lock timeout") && failure.contains("Broken pipe"),
+            "both failures are named: {failure}"
         );
     }
 
