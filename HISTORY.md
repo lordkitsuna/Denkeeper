@@ -3794,3 +3794,11 @@ An audit checked that settings and functions do what they say and are called whe
 - STYLE.md: a database access rule; the `delete_*_in` twins are gone.
 - `crates/denkeeper-db/schema.sql`, generated and checked by a db test.
 - Four worktree agents without builds, merged and tested once; 97 binaries, 1,771 tests.
+
+## 2026-12-27: Maintainability, third round (D210)
+
+- Shared cores for the three libraries' held releases (`search/held_common.rs`) and polls (`downloads/poll_common.rs`); the shows' queue removal through `queue_common`.
+- Domain logic out of the API route files: movie file deletion, cutoff qualities, movie removal, Radarr's quality JSON, one blocklist builder.
+- The importers' shared code in `upstream_import/`, one reader per table; search no longer depends on import.
+- The API and UI routers split by program and area (route set compared); commands registered by area; the series and movie commands in their own modules; the start as named steps.
+- Six worktree agents without builds, merged and tested once; 97 binaries, 1,786 tests.

@@ -225,7 +225,7 @@ Decisions:
 - D197. Cleanup's long lists: pages, a reason filter, Clean All (2026-12-25)
 - D198. Album-first music, as the files are (2026-12-25), amended by D204
 - D199. A limited API key, for a media server (2026-12-25)
-- D200. Shared code across the libraries (2026-12-25)
+- D200. Shared code across the libraries (2026-12-25), amended by D210
 - D201. Behaviour audit fixes (2026-12-26)
 - D202. TV's missing Sonarr checks; the import script everywhere (2026-12-26)
 - D203. Behaviour audit, third round: API inputs and the rest (2026-12-26)
@@ -235,6 +235,7 @@ Decisions:
 - D207. The audit's open items (2026-12-27)
 - D208. Maintainability, first round (2026-12-27)
 - D209. Maintainability, second round: types and the database (2026-12-27)
+- D210. Maintainability, third round: structure (2026-12-27)
 
 ## Gotchas
 
@@ -7353,6 +7354,8 @@ upstream's).
   order is as before; the drift the audit found was fixed first, as its
   own changes, so the refactor chose no side.
 
+- Amended by D210: held releases, the polls and the shows' queue removal share cores too.
+
 ## D201. Behaviour audit fixes (2026-12-26)
 
 A behaviour audit checked that settings, flags and functions do what
@@ -7749,3 +7752,41 @@ takes the bugs and quick wins:
   `tools/schema-snapshot.sh` from a migrated database and checked by the
   `schema_snapshot` db test, shows every table and function as the latest
   migration left it. Refresh it with `.sqlx/` after a migration.
+
+## D210. Maintainability, third round: structure (2026-12-27)
+
+- **The libraries' shared cores** (D200's way: plain parameters and
+  function pointers, decisions and queries per library):
+  `search/held_common.rs` (held releases: the split, the hold reasons and
+  fallback, a grab's outcome, `HeldKey`), `downloads/poll_common.rs` (the
+  three polls: history by download, a lost download's state, the row
+  written, the steps after a poll as `PollHooks`), and the shows' queue
+  removal through `queue_common::client_step` with one `ignored_data`.
+  Kept as they were, now explicit: a client that can't be built answers
+  400 in the shows' queue and 503 in the movies' and music's
+  (`UnbuiltClient`); ignoring a download with no known item marks the
+  shows' row ignored, the movies' and music's are left; music's "release
+  gone" warning has its own words.
+- **Domain logic out of the API**: movie file deletion
+  (`import/movie_file_deletion.rs`, its own error), the version file
+  deletion's error, cutoff qualities (`search/cutoff_unmet.rs`), movie
+  removal (`movie_removal.rs`), Radarr's quality and language JSON
+  (`movie_search/movie_json.rs`) and one blocklist row from a decision
+  (`search/release_blocklist.rs`). The UI still calls domain functions
+  directly for reads and a few writes (D30's in-process API is the rule
+  for new pages).
+- **Importers**: what two or three share is in `upstream_import/` (the
+  sqlite reader, row values and types, per-table readers, the plan item,
+  the log and error); each reader reads one table per function. Search
+  no longer depends on import (`disk::free_space`,
+  `ReleaseType::as_str`, `rejected_files`).
+- **Registries**: the API router is per program and area
+  (`api/router/{app,v5,v3,v1}.rs`), the UI's per area
+  (`ui/ui_router/`); the route set was compared before and after. The
+  commands register by area through a `CommandContext`; the series and
+  movie commands are in `series_commands.rs` and `movie_commands.rs`; the
+  start is named steps (`open_database`, `run_import_mode`, `serve`,
+  ...), and a bad MusicBrainz URL in an import now logs a warning.
+- Left: a cycle through `api` (routes call domain code that calls the
+  API's provider kinds, naming rules and metadata field lists), and the
+  importers with `import_job`. A crate split waits on those.
