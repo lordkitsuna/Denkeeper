@@ -77,11 +77,12 @@ pub use series::{
 };
 pub use series_version::{
     EpisodeVersionFile, RecordedSeriesDownload, SaveSeriesVersionError, SeriesVersionDeletion,
-    SeriesVersionRow, add_series_version, delete_episode_version_files, delete_series_version,
-    episode_version_files, link_series_download_version, link_series_history_version,
-    recorded_series_download, replace_episode_version_files, series_download_versions,
-    series_history_versions, series_version, series_version_downloads_in_queue, series_versions,
-    set_episode_version_file_path, update_series_version,
+    SeriesVersionRow, TrackedSeriesDownload, add_series_version, delete_episode_version_files,
+    delete_series_version, episode_version_files, link_series_download_version,
+    link_series_history_version, recorded_series_download, replace_episode_version_files,
+    series_download_versions, series_history_versions, series_tracked_downloads, series_version,
+    series_version_downloads_in_queue, series_versions, set_episode_version_file_path,
+    update_series_version,
 };
 pub use tag::{
     Tag, TagChangeError, TagUsage, add_tag, delete_tag, ensure_tag, rename_tag, tag, tag_usage,

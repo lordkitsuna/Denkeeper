@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT d.download_id, d.title, d.matched_title, v.version_id AS \"version_id?\"\n        FROM tracked_downloads d\n        LEFT JOIN tracked_download_series_versions v ON v.tracked_download_id = d.id\n        WHERE d.series_id = $1 AND d.gone_at IS NULL\n        ORDER BY d.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "matched_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "matched_title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "version_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_download_series_versions",
+            "name": "version_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "6fff27e9c959c4bc4736987d41e401f8a1108ec414985dcde7ffdab6131a920b"
+}

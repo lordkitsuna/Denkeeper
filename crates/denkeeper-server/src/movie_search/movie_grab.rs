@@ -22,8 +22,8 @@ use crate::movie_search::movie_decision::MovieDecision;
 use crate::movie_search::movie_specs::flag_names;
 use crate::notifications::notice_builder;
 use crate::search::grab::{
-    BlocklistOwner, GrabError, ReleaseSource, choose_clients, ensure_hash_not_blocklisted,
-    plan_grab, release_source, send_release,
+    self, BlocklistOwner, GrabError, ReleaseSource, VersionedDownload, choose_clients,
+    ensure_hash_not_blocklisted, plan_grab, release_source, send_release,
 };
 
 /// What to grab, for which movie.
@@ -55,19 +55,13 @@ fn queued_for_another_version(
     version: Option<i32>,
     tracked: &[TrackedMovieDownload],
 ) -> bool {
-    tracked
-        .iter()
-        .filter(|download| download.version_id != version)
-        .any(|download| {
-            download.title.eq_ignore_ascii_case(title)
-                || download
-                    .matched_title
-                    .as_deref()
-                    .is_some_and(|matched| matched.eq_ignore_ascii_case(title))
-                || info_hash.is_some_and(|hash| {
-                    !hash.is_empty() && download.download_id.eq_ignore_ascii_case(hash)
-                })
-        })
+    let tracked = tracked.iter().map(|download| VersionedDownload {
+        title: &download.title,
+        matched_title: download.matched_title.as_deref(),
+        download_id: &download.download_id,
+        version_id: download.version_id,
+    });
+    grab::queued_for_another_version(title, info_hash, version, tracked)
 }
 
 /// Radarr's `IsRecentMovie`: released physically or digitally in the last

@@ -440,6 +440,39 @@ pub async fn recorded_series_download(
     }))
 }
 
+/// One of a series' downloads, with the version it is for (D192).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackedSeriesDownload {
+    pub download_id: String,
+    /// The client's title.
+    pub title: String,
+    /// The release title it was grabbed as.
+    pub matched_title: Option<String>,
+    /// `None` for the main version's.
+    pub version_id: Option<i32>,
+}
+
+/// `series_id`'s downloads the clients still list, in any state (as
+/// `movie_tracked_downloads` for a movie).
+pub async fn series_tracked_downloads(
+    executor: impl PgExecutor<'_>,
+    series_id: i32,
+) -> Result<Vec<TrackedSeriesDownload>, sqlx::Error> {
+    sqlx::query_as!(
+        TrackedSeriesDownload,
+        r#"
+        SELECT d.download_id, d.title, d.matched_title, v.version_id AS "version_id?"
+        FROM tracked_downloads d
+        LEFT JOIN tracked_download_series_versions v ON v.tracked_download_id = d.id
+        WHERE d.series_id = $1 AND d.gone_at IS NULL
+        ORDER BY d.id
+        "#,
+        series_id,
+    )
+    .fetch_all(executor)
+    .await
+}
+
 /// The versions of the tracked downloads among `tracked_download_ids`
 /// that are a version's: (tracked download id, version id).
 pub async fn series_download_versions(

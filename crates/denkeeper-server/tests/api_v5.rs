@@ -15917,6 +15917,49 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         1,
         "not sent to the client again"
     );
+    // The same release by its title alone (another torrent of it), and the
+    // same torrent by its hash alone under another title: both are the
+    // version's, refused for the main version as movies refuse them.
+    let mut same_title = approved.clone();
+    let other_magnet = format!("magnet:?xt=urn:btih:{:040x}&dn=x", 10);
+    same_title.release.guid = "ver-again".to_owned();
+    same_title.release.info_hash = None;
+    same_title.release.download_url = Some(other_magnet.clone());
+    same_title.release.magnet_url = Some(other_magnet);
+    let mut same_hash = approved.clone();
+    same_hash.release.guid = "ver-renamed".to_owned();
+    same_hash.release.title = "Possible.Agents.S01E03.1080p.WEB-DL-OTHER".to_owned();
+    for (decision, by) in [(same_title, "title"), (same_hash, "hash")] {
+        assert!(main.queued_elsewhere(&decision.release), "by its {by}");
+        assert!(!extra.queued_elsewhere(&decision.release), "by its {by}");
+        let again = denkeeper_server::search::grab::grab(
+            &pool,
+            &denkeeper_server::search::grab::GrabRequest {
+                decision,
+                series_id: show.series,
+                episode_ids: vec![episode],
+                declared: false,
+                download_client_id: None,
+                series_tags: Vec::new(),
+                recent: false,
+                source: denkeeper_server::search::grab::ReleaseSource::InteractiveSearch,
+                version_id: None,
+            },
+        )
+        .await;
+        assert!(
+            matches!(
+                again,
+                Err(denkeeper_server::search::grab::GrabError::Release(_))
+            ),
+            "by its {by}: {again:?}"
+        );
+    }
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "neither sent to the client"
+    );
     let still_linked: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM tracked_download_series_versions WHERE version_id = $1",
     )

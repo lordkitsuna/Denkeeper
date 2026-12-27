@@ -104,6 +104,19 @@ pub enum GrabError {
 /// download id.
 pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabError> {
     let release = &request.decision.release;
+    // The same release queued for another version of the series (or the
+    // main one), by its title, isn't sent again (D192), as for movies. By
+    // its hash it is up to each client: one holding it would hand back
+    // the download it has (`clients_free_for`).
+    let tracked = library::series_tracked_downloads(pool, request.series_id).await?;
+    if queued_for_another_version(
+        &release.title,
+        None,
+        request.version_id,
+        tracked.iter().map(VersionedDownload::from),
+    ) {
+        return Err(GrabError::Release(QUEUED_FOR_ANOTHER_VERSION.to_owned()));
+    }
     let protocol = release.protocol.as_str();
     let clients = candidate_clients(pool, request).await?;
     if clients.is_empty() {
@@ -747,6 +760,61 @@ async fn record(
     notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;
     Ok(())
+}
+
+/// Why a grab of a release queued for another version of the series is
+/// refused (D192).
+const QUEUED_FOR_ANOTHER_VERSION: &str =
+    "Release is already in the queue for another version of the series";
+
+/// One of an item's tracked downloads, as D192's "another version" rule
+/// reads it, for the series and the movies alike.
+#[derive(Debug, Clone, Copy)]
+pub struct VersionedDownload<'a> {
+    /// The client's title.
+    pub title: &'a str,
+    /// The release title it was grabbed as.
+    pub matched_title: Option<&'a str>,
+    pub download_id: &'a str,
+    /// `None` for the main version's.
+    pub version_id: Option<i32>,
+}
+
+impl<'a> From<&'a library::TrackedSeriesDownload> for VersionedDownload<'a> {
+    fn from(download: &'a library::TrackedSeriesDownload) -> Self {
+        Self {
+            title: &download.title,
+            matched_title: download.matched_title.as_deref(),
+            download_id: &download.download_id,
+            version_id: download.version_id,
+        }
+    }
+}
+
+/// D192: whether the release (its title and, for a torrent, its info
+/// hash) is one of `tracked`, an item's downloads, for another version
+/// than `version` (`None`: the main one). Titles (the client's or the
+/// matched one) and hashes compare without case; an empty hash matches
+/// nothing.
+#[must_use]
+pub fn queued_for_another_version<'a>(
+    title: &str,
+    info_hash: Option<&str>,
+    version: Option<i32>,
+    tracked: impl IntoIterator<Item = VersionedDownload<'a>>,
+) -> bool {
+    tracked
+        .into_iter()
+        .filter(|download| download.version_id != version)
+        .any(|download| {
+            download.title.eq_ignore_ascii_case(title)
+                || download
+                    .matched_title
+                    .is_some_and(|matched| matched.eq_ignore_ascii_case(title))
+                || info_hash.is_some_and(|hash| {
+                    !hash.is_empty() && download.download_id.eq_ignore_ascii_case(hash)
+                })
+        })
 }
 
 /// Why a grab is refused when every client holds the torrent for another

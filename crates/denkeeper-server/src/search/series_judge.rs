@@ -20,6 +20,7 @@ use denkeeper_parser::title_parser::parse_title;
 use denkeeper_profiles::custom_format::{CustomFormat, FormatInput, matching_formats};
 use denkeeper_profiles::{ProperDownloadTypes, QualityProfile};
 
+use crate::search::grab::VersionedDownload;
 use crate::search::languages::{original_language, release_languages, stored_languages};
 use crate::search::profile_specs::{self, LatestEvent, Queued, SeriesFacts};
 use crate::search::release_comparer::Recorded;
@@ -39,10 +40,9 @@ pub struct SeriesJudge {
     /// When each episode file was added, by id.
     file_dates: HashMap<i32, DateTime<Utc>>,
     queued: Vec<Queued>,
-    /// The download ids, lowercase, of the series' downloads in the queue
-    /// that are another version's (the main one's, for an extra
-    /// version's judge; D192).
-    queued_elsewhere: HashSet<String>,
+    /// The series' downloads in the queue that are another version's
+    /// (the main one's, for an extra version's judge; D192).
+    queued_elsewhere: Vec<library::TrackedSeriesDownload>,
     history: HashMap<i32, LatestEvent>,
     blocklist: Vec<BlocklistEntry>,
     /// Every custom format (D27).
@@ -208,11 +208,16 @@ impl SeriesJudge {
                 .collect()
         };
         let version_id = version.as_ref().map(|version| version.id);
-        let queued_elsewhere: HashSet<String> = queue
+        let queued_elsewhere: Vec<library::TrackedSeriesDownload> = queue
             .iter()
             .filter(|tracked| tracked.series_id == Some(series_id))
             .filter(|tracked| linked.get(&tracked.id).copied() != version_id)
-            .map(|tracked| tracked.view.download_id.to_lowercase())
+            .map(|tracked| library::TrackedSeriesDownload {
+                download_id: tracked.view.download_id.clone(),
+                title: tracked.view.title.clone(),
+                matched_title: tracked.matched_title.clone(),
+                version_id: linked.get(&tracked.id).copied(),
+            })
             .collect();
         let queued = queue
             .iter()
@@ -364,15 +369,19 @@ impl SeriesJudge {
             .any(|queued| !queued.failed_pending && queued.episode_ids.contains(&episode_id))
     }
 
-    /// The release is a torrent already in the queue for another version
-    /// of the series (or the main one), by its info hash: the client
-    /// would answer its add with that download, which isn't this
-    /// version's to take (D192). Releases without a known hash (usenet,
-    /// torrent files not fetched yet) are told apart when the grab is
-    /// recorded.
+    /// The release is already in the queue for another version of the
+    /// series (or the main one), by its title or, for a torrent, its info
+    /// hash, as for movies (D192): a client would answer a torrent's add
+    /// with that download, which isn't this version's to take. A torrent
+    /// file's hash, not fetched yet, is checked when it is grabbed.
     #[must_use]
     pub fn queued_elsewhere(&self, release: &denkeeper_indexers::ReleaseInfo) -> bool {
-        release_hash(release).is_some_and(|hash| self.queued_elsewhere.contains(&hash))
+        crate::search::grab::queued_for_another_version(
+            &release.title,
+            release_hash(release).as_deref(),
+            self.version.as_ref().map(|version| version.id),
+            self.queued_elsewhere.iter().map(VersionedDownload::from),
+        )
     }
 
     /// The episode is still wanted: it has no file, or its file doesn't
