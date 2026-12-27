@@ -588,6 +588,77 @@ async fn a_disk_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
     assert!(monitored, "the episode stays monitored");
 }
 
+/// A season folder the scan can list but not enter (its permissions
+/// changed, say): the file in it is out of reach, not gone, so its record
+/// stays, with no `episodeFileDeleted` history and its episode monitored.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_disk_scan_keeps_a_file_it_cant_read(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+    let show = library_with_show(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    sqlx::query("UPDATE episodes SET monitored = true WHERE series_id = $1")
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"autoUnmonitorPreviouslyDownloadedEpisodes": true}),
+    )
+    .await
+    .unwrap();
+    let season = folders.series.join("Season 1");
+    std::fs::create_dir_all(&season).unwrap();
+    let file = season.join("Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv");
+    write_file(&file, 1024);
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(scanned.added, 1, "the file is the episode's");
+
+    std::fs::set_permissions(&season, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let blocked = std::fs::metadata(&file).is_err();
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series).await;
+    std::fs::set_permissions(&season, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        blocked,
+        "the test needs file permissions to apply: run it as a user without CAP_DAC_OVERRIDE"
+    );
+    let scanned = scanned.unwrap();
+    assert_eq!(
+        (scanned.added, scanned.removed),
+        (0, 0),
+        "nothing taken in, nothing forgotten"
+    );
+    let files: Vec<String> = sqlx::query_scalar(
+        "SELECT relative_path FROM episode_files WHERE series_id = $1 ORDER BY relative_path",
+    )
+    .bind(show.series)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        files,
+        ["Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv"],
+        "the record of the file out of reach is kept"
+    );
+    let deleted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM history WHERE event_type = 'episodeFileDeleted'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(deleted, 0, "no deletion in the history");
+    let monitored: bool = sqlx::query_scalar(
+        "SELECT monitored FROM episodes WHERE series_id = $1
+         AND display_season_number = 1 AND display_episode_number = 3",
+    )
+    .bind(show.series)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(monitored, "the episode stays monitored");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_scanned_folder_goes_once_only_samples_are_left(pool: PgPool) {
     let server_folders = TestFolders::new();

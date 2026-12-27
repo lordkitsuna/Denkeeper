@@ -52,33 +52,36 @@ pub struct FoundFile {
     pub modified: Option<DateTime<Utc>>,
 }
 
-/// A library folder's listing: its files, and the symbolic links whose
-/// target couldn't be read.
+/// A library folder's listing: its files, and the paths under it that
+/// couldn't be read.
 #[derive(Debug, Default)]
 pub struct LibraryListing {
     pub files: Vec<FoundFile>,
-    /// Links, to files or to folders, pointing nowhere or at something
-    /// that can't be read (a mount offline?). What lies behind one isn't
-    /// gone, only out of reach.
-    pub unreadable_links: Vec<PathBuf>,
+    /// What lies out of reach, not gone: links, to files or to folders,
+    /// pointing nowhere or at something that can't be read (a mount
+    /// offline?), and files and folders the listing couldn't read or
+    /// look at (permissions, an I/O error), whatever under them included.
+    /// Something gone while it was listed isn't here.
+    pub unreadable: Vec<PathBuf>,
 }
 
 impl LibraryListing {
-    /// Whether `path` is one of the unreadable links or lies under one.
+    /// Whether `path` is one of the unreadable paths or lies under one.
     #[must_use]
     pub fn hides(&self, path: &Path) -> bool {
-        self.unreadable_links
+        self.unreadable
             .iter()
-            .any(|link| path.starts_with(link))
+            .any(|unreadable| path.starts_with(unreadable))
     }
 
     /// The files found, with each recorded file (`known`: its path
-    /// relative to `root`, and its size) that an unreadable link hides
+    /// relative to `root`, and its size) that an unreadable path hides
     /// added at its recorded size and with no date. Upstream's `GetFiles`
     /// lists a broken link without reading it, so its
     /// `MediaFileTableCleanupService` keeps the record rather than
-    /// deleting it as missing from disk; an unrecorded file behind a
-    /// broken link is left out, never imported.
+    /// deleting it as missing from disk; a file or folder that can't be
+    /// read is out of reach the same way. An unrecorded file there is
+    /// left out, never imported.
     #[must_use]
     pub fn into_files_keeping<'a>(
         mut self,
@@ -163,13 +166,13 @@ pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
     list_library_video_files(root).map(|listing| listing.files)
 }
 
-/// [`list_video_files`] with the links it couldn't read, for the disk
-/// scans that forget files gone from disk.
+/// [`list_video_files`] with what it couldn't read, for the disk scans
+/// that forget files gone from disk.
 ///
 /// # Errors
 /// `root` can't be read.
 pub fn list_library_video_files(root: &Path) -> io::Result<LibraryListing> {
-    list_files_where(root, is_video, &EXCLUDED_FOLDERS, Links::Follow)
+    list_files_where(root, is_video, &EXCLUDED_FOLDERS, Links::Follow).map(|walk| walk.listing)
 }
 
 /// [`list_video_files`] in a download client's folder, symbolic links
@@ -178,34 +181,35 @@ pub fn list_library_video_files(root: &Path) -> io::Result<LibraryListing> {
 /// scans still follow links, which some libraries are made of.
 ///
 /// # Errors
-/// `root` can't be read.
+/// `root`, or a file or folder under it, can't be read: a download isn't
+/// imported in part.
 pub fn list_downloaded_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
-    list_files_where(root, is_video, &EXCLUDED_FOLDERS, Links::Skip).map(|listing| listing.files)
+    list_files_where(root, is_video, &EXCLUDED_FOLDERS, Links::Skip).and_then(Walk::into_whole)
 }
 
 /// [`list_audio_files`] in a download client's folder, links left out as
 /// [`list_downloaded_video_files`] leaves them.
 ///
 /// # Errors
-/// `root` can't be read.
+/// As [`list_downloaded_video_files`].
 pub fn list_downloaded_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
     list_files_where(root, is_audio, &MUSIC_EXCLUDED_FOLDERS, Links::Skip)
-        .map(|listing| listing.files)
+        .and_then(Walk::into_whole)
 }
 
 /// The cue sheets (`.cue`) under `root`, as [`list_downloaded_audio_files`]
 /// walks it (D191, 21e).
 ///
 /// # Errors
-/// `root` can't be read.
+/// As [`list_downloaded_video_files`].
 pub fn list_cue_sheets(root: &Path) -> io::Result<Vec<PathBuf>> {
     let is_cue = |path: &Path| {
         path.extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("cue"))
     };
     Ok(
-        list_files_where(root, is_cue, &MUSIC_EXCLUDED_FOLDERS, Links::Skip)?
-            .files
+        list_files_where(root, is_cue, &MUSIC_EXCLUDED_FOLDERS, Links::Skip)
+            .and_then(Walk::into_whole)?
             .into_iter()
             .map(|file| file.path)
             .collect(),
@@ -229,13 +233,14 @@ pub fn list_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
     list_library_audio_files(root).map(|listing| listing.files)
 }
 
-/// [`list_audio_files`] with the links it couldn't read, as
+/// [`list_audio_files`] with what it couldn't read, as
 /// [`list_library_video_files`].
 ///
 /// # Errors
 /// `root` can't be read.
 pub fn list_library_audio_files(root: &Path) -> io::Result<LibraryListing> {
     list_files_where(root, is_audio, &MUSIC_EXCLUDED_FOLDERS, Links::Follow)
+        .map(|walk| walk.listing)
 }
 
 /// Whether Lidarr treats the file as audio, by its extension.
@@ -248,12 +253,53 @@ pub fn is_audio(path: &Path) -> bool {
         })
 }
 
+/// A walk's listing, and the first read error it passed over.
+#[derive(Debug, Default)]
+struct Walk {
+    listing: LibraryListing,
+    /// With the path it is about.
+    first_error: Option<io::Error>,
+}
+
+impl Walk {
+    /// Notes `path`, which couldn't be read or looked at, as out of
+    /// reach. Something gone while it was listed (`NotFound`) is gone,
+    /// not out of reach.
+    fn unreadable(&mut self, path: PathBuf, error: io::Error) {
+        if error.kind() == io::ErrorKind::NotFound {
+            tracing::debug!(path = %path.display(), "gone while listed");
+            return;
+        }
+        tracing::warn!(path = %path.display(), %error, "can't be read; what is under it is out of reach");
+        if self.first_error.is_none() {
+            self.first_error = Some(io::Error::new(
+                error.kind(),
+                format!("{}: {error}", path.display()),
+            ));
+        }
+        self.listing.unreadable.push(path);
+    }
+
+    /// The files, when everything under the root could be read.
+    fn into_whole(self) -> io::Result<Vec<FoundFile>> {
+        match self.first_error {
+            Some(error) => Err(error),
+            None => Ok(self.listing.files),
+        }
+    }
+}
+
+/// The files under `root` that `keep` takes, folders of `excluded`'s
+/// names and hidden ones left out. What can't be read under `root` (a
+/// folder, an entry, a file's or a folder's metadata, a link's target)
+/// is noted in the listing's `unreadable` and passed over, so a library
+/// scan forgets nothing there.
 fn list_files_where(
     root: &Path,
     keep: fn(&Path) -> bool,
     excluded: &[&str],
     links: Links,
-) -> io::Result<LibraryListing> {
+) -> io::Result<Walk> {
     let metadata = fs::metadata(root)?;
     if metadata.is_file() {
         let files = if keep(root) {
@@ -261,27 +307,51 @@ fn list_files_where(
         } else {
             Vec::new()
         };
-        return Ok(LibraryListing {
-            files,
-            unreadable_links: Vec::new(),
+        return Ok(Walk {
+            listing: LibraryListing {
+                files,
+                unreadable: Vec::new(),
+            },
+            first_error: None,
         });
     }
-    let mut files = Vec::new();
-    let mut unreadable_links = Vec::new();
+    let mut walk = Walk::default();
     // Folders walked, by device and inode: a link back up the tree is
     // walked once.
     let mut walked = HashSet::from([(metadata.dev(), metadata.ino())]);
     let mut folders = vec![(root.to_path_buf(), String::new())];
     while let Some((folder, prefix)) = folders.pop() {
-        for entry in fs::read_dir(&folder)? {
-            let entry = entry?;
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            // The root unreadable is the caller's to handle.
+            Err(error) if prefix.is_empty() => return Err(error),
+            Err(error) => {
+                walk.unreadable(folder, error);
+                continue;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    // The rest of the folder can't be read.
+                    walk.unreadable(folder, error);
+                    break;
+                }
+            };
             let name = entry.file_name().to_string_lossy().into_owned();
             let relative = if prefix.is_empty() {
                 name.clone()
             } else {
                 format!("{prefix}/{name}")
             };
-            let kind = entry.file_type()?;
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) => {
+                    walk.unreadable(entry.path(), error);
+                    continue;
+                }
+            };
             if kind.is_symlink() && links == Links::Skip {
                 continue;
             }
@@ -291,7 +361,7 @@ fn list_files_where(
                 match fs::metadata(entry.path()) {
                     Ok(target) => target.is_dir(),
                     Err(_) => {
-                        unreadable_links.push(entry.path());
+                        walk.listing.unreadable.push(entry.path());
                         continue;
                     }
                 }
@@ -302,26 +372,31 @@ fn list_files_where(
                 if excluded_folder(&name, excluded) {
                     continue;
                 }
-                let Ok(target) = fs::metadata(entry.path()) else {
-                    continue;
-                };
-                if walked.insert((target.dev(), target.ino())) {
-                    folders.push((entry.path(), relative));
+                match fs::metadata(entry.path()) {
+                    Ok(target) => {
+                        if walked.insert((target.dev(), target.ino())) {
+                            folders.push((entry.path(), relative));
+                        }
+                    }
+                    Err(error) => walk.unreadable(entry.path(), error),
                 }
-            } else if !excluded_file(&name)
-                && keep(&entry.path())
-                && let Ok(metadata) = fs::metadata(entry.path())
-                && metadata.is_file()
-            {
-                files.push(found(entry.path(), relative, &metadata));
+            } else if !excluded_file(&name) && keep(&entry.path()) {
+                match fs::metadata(entry.path()) {
+                    Ok(metadata) if metadata.is_file() => {
+                        walk.listing
+                            .files
+                            .push(found(entry.path(), relative, &metadata));
+                    }
+                    Ok(_) => {}
+                    Err(error) => walk.unreadable(entry.path(), error),
+                }
             }
         }
     }
-    files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    Ok(LibraryListing {
-        files,
-        unreadable_links,
-    })
+    walk.listing
+        .files
+        .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    Ok(walk)
 }
 
 /// The files under the series folder that aren't videos, `/`-separated
@@ -472,7 +547,7 @@ mod tests {
             .unwrap();
         std::os::unix::fs::symlink("/missing/Season 2", root.path().join("Season 2")).unwrap();
         let listing = list_library_video_files(root.path()).unwrap();
-        let mut links = listing.unreadable_links.clone();
+        let mut links = listing.unreadable.clone();
         links.sort();
         assert_eq!(
             links,
@@ -526,6 +601,62 @@ mod tests {
         assert!(
             !is_unreadable_link(root.path()),
             "a folder that is there isn't one"
+        );
+    }
+
+    #[test]
+    fn a_library_listing_keeps_the_records_it_cant_read() {
+        use std::os::unix::fs::PermissionsExt;
+        // A folder that can be listed but not entered (no search right):
+        // neither its file nor its subfolder can be looked at.
+        let root = tempfile::tempdir().unwrap();
+        let locked = root.path().join("Locked");
+        fs::create_dir_all(locked.join("Season 2")).unwrap();
+        fs::write(locked.join("Show.S01E01.mkv"), b"video").unwrap();
+        fs::write(locked.join("Season 2/Show.S02E01.mkv"), b"video").unwrap();
+        fs::write(root.path().join("Show.S01E03.mkv"), b"video").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
+        let blocked = fs::metadata(locked.join("Show.S01E01.mkv")).is_err();
+        let listing = list_library_video_files(root.path());
+        let downloaded = list_downloaded_video_files(root.path());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            blocked,
+            "the test needs file permissions to apply: run it as a user without CAP_DAC_OVERRIDE"
+        );
+        let listing = listing.unwrap();
+        let mut unreadable = listing.unreadable.clone();
+        unreadable.sort();
+        assert_eq!(
+            unreadable,
+            [locked.join("Season 2"), locked.join("Show.S01E01.mkv")],
+            "the folder and the file that can't be looked at are noted"
+        );
+        let files = listing.into_files_keeping(
+            root.path(),
+            [
+                ("Locked/Show.S01E01.mkv", 700),
+                ("Locked/Season 2/Show.S02E01.mkv", 800),
+                ("Show.S01E02.mkv", 900),
+                ("Show.S01E03.mkv", 5),
+            ],
+        );
+        let found: Vec<(&str, i64)> = files
+            .iter()
+            .map(|file| (file.relative_path.as_str(), file.size))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Locked/Season 2/Show.S02E01.mkv", 800),
+                ("Locked/Show.S01E01.mkv", 700),
+                ("Show.S01E03.mkv", 5),
+            ],
+            "the records out of reach kept at their size; the one truly gone isn't"
+        );
+        assert!(
+            downloaded.is_err(),
+            "a download isn't listed in part: {downloaded:?}"
         );
     }
 
