@@ -66,22 +66,28 @@ file updates its line here. Decision numbers (`D186`) point into
     series-folder-as-root-folder check; `src/naming_inputs.rs`: stored
     series, episodes and quality titles as `denkeeper-organizer` inputs, and
     the series folder by the settings (D43).
-  - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
-    `RefreshMonitoredDownloads`, `RssSync` (every library, D140, D177), the
-    search commands (the movies' too),
-    `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
-    `ImportSonarr`, `ImportRadarr` (D176), `ImportLidarr` (D177,
-    registered by `lidarr_import/lidarr_run.rs`), `RefreshArtist` and `RefreshAlbum` (D177,
-    registered by `music_artists.rs`), `AlbumSearch`, `MissingAlbumSearch`,
-    `CutoffUnmetAlbumSearch` and `ArtistSearch` (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
-    `RenameFiles` and `ManualImport` (every library; D151, D177),
-    `DownloadedMoviesScan` (D151), `DownloadedAlbumsScan` and `RescanFolders` (D177),
-    `RenameMovie` (D143), `RenameArtist`, `RetagFiles` and `RetagArtist` (D177), `RescanMovie`
-    (D144), `MoveMovie` (D145), `MoveArtist` (D177), `RefreshCollections` (D157),
-    `MovieVersionsSearch` and `SeriesVersionsSearch` (D186),
-    `RemoveDeletedDownloads` (D188), `ProcessPendingReleases` (D192),
-    `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
-    `ClearLog`).
+  - `src/commands.rs`: built-in command registry: `CommandContext` (the
+    pool and clients each handler gets), the flag sets, and registration
+    by area. Here: `MessagingCleanup`, `ClearLog`, `CleanUpRecycleBin`,
+    `Backup`, `ClearBlocklist`, `RefreshMonitoredDownloads`,
+    `RemoveDeletedDownloads` (D188), `RssSync` (every library, D140, D177),
+    `ProcessPendingReleases` (D192), every library's search commands
+    (the movies' D139 to D141, the music's D177, the versions' D186),
+    `ImportSonarr`, `ImportRadarr` (D176), `ImportListSync`,
+    `ArchiveLogFiles`, `ArchiveHistory`, `CheckHealth`, `RenameFiles` and
+    `ManualImport` (every library; D151, D177), and the music commands
+    that need only the pool (`MoveArtist`, `DownloadedAlbumsScan`,
+    `RescanFolders`, `RenameArtist`, `RetagFiles`, `RetagArtist`; D177).
+    Elsewhere: `ImportLidarr` (`lidarr_import/lidarr_run.rs`),
+    `RefreshArtist` and `RefreshAlbum` (`music_artists.rs`).
+  - `src/series_commands.rs`: the shows' commands: `RefreshSeries`,
+    `RescanSeries` (D28), `RenameSeries` (D44), `MoveSeries` (D49),
+    `DownloadedEpisodesScan` (D68), and what a refresh does after it (add
+    notice and searches, XEM, covers, metadata files).
+  - `src/movie_commands.rs`: the movies' commands: `RefreshMovie` (D101),
+    `RefreshCollections` (D157), `RescanMovie` (D144), `RenameMovie`
+    (D143), `MoveMovie` (D145), `DownloadedMoviesScan` (D151), and what a
+    refresh does after it (tags, collections, covers, the add's search).
   - `src/command_queue.rs`: `queued`, a command the server's own work
     queues (as upstream's event handlers push one).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).

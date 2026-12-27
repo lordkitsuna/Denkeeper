@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Command, CommandError, CommandFlags, HandlerResult, Registry};
-use denkeeper_db::library::{self, MetadataProvider};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
@@ -19,6 +18,7 @@ use crate::import_job::import_progress::ImportProgress;
 use crate::import_lists;
 use crate::logs::log_files::LogFiles;
 use crate::search::{rss_sync, search_commands};
+use crate::{movie_commands, series_commands};
 
 /// How long finished commands are kept (Sonarr: one day).
 const KEEP_FINISHED: Duration = Duration::from_secs(24 * 60 * 60);
@@ -91,8 +91,8 @@ pub fn registry(
     let context = CommandContext { pool, tmdb, xem };
     let mut registry = Registry::new();
     register_housekeeping(&mut registry, &context);
-    register_series(&mut registry, &context);
-    register_movies(&mut registry, &context);
+    series_commands::register(&mut registry, &context);
+    movie_commands::register(&mut registry, &context);
     register_music(&mut registry, &context);
     register_any_library(&mut registry, &context);
     register_downloads(&mut registry, &context);
@@ -141,124 +141,6 @@ fn register_housekeeping(registry: &mut Registry, context: &CommandContext) {
         command_names::CLEAR_BLOCKLIST,
         CommandFlags::default(),
         |context, command| async move { clear_blocklist(&context.pool, &command).await },
-    );
-}
-
-/// The shows' refresh, rescan, rename, move and download scan.
-fn register_series(registry: &mut Registry, context: &CommandContext) {
-    // Sonarr's `RefreshSeriesCommand`.
-    context.register(
-        registry,
-        command_names::REFRESH_SERIES,
-        LONG_RUNNING,
-        |context, command| async move {
-            refresh(
-                &context.pool,
-                context.tmdb.as_deref(),
-                context.xem.as_deref(),
-                &command,
-            )
-            .await
-        },
-    );
-    // Upstream's `RescanSeriesCommand`: one series, or all (D28).
-    context.register(
-        registry,
-        command_names::RESCAN_SERIES,
-        LONG_RUNNING,
-        |context, command| async move {
-            rescan(&context.pool, context.tmdb.as_deref(), &command).await
-        },
-    );
-    // Upstream's `RenameSeriesCommand` (D44).
-    context.register(
-        registry,
-        command_names::RENAME_SERIES,
-        DISK,
-        |context, command| async move { rename_series(&context.pool, &command).await },
-    );
-    // Upstream's `MoveSeriesCommand`, queued by a series PUT with
-    // `moveFiles=true` (D49).
-    context.register(
-        registry,
-        command_names::MOVE_SERIES,
-        DISK,
-        |context, command| async move {
-            crate::import::series_folder::move_series(&context.pool, &command).await
-        },
-    );
-    // Upstream's `DownloadedEpisodesScanCommand` (D68), as scripts send it.
-    context.register(
-        registry,
-        command_names::DOWNLOADED_EPISODES_SCAN,
-        DISK_LONG_RUNNING,
-        |context, command| async move {
-            crate::import::manual_import::run_downloaded_episodes_scan(&context.pool, &command)
-                .await
-        },
-    );
-}
-
-/// The movies' refresh, collections, rescan, rename, move and download
-/// scan.
-fn register_movies(registry: &mut Registry, context: &CommandContext) {
-    // Radarr's `RefreshMovieCommand` (D101): `movieIds`, or every movie.
-    context.register(
-        registry,
-        command_names::REFRESH_MOVIE,
-        LONG_RUNNING,
-        |context, command| async move {
-            refresh_movies(&context.pool, context.tmdb.as_deref(), &command).await
-        },
-    );
-    // Radarr's `RefreshCollectionsCommand` (D157).
-    context.register(
-        registry,
-        command_names::REFRESH_COLLECTIONS,
-        LONG_RUNNING,
-        |context, command| async move {
-            crate::movie_collections::refresh_collections(
-                &context.pool,
-                context.tmdb.as_deref(),
-                &command,
-            )
-            .await
-        },
-    );
-    // Radarr's `RescanMovieCommand` (D144).
-    context.register(
-        registry,
-        command_names::RESCAN_MOVIE,
-        LONG_RUNNING,
-        |context, command| async move { rescan_movies(&context.pool, &command).await },
-    );
-    // Radarr's `RenameMovieCommand` (D143); its `RenameFilesCommand` is
-    // the shows' `RenameFiles` with a `movieId`.
-    context.register(
-        registry,
-        command_names::RENAME_MOVIE,
-        DISK,
-        |context, command| async move { rename_movie(&context.pool, &command).await },
-    );
-    // Radarr's `MoveMovieCommand`, queued by a movie PUT with
-    // `moveFiles=true` (D145).
-    context.register(
-        registry,
-        command_names::MOVE_MOVIE,
-        DISK,
-        |context, command| async move {
-            crate::import::series_folder::move_movie(&context.pool, &command).await
-        },
-    );
-    // Radarr's `DownloadedMoviesScanCommand` (D151), as scripts send it.
-    context.register(
-        registry,
-        command_names::DOWNLOADED_MOVIES_SCAN,
-        DISK_LONG_RUNNING,
-        |context, command| async move {
-            crate::import::movie_manual_import::run_downloaded_movies_scan(&context.pool, &command)
-                .await
-        },
     );
 }
 
@@ -779,23 +661,6 @@ pub fn register_health_check(registry: &mut Registry, pool: PgPool, api_key_leng
     );
 }
 
-async fn queue_series_added(
-    pool: &PgPool,
-    series_id: i32,
-) -> Result<(), denkeeper_db::sqlx::Error> {
-    use crate::notifications::notice_builder;
-    let mut transaction = pool.begin().await?;
-    let notice = notice_builder::series_notice(
-        &mut transaction,
-        denkeeper_notifications::Event::SeriesAdd,
-        series_id,
-        &[],
-    )
-    .await?;
-    notice_builder::queue(&mut transaction, &notice).await?;
-    transaction.commit().await
-}
-
 /// `ImportSonarr`'s arguments: `path` to `sonarr.db` and `dryRun`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -899,153 +764,10 @@ pub(crate) async fn end_import<E: std::fmt::Display>(
     }
 }
 
-/// `RefreshSeriesCommand`'s arguments: `seriesIds`, or the older single
-/// `seriesId`, in any letter case. Neither means every series.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RefreshArguments {
-    #[serde(default)]
-    series_ids: Vec<i32>,
-    #[serde(default)]
-    series_id: Option<i32>,
-}
-
-fn series_to_refresh(body: &Value) -> Result<Vec<i32>, CommandError> {
-    let arguments = denkeeper_api::case_insensitive::from_value::<RefreshArguments>(body.clone())
-        .map_err(|error| {
-        CommandError::new(format!("Invalid RefreshSeries arguments: {error}"))
-    })?;
-    let mut ids = arguments.series_ids;
-    if ids.is_empty() {
-        ids.extend(arguments.series_id.filter(|id| *id > 0));
-    }
-    Ok(ids)
-}
-
-/// `RefreshMovieCommand`'s arguments, in any letter case.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RefreshMovieArguments {
-    #[serde(default)]
-    movie_ids: Vec<i32>,
-    /// Radarr's `IsNewMovie`: a new movie's folder is always scanned.
-    #[serde(default)]
-    is_new_movie: bool,
-}
-
-/// Refreshes the movies named, or every movie; one failing doesn't stop
-/// the others, and the command fails at the end naming them.
-async fn refresh_movies(
-    pool: &PgPool,
-    tmdb: Option<&TmdbClient>,
-    command: &Command,
-) -> HandlerResult {
-    let Some(tmdb) = tmdb else {
-        return Err(CommandError::new(NO_TMDB_KEY.to_owned()));
-    };
-    let arguments =
-        denkeeper_api::case_insensitive::from_value::<RefreshMovieArguments>(command.body.clone())
-            .map_err(|error| {
-                CommandError::new(format!("Invalid RefreshMovie arguments: {error}"))
-            })?;
-    let mut ids = arguments.movie_ids;
-    // Every movie: a user's refresh fetches all, a scheduled one those
-    // Radarr's `ShouldRefreshMovie` picks; the rest are scanned as after a
-    // refresh (D156).
-    if ids.is_empty() {
-        let now = chrono::Utc::now();
-        let mut skipped = Vec::new();
-        for movie in denkeeper_db::movies::movies(pool)
-            .await
-            .map_err(|error| CommandError::new(format!("Could not list movies: {error}")))?
-        {
-            if command.trigger == commands::Trigger::Manual
-                || crate::refresh_rules::should_refresh_movie(&movie, now)
-            {
-                ids.push(movie.id);
-            } else {
-                skipped.push(movie.id);
-            }
-        }
-        let rescan = crate::media_settings::media_management(pool)
-            .await
-            .is_ok_and(|media| rescan_after_refresh(&media.rescan_after_refresh, command.trigger));
-        // Radarr's `UpdateTags` for the movies not refreshed too.
-        if let Err(error) = crate::auto_tagging::apply::apply_movie_auto_tags(pool, &skipped).await
-        {
-            tracing::warn!(%error, "auto tags not applied");
-        }
-        for id in skipped.iter().filter(|_| rescan) {
-            if let Err(error) = scan_movie_locked(pool, *id).await {
-                tracing::warn!(movie_id = id, %error, "movie rescan failed");
-            }
-        }
-    }
-    // Radarr's `CertificationCountry` (D155).
-    let country = denkeeper_db::movies::movie_certification_country(pool)
-        .await
-        .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
-    let mut failures = Vec::new();
-    for id in &ids {
-        let refreshed = denkeeper_metadata::refresh_movie(pool, tmdb, *id, &country).await;
-        // Radarr's `UpdateTags` after a refresh, failed or not, but not
-        // for a new movie: its add did (D173).
-        if !arguments.is_new_movie
-            && let Err(error) =
-                crate::auto_tagging::apply::apply_movie_auto_tags(pool, &[*id]).await
-        {
-            tracing::warn!(movie_id = id, %error, "auto tags not applied");
-        }
-        if let Err(error) = refreshed {
-            tracing::warn!(movie_id = id, %error, "movie refresh failed");
-            failures.push(format!("movie {id}: {error}"));
-        } else if let Ok(Some(movie)) = denkeeper_db::movies::movie(pool, *id).await {
-            // Radarr's `AddMovieCollection` in `RefreshMovieInfo` (D157).
-            if let Err(error) =
-                crate::movie_collections::ensure_movie_collection(pool, tmdb, &movie).await
-            {
-                tracing::warn!(movie_id = id, %error, "movie collection not kept");
-            }
-            // Radarr's `MediaCoverService` on `MovieUpdatedEvent` (D147).
-            let root = crate::media_cover::movie_root(&crate::media_cover::root_folder());
-            let written = crate::media_cover::ensure_covers(tmdb, &root, *id, &movie.images).await;
-            // Radarr's `CreateAfterMediaCoverUpdate` (D149).
-            if written > 0
-                && let Err(error) = crate::metadata_files::write_movie_images(pool, *id).await
-            {
-                tracing::warn!(movie_id = id, %error, "movie metadata images not written");
-            }
-        }
-        // Radarr's `RescanMovie` after each refresh, by the setting (D144).
-        let rescan = arguments.is_new_movie
-            || crate::media_settings::media_management(pool)
-                .await
-                .is_ok_and(|media| {
-                    rescan_after_refresh(&media.rescan_after_refresh, command.trigger)
-                });
-        if rescan && let Err(error) = scan_movie_locked(pool, *id).await {
-            tracing::warn!(movie_id = id, %error, "movie rescan failed");
-            continue;
-        }
-        // Radarr's `MovieScannedHandler`, scanned or not (D153).
-        if let Err(error) = finish_movie_add(pool, *id).await {
-            tracing::warn!(movie_id = id, %error, "post-add actions not queued");
-        }
-    }
-    if failures.is_empty() {
-        Ok(Some(format!("Refreshed {} movies", ids.len())))
-    } else {
-        Err(CommandError::new(format!(
-            "Refresh failed for {}",
-            failures.join("; ")
-        )))
-    }
-}
-
 /// A command a handler queues after its own work, as upstream's event
 /// handlers push one: unspecified trigger, the registered defaults of
 /// the searches queued this way.
-fn follow_up(name: &str, body: Value) -> commands::NewCommand {
+pub(crate) fn follow_up(name: &str, body: Value) -> commands::NewCommand {
     commands::NewCommand {
         name: name.to_owned(),
         body,
@@ -1057,62 +779,6 @@ fn follow_up(name: &str, body: Value) -> commands::NewCommand {
         client_user_agent: None,
         max_attempts: 2,
         suppress_messages: false,
-    }
-}
-
-/// Radarr's `MovieScannedHandler.HandleScanEvents` for a new movie: with
-/// `searchForMovie`, `MoviesSearch` for it; the add options are cleared
-/// in the same transaction, so this happens once. `true` when a search
-/// was queued. (`movieAndCollection` monitoring waits for collections.)
-async fn finish_movie_add(pool: &PgPool, id: i32) -> Result<bool, denkeeper_db::sqlx::Error> {
-    let mut transaction = pool.begin().await?;
-    let Some(options) = denkeeper_db::movies::take_movie_add_options(&mut transaction, id).await?
-    else {
-        return Ok(false);
-    };
-    let search = search_for_movie(&options);
-    if search {
-        commands::push_in(
-            &mut transaction,
-            &follow_up(
-                command_names::MOVIES_SEARCH,
-                serde_json::json!({"movieIds": [id]}),
-            ),
-        )
-        .await?;
-    }
-    transaction.commit().await?;
-    tracing::info!(
-        movie_id = id,
-        search,
-        "recently added movie: post-add actions done"
-    );
-    Ok(search)
-}
-
-/// `searchForMovie` in stored add options, in any letter case.
-fn search_for_movie(options: &Value) -> bool {
-    options.as_object().is_some_and(|options| {
-        options
-            .iter()
-            .any(|(key, value)| key.eq_ignore_ascii_case("searchForMovie") && *value == true)
-    })
-}
-
-/// Sonarr's `SeriesScannedHandler` for a new series: both searches are
-/// one `SeriesSearch`, else `MissingEpisodeSearch` or
-/// `CutoffUnmetEpisodeSearch` for the series (D153).
-fn post_add_searches(
-    series_id: i32,
-    missing: bool,
-    cutoff_unmet: bool,
-) -> Vec<commands::NewCommand> {
-    let body = serde_json::json!({"seriesId": series_id});
-    match (missing, cutoff_unmet) {
-        (true, true) => vec![follow_up(command_names::SERIES_SEARCH, body)],
-        (true, false) => vec![follow_up(command_names::MISSING_EPISODE_SEARCH, body)],
-        (false, true) => vec![follow_up(command_names::CUTOFF_UNMET_EPISODE_SEARCH, body)],
-        (false, false) => Vec::new(),
     }
 }
 
@@ -1180,53 +846,6 @@ async fn rename_files(pool: &PgPool, command: &Command) -> HandlerResult {
     )))
 }
 
-/// Upstream's message is the last series' count.
-async fn rename_series(pool: &PgPool, command: &Command) -> HandlerResult {
-    let ids = series_to_refresh(&command.body)?;
-    let mut message = None;
-    for id in ids {
-        let result = crate::import::rename::rename_series_files(pool, id, None)
-            .await
-            .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
-        if let Some(result) = result {
-            message = Some(format!(
-                "{} episode files renamed for {}",
-                result.renamed, result.title
-            ));
-        }
-    }
-    Ok(message)
-}
-
-/// `RenameMovieCommand`'s arguments.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RenameMovieArguments {
-    #[serde(default)]
-    movie_ids: Vec<i32>,
-}
-
-/// Radarr's `RenameMovieCommand` (D143); its message is the last movie's
-/// count.
-async fn rename_movie(pool: &PgPool, command: &Command) -> HandlerResult {
-    let arguments =
-        denkeeper_api::case_insensitive::from_value::<RenameMovieArguments>(command.body.clone())
-            .map_err(|error| CommandError::new(format!("Invalid RenameMovie arguments: {error}")))?;
-    let mut message = None;
-    for id in arguments.movie_ids {
-        let result = crate::import::movie_rename::rename_movie_files(pool, id, None)
-            .await
-            .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
-        if let Some(result) = result {
-            message = Some(format!(
-                "{} movie files renamed for {}",
-                result.renamed, result.title
-            ));
-        }
-    }
-    Ok(message)
-}
-
 /// `RenameArtistCommand`'s arguments.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1258,267 +877,18 @@ async fn rename_artist(pool: &PgPool, command: &Command) -> HandlerResult {
     Ok(message)
 }
 
-/// A refresh's scan of one movie, holding the disk lock for it: a
-/// refresh isn't a disk command, and its scan beside a move or rename
-/// half done would forget a file it can't see at its recorded place
-/// (D182). Not for a handler that holds the lock already.
-async fn scan_movie_locked(
-    pool: &PgPool,
-    movie_id: i32,
-) -> Result<crate::import::movie_disk_scan::MovieScanResult, denkeeper_db::sqlx::Error> {
-    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
-    crate::import::movie_disk_scan::scan_movie(pool, movie_id).await
-}
-
-/// [`scan_movie_locked`] for a series.
-async fn scan_series_locked(
-    pool: &PgPool,
-    series_id: i32,
-) -> Result<crate::import::disk_scan::ScanResult, denkeeper_db::sqlx::Error> {
-    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
-    crate::import::disk_scan::scan_series(pool, series_id).await
-}
-
-/// `RescanMovieCommand`'s arguments.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RescanMovieArguments {
-    movie_id: Option<i32>,
-}
-
-/// Radarr's `RescanMovieCommand` (D144): one movie, or every movie.
-async fn rescan_movies(pool: &PgPool, command: &Command) -> HandlerResult {
-    // Not beside a rename or move half done (D181).
-    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
-    let database =
-        |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
-    let arguments =
-        denkeeper_api::case_insensitive::from_value::<RescanMovieArguments>(command.body.clone())
-            .map_err(|error| CommandError::new(format!("Invalid RescanMovie arguments: {error}")))?;
-    let ids = match arguments.movie_id {
-        Some(id) => vec![id],
-        None => denkeeper_db::movies::movies(pool)
-            .await
-            .map_err(database)?
-            .iter()
-            .map(|movie| movie.id)
-            .collect(),
-    };
-    let (mut added, mut removed) = (0, 0);
-    // One movie failing doesn't stop the others; the command fails at the
-    // end if any did, naming them.
-    let mut failures = Vec::new();
-    for id in ids {
-        match crate::import::movie_disk_scan::scan_movie(pool, id).await {
-            Ok(result) => {
-                added += result.added;
-                removed += result.removed;
-            }
-            Err(error) => {
-                tracing::warn!(movie_id = id, %error, "movie rescan failed");
-                failures.push(format!("movie {id}: {error}"));
-            }
-        }
-    }
-    if !failures.is_empty() {
-        return Err(CommandError::new(format!(
-            "Rescan failed for {}",
-            failures.join("; ")
-        )));
-    }
-    Ok(Some(format!("{added} file(s) found, {removed} removed")))
-}
-
-/// Scans one series' folder (the `RescanSeries` work for one series).
-///
-/// # Errors
-/// A database error.
-pub async fn rescan_series(
-    pool: &PgPool,
-    series_id: i32,
-) -> Result<crate::import::disk_scan::ScanResult, denkeeper_db::sqlx::Error> {
-    crate::import::disk_scan::scan_series(pool, series_id).await
-}
-
-/// Upstream's `RescanSeriesCommand`: the series named, or every series,
-/// each with its metadata files after the scan.
-async fn rescan(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> HandlerResult {
-    // Not beside a rename or move half done (D181).
-    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
-    let database =
-        |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
-    let mut ids = series_to_refresh(&command.body)?;
-    if ids.is_empty() {
-        ids = library::series_ids_by_provider(pool, MetadataProvider::Tmdb)
-            .await
-            .map_err(database)?;
-    }
-    let (mut added, mut removed) = (0, 0);
-    for id in ids {
-        let result = crate::import::disk_scan::scan_series(pool, id)
-            .await
-            .map_err(database)?;
-        added += result.added;
-        removed += result.removed;
-        // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
-        crate::metadata_files::write_series(pool, id, tmdb)
-            .await
-            .map_err(database)?;
-    }
-    Ok(Some(format!("{added} file(s) found, {removed} removed")))
-}
-
 /// Upstream's `RescanAfterRefreshType`: `always`, `afterManual` (a refresh
-/// a user started) or `never`.
-fn rescan_after_refresh(setting: &str, trigger: denkeeper_db::commands::Trigger) -> bool {
+/// a user started) or `never`. The shows' and the movies' refreshes
+/// share it.
+pub(crate) fn rescan_after_refresh(
+    setting: &str,
+    trigger: denkeeper_db::commands::Trigger,
+) -> bool {
     match setting {
         "never" => false,
         "afterManual" => trigger == denkeeper_db::commands::Trigger::Manual,
         _ => true,
     }
-}
-
-async fn refresh(
-    pool: &PgPool,
-    tmdb: Option<&TmdbClient>,
-    xem: Option<&XemClient>,
-    command: &Command,
-) -> HandlerResult {
-    let Some(tmdb) = tmdb else {
-        return Err(CommandError::new(NO_TMDB_KEY.to_owned()));
-    };
-    let mut ids = series_to_refresh(&command.body)?;
-    // Every series: a user's refresh fetches all, a scheduled one those
-    // upstream's `ShouldRefreshSeries` picks; the rest are tagged and
-    // scanned as after a refresh (D156).
-    let mut skipped = Vec::new();
-    if ids.is_empty() {
-        let now = chrono::Utc::now();
-        for facts in library::series_refresh_facts(pool, MetadataProvider::Tmdb)
-            .await
-            .map_err(|error| CommandError::new(format!("Could not list series: {error}")))?
-        {
-            if command.trigger == commands::Trigger::Manual
-                || crate::refresh_rules::should_refresh_series(&facts, now)
-            {
-                ids.push(facts.id);
-            } else {
-                skipped.push(facts.id);
-            }
-        }
-    }
-    for id in &skipped {
-        tracing::debug!(series_id = id, "skipping refresh of series");
-        if let Err(error) = crate::auto_tagging::apply::apply_auto_tags(pool, &[*id]).await {
-            tracing::warn!(series_id = id, %error, "auto tags not applied");
-        }
-        let rescan = crate::media_settings::media_management(pool)
-            .await
-            .is_ok_and(|media| rescan_after_refresh(&media.rescan_after_refresh, command.trigger));
-        if !rescan {
-            continue;
-        }
-        if let Err(error) = scan_series_locked(pool, *id).await {
-            tracing::warn!(series_id = id, %error, "series scan failed");
-            continue;
-        }
-        // Upstream's `MetadataService.CreateAfterSeriesScan` on the
-        // scan's `SeriesScannedEvent` (D71), as for a refreshed series.
-        if let Err(error) = crate::metadata_files::write_series(pool, *id, Some(tmdb)).await {
-            tracing::warn!(series_id = id, %error, "metadata files not written");
-        }
-    }
-    // One series failing doesn't stop the others; the command fails at the end
-    // if any did, naming them.
-    let mut failures = Vec::new();
-    for id in &ids {
-        let refreshed = denkeeper_metadata::refresh_series(pool, tmdb, *id).await;
-        // Upstream's `UpdateTags` after a refresh, failed or not (D122).
-        if let Err(error) = crate::auto_tagging::apply::apply_auto_tags(pool, &[*id]).await {
-            tracing::warn!(series_id = id, %error, "auto tags not applied");
-        }
-        let report = match refreshed {
-            Ok(report) => report,
-            Err(error) => {
-                tracing::warn!(series_id = id, %error, "series refresh failed");
-                failures.push(format!("series {id}: {error}"));
-                continue;
-            }
-        };
-        // The first refresh completes an add (upstream's
-        // `SeriesAddCompletedEvent`): connections hear of it now, with the
-        // series' details filled in. Queued after the refresh's own
-        // transaction, so a crash between the two loses this one notice.
-        if report.applied_add.is_some()
-            && let Err(error) = queue_series_added(pool, *id).await
-        {
-            tracing::warn!(series_id = id, %error, "series add notification not queued");
-        }
-        // Upstream's `XemService` on `SeriesUpdatedEvent` (D77).
-        if let Some(xem) = xem
-            && let Err(error) =
-                denkeeper_metadata::xem::update_scene_numbering(pool, xem, *id).await
-        {
-            tracing::warn!(series_id = id, %error, "scene numbering not updated");
-        }
-        // Upstream's `RescanSeries` after a refresh: always for a new
-        // series, else as "Rescan Series Folder after Refresh" says (D93).
-        let rescan = report.applied_add.is_some()
-            || match crate::media_settings::media_management(pool).await {
-                Ok(media) => rescan_after_refresh(&media.rescan_after_refresh, command.trigger),
-                Err(error) => {
-                    tracing::warn!(%error, "media management settings unreadable");
-                    true
-                }
-            };
-        if !rescan {
-            tracing::debug!(
-                series_id = id,
-                "rescan after refresh skipped by the settings"
-            );
-        } else if let Err(error) = scan_series_locked(pool, *id).await {
-            tracing::warn!(series_id = id, %error, "series scan failed");
-        }
-        // The add's searches, after the scan as upstream's
-        // `SeriesScannedHandler`. Queued after the refresh's transaction,
-        // as the add notice is: a crash between the two loses them.
-        if let Some(applied) = &report.applied_add {
-            for search in post_add_searches(
-                *id,
-                applied.search_for_missing_episodes,
-                applied.search_for_cutoff_unmet_episodes,
-            ) {
-                if let Err(error) = commands::push(pool, &search).await {
-                    tracing::warn!(series_id = id, %error, "search after add not queued");
-                }
-            }
-        }
-        // Upstream's `MediaCoverService` on `SeriesUpdatedEvent` (D67).
-        match library::series_views(pool, Some(&[*id])).await {
-            Ok(views) => {
-                if let Some(view) = views.first() {
-                    let root = crate::media_cover::root_folder();
-                    crate::media_cover::ensure_covers(tmdb, &root, *id, &view.images).await;
-                }
-            }
-            Err(error) => tracing::warn!(series_id = id, %error, "covers not checked"),
-        }
-        // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
-        if let Err(error) = crate::metadata_files::write_series(pool, *id, Some(tmdb)).await {
-            tracing::warn!(series_id = id, %error, "metadata files not written");
-        }
-    }
-    if failures.is_empty() {
-        return Ok(Some("Completed".to_owned()));
-    }
-    Err(CommandError {
-        message: format!(
-            "Refreshed {} of {} series",
-            ids.len() - failures.len(),
-            ids.len()
-        ),
-        detail: Some(failures.join("\n")),
-    })
 }
 
 #[cfg(test)]
@@ -1530,48 +900,11 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn searches_after_an_add_follow_the_choices() {
-        let names = |missing, cutoff| -> Vec<String> {
-            post_add_searches(7, missing, cutoff)
-                .into_iter()
-                .map(|command| {
-                    assert_eq!(command.body, json!({"seriesId": 7}));
-                    assert_eq!(command.trigger, Trigger::Unspecified);
-                    command.name
-                })
-                .collect()
-        };
-        assert_eq!(names(true, true), ["SeriesSearch"]);
-        assert_eq!(names(true, false), ["MissingEpisodeSearch"]);
-        assert_eq!(names(false, true), ["CutoffUnmetEpisodeSearch"]);
-        assert!(names(false, false).is_empty());
-        assert!(search_for_movie(&json!({"searchForMovie": true})));
-        assert!(search_for_movie(&json!({"SearchForMovie": true})));
-        assert!(!search_for_movie(&json!({"searchForMovie": false})));
-        assert!(!search_for_movie(&json!(null)));
-    }
-
-    #[test]
     fn rescans_after_refresh_follow_the_setting() {
         assert!(rescan_after_refresh("always", Trigger::Scheduled));
         assert!(rescan_after_refresh("afterManual", Trigger::Manual));
         assert!(!rescan_after_refresh("afterManual", Trigger::Scheduled));
         assert!(!rescan_after_refresh("never", Trigger::Manual));
-    }
-
-    #[test]
-    fn series_ids_come_from_either_upstream_spelling() {
-        assert_eq!(
-            series_to_refresh(&json!({"seriesIds": [3, 1]})).unwrap(),
-            vec![3, 1]
-        );
-        assert_eq!(series_to_refresh(&json!({"SeriesId": 7})).unwrap(), vec![7]);
-        assert_eq!(
-            series_to_refresh(&json!({"seriesId": 0})).unwrap(),
-            Vec::<i32>::new()
-        );
-        assert_eq!(series_to_refresh(&json!({})).unwrap(), Vec::<i32>::new());
-        assert!(series_to_refresh(&json!({"seriesIds": "all"})).is_err());
     }
 
     #[tokio::test]

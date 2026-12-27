@@ -6755,7 +6755,7 @@ async fn files_are_previewed_and_renamed_to_the_naming_settings(pool: PgPool) {
     let folders = import_folders(&pool, show.series).await;
     let old = "Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv";
     write_file(&folders.series.join(old), 1024);
-    denkeeper_server::commands::rescan_series(&pool, show.series)
+    denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
 
@@ -6904,7 +6904,7 @@ async fn an_upgrade_of_the_same_name_recycles_the_old_file(pool: PgPool) {
 
     let named = folders.series.join("Season 1/Possible Agents - S01E03.mkv");
     write_file(&named, 1024);
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(scanned.added, 1);
@@ -6989,7 +6989,7 @@ async fn a_scripts_rename_onto_the_upgraded_file_recycles_it(pool: PgPool) {
 
     let named = folders.series.join("Season 1/Possible Agents - S01E03.mkv");
     write_file(&named, 1024);
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(scanned.added, 1);
@@ -7045,7 +7045,7 @@ async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
     let old_folder = folders.series.join("Season 01");
     let old = old_folder.join("Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv");
     write_file(&old, 1024);
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(scanned.added, 1, "the old file is the episode's");
@@ -7115,7 +7115,7 @@ async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
         1024,
     );
     write_file(&folders.series.join("Season 1/notes.mkv"), 10);
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(
@@ -7177,7 +7177,7 @@ async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
             .join("Season 2/Possible.Agents.S02E01.720p.HDTV.x264-OLD.mkv"),
     )
     .unwrap();
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!((scanned.added, scanned.removed), (0, 1));
@@ -14834,7 +14834,7 @@ async fn a_disk_scan_takes_in_the_extras_already_there(pool: PgPool) {
     )
     .unwrap();
 
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(scanned.added, 1, "the video");
@@ -14862,7 +14862,7 @@ async fn a_disk_scan_takes_in_the_extras_already_there(pool: PgPool) {
     );
 
     std::fs::remove_file(series.join(format!("{video}.sfv"))).unwrap();
-    denkeeper_server::commands::rescan_series(&pool, show.series)
+    denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM extra_files")
@@ -14900,7 +14900,7 @@ async fn extras_of_a_vanished_episode_file_go_to_the_recycle_bin(pool: PgPool) {
     let video = "Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD";
     write_file(&series.join(format!("{video}.mkv")), 1024);
     std::fs::write(series.join(format!("{video}.en.srt")), "1\n").unwrap();
-    denkeeper_server::commands::rescan_series(&pool, show.series)
+    denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     let count = || async {
@@ -14912,7 +14912,7 @@ async fn extras_of_a_vanished_episode_file_go_to_the_recycle_bin(pool: PgPool) {
     assert_eq!(count().await, 1, "the subtitle is known");
 
     std::fs::remove_file(series.join(format!("{video}.mkv"))).unwrap();
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(scanned.removed, 1);
@@ -14959,7 +14959,7 @@ async fn a_disk_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
         season.join("Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv"),
     )
     .unwrap();
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(scanned.added, 1, "the linked file is the episode's");
@@ -14973,7 +14973,7 @@ async fn a_disk_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
         second_season.join("Possible.Agents.S02E01.720p.HDTV.x264-OLD.mkv"),
     )
     .unwrap();
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(
@@ -15368,7 +15368,7 @@ async fn media_management_shapes_files_and_folders(pool: PgPool) {
     assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
 
     // A scan makes the missing series folder, with the permissions.
-    denkeeper_server::commands::rescan_series(&pool, show.series)
+    denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert!(series.is_dir(), "Create Empty Series Folders");
@@ -15437,7 +15437,7 @@ async fn media_management_shapes_files_and_folders(pool: PgPool) {
     .await;
     assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
     std::fs::create_dir_all(series.join("Season 9/Empty")).unwrap();
-    denkeeper_server::commands::rescan_series(&pool, show.series)
+    denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert!(!series.join("Season 9").exists());
@@ -15923,7 +15923,7 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         .series
         .join("Season 1/Possible Agents - S01E03 - 2160p.mkv");
     write_file(&versioned, 2048);
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(
@@ -15957,7 +15957,7 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     );
 
     std::fs::remove_file(&versioned).unwrap();
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(scanned.removed, 1);
@@ -16205,7 +16205,7 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         0,
         "imported"
     );
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!((scanned.added, scanned.removed), (0, 0), "settled");
@@ -16503,7 +16503,7 @@ async fn a_version_kept_for_its_download_keeps_its_files(pool: PgPool) {
         .series
         .join("Season 2/Possible Agents - S02E01 - 2160p.mkv");
     write_file(&versioned, 2048);
-    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
     assert_eq!(scanned.added, 1, "the version's file");
