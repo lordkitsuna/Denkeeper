@@ -839,8 +839,8 @@ file updates its line here. Decision numbers (`D186`) point into
   `PASSWORD`, `REMOTE`, `Reply` with the page as text); `src/spec.rs`
   (`Spec`: a vendored OpenAPI spec prepared once per binary, each
   response's validator compiled once, D208; `Statuses` for Lidarr's
-  201/202 fallback to 200; `to_json_schema`). Each API suite keeps its
-  own `static SPEC` with its spec and patches; `src/fixtures.rs` (the
+  201/202 fallback to 200; `to_json_schema`; each API suite keeps its
+  own `static SPEC` with its spec and patches); `src/fixtures.rs` (the
   made-up ids `SHOW`, `MOVIE`, `ARTIST`; `tmdb_client` of the fake;
   `command`, a command as the worker hands it out; `tagged_flac` with
   `FlacTags`, a minimal tagged FLAC file).

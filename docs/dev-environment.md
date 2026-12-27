@@ -74,7 +74,10 @@ share are in `crates/denkeeper-fakes` (dev-only): TMDB (also XEM),
 MusicBrainz (also the cover services), Transmission, a Newznab/Torznab
 indexer and a webhook receiver. A crate's tests depend on it as a
 dev-dependency. Fakes only one test file needs stay in that file (the
-other download clients', AcoustID's, the import lists').
+other download clients', AcoustID's, the import lists'). What the
+server's test binaries share besides (the app builder, requests, the
+spec checks, fixtures) is `crates/denkeeper-test-support`, which only
+the server's `tests/` may use: it depends on the server.
 
 ## Migrations and the offline query data
 
