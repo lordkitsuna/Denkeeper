@@ -433,7 +433,7 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
                 media.recycle_bin.clone(),
                 FilePath::new(&view.path).to_path_buf(),
             );
-            let _ = tokio::task::spawn_blocking(move || {
+            crate::blocking::run("recycle episode extras", move || {
                 crate::import::extra_files::recycle_extras(&bin, &folder, &extras);
             })
             .await;
@@ -447,7 +447,7 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
         // folders left empty go, the series folder too (D93).
         if media.delete_empty_folders {
             let folder = FilePath::new(&view.path).to_path_buf();
-            let _ = tokio::task::spawn_blocking(move || {
+            crate::blocking::run("remove empty series folder", move || {
                 crate::import::file_attributes::remove_empty_series_folder(&folder);
             })
             .await;

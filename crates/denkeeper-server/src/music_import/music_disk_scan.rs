@@ -393,7 +393,7 @@ async fn redate_artist_files(
             dates.push((PathBuf::from(file.path), when));
         }
     }
-    let _ = tokio::task::spawn_blocking(move || {
+    crate::blocking::run("set file dates", move || {
         for (path, when) in dates {
             file_attributes::set_file_date(&path, when);
         }
@@ -489,7 +489,7 @@ async fn create_missing_artist_folders(
         }
         return Ok(());
     }
-    let _ = tokio::task::spawn_blocking(move || {
+    crate::blocking::run("create artist folders", move || {
         for path in paths.iter().filter(|path| !path.is_dir()) {
             if create {
                 if let Err(error) = std::fs::create_dir_all(path) {

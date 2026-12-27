@@ -430,7 +430,10 @@ async fn existing(
     if !matching.is_empty() {
         let ids: Vec<i32> = matching.iter().map(|extra| extra.id).collect();
         let bin = context.recycle_bin.clone();
-        let _ = tokio::task::spawn_blocking(move || recycle_music_extras(&bin, &matching)).await;
+        crate::blocking::run("recycle music extras", move || {
+            recycle_music_extras(&bin, &matching)
+        })
+        .await;
         music::delete_music_extra_files(pool, &ids).await?;
         context.extras.retain(|extra| !ids.contains(&extra.id));
     }
@@ -466,7 +469,10 @@ async fn move_other_aside(
         let older = context.extras.swap_remove(older);
         let bin = context.recycle_bin.clone();
         let recycled = vec![older.clone()];
-        let _ = tokio::task::spawn_blocking(move || recycle_music_extras(&bin, &recycled)).await;
+        crate::blocking::run("recycle music extras", move || {
+            recycle_music_extras(&bin, &recycled)
+        })
+        .await;
         music::delete_music_extra_files(pool, &[older.id]).await?;
     }
     let to = context.folder.join(&aside);

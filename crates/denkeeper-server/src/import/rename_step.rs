@@ -118,7 +118,7 @@ impl RenameStep<'_> {
         let settings = self.settings.clone();
         let placed = to.to_path_buf();
         let file_date = self.file_date;
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("set placed file attributes", move || {
             crate::import::file_attributes::after_placing(
                 &settings,
                 &placed,

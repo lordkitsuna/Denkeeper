@@ -69,7 +69,7 @@ impl CutImages {
             return;
         }
         let folders = self.staging;
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("remove cue staging folders", move || {
             for folder in folders {
                 remove_staging(&folder);
             }

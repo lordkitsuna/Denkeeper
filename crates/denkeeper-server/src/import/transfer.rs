@@ -423,7 +423,7 @@ impl Staged {
         if let Err(error) = transaction.commit().await {
             tracing::error!(path = %self.destination.display(), %error, "{not_recorded}");
             if let Some(aside) = aside {
-                let _ = tokio::task::spawn_blocking(move || aside.restore()).await;
+                crate::blocking::run("restore file set aside", move || aside.restore()).await;
             }
             return Err(error);
         }

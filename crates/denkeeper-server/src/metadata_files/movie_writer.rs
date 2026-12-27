@@ -248,7 +248,7 @@ async fn existing(
     if !matching.is_empty() {
         let ids: Vec<i32> = matching.iter().map(|extra| extra.id).collect();
         let (bin, folder) = (context.recycle_bin.clone(), context.folder.clone());
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("recycle movie extras", move || {
             crate::import::movie_extras::recycle_movie_extras(&bin, &folder, &matching);
         })
         .await;
@@ -287,7 +287,7 @@ async fn move_other_aside(
         let older = context.extras.swap_remove(older);
         let (bin, folder) = (context.recycle_bin.clone(), context.folder.clone());
         let recycled = vec![older.clone()];
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("recycle movie extras", move || {
             crate::import::movie_extras::recycle_movie_extras(&bin, &folder, &recycled);
         })
         .await;

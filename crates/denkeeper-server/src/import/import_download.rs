@@ -544,7 +544,7 @@ pub(crate) async fn remove_folders_left_empty(
     if !media.delete_empty_folders {
         return;
     }
-    let _ = tokio::task::spawn_blocking(move || {
+    crate::blocking::run("remove empty series folder", move || {
         crate::import::file_attributes::remove_empty_series_folder(&folder);
     })
     .await;
@@ -782,7 +782,7 @@ impl Placement<'_> {
                 .and_then(|episode| episode.air_date_utc);
             let placed_file = Path::new(self.series_path).join(&relative_path);
             let settings = media.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            crate::blocking::run("set placed file attributes", move || {
                 crate::import::file_attributes::after_placing(
                     &settings,
                     &placed_file,
@@ -793,7 +793,7 @@ impl Placement<'_> {
             .await;
         }
         if !old_extras.is_empty() {
-            let _ = tokio::task::spawn_blocking(move || {
+            crate::blocking::run("recycle episode extras", move || {
                 crate::import::extra_files::recycle_extras(
                     &extras_bin,
                     &old_series_folder,
@@ -932,7 +932,7 @@ impl Placement<'_> {
         {
             let (series_folder, settings) = (series_folder.clone(), media.clone());
             let named_relative = relative_path.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            crate::blocking::run("recycle replaced episode files", move || {
                 if rename {
                     transfer::remove_moved_source(&scripted, &placed, Mode::Move);
                 }

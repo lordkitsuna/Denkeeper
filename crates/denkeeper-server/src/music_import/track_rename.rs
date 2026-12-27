@@ -223,7 +223,10 @@ pub async fn rename_track_files(
         )
         .await?;
         let folder = artist_path.clone();
-        let _ = tokio::task::spawn_blocking(move || remove_empty_subfolders(&folder)).await;
+        crate::blocking::run("remove empty subfolders", move || {
+            remove_empty_subfolders(&folder)
+        })
+        .await;
         let mut transaction = pool.begin().await?;
         let mut notice =
             notice_builder::artist_notice(&mut transaction, Event::Rename, artist_id, &[]).await?;

@@ -232,7 +232,10 @@ pub async fn rename_movie_files(
     }
     if renamed > 0 {
         let folder = root.clone();
-        let _ = tokio::task::spawn_blocking(move || remove_empty_subfolders(&folder)).await;
+        crate::blocking::run("remove empty subfolders", move || {
+            remove_empty_subfolders(&folder)
+        })
+        .await;
         // Radarr's `MovieRenamedEvent` (D166).
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;

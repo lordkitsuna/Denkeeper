@@ -6,6 +6,7 @@ pub mod app_state;
 pub mod auto_tagging;
 pub mod backup;
 pub mod backup_restore;
+pub mod blocking;
 pub mod client_cache;
 pub mod client_info;
 pub mod commands;

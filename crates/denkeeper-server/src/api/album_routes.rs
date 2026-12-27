@@ -656,7 +656,7 @@ pub async fn delete(
             }
             return Ok(StatusCode::OK);
         }
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("recycle album files", move || {
             crate::music_import::music_extras::recycle_music_extras(&media.recycle_bin, &extras);
             recycle_album_files(
                 &media.recycle_bin,

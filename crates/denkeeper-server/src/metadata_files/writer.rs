@@ -390,7 +390,7 @@ async fn move_other_aside(
         let older = context.extras.swap_remove(older);
         let (bin, folder) = (context.recycle_bin.clone(), context.folder.clone());
         let recycled = vec![older.clone()];
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("recycle episode extras", move || {
             crate::import::extra_files::recycle_extras(&bin, &folder, &recycled);
         })
         .await;

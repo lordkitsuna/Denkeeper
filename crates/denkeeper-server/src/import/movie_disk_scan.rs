@@ -176,7 +176,7 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
                 // the gone file's extras go to the recycle bin (D146).
                 if deleted && !extras.is_empty() {
                     let (bin, movie_folder) = (media.recycle_bin.clone(), folder.clone());
-                    let _ = tokio::task::spawn_blocking(move || {
+                    crate::blocking::run("recycle movie extras", move || {
                         movie_extras::recycle_movie_extras(&bin, &movie_folder, &extras);
                     })
                     .await;
@@ -325,7 +325,7 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
 
     if media.delete_empty_folders {
         let folder = folder.clone();
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("remove empty movie folder", move || {
             file_attributes::remove_empty_series_folder(&folder);
         })
         .await;

@@ -313,7 +313,7 @@ pub async fn remove_gone_covers(pool: &PgPool, root: &Path) {
     };
     let artist_ids: Vec<i32> = artists.iter().map(|artist| artist.id).collect();
     let root = root.to_owned();
-    let _ = tokio::task::spawn_blocking(move || {
+    crate::blocking::run("remove gone covers", move || {
         remove_gone(&artist_root(&root), &artist_ids);
         remove_gone(&album_root(&root), &albums);
     })

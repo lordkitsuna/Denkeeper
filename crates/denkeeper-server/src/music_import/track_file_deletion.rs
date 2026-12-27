@@ -107,7 +107,7 @@ pub async fn delete_track_files(
         if let Some(artist) = artist.filter(|_| media.delete_empty_folders) {
             let artist_path = PathBuf::from(&artist.path);
             let album_folder = path.parent().map(Path::to_path_buf);
-            let _ = tokio::task::spawn_blocking(move || {
+            crate::blocking::run("remove empty music folders", move || {
                 remove_empty_music_folders(&artist_path, album_folder.as_deref());
             })
             .await;

@@ -632,7 +632,7 @@ impl Placement<'_> {
         };
         let made_folders = staged.made_folders;
         let replaced_any = old_path.is_some();
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("recycle replaced movie file", move || {
             transfer::remove_moved_source(&source, &destination, mode);
             if let Some(aside) = aside {
                 aside.recycle(&media.recycle_bin, &old_subfolder);
@@ -914,7 +914,7 @@ impl Placement<'_> {
             .unwrap_or_default();
         let folder = movie_path.clone();
         let replaced_any = old.is_some();
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("recycle replaced movie file", move || {
             if rename {
                 transfer::remove_moved_source(&script_file, &placed, transfer::Mode::Move);
             }

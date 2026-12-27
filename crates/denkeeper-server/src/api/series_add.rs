@@ -513,7 +513,7 @@ pub(crate) async fn delete_series(
     transaction.commit().await?;
     tracing::info!(series_id = id, delete_files, "series deleted");
     // Its covers go with it (D67).
-    let _ = tokio::task::spawn_blocking(move || {
+    crate::blocking::run("remove series covers", move || {
         crate::media_cover::remove_covers(&crate::media_cover::root_folder(), id);
     })
     .await;

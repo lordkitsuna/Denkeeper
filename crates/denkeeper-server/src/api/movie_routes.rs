@@ -946,7 +946,7 @@ pub(crate) async fn remove_movie(
     transaction.commit().await?;
     tracing::info!(movie_id = id, delete_files, exclude, "movie deleted");
     // Radarr's `MediaCoverService` on `MoviesDeletedEvent` (D147).
-    let _ = tokio::task::spawn_blocking(move || {
+    crate::blocking::run("remove movie covers", move || {
         let root = crate::media_cover::root_folder();
         crate::media_cover::remove_covers(&crate::media_cover::movie_root(&root), id);
     })

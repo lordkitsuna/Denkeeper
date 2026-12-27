@@ -90,7 +90,7 @@ pub async fn delete_version_files(
     }
     if media.delete_empty_folders && !crate::dry_run::active() {
         let folder = Path::new(&view.path).to_path_buf();
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("remove empty series folder", move || {
             crate::import::file_attributes::remove_empty_series_folder(&folder);
         })
         .await;

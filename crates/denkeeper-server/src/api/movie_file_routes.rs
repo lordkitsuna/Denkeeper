@@ -402,7 +402,7 @@ pub(crate) async fn delete_files_of(
         // Radarr's `MediaFileDeletionService` on `MovieFileDeletedEvent`.
         if media.delete_empty_folders {
             let folder = movie_path.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            crate::blocking::run("remove empty movie folder", move || {
                 crate::import::file_attributes::remove_empty_series_folder(&folder);
             })
             .await;
@@ -503,7 +503,7 @@ pub(crate) async fn delete_version_with_file(
     crate::notifications::notice_builder::queue(&mut connection, &notice).await?;
     drop(connection);
     if media.delete_empty_folders {
-        let _ = tokio::task::spawn_blocking(move || {
+        crate::blocking::run("remove empty movie folder", move || {
             crate::import::file_attributes::remove_empty_series_folder(&movie_path);
         })
         .await;

@@ -413,7 +413,10 @@ pub async fn rename_series_files(
     }
     if !renamed.is_empty() || versions_renamed > 0 {
         let folder = root.clone();
-        let _ = tokio::task::spawn_blocking(move || remove_empty_subfolders(&folder)).await;
+        crate::blocking::run("remove empty subfolders", move || {
+            remove_empty_subfolders(&folder)
+        })
+        .await;
     }
     if !renamed.is_empty() {
         notify(pool, &series, &renamed).await?;

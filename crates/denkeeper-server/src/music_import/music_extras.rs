@@ -220,7 +220,10 @@ pub(crate) async fn recycle_extras_of_deleted(bin: &str, extras: Vec<MusicExtraF
         return;
     }
     let bin = bin.to_owned();
-    let _ = tokio::task::spawn_blocking(move || recycle_music_extras(&bin, &extras)).await;
+    crate::blocking::run("recycle music extras", move || {
+        recycle_music_extras(&bin, &extras)
+    })
+    .await;
 }
 
 /// Each extra's move after a rename: (id, from, to, the new relative path).

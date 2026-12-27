@@ -743,7 +743,7 @@ async fn after_recorded(
     });
     let settings = context.settings.clone();
     let placed = path.clone();
-    let _ = tokio::task::spawn_blocking(move || {
+    crate::blocking::run("set placed file attributes", move || {
         after_placing(&settings, &placed, release_date, &made_folders);
     })
     .await;
@@ -926,7 +926,7 @@ async fn import_scripted(
         .collect();
     let bin = context.settings.recycle_bin.clone();
     let named = placed.clone();
-    let _ = tokio::task::spawn_blocking(move || {
+    crate::blocking::run("recycle replaced track files", move || {
         if renamed.is_some() {
             transfer::remove_moved_source(&script_file, &named, Mode::Move);
         }

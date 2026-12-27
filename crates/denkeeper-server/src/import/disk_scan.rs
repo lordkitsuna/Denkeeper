@@ -180,7 +180,7 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         // with the files'.
         if !extras.is_empty() {
             let (bin, series_folder) = (media.recycle_bin.clone(), folder.clone());
-            let _ = tokio::task::spawn_blocking(move || {
+            crate::blocking::run("recycle episode extras", move || {
                 crate::import::extra_files::recycle_extras(&bin, &series_folder, &extras);
             })
             .await;
@@ -361,7 +361,7 @@ async fn apply_settings_after_scan(
     }
     let delete_empty = media.delete_empty_folders;
     let folder = folder.to_path_buf();
-    let _ = tokio::task::spawn_blocking(move || {
+    crate::blocking::run("set file dates", move || {
         for (path, when) in dates {
             file_attributes::set_file_date(&path, when);
         }
