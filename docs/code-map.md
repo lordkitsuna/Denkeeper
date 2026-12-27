@@ -270,8 +270,12 @@ file updates its line here. Decision numbers (`D186`) point into
     (`RescanSeries`: files added and removed), `episode_version_files.rs`
     (a series version's files deleted, a found file's version; D186).
   - `src/ui/`: the web UI (D29): `ui_state.rs` (`UiState`, what the
-    handlers share), `ui_router.rs` (routes and which need a
-    viewer), `ui_access.rs` (sessions, local addresses and allowed hosts,
+    handlers share), `ui_router/` (routes and which need a
+    viewer: `app.rs` merges the areas behind the viewer check and adds the
+    open routes; one file per area, `series.rs`, `movies.rs`, `music.rs`,
+    `activity.rs` with Wanted and Calendar, `settings.rs`,
+    `movie_settings.rs`, `music_settings.rs`, `system.rs`, and
+    `shared.rs` for live events, posters and sign-out), `ui_access.rs` (sessions, local addresses and allowed hosts,
     external sign-in through a trusted proxy, same-origin POSTs, cookies; D180), `login_lockout.rs`,
     `sign_in_pages.rs` (`/login`, `/logout`), `page_frame.rs` (layout data,
     sidebar, rendering with security headers), `assets.rs` (compiled-in
