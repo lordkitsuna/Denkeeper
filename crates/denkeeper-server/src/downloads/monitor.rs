@@ -223,6 +223,7 @@ async fn poll_client(
                 status_messages: evaluation.messages,
                 matched: new_match,
                 on_hold: item.on_hold,
+                read_state: known.map(|row| row.state.clone()),
             },
             None => {
                 // Past the checks: keep what was decided.
@@ -234,6 +235,7 @@ async fn poll_client(
                     status_messages: row.status_messages.clone(),
                     matched: new_match,
                     on_hold: item.on_hold,
+                    read_state: Some(row.state.clone()),
                 }
             }
         };

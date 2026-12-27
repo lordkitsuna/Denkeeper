@@ -80,6 +80,12 @@ pub struct TrackedUpdate {
     /// stalled check skips it, and letting it go restarts the clock
     /// (D192).
     pub on_hold: bool,
+    /// The row's state when the poll read it; `None` for a download not
+    /// tracked then. The poll's state, status and messages are written
+    /// only while the row is still in it: a user's action (ignore, fail, a
+    /// manual import) or a grab committed since, outside the poll's lock,
+    /// stands, and the next poll reads it.
+    pub read_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -544,7 +550,9 @@ pub async fn tracked_download_by_download_id(
 }
 
 /// Writes one poll of one client in a transaction: every listed download is
-/// inserted or updated, and the client's other rows are marked gone. A row
+/// inserted or updated, and the client's other rows are marked gone. A
+/// row's state, status and messages are written only while it is in the
+/// state the poll read ([`TrackedUpdate::read_state`]). A row
 /// the poll changes nothing in isn't written (so `last_seen` is when it
 /// last changed or came back), which spares a new row version per item per
 /// poll.
@@ -581,8 +589,15 @@ pub async fn apply_poll(
                 can_move_files = excluded.can_move_files,
                 has_post_import_category = excluded.has_post_import_category,
                 client_on_hold = excluded.client_on_hold,
-                state = excluded.state, status = excluded.status,
-                status_messages = excluded.status_messages,
+                -- Only from the state the poll read: what changed it
+                -- since stands.
+                state = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $28
+                             THEN excluded.state ELSE tracked_downloads.state END,
+                status = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $28
+                              THEN excluded.status ELSE tracked_downloads.status END,
+                status_messages = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $28
+                                       THEN excluded.status_messages
+                                       ELSE tracked_downloads.status_messages END,
                 series_id = CASE WHEN $19 THEN excluded.series_id
                                  ELSE tracked_downloads.series_id END,
                 movie_id = CASE WHEN $19 THEN excluded.movie_id
@@ -645,6 +660,7 @@ pub async fn apply_poll(
             update.on_hold,
             grabbed.map(|grabbed| grabbed.added),
             grabbed.and_then(|grabbed| grabbed.indexer.as_deref()),
+            update.read_state.as_deref(),
         )
         .fetch_optional(&mut *transaction)
         .await?;

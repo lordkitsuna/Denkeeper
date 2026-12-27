@@ -134,6 +134,7 @@ pub(crate) async fn poll_music_client(
                 status_messages: evaluation.messages,
                 matched,
                 on_hold: item.on_hold,
+                read_state: known.map(|row| row.state.clone()),
             },
             None => {
                 let row = known.expect("evaluate keeps the state only of stored rows");
@@ -144,6 +145,7 @@ pub(crate) async fn poll_music_client(
                     status_messages: row.status_messages.clone(),
                     matched,
                     on_hold: item.on_hold,
+                    read_state: Some(row.state.clone()),
                 }
             }
         };

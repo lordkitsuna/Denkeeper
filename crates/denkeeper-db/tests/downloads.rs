@@ -62,6 +62,7 @@ fn update(download_id: &str, title: &str, matched: Option<MatchUpdate>) -> Track
         status_messages: Vec::new(),
         matched,
         on_hold: false,
+        read_state: None,
     }
 }
 
@@ -258,6 +259,7 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
     let mut next = update("AAA", "Droned.S01E01E02", None);
     next.view.remaining_size = 0;
     next.view.client_status = "completed".to_owned();
+    next.read_state = Some("downloading".to_owned());
     next.state = "importBlocked".to_owned();
     next.status = "warning".to_owned();
     next.status_messages = vec![StatusMessage {
@@ -378,6 +380,89 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
             .unwrap()
             .is_none()
     );
+}
+
+/// A poll writes a row's state only from the state it read: a user's
+/// action committed between the poll's read and its write (the queue's
+/// ignore, a manual import) stands, and the client's view is still
+/// written.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_poll_doesnt_undo_a_state_changed_since_its_read(pool: PgPool) {
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    downloads::apply_poll(&pool, client, "torrent", &[update("AAA", "A", None)])
+        .await
+        .unwrap();
+    let id: i32 = sqlx::query_scalar("SELECT id FROM tracked_downloads WHERE download_id = 'AAA'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // The poll read it downloading and found it finished; the user ignored
+    // it meanwhile.
+    let mut finished = update("AAA", "A", None);
+    finished.read_state = Some("downloading".to_owned());
+    finished.view.remaining_size = 0;
+    finished.view.client_status = "completed".to_owned();
+    finished.state = "importPending".to_owned();
+    assert!(
+        downloads::set_tracked_state(&pool, id, "ignored")
+            .await
+            .unwrap(),
+        "ignored by the user"
+    );
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&finished))
+        .await
+        .unwrap();
+    let row = downloads::tracked_download(&pool, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.state, "ignored", "the user's action stands");
+    assert_eq!(
+        row.view.client_status, "completed",
+        "the client's view is written"
+    );
+
+    // Read in the state it is in, the poll's state is written.
+    finished.read_state = Some("ignored".to_owned());
+    finished.state = "ignored".to_owned();
+    finished.status = "warning".to_owned();
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&finished))
+        .await
+        .unwrap();
+    let row = downloads::tracked_download(&pool, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (row.state.as_str(), row.status.as_str()),
+        ("ignored", "warning"),
+        "written from the state read"
+    );
+
+    // A row the poll didn't know (a grab tracked it since) keeps its state.
+    sqlx::query("UPDATE tracked_downloads SET state = 'downloading' WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut unknown = update("AAA", "A", None);
+    unknown.state = "importBlocked".to_owned();
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&unknown))
+        .await
+        .unwrap();
+    let row = downloads::tracked_download(&pool, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.state, "downloading", "not read, not overwritten");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
