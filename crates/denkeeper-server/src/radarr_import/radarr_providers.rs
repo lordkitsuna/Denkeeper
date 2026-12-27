@@ -16,11 +16,11 @@ use denkeeper_profiles::Library;
 use super::radarr_model::RadarrData;
 use super::radarr_plan::RadarrPlan;
 use super::radarr_run::RadarrIds;
-use crate::sonarr_import::apply_providers::settings;
-use crate::sonarr_import::apply_settings::ImportLog;
-use crate::sonarr_import::dry_run::ImportError;
-use crate::sonarr_import::import_plan::Action;
-use crate::upstream_import::{self, ConditionIds};
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::Action;
+use crate::upstream_import::provider_settings::settings;
+use crate::upstream_import::shared_apply::{self, ConditionIds};
 
 /// Adds the providers the plan creates; Radarr's indexer ids to the
 /// movies' (imported, or here already by name), for the release
@@ -32,7 +32,7 @@ pub async fn apply_movie_providers(
     ids: &RadarrIds,
     log: &mut ImportLog,
 ) -> Result<HashMap<i32, i32>, ImportError> {
-    let clients = upstream_import::apply_download_clients(
+    let clients = shared_apply::apply_download_clients(
         pool,
         Library::Movies,
         &data.download_clients,
@@ -41,7 +41,7 @@ pub async fn apply_movie_providers(
         log,
     )
     .await?;
-    let indexer_ids = upstream_import::apply_indexers(
+    let indexer_ids = shared_apply::apply_indexers(
         pool,
         Library::Movies,
         &data.indexers,
@@ -51,7 +51,7 @@ pub async fn apply_movie_providers(
         log,
     )
     .await?;
-    upstream_import::apply_connections(
+    shared_apply::apply_connections(
         pool,
         Library::Movies,
         &Event::MOVIES,
@@ -61,7 +61,7 @@ pub async fn apply_movie_providers(
         log,
     )
     .await?;
-    upstream_import::apply_remote_path_mappings(
+    shared_apply::apply_remote_path_mappings(
         pool,
         &data.remote_path_mappings,
         &plan.remote_path_mappings,
@@ -134,7 +134,7 @@ pub async fn apply_movie_lists_and_rules(
             root_folder_path: list.root_folder_path.clone(),
             search_on_add: list.search_on_add,
             minimum_availability: list.minimum_availability.to_owned(),
-            tags: upstream_import::mapped_ids(&list.provider.tags, &ids.tags),
+            tags: shared_apply::mapped_ids(&list.provider.tags, &ids.tags),
         };
         match movies::insert_movie_import_list(pool, &definition).await {
             Ok(_) => log.done(format!("Import list {name} added")),
@@ -143,7 +143,7 @@ pub async fn apply_movie_lists_and_rules(
     }
 
     let kinds = crate::api::metadata_provider::movie_implementations();
-    upstream_import::apply_metadata_consumers(
+    shared_apply::apply_metadata_consumers(
         pool,
         Library::Movies,
         &kinds,
@@ -166,7 +166,7 @@ pub async fn apply_movie_lists_and_rules(
             what: "quality profile",
         },
     ];
-    upstream_import::apply_auto_tags(
+    shared_apply::apply_auto_tags(
         pool,
         Library::Movies,
         &data.auto_tags,

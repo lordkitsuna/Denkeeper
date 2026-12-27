@@ -1,6 +1,7 @@
-//! Reads a Sonarr SQLite database through the system `sqlite3` program
-//! (D35): opened read-only, each query's rows as JSON objects. Nothing C is
-//! linked into Denkeeper; the program is needed only while importing.
+//! Reads a Sonarr, Radarr or Lidarr SQLite database through the system
+//! `sqlite3` program (D35): opened read-only, each query's rows as JSON
+//! objects. Nothing C is linked into Denkeeper; the program is needed only
+//! while importing.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -75,14 +76,14 @@ fn wrong_program(expected: Program, found: Option<Program>) -> String {
     }
 }
 
-/// A Sonarr database file and the `sqlite3` program that reads it.
+/// An upstream database file and the `sqlite3` program that reads it.
 #[derive(Debug, Clone)]
-pub struct SonarrDatabase {
+pub struct UpstreamDatabase {
     path: PathBuf,
     sqlite_command: String,
 }
 
-impl SonarrDatabase {
+impl UpstreamDatabase {
     /// Checks that `path` is a file and that `sqlite3_command` runs and is
     /// new enough. The database itself is opened by each query.
     pub async fn open(path: &Path, sqlite_command: &str) -> Result<Self, ReadError> {
@@ -275,7 +276,7 @@ mod tests {
              CREATE TABLE VersionInfo (Version INTEGER);
              INSERT INTO VersionInfo VALUES (214), (241);",
         );
-        let database = SonarrDatabase::open(&path, "sqlite3").await.unwrap();
+        let database = UpstreamDatabase::open(&path, "sqlite3").await.unwrap();
         let rows = database
             .query("SELECT * FROM Series ORDER BY Id")
             .await
@@ -307,7 +308,7 @@ mod tests {
             return;
         }
         let (_folder, path) = database("CREATE TABLE Tags (Id INTEGER, Label TEXT);");
-        let database = SonarrDatabase::open(&path, "sqlite3").await.unwrap();
+        let database = UpstreamDatabase::open(&path, "sqlite3").await.unwrap();
         let error = database
             .query("INSERT INTO Tags VALUES (1, 'x')")
             .await
@@ -327,11 +328,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let missing = folder.path().join("sonarr.db");
         assert!(matches!(
-            SonarrDatabase::open(&missing, "sqlite3").await,
+            UpstreamDatabase::open(&missing, "sqlite3").await,
             Err(ReadError::NoDatabase(_))
         ));
         std::fs::write(&missing, b"").unwrap();
-        let error = SonarrDatabase::open(&missing, "no-such-sqlite3-program")
+        let error = UpstreamDatabase::open(&missing, "no-such-sqlite3-program")
             .await
             .unwrap_err();
         assert!(matches!(error, ReadError::NoSqlite { .. }));

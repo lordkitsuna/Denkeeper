@@ -30,10 +30,10 @@ use crate::command_queue::queued;
 use crate::disk;
 use crate::import_job::library_job::ItemResult;
 use crate::music_artists::{self, ArtistAddChoices, ArtistAddError, ArtistFolder};
-use crate::sonarr_import::apply_settings::ImportLog;
-use crate::sonarr_import::dry_run::ImportError;
-use crate::sonarr_import::import_plan::Action;
-use crate::upstream_import;
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::Action;
+use crate::upstream_import::shared_apply;
 
 /// An artist staged for adding (D194, 22c): Lidarr's, its albums and
 /// track files as Lidarr has them, Lidarr's ids as Denkeeper's, and the
@@ -227,7 +227,7 @@ async fn add_artist(
         .copied()
         .or(first_metadata)
         .ok_or("there is no metadata profile")?;
-    let tags = upstream_import::mapped_ids(&artist.tags, &ids.tags);
+    let tags = shared_apply::mapped_ids(&artist.tags, &ids.tags);
     let choices = ArtistAddChoices {
         folder: ArtistFolder::Path(disk::clean_path(&artist.path)),
         monitored: artist.monitored,

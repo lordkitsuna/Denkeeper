@@ -6,35 +6,43 @@
 //! numbers), qualities and languages as their ids, custom format
 //! conditions as `{type, body}` pairs, dates as text.
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use denkeeper_notifications::Event;
 use denkeeper_organizer::{ColonReplacement, MultiEpisodeStyle, NamingConfig};
-use denkeeper_profiles::custom_format::StoredSpecification;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use super::sqlite_reader::{ReadError, Row, SonarrDatabase};
+use crate::upstream_import::row_values::{
+    date_time, flag, float, format_items, ids, int, json, optional_i64, optional_int,
+    specifications, terms, text,
+};
+use crate::upstream_import::sqlite_reader::{ReadError, Row, UpstreamDatabase};
+use crate::upstream_import::upstream_model::{
+    UpstreamCustomFormat, UpstreamDelayProfile, UpstreamProvider, UpstreamQualityDefinition,
+    UpstreamRemotePathMapping, UpstreamTag, provider,
+};
+use crate::upstream_import::upstream_tables::rows;
 
 /// Everything the import uses, plus counts of what it doesn't bring over.
 #[derive(Debug, Clone, Default)]
 pub struct SonarrData {
     /// Upstream's migration number, when known.
     pub schema_version: Option<i64>,
-    pub tags: Vec<SonarrTag>,
+    pub tags: Vec<UpstreamTag>,
     pub root_folders: Vec<String>,
-    pub quality_definitions: Vec<SonarrQualityDefinition>,
-    pub custom_formats: Vec<SonarrCustomFormat>,
+    pub quality_definitions: Vec<UpstreamQualityDefinition>,
+    pub custom_formats: Vec<UpstreamCustomFormat>,
     pub quality_profiles: Vec<SonarrQualityProfile>,
     pub series: Vec<SonarrSeries>,
     pub episodes: Vec<SonarrEpisode>,
     pub episode_files: Vec<SonarrEpisodeFile>,
-    pub indexers: Vec<SonarrProvider>,
-    pub download_clients: Vec<SonarrProvider>,
+    pub indexers: Vec<UpstreamProvider>,
+    pub download_clients: Vec<UpstreamProvider>,
     /// Connections (Sonarr's `Notifications` table).
-    pub connections: Vec<SonarrProvider>,
+    pub connections: Vec<UpstreamProvider>,
     /// In Sonarr's order (`Order`); its id 1 is the default.
-    pub delay_profiles: Vec<SonarrDelayProfile>,
+    pub delay_profiles: Vec<UpstreamDelayProfile>,
     pub release_profiles: Vec<SonarrReleaseProfile>,
-    pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
+    pub remote_path_mappings: Vec<UpstreamRemotePathMapping>,
     pub import_lists: Vec<SonarrImportList>,
     pub import_list_exclusions: Vec<SonarrExclusion>,
     /// The naming settings (D42), when Sonarr has its row.
@@ -43,26 +51,11 @@ pub struct SonarrData {
     pub not_imported: Vec<(&'static str, i64)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SonarrDelayProfile {
-    pub id: i32,
-    pub enable_usenet: bool,
-    pub enable_torrent: bool,
-    /// `usenet` or `torrent` (Sonarr stores 1 or 2).
-    pub preferred_protocol: &'static str,
-    pub usenet_delay: i32,
-    pub torrent_delay: i32,
-    pub bypass_if_highest_quality: bool,
-    pub bypass_if_above_custom_format_score: bool,
-    pub minimum_custom_format_score: i32,
-    pub tags: Vec<i32>,
-}
-
 /// An import list (D45): the provider part and its series options, as
 /// the API names them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SonarrImportList {
-    pub provider: SonarrProvider,
+    pub provider: UpstreamProvider,
     pub enable_automatic_add: bool,
     pub search_for_missing_episodes: bool,
     pub should_monitor: &'static str,
@@ -99,14 +92,6 @@ pub struct SonarrExclusion {
     pub title: String,
 }
 
-/// A remote path mapping (D41), as Sonarr saved it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SonarrRemotePathMapping {
-    pub host: String,
-    pub remote_path: String,
-    pub local_path: String,
-}
-
 /// A release profile (D40). Sonarr ids for tags and indexers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SonarrReleaseProfile {
@@ -121,31 +106,6 @@ pub struct SonarrReleaseProfile {
     pub indexer_ids: Vec<i32>,
     pub tags: Vec<i32>,
     pub excluded_tags: Vec<i32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SonarrTag {
-    pub id: i32,
-    pub label: String,
-}
-
-/// Sizes in MB per minute, as upstream's.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SonarrQualityDefinition {
-    pub quality_id: i32,
-    pub title: String,
-    pub min_size: Option<f64>,
-    pub max_size: Option<f64>,
-    pub preferred_size: Option<f64>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SonarrCustomFormat {
-    pub id: i32,
-    pub name: String,
-    pub include_when_renaming: bool,
-    /// In Denkeeper's stored shape (`implementation`, `fields` by name).
-    pub specifications: Vec<StoredSpecification>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -242,34 +202,6 @@ fn unknown_release_type() -> String {
     "unknown".to_owned()
 }
 
-/// An indexer or download client: upstream's provider definition.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SonarrProvider {
-    pub id: i32,
-    pub name: String,
-    pub implementation: String,
-    pub config_contract: String,
-    /// Upstream's settings with nested objects flattened to the API's
-    /// field names (`seedCriteria.seedRatio`); enums as Sonarr stored them.
-    pub settings: Map<String, Value>,
-    pub tags: Vec<i32>,
-    pub priority: i32,
-    /// Download clients.
-    pub enable: bool,
-    pub remove_completed_downloads: bool,
-    pub remove_failed_downloads: bool,
-    /// Indexers.
-    pub enable_rss: bool,
-    pub enable_automatic_search: bool,
-    pub enable_interactive_search: bool,
-    pub download_client_id: Option<i32>,
-    pub season_search_maximum_single_episode_age: i32,
-    /// Connections: the events whose `On…` column is set (`Grab`,
-    /// `SeriesAdd`), and whether health warnings are sent too.
-    pub events: Vec<String>,
-    pub include_health_warnings: bool,
-}
-
 /// Tables with no counterpart yet, and which of their rows do something:
 /// named in the report with their counts. Sonarr's built-in rows that do
 /// nothing (the default delay profile without delays, metadata writers
@@ -282,13 +214,13 @@ const NOT_IMPORTED: &[(&str, &str)] = &[
 ];
 
 /// Reads everything the import uses.
-pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadError> {
+pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, ReadError> {
     let mut data = SonarrData {
         schema_version: database.schema_version().await?,
         ..SonarrData::default()
     };
     for row in rows(database, "Tags", &["Id", "Label"]).await? {
-        data.tags.push(SonarrTag {
+        data.tags.push(UpstreamTag {
             id: int(&row, "Id"),
             label: text(&row, "Label").unwrap_or_default(),
         });
@@ -313,7 +245,7 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
     .await?;
     delay_rows.sort_by_key(|row| optional_int(row, "Order").unwrap_or(i32::MAX));
     for row in delay_rows {
-        data.delay_profiles.push(SonarrDelayProfile {
+        data.delay_profiles.push(UpstreamDelayProfile {
             id: int(&row, "Id"),
             enable_usenet: flag(&row, "EnableUsenet"),
             enable_torrent: flag(&row, "EnableTorrent"),
@@ -413,7 +345,7 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
     )
     .await?
     {
-        data.remote_path_mappings.push(SonarrRemotePathMapping {
+        data.remote_path_mappings.push(UpstreamRemotePathMapping {
             host: text(&row, "Host").unwrap_or_default(),
             remote_path: text(&row, "RemotePath").unwrap_or_default(),
             local_path: text(&row, "LocalPath").unwrap_or_default(),
@@ -459,7 +391,7 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
     )
     .await?
     {
-        data.quality_definitions.push(SonarrQualityDefinition {
+        data.quality_definitions.push(UpstreamQualityDefinition {
             quality_id: int(&row, "Quality"),
             title: text(&row, "Title").unwrap_or_default(),
             min_size: float(&row, "MinSize"),
@@ -492,7 +424,7 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
     )
     .await?
     {
-        data.custom_formats.push(SonarrCustomFormat {
+        data.custom_formats.push(UpstreamCustomFormat {
             id: int(&row, "Id"),
             name: text(&row, "Name").unwrap_or_default(),
             include_when_renaming: flag(&row, "IncludeCustomFormatWhenRenaming"),
@@ -673,39 +605,6 @@ const PROVIDER_COLUMNS: [&str; 15] = [
     "SeasonSearchMaximumSingleEpisodeAge",
 ];
 
-/// Every row of `table` by id, with only the `wanted` columns it has (a
-/// v4 or v5 difference reads as missing); none when there's no such table.
-///
-/// Never `SELECT *`: Sonarr keeps large values the import doesn't use
-/// (`EpisodeFiles.MediaInfo` runs to hundreds of kB a row), and the
-/// `sqlite3` program's JSON output slows to minutes on them.
-pub(crate) async fn rows(
-    database: &SonarrDatabase,
-    table: &str,
-    wanted: &[&str],
-) -> Result<Vec<Row>, ReadError> {
-    let columns = database.columns(table).await?;
-    let selected: Vec<String> = wanted
-        .iter()
-        .filter(|name| columns.iter().any(|column| column == *name))
-        .map(|name| format!("\"{name}\""))
-        .collect();
-    if selected.is_empty() {
-        return Ok(Vec::new());
-    }
-    let order = if columns.iter().any(|column| column == "Id") {
-        " ORDER BY \"Id\""
-    } else {
-        ""
-    };
-    database
-        .query(&format!(
-            "SELECT {} FROM \"{table}\"{order}",
-            selected.join(", ")
-        ))
-        .await
-}
-
 fn series(row: &Row) -> SonarrSeries {
     SonarrSeries {
         id: int(row, "Id"),
@@ -794,38 +693,11 @@ fn episode_file(row: &Row) -> SonarrEpisodeFile {
     }
 }
 
-pub(crate) fn provider(row: &Row) -> SonarrProvider {
-    let mut settings = Map::new();
-    if let Value::Object(stored) = json(row, "Settings") {
-        flatten("", stored, &mut settings);
-    }
-    SonarrProvider {
-        id: int(row, "Id"),
-        name: text(row, "Name").unwrap_or_default(),
-        implementation: text(row, "Implementation").unwrap_or_default(),
-        config_contract: text(row, "ConfigContract").unwrap_or_default(),
-        settings,
-        tags: ids(&json(row, "Tags")),
-        priority: optional_int(row, "Priority").unwrap_or(25),
-        enable: row.get("Enable").is_none_or(Value::is_null) || flag(row, "Enable"),
-        remove_completed_downloads: optional_int(row, "RemoveCompletedDownloads")
-            .is_none_or(|v| v != 0),
-        remove_failed_downloads: optional_int(row, "RemoveFailedDownloads").is_none_or(|v| v != 0),
-        enable_rss: flag(row, "EnableRss"),
-        enable_automatic_search: flag(row, "EnableAutomaticSearch"),
-        enable_interactive_search: flag(row, "EnableInteractiveSearch"),
-        download_client_id: optional_int(row, "DownloadClientId").filter(|id| *id > 0),
-        season_search_maximum_single_episode_age: int(row, "SeasonSearchMaximumSingleEpisodeAge"),
-        events: Vec::new(),
-        include_health_warnings: false,
-    }
-}
-
 /// Upstream's migration 207 (`ProfileUpdater207.SetSizes`): every item,
 /// grouped ones too, takes its quality's definition sizes.
 fn sizes_into_items(
     items: &mut Value,
-    sizes: &std::collections::HashMap<i32, &SonarrQualityDefinition>,
+    sizes: &std::collections::HashMap<i32, &UpstreamQualityDefinition>,
 ) {
     let Some(items) = items.as_array_mut() else {
         return;
@@ -848,76 +720,6 @@ fn sizes_into_items(
     }
 }
 
-/// Nested settings objects to the API's dotted field names; lists and
-/// values stay as they are.
-fn flatten(prefix: &str, object: Map<String, Value>, into: &mut Map<String, Value>) {
-    for (key, value) in object {
-        let name = if prefix.is_empty() {
-            key
-        } else {
-            format!("{prefix}.{key}")
-        };
-        match value {
-            Value::Object(inner) => flatten(&name, inner, into),
-            other => {
-                into.insert(name, other);
-            }
-        }
-    }
-}
-
-/// `{type, body}` conditions to Denkeeper's stored shape: the body's
-/// `name`, `negate` and `required` become their own fields, the rest
-/// `fields`.
-pub(crate) fn specifications(stored: &Value) -> Vec<StoredSpecification> {
-    stored
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|wrapper| {
-            let implementation = wrapper.get("type")?.as_str()?.to_owned();
-            let mut body = wrapper.get("body")?.as_object()?.clone();
-            let name = body
-                .remove("name")
-                .and_then(|name| name.as_str().map(str::to_owned))
-                .unwrap_or_default();
-            let negate = body
-                .remove("negate")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let required = body
-                .remove("required")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            Some(StoredSpecification {
-                name,
-                implementation,
-                negate,
-                required,
-                fields: body,
-            })
-        })
-        .collect()
-}
-
-pub(crate) fn format_items(stored: &Value) -> Vec<(i32, i32)> {
-    stored
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let format = i32::try_from(item.get("format")?.as_i64()?).ok()?;
-            let score = item
-                .get("score")
-                .and_then(Value::as_i64)
-                .and_then(|score| i32::try_from(score).ok())
-                .unwrap_or(0);
-            Some((format, score))
-        })
-        .collect()
-}
-
-/// A JSON list of ids (`[1, 2]`), or `[{"id": 1}]`.
 /// Sonarr's naming row; a missing column takes upstream's default.
 fn naming(row: &Row) -> NamingConfig {
     let defaults = NamingConfig::default();
@@ -971,28 +773,6 @@ fn release_profile(row: &Row) -> SonarrReleaseProfile {
     }
 }
 
-/// A JSON array of terms, blanks dropped.
-pub(crate) fn terms(stored: &Value) -> Vec<String> {
-    stored
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|term| !term.trim().is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-pub(crate) fn ids(stored: &Value) -> Vec<i32> {
-    stored
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.as_i64().or_else(|| item.get("id")?.as_i64()))
-        .filter_map(|id| i32::try_from(id).ok())
-        .collect()
-}
-
 /// An enum column or setting: a number (its index in `names`) or a name,
 /// in any letter case.
 pub(crate) fn enum_text(value: Option<&Value>, names: &[&str]) -> Option<String> {
@@ -1003,67 +783,6 @@ pub(crate) fn enum_text(value: Option<&Value>, names: &[&str]) -> Option<String>
         Value::String(name) => Some(name.to_ascii_lowercase()),
         _ => None,
     }
-}
-
-/// JSON stored as text; `Null` when absent or unreadable.
-pub(crate) fn json(row: &Row, column: &str) -> Value {
-    match row.get(column) {
-        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or(Value::Null),
-        Some(other) => other.clone(),
-        None => Value::Null,
-    }
-}
-
-pub(crate) fn text(row: &Row, column: &str) -> Option<String> {
-    match row.get(column)? {
-        Value::String(text) => Some(text.clone()),
-        Value::Number(number) => Some(number.to_string()),
-        _ => None,
-    }
-}
-
-pub(crate) fn optional_i64(row: &Row, column: &str) -> Option<i64> {
-    match row.get(column)? {
-        Value::Number(number) => number
-            .as_i64()
-            .or_else(|| number.as_f64().map(|f| f as i64)),
-        Value::String(text) => text.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-pub(crate) fn optional_int(row: &Row, column: &str) -> Option<i32> {
-    optional_i64(row, column).and_then(|value| i32::try_from(value).ok())
-}
-
-pub(crate) fn int(row: &Row, column: &str) -> i32 {
-    optional_int(row, column).unwrap_or(0)
-}
-
-pub(crate) fn float(row: &Row, column: &str) -> Option<f64> {
-    match row.get(column)? {
-        Value::Number(number) => number.as_f64(),
-        Value::String(text) => text.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-/// SQLite has no booleans: 0 or 1.
-pub(crate) fn flag(row: &Row, column: &str) -> bool {
-    optional_i64(row, column).is_some_and(|value| value != 0)
-}
-
-/// Sonarr's date-time text: `2024-01-02 03:04:05Z`, with or without
-/// fractions, `T` or the `Z`; always UTC.
-pub(crate) fn date_time(text: &str) -> Option<DateTime<Utc>> {
-    let text = text.trim();
-    if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
-        return Some(parsed.with_timezone(&Utc));
-    }
-    let bare = text.trim_end_matches('Z').replace('T', " ");
-    NaiveDateTime::parse_from_str(&bare, "%Y-%m-%d %H:%M:%S%.f")
-        .ok()
-        .map(|naive| naive.and_utc())
 }
 
 /// An air date (`2024-01-02`), or the date of a date-time.
@@ -1097,43 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_flatten_to_field_names() {
-        let mut flat = Map::new();
-        let Value::Object(stored) = js!({
-            "baseUrl": "http://jackett:9117/api/v2.0/indexers/all/results/torznab",
-            "categories": [5030, 5040],
-            "seedCriteria": {"seedRatio": 1.5, "seedTime": 60}
-        }) else {
-            unreachable!()
-        };
-        flatten("", stored, &mut flat);
-        assert_eq!(flat["seedCriteria.seedRatio"], 1.5);
-        assert_eq!(flat["seedCriteria.seedTime"], 60);
-        assert_eq!(flat["categories"], js!([5030, 5040]));
-        assert!(!flat.contains_key("seedCriteria"));
-    }
-
-    #[test]
-    fn conditions_unwrap_to_the_stored_shape() {
-        let stored = specifications(&js!([
-            {"type": "ReleaseTitleSpecification",
-             "body": {"name": "x265", "negate": true, "required": false, "value": "x265|HEVC"}},
-            {"type": "SourceSpecification", "body": {"name": "Web", "value": 7}},
-            {"broken": true}
-        ]));
-        assert_eq!(stored.len(), 2);
-        assert_eq!(stored[0].implementation, "ReleaseTitleSpecification");
-        assert_eq!(stored[0].name, "x265");
-        assert!(stored[0].negate);
-        assert_eq!(
-            stored[0].fields,
-            js!({"value": "x265|HEVC"}).as_object().unwrap().clone()
-        );
-        assert_eq!(stored[0].to_specification().map(|_| ()), Ok(()));
-        assert_eq!(stored[1].fields["value"], 7);
-    }
-
-    #[test]
     fn enums_read_as_numbers_or_names() {
         let names = ["standard", "daily", "anime"];
         assert_eq!(enum_text(Some(&js!(2)), &names).as_deref(), Some("anime"));
@@ -1152,7 +834,7 @@ mod tests {
         else {
             return;
         };
-        let database = SonarrDatabase::open(&path, "sqlite3").await.unwrap();
+        let database = UpstreamDatabase::open(&path, "sqlite3").await.unwrap();
         let data = read_sonarr(&database).await.unwrap();
         assert_eq!(data.schema_version, Some(214));
         assert_eq!(data.tags.len(), 2);
@@ -1267,12 +949,5 @@ mod tests {
         );
 
         assert!(data.not_imported.is_empty(), "{:?}", data.not_imported);
-    }
-
-    #[test]
-    fn id_lists_take_both_shapes() {
-        assert_eq!(ids(&js!([1, 2])), [1, 2]);
-        assert_eq!(ids(&js!([{"id": 3}])), [3]);
-        assert!(ids(&Value::Null).is_empty());
     }
 }

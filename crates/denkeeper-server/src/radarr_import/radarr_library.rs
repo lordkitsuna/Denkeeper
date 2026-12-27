@@ -27,10 +27,10 @@ use crate::command_queue::queued;
 use crate::disk;
 use crate::import_job::library_job::ItemResult;
 use crate::movie_adding::{self, MovieAddChoices, MovieAddError, MovieFolder};
-use crate::sonarr_import::apply_settings::ImportLog;
-use crate::sonarr_import::dry_run::ImportError;
-use crate::sonarr_import::import_plan::Action;
-use crate::upstream_import;
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::Action;
+use crate::upstream_import::shared_apply;
 
 /// A movie or collection staged for adding (D194, 22c), with Radarr's
 /// settings as Denkeeper's ids.
@@ -177,7 +177,7 @@ pub async fn stage_movie_library(
             name: planned.item.name.clone(),
             movie: movie.clone(),
             quality_profile_id,
-            tags: upstream_import::mapped_ids(&movie.tags, &ids.tags),
+            tags: shared_apply::mapped_ids(&movie.tags, &ids.tags),
             file: data
                 .movie_files
                 .iter()
@@ -203,7 +203,7 @@ pub async fn stage_movie_library(
             quality_profile_id,
             minimum_availability: collection.minimum_availability.to_owned(),
             root_folder_path: disk::clean_path(&collection.root_folder_path),
-            tags: upstream_import::mapped_ids(&collection.tags, &ids.tags),
+            tags: shared_apply::mapped_ids(&collection.tags, &ids.tags),
         }));
     }
     Ok(staged)

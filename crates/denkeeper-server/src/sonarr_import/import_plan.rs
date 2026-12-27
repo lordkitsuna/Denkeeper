@@ -12,46 +12,12 @@ use std::collections::{BTreeSet, HashMap};
 use denkeeper_profiles::ProfileItem;
 use serde::Serialize;
 
-use super::sonarr_model::{
-    SonarrData, SonarrDelayProfile, SonarrProvider, SonarrReleaseProfile, SonarrRemotePathMapping,
-    SonarrSeries,
+use super::sonarr_model::{SonarrData, SonarrReleaseProfile, SonarrSeries};
+use crate::upstream_import::plan_item::{
+    Action, CONNECTIONS, DOWNLOAD_CLIENTS, INDEXERS, PlanItem, provider_plan, release_profile_key,
+    remote_path_key,
 };
-
-/// What happens to one item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Action {
-    Create,
-    Update,
-    Skip,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanItem {
-    pub name: String,
-    pub action: Action,
-    /// Why it's skipped, or what to know about it.
-    pub note: Option<String>,
-}
-
-impl PlanItem {
-    pub(crate) fn create(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            action: Action::Create,
-            note: None,
-        }
-    }
-
-    pub(crate) fn skip(name: impl Into<String>, note: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            action: Action::Skip,
-            note: Some(note.into()),
-        }
-    }
-}
+use crate::upstream_import::upstream_model::{UpstreamDelayProfile, UpstreamRemotePathMapping};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,36 +83,11 @@ pub struct Existing {
     pub mapped_local_folders: BTreeSet<String>,
 }
 
-/// What makes two release profiles the same for the import: the name,
-/// any case; an unnamed one by its terms.
-#[must_use]
-pub fn release_profile_key(name: Option<&str>, required: &[String], ignored: &[String]) -> String {
-    match name.map(str::trim).filter(|name| !name.is_empty()) {
-        Some(name) => format!("name:{}", name.to_lowercase()),
-        None => format!("terms:{required:?}{ignored:?}"),
-    }
-}
-
 /// A Sonarr series' TMDB id, or why there is none.
 pub type Resolved = Result<i64, String>;
 
-/// Indexer implementations Denkeeper has (D23).
-pub const INDEXERS: &[&str] = &["Newznab", "Torznab"];
-/// Download client implementations Denkeeper has (D22, D80–D82).
-pub const DOWNLOAD_CLIENTS: &[&str] = &[
-    "Deluge",
-    "Nzbget",
-    "QBittorrent",
-    "RTorrent",
-    "Sabnzbd",
-    "TorrentBlackhole",
-    "Transmission",
-    "UsenetBlackhole",
-];
 /// Import list implementations Denkeeper has (D45).
 pub const IMPORT_LISTS: &[&str] = &["CustomImport", "PlexRssImport", "SonarrImport"];
-/// Connection implementations Denkeeper has (D37, D83, D84).
-pub const CONNECTIONS: &[&str] = &["Discord", "MediaBrowser", "Telegram", "Webhook"];
 
 /// The plan for `data` against `existing`, with each series' TMDB id as
 /// `resolved` found it (keyed by Sonarr's series id).
@@ -390,7 +331,7 @@ fn series_plan(
 fn delay_profile_plan(
     data: &SonarrData,
     existing: &Existing,
-    profile: &SonarrDelayProfile,
+    profile: &UpstreamDelayProfile,
 ) -> PlanItem {
     if profile.id == 1 {
         return PlanItem {
@@ -418,17 +359,8 @@ fn delay_profile_plan(
     PlanItem::create(name)
 }
 
-/// The key [`Existing::remote_path_mappings`] holds.
-#[must_use]
-pub fn remote_path_key(host: &str, remote_path: &str) -> (String, String) {
-    (
-        host.trim().to_lowercase(),
-        denkeeper_download::as_directory(remote_path),
-    )
-}
-
 /// The local folder must exist here, as the API requires.
-fn remote_path_plan(existing: &Existing, mapping: &SonarrRemotePathMapping) -> PlanItem {
+fn remote_path_plan(existing: &Existing, mapping: &UpstreamRemotePathMapping) -> PlanItem {
     let name = format!("{} {}", mapping.host, mapping.remote_path);
     if mapping.host.trim().is_empty() || mapping.remote_path.trim().is_empty() {
         return PlanItem::skip(name, "it has no host or remote path");
@@ -466,30 +398,6 @@ fn release_profile_plan(existing: &Existing, profile: &SonarrReleaseProfile) -> 
         return PlanItem::skip(name, "Denkeeper already has it");
     }
     PlanItem::create(name)
-}
-
-pub(crate) fn provider_plan(
-    provider: &SonarrProvider,
-    supported: &[&str],
-    existing: &BTreeSet<String>,
-    what: &str,
-) -> PlanItem {
-    if !supported.contains(&provider.implementation.as_str()) {
-        return PlanItem::skip(
-            &provider.name,
-            format!("Denkeeper has no {} {what} yet", provider.implementation),
-        );
-    }
-    if existing
-        .iter()
-        .any(|name| name.eq_ignore_ascii_case(&provider.name))
-    {
-        return PlanItem::skip(
-            &provider.name,
-            format!("a {what} with this name is already in Denkeeper"),
-        );
-    }
-    PlanItem::create(&provider.name)
 }
 
 impl ImportPlan {
@@ -571,12 +479,12 @@ impl ImportPlan {
 mod tests {
     use super::*;
     use crate::sonarr_import::sonarr_model::read_sonarr;
-    use crate::sonarr_import::sqlite_reader::SonarrDatabase;
+    use crate::upstream_import::sqlite_reader::UpstreamDatabase;
 
     async fn fixture(extra: &str) -> Option<SonarrData> {
         let folder = tempfile::tempdir().unwrap();
         let path = crate::sonarr_import::test_fixture::sonarr_database(folder.path(), extra)?;
-        let database = SonarrDatabase::open(&path, "sqlite3").await.unwrap();
+        let database = UpstreamDatabase::open(&path, "sqlite3").await.unwrap();
         Some(read_sonarr(&database).await.unwrap())
     }
 

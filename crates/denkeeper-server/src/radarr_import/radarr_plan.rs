@@ -9,12 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::radarr_model::{RadarrAutoTag, RadarrData, RadarrMovie, RadarrReleaseProfile};
-use crate::sonarr_import::import_plan::{
+use super::radarr_model::{RadarrData, RadarrMovie, RadarrReleaseProfile};
+use crate::upstream_import::plan_item::{
     Action, CONNECTIONS, DOWNLOAD_CLIENTS, INDEXERS, PlanItem, provider_plan, release_profile_key,
     remote_path_key,
 };
-use crate::sonarr_import::sonarr_model::{SonarrDelayProfile, SonarrRemotePathMapping};
+use crate::upstream_import::upstream_model::{
+    UpstreamAutoTag, UpstreamDelayProfile, UpstreamRemotePathMapping,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -385,7 +387,7 @@ fn movie_plan(
 
 /// Radarr's validators (a name, conditions, each valid) and no rule of
 /// that name here.
-fn auto_tag_plan(existing: &MovieExisting, rule: &RadarrAutoTag) -> PlanItem {
+fn auto_tag_plan(existing: &MovieExisting, rule: &UpstreamAutoTag) -> PlanItem {
     let name = rule.name.trim();
     if name.is_empty() {
         return PlanItem::skip("Auto tagging rule", "it has no name");
@@ -423,7 +425,7 @@ fn auto_tag_plan(existing: &MovieExisting, rule: &RadarrAutoTag) -> PlanItem {
 
 /// The local folder must exist here, as the API requires; a mapping
 /// the shows' import brought is there already.
-fn remote_path_plan(existing: &MovieExisting, mapping: &SonarrRemotePathMapping) -> PlanItem {
+fn remote_path_plan(existing: &MovieExisting, mapping: &UpstreamRemotePathMapping) -> PlanItem {
     let name = format!("{} {}", mapping.host, mapping.remote_path);
     if mapping.host.trim().is_empty() || mapping.remote_path.trim().is_empty() {
         return PlanItem::skip(name, "it has no host or remote path");
@@ -448,7 +450,7 @@ fn remote_path_plan(existing: &MovieExisting, mapping: &SonarrRemotePathMapping)
 fn delay_profile_plan(
     data: &RadarrData,
     existing: &MovieExisting,
-    profile: &SonarrDelayProfile,
+    profile: &UpstreamDelayProfile,
 ) -> PlanItem {
     if profile.id == 1 {
         return PlanItem {
@@ -565,12 +567,12 @@ impl RadarrPlan {
 mod tests {
     use super::*;
     use crate::radarr_import::radarr_model::read_radarr;
-    use crate::sonarr_import::sqlite_reader::SonarrDatabase;
+    use crate::upstream_import::sqlite_reader::UpstreamDatabase;
 
     async fn fixture() -> Option<RadarrData> {
         let folder = tempfile::tempdir().unwrap();
         let path = crate::radarr_import::test_fixture::radarr_database(folder.path(), "")?;
-        let database = SonarrDatabase::open(&path, "sqlite3").await.unwrap();
+        let database = UpstreamDatabase::open(&path, "sqlite3").await.unwrap();
         Some(read_radarr(&database).await.unwrap())
     }
 

@@ -10,10 +10,12 @@ use denkeeper_metadata::tmdb::TmdbClient;
 
 use super::apply_library::{apply_library, stage_library};
 use super::apply_providers::apply_providers;
-use super::apply_settings::{ImportLog, apply_settings};
-use super::dry_run::{ImportError, dry_run_with};
+use super::apply_settings::apply_settings;
+use super::dry_run::dry_run_with;
 use super::import_plan::ImportPlan;
 use crate::import_job::import_progress::ImportProgress;
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
 
 /// What an import found and did.
 #[derive(Debug, Clone)]

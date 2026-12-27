@@ -13,29 +13,13 @@ use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::profile_validation::validate_profile;
 use denkeeper_profiles::{FormatItem, ProfileItem, QualityProfile};
 
-use super::dry_run::ImportError;
-use super::import_plan::{Action, ImportPlan, PlanItem};
-use super::sonarr_model::{SonarrCustomFormat, SonarrData, SonarrQualityProfile};
-use crate::upstream_import;
-
-/// What applying did, a line per item, in order.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ImportLog {
-    pub lines: Vec<String>,
-    /// Items that should have been written but weren't.
-    pub failures: usize,
-}
-
-impl ImportLog {
-    pub fn done(&mut self, line: impl Into<String>) {
-        self.lines.push(line.into());
-    }
-
-    pub fn failed(&mut self, line: impl Into<String>) {
-        self.failures += 1;
-        self.lines.push(format!("FAILED {}", line.into()));
-    }
-}
+use super::import_plan::ImportPlan;
+use super::sonarr_model::{SonarrData, SonarrQualityProfile};
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::{Action, PlanItem};
+use crate::upstream_import::shared_apply;
+use crate::upstream_import::upstream_model::UpstreamCustomFormat;
 
 /// Sonarr's ids to Denkeeper's, for what later steps refer to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -179,7 +163,7 @@ pub async fn apply_settings(
         if item.action == Action::Skip {
             continue;
         }
-        let ours = upstream_import::delay_profile(profile, &ids.tags);
+        let ours = shared_apply::delay_profile(profile, &ids.tags);
         let saved = if profile.id == 1 {
             profiles::update_delay_profile(pool, &ours)
                 .await
@@ -211,7 +195,7 @@ fn creates(items: &[PlanItem]) -> impl Iterator<Item = &PlanItem> {
 
 async fn save_format(
     pool: &PgPool,
-    format: &SonarrCustomFormat,
+    format: &UpstreamCustomFormat,
     existing: Option<i32>,
 ) -> Result<i32, String> {
     let specifications = format

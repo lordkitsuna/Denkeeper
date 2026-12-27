@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
 use crate::import_job::import_progress::ImportProgress;
-use crate::sonarr_import::apply_settings::ImportLog;
+use crate::upstream_import::import_log::ImportLog;
 
 /// The command's name; its body is `{"runId": <run>}`.
 pub const COMMAND: &str = "ImportLibrary";

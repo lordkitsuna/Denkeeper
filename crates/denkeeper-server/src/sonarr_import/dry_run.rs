@@ -12,16 +12,9 @@ use denkeeper_metadata::tmdb::TmdbClient;
 
 use super::import_plan::{Existing, ImportPlan, Resolved, plan_import};
 use super::sonarr_model::{SonarrData, SonarrSeries, read_sonarr};
-use super::sqlite_reader::{Program, ReadError, SonarrDatabase};
 use crate::import_job::import_progress::ImportProgress;
-
-#[derive(Debug, thiserror::Error)]
-pub enum ImportError {
-    #[error(transparent)]
-    Read(#[from] ReadError),
-    #[error("Denkeeper's database: {0}")]
-    Database(#[from] denkeeper_db::sqlx::Error),
-}
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::sqlite_reader::{Program, UpstreamDatabase};
 
 /// Reads `denkeeper_db` with `sqlite_command` and plans the import into
 /// `pool`'s library. Returns what was read too, for applying the plan.
@@ -49,7 +42,7 @@ pub async fn dry_run_with(
     sqlite_command: &str,
     progress: &ImportProgress,
 ) -> Result<(SonarrData, ImportPlan), ImportError> {
-    let database = SonarrDatabase::open(denkeeper_db, sqlite_command).await?;
+    let database = UpstreamDatabase::open(denkeeper_db, sqlite_command).await?;
     database.expect_program(Program::Sonarr).await?;
     let data = read_sonarr(&database).await?;
     progress
@@ -157,14 +150,16 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, denkeeper_db::sqlx::Err
         remote_path_mappings: denkeeper_db::downloads::remote_path_mappings(pool)
             .await?
             .iter()
-            .map(|row| super::import_plan::remote_path_key(&row.host, &row.remote_path))
+            .map(|row| {
+                crate::upstream_import::plan_item::remote_path_key(&row.host, &row.remote_path)
+            })
             .collect(),
         mapped_local_folders: std::collections::BTreeSet::new(),
         release_profiles: denkeeper_db::profiles::release_profiles(pool)
             .await?
             .iter()
             .map(|profile| {
-                super::import_plan::release_profile_key(
+                crate::upstream_import::plan_item::release_profile_key(
                     profile.name.as_deref(),
                     &profile.required,
                     &profile.ignored,

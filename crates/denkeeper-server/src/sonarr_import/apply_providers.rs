@@ -3,7 +3,8 @@
 //! indexers (D40) and the remote path mappings (D41).
 //!
 //! Sonarr's settings go through the same reading and validation as a save
-//! through the API (`read_fields`, then the implementation's validator):
+//! through the API (`upstream_import::provider_settings`: `read_fields`,
+//! then the implementation's validator):
 //! a setting Sonarr stored as an enum name (`"last"`) becomes the field's
 //! option value, and settings Denkeeper rejects are reported, not saved.
 //! Keys and passwords come over as they are: never logged.
@@ -14,14 +15,16 @@ use denkeeper_db::connections::{self, ConnectionDefinition};
 use denkeeper_db::downloads::{self, DownloadClientDefinition};
 use denkeeper_db::indexers::{self, IndexerDefinition};
 use denkeeper_db::sqlx::PgPool;
-use denkeeper_provider::{FieldDefinition, SettingsFailure, read_fields};
-use serde_json::{Map, Value};
 
-use super::apply_settings::{IdMap, ImportLog};
-use super::dry_run::ImportError;
-use super::import_plan::{Action, ImportPlan};
-use super::sonarr_model::{SonarrData, SonarrProvider, SonarrReleaseProfile};
-use crate::upstream_import;
+use super::apply_settings::IdMap;
+use super::import_plan::ImportPlan;
+use super::sonarr_model::{SonarrData, SonarrReleaseProfile};
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::Action;
+use crate::upstream_import::provider_settings::settings;
+use crate::upstream_import::shared_apply;
+use crate::upstream_import::upstream_model::UpstreamProvider;
 
 /// Adds the download clients, then the indexers (which may name a client).
 pub async fn apply_providers(
@@ -298,9 +301,9 @@ fn release_profile(
     ids: &IdMap,
     indexer_ids: &HashMap<i32, i32>,
 ) -> denkeeper_profiles::release_profile::ReleaseProfile {
-    let indexers = upstream_import::mapped_ids(&profile.indexer_ids, indexer_ids);
-    let tags = upstream_import::mapped_ids(&profile.tags, &ids.tags);
-    let excluded_tags: Vec<i32> = upstream_import::mapped_ids(&profile.excluded_tags, &ids.tags)
+    let indexers = shared_apply::mapped_ids(&profile.indexer_ids, indexer_ids);
+    let tags = shared_apply::mapped_ids(&profile.tags, &ids.tags);
+    let excluded_tags: Vec<i32> = shared_apply::mapped_ids(&profile.excluded_tags, &ids.tags)
         .into_iter()
         .filter(|tag| !tags.contains(tag))
         .collect();
@@ -383,100 +386,6 @@ async fn apply_connections(
     }
 }
 
-fn tags(provider: &SonarrProvider, ids: &IdMap) -> Vec<i32> {
-    upstream_import::mapped_ids(&provider.tags, &ids.tags)
-}
-
-/// Sonarr's settings as the API would store them, or the first problem.
-pub(crate) fn settings(
-    provider: &SonarrProvider,
-    fields: &[FieldDefinition],
-    validate: impl Fn(&Map<String, Value>) -> Vec<SettingsFailure>,
-) -> Result<Map<String, Value>, String> {
-    let incoming = field_values(&provider.settings, fields);
-    let settings = read_fields(fields, &incoming, None).map_err(first_failure)?;
-    let failures = validate(&settings);
-    if failures.is_empty() {
-        Ok(settings)
-    } else {
-        Err(first_failure(failures))
-    }
-}
-
-/// The values for `fields` from Sonarr's flattened settings: an enum name
-/// (`"last"`, any letter case) becomes the option's value; a field Sonarr
-/// doesn't have is left out (its default applies).
-fn field_values(settings: &Map<String, Value>, fields: &[FieldDefinition]) -> Vec<(String, Value)> {
-    fields
-        .iter()
-        .filter_map(|field| {
-            let value = settings.get(field.name)?;
-            let value = match value {
-                Value::String(name) if !field.select_options.is_empty() => field
-                    .select_options
-                    .iter()
-                    .find(|option| same_name(&option.name, name))
-                    .map_or_else(|| value.clone(), |option| Value::from(option.value)),
-                other => other.clone(),
-            };
-            Some((field.name.to_owned(), value))
-        })
-        .collect()
-}
-
-/// Option names compared as upstream's enum converter does: letter case and
-/// spaces aside (`"Last"`, `"last"`; `"Keep Seeding"`, `"keepSeeding"`).
-fn same_name(option: &str, stored: &str) -> bool {
-    let plain = |text: &str| {
-        text.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
-    plain(option) == plain(stored)
-}
-
-fn first_failure(failures: Vec<SettingsFailure>) -> String {
-    failures
-        .into_iter()
-        .next()
-        .map(|failure| {
-            if failure.property_name.is_empty() {
-                failure.message
-            } else {
-                format!("{}: {}", failure.property_name, failure.message)
-            }
-        })
-        .unwrap_or_else(|| "its settings aren't valid".to_owned())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn enum_names_become_option_values() {
-        let fields = denkeeper_download::find_implementation("Transmission")
-            .unwrap()
-            .fields(denkeeper_profiles::Library::Series);
-        let Value::Object(settings) = json!({
-            "host": "localhost", "port": 9091, "recentTvPriority": "last",
-            "olderTvPriority": "First", "notAField": 1
-        }) else {
-            unreachable!()
-        };
-        let values: HashMap<String, Value> = field_values(&settings, &fields).into_iter().collect();
-        assert_eq!(values["recentTvPriority"], 0);
-        assert_eq!(values["olderTvPriority"], 1);
-        assert_eq!(values["host"], "localhost");
-        assert!(!values.contains_key("notAField"));
-    }
-
-    #[test]
-    fn names_compare_without_case_or_spaces() {
-        assert!(same_name("Keep Seeding", "keepSeeding"));
-        assert!(same_name("Last", "last"));
-        assert!(!same_name("Last", "first"));
-    }
+fn tags(provider: &UpstreamProvider, ids: &IdMap) -> Vec<i32> {
+    shared_apply::mapped_ids(&provider.tags, &ids.tags)
 }

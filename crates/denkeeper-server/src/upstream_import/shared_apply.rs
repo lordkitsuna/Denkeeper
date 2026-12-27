@@ -26,13 +26,13 @@ use crate::api::download_client_provider::{
 use crate::api::indexer_provider::{Indexers, MovieIndexers, MusicIndexers};
 use crate::api::metadata_provider::Consumer;
 use crate::auto_tagging::rules::StoredCondition;
-use crate::radarr_import::radarr_model::RadarrAutoTag;
-use crate::sonarr_import::apply_providers::settings;
-use crate::sonarr_import::apply_settings::ImportLog;
-use crate::sonarr_import::dry_run::ImportError;
-use crate::sonarr_import::import_plan::{Action, PlanItem};
-use crate::sonarr_import::sonarr_model::{
-    SonarrCustomFormat, SonarrDelayProfile, SonarrProvider, SonarrRemotePathMapping,
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::{Action, PlanItem};
+use crate::upstream_import::provider_settings::settings;
+use crate::upstream_import::upstream_model::{
+    UpstreamAutoTag, UpstreamCustomFormat, UpstreamDelayProfile, UpstreamProvider,
+    UpstreamRemotePathMapping,
 };
 
 /// Upstream's ids (tags, mostly) as Denkeeper's through `ids`, sorted and
@@ -51,7 +51,7 @@ pub(crate) fn mapped_ids(upstream: &[i32], ids: &HashMap<i32, i32>) -> Vec<i32> 
 /// through `tag_ids`. Upstream's id 1 is its default: it becomes the
 /// library's default, which has no tags.
 pub(crate) fn delay_profile(
-    profile: &SonarrDelayProfile,
+    profile: &UpstreamDelayProfile,
     tag_ids: &HashMap<i32, i32>,
 ) -> DelayProfile {
     let default = profile.id == 1;
@@ -82,7 +82,7 @@ pub(crate) fn delay_profile(
 pub(crate) async fn save_format(
     pool: &PgPool,
     library: Library,
-    format: &SonarrCustomFormat,
+    format: &UpstreamCustomFormat,
     existing: Option<i32>,
 ) -> Result<i32, String> {
     let specifications = format
@@ -119,7 +119,7 @@ pub(crate) async fn save_format(
 pub(crate) async fn apply_download_clients(
     pool: &PgPool,
     library: Library,
-    upstream: &[SonarrProvider],
+    upstream: &[UpstreamProvider],
     items: &[PlanItem],
     tag_ids: &HashMap<i32, i32>,
     log: &mut ImportLog,
@@ -191,7 +191,7 @@ pub(crate) async fn apply_download_clients(
 pub(crate) async fn apply_indexers(
     pool: &PgPool,
     library: Library,
-    upstream: &[SonarrProvider],
+    upstream: &[UpstreamProvider],
     items: &[PlanItem],
     clients: &HashMap<i32, i32>,
     tag_ids: &HashMap<i32, i32>,
@@ -273,7 +273,7 @@ pub(crate) async fn apply_connections(
     pool: &PgPool,
     library: Library,
     events: &[Event],
-    upstream: &[SonarrProvider],
+    upstream: &[UpstreamProvider],
     items: &[PlanItem],
     tag_ids: &HashMap<i32, i32>,
     log: &mut ImportLog,
@@ -332,7 +332,7 @@ pub(crate) async fn apply_connections(
 /// `items` side by side); a failure is logged and the rest go on.
 pub(crate) async fn apply_remote_path_mappings(
     pool: &PgPool,
-    upstream: &[SonarrRemotePathMapping],
+    upstream: &[UpstreamRemotePathMapping],
     items: &[PlanItem],
     log: &mut ImportLog,
 ) {
@@ -416,7 +416,7 @@ pub(crate) async fn apply_metadata_consumers(
     library: Library,
     kinds: &[Consumer],
     applied: &'static str,
-    upstream: &[SonarrProvider],
+    upstream: &[UpstreamProvider],
     items: &[PlanItem],
     log: &mut ImportLog,
 ) -> Result<(), ImportError> {
@@ -485,7 +485,7 @@ pub(crate) struct ConditionIds<'a> {
 pub(crate) async fn apply_auto_tags(
     pool: &PgPool,
     library: Library,
-    upstream: &[RadarrAutoTag],
+    upstream: &[UpstreamAutoTag],
     items: &[PlanItem],
     tag_ids: &HashMap<i32, i32>,
     condition_ids: &[ConditionIds<'_>],
@@ -522,7 +522,7 @@ pub(crate) async fn apply_auto_tags(
 /// covers made the library's, each condition validated and normalized
 /// for `library`; an id that didn't come fails the rule.
 fn auto_tag_conditions(
-    rule: &RadarrAutoTag,
+    rule: &UpstreamAutoTag,
     library: Library,
     condition_ids: &[ConditionIds<'_>],
 ) -> Result<Vec<StoredCondition>, String> {

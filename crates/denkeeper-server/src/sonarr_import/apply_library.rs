@@ -24,14 +24,16 @@ use denkeeper_parser::language::Language;
 use denkeeper_parser::quality::{Quality, QualityModel, Revision};
 use serde_json::Value;
 
-use super::apply_settings::{IdMap, ImportLog};
-use super::dry_run::ImportError;
+use super::apply_settings::IdMap;
 use super::episode_match::match_episodes;
-use super::import_plan::{Action, ImportPlan};
+use super::import_plan::ImportPlan;
 use super::sonarr_model::{
     SonarrData, SonarrEpisode, SonarrEpisodeFile, SonarrSeries, SonarrSeriesType,
 };
 use crate::import_job::library_job::ItemResult;
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::Action;
 
 /// One series staged for adding (D194, 22c): Sonarr's, the TMDB series it
 /// becomes, its quality profile here, its episodes and files as Sonarr

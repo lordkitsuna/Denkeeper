@@ -286,7 +286,7 @@ async fn lidarrs_artists_come_with_their_albums_and_files(pool: PgPool) {
         .iter()
         .map(|artist| (artist.item.name.as_str(), artist.item.action, artist.files))
         .collect();
-    use denkeeper_server::sonarr_import::import_plan::Action;
+    use denkeeper_server::upstream_import::plan_item::Action;
     assert_eq!(
         artists,
         [
@@ -537,7 +537,7 @@ async fn a_track_file_recorded_already_is_reported(pool: PgPool) {
 /// lacks or can't use is skipped; a second run adds nothing.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn lidarrs_providers_come_into_the_music(pool: PgPool) {
-    use denkeeper_server::sonarr_import::import_plan::Action;
+    use denkeeper_server::upstream_import::plan_item::Action;
     let folder = tempfile::tempdir().unwrap();
     let Some(path) = lidarr_database(folder.path(), PROVIDER_ROWS) else {
         return;
@@ -551,7 +551,7 @@ async fn lidarrs_providers_come_into_the_music(pool: PgPool) {
         "{}",
         report.text()
     );
-    let actions = |items: &[denkeeper_server::sonarr_import::import_plan::PlanItem]| {
+    let actions = |items: &[denkeeper_server::upstream_import::plan_item::PlanItem]| {
         items.iter().map(|item| item.action).collect::<Vec<_>>()
     };
     assert_eq!(

@@ -29,11 +29,11 @@ use super::lidarr_plan::{LidarrPlan, MusicExisting, plan_lidarr_import};
 use super::lidarr_providers::{apply_music_lists_and_rules, apply_music_providers};
 use crate::commands::{ImportArguments, end_import, start_import};
 use crate::import_job::import_progress::ImportProgress;
-use crate::sonarr_import::apply_settings::ImportLog;
-use crate::sonarr_import::dry_run::ImportError;
-use crate::sonarr_import::import_plan::{Action, release_profile_key, remote_path_key};
-use crate::sonarr_import::sqlite_reader::{Program, SonarrDatabase};
-use crate::upstream_import;
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::{Action, release_profile_key, remote_path_key};
+use crate::upstream_import::shared_apply;
+use crate::upstream_import::sqlite_reader::{Program, UpstreamDatabase};
 
 /// What an import found and did.
 #[derive(Debug, Clone)]
@@ -123,7 +123,7 @@ pub async fn run_lidarr_import_with(
     dry_run_only: bool,
     progress: &ImportProgress,
 ) -> Result<LidarrReport, ImportError> {
-    let database = SonarrDatabase::open(lidarr_db, sqlite_command).await?;
+    let database = UpstreamDatabase::open(lidarr_db, sqlite_command).await?;
     database.expect_program(Program::Lidarr).await?;
     let data = read_lidarr(&database).await?;
     progress
@@ -394,7 +394,7 @@ pub async fn apply_music_settings(
             }
             continue;
         }
-        match upstream_import::save_format(pool, Library::Music, format, existing).await {
+        match shared_apply::save_format(pool, Library::Music, format, existing).await {
             Ok(id) => {
                 ids.custom_formats.insert(format.id, id);
                 log.done(format!(
@@ -634,7 +634,7 @@ async fn apply_root_folders(
         if item.action != Action::Create {
             continue;
         }
-        let default_tags = upstream_import::mapped_ids(&folder.default_tags, &ids.tags);
+        let default_tags = shared_apply::mapped_ids(&folder.default_tags, &ids.tags);
         let settings = MusicRootFolderSettings {
             name: folder.name.trim().to_owned(),
             default_metadata_profile_id: ids
@@ -675,7 +675,7 @@ async fn apply_delay_profiles(
             continue;
         }
         let default = profile.id == 1;
-        let ours = upstream_import::delay_profile(profile, &ids.tags);
+        let ours = shared_apply::delay_profile(profile, &ids.tags);
         let saved = if default {
             music::update_music_delay_profile(pool, &ours)
                 .await
@@ -710,7 +710,7 @@ async fn apply_release_profiles(
         if item.action != Action::Create {
             continue;
         }
-        let tags = upstream_import::mapped_ids(&profile.tags, &ids.tags);
+        let tags = shared_apply::mapped_ids(&profile.tags, &ids.tags);
         // `Some(0)` is any indexer; `None` one that didn't come.
         let indexer = if profile.indexer_id > 0 {
             indexer_ids.get(&profile.indexer_id).copied()

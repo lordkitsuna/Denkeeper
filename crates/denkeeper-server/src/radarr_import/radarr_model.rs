@@ -8,30 +8,33 @@ use chrono::{DateTime, Utc};
 use denkeeper_notifications::Event;
 use denkeeper_organizer::ColonReplacement;
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
-use denkeeper_profiles::custom_format::StoredSpecification;
 use denkeeper_profiles::movie_profiles::MovieProfileItem;
 use serde_json::Value;
 
-use crate::sonarr_import::sonarr_model::{
-    SonarrCustomFormat, SonarrDelayProfile, SonarrProvider, SonarrQualityDefinition,
-    SonarrRemotePathMapping, SonarrTag, date_time, flag, float, format_items, ids, int, json,
-    optional_i64, optional_int, provider, rows, specifications, terms, text,
+use crate::upstream_import::row_values::{
+    date_time, flag, float, format_items, ids, int, json, optional_i64, optional_int,
+    profile_items, specifications, terms, text,
 };
-use crate::sonarr_import::sqlite_reader::{ReadError, Row, SonarrDatabase};
+use crate::upstream_import::sqlite_reader::{ReadError, Row, UpstreamDatabase};
+use crate::upstream_import::upstream_model::{
+    PROVIDER_COLUMNS, UpstreamAutoTag, UpstreamCustomFormat, UpstreamDelayProfile,
+    UpstreamProvider, UpstreamQualityDefinition, UpstreamRemotePathMapping, UpstreamTag, provider,
+};
+use crate::upstream_import::upstream_tables::rows;
 
 /// Everything the import uses, plus counts of what it doesn't bring over.
 #[derive(Debug, Clone, Default)]
 pub struct RadarrData {
     /// Upstream's migration number, when known.
     pub schema_version: Option<i64>,
-    pub tags: Vec<SonarrTag>,
+    pub tags: Vec<UpstreamTag>,
     pub root_folders: Vec<String>,
     /// Radarr keeps the sizes on the definitions (MB per minute).
-    pub quality_definitions: Vec<SonarrQualityDefinition>,
-    pub custom_formats: Vec<SonarrCustomFormat>,
+    pub quality_definitions: Vec<UpstreamQualityDefinition>,
+    pub custom_formats: Vec<UpstreamCustomFormat>,
     pub quality_profiles: Vec<RadarrQualityProfile>,
     /// In Radarr's order (`Order`); its id 1 is the default.
-    pub delay_profiles: Vec<SonarrDelayProfile>,
+    pub delay_profiles: Vec<UpstreamDelayProfile>,
     pub release_profiles: Vec<RadarrReleaseProfile>,
     /// Radarr's naming settings, when it has its row.
     pub naming: Option<MovieNamingConfig>,
@@ -39,15 +42,15 @@ pub struct RadarrData {
     pub movie_files: Vec<RadarrMovieFile>,
     pub collections: Vec<RadarrCollection>,
     pub exclusions: Vec<RadarrExclusion>,
-    pub indexers: Vec<SonarrProvider>,
-    pub download_clients: Vec<SonarrProvider>,
+    pub indexers: Vec<UpstreamProvider>,
+    pub download_clients: Vec<UpstreamProvider>,
     /// Connections (Radarr's `Notifications`), with Radarr's events.
-    pub connections: Vec<SonarrProvider>,
-    pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
+    pub connections: Vec<UpstreamProvider>,
+    pub remote_path_mappings: Vec<UpstreamRemotePathMapping>,
     pub import_lists: Vec<RadarrImportList>,
     /// Metadata consumers: the provider part (its `enable` too).
-    pub metadata: Vec<SonarrProvider>,
-    pub auto_tags: Vec<RadarrAutoTag>,
+    pub metadata: Vec<UpstreamProvider>,
+    pub auto_tags: Vec<UpstreamAutoTag>,
     /// Tables not imported (yet), with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -128,7 +131,7 @@ pub struct RadarrCollection {
 /// names them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RadarrImportList {
-    pub provider: SonarrProvider,
+    pub provider: UpstreamProvider,
     pub enabled: bool,
     pub enable_auto: bool,
     /// `movieOnly`, `movieAndCollection` or `none`.
@@ -138,16 +141,6 @@ pub struct RadarrImportList {
     pub root_folder_path: String,
     pub search_on_add: bool,
     pub minimum_availability: &'static str,
-}
-
-/// An auto tagging rule; conditions in the stored `{type, body}` form
-/// read as custom format conditions are, ids still Radarr's.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RadarrAutoTag {
-    pub name: String,
-    pub remove_tags_automatically: bool,
-    pub tags: Vec<i32>,
-    pub conditions: Vec<StoredSpecification>,
 }
 
 /// An import list exclusion, by TMDB id.
@@ -196,32 +189,14 @@ pub struct RadarrReleaseProfile {
 /// monitors) aren't counted.
 const NOT_IMPORTED: &[(&str, &str)] = &[("History", "true"), ("Blocklist", "true")];
 
-/// Radarr's provider columns: indexers have no season search age.
-pub(crate) const PROVIDER_COLUMNS: [&str; 14] = [
-    "Id",
-    "Name",
-    "Implementation",
-    "ConfigContract",
-    "Settings",
-    "Tags",
-    "Priority",
-    "Enable",
-    "RemoveCompletedDownloads",
-    "RemoveFailedDownloads",
-    "EnableRss",
-    "EnableAutomaticSearch",
-    "EnableInteractiveSearch",
-    "DownloadClientId",
-];
-
 /// Reads everything the import uses.
-pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadError> {
+pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, ReadError> {
     let mut data = RadarrData {
         schema_version: database.schema_version().await?,
         ..RadarrData::default()
     };
     for row in rows(database, "Tags", &["Id", "Label"]).await? {
-        data.tags.push(SonarrTag {
+        data.tags.push(UpstreamTag {
             id: int(&row, "Id"),
             label: text(&row, "Label").unwrap_or_default(),
         });
@@ -245,7 +220,7 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
     )
     .await?
     {
-        data.quality_definitions.push(SonarrQualityDefinition {
+        data.quality_definitions.push(UpstreamQualityDefinition {
             quality_id: int(&row, "Quality"),
             title: text(&row, "Title").unwrap_or_default(),
             min_size: float(&row, "MinSize"),
@@ -265,7 +240,7 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
     )
     .await?
     {
-        data.custom_formats.push(SonarrCustomFormat {
+        data.custom_formats.push(UpstreamCustomFormat {
             id: int(&row, "Id"),
             name: text(&row, "Name").unwrap_or_default(),
             include_when_renaming: flag(&row, "IncludeCustomFormatWhenRenaming"),
@@ -326,7 +301,7 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
     .await?;
     delay_rows.sort_by_key(|row| optional_int(row, "Order").unwrap_or(i32::MAX));
     for row in delay_rows {
-        data.delay_profiles.push(SonarrDelayProfile {
+        data.delay_profiles.push(UpstreamDelayProfile {
             id: int(&row, "Id"),
             enable_usenet: flag(&row, "EnableUsenet"),
             enable_torrent: flag(&row, "EnableTorrent"),
@@ -504,7 +479,7 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
     )
     .await?
     {
-        data.remote_path_mappings.push(SonarrRemotePathMapping {
+        data.remote_path_mappings.push(UpstreamRemotePathMapping {
             host: text(&row, "Host").unwrap_or_default(),
             remote_path: text(&row, "RemotePath").unwrap_or_default(),
             local_path: text(&row, "LocalPath").unwrap_or_default(),
@@ -577,7 +552,7 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
     )
     .await?
     {
-        data.auto_tags.push(RadarrAutoTag {
+        data.auto_tags.push(UpstreamAutoTag {
             name: text(&row, "Name").unwrap_or_default(),
             remove_tags_automatically: flag(&row, "RemoveTagsAutomatically"),
             tags: ids(&json(&row, "Tags")),
@@ -606,7 +581,7 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
 
 /// The movies with their metadata: `MovieMetadata` since Radarr's
 /// migration 207, the `Movies` row's own columns before.
-async fn read_movies(database: &SonarrDatabase) -> Result<Vec<RadarrMovie>, ReadError> {
+async fn read_movies(database: &UpstreamDatabase) -> Result<Vec<RadarrMovie>, ReadError> {
     let movie_columns = database.columns("Movies").await?;
     if movie_columns.is_empty() {
         return Ok(Vec::new());
@@ -697,45 +672,6 @@ fn movie_file(row: &Row) -> RadarrMovieFile {
     }
 }
 
-/// Radarr's stored `Items` (`QualityIntConverter`: a quality is its id;
-/// an object `{"id": n}` is read too): qualities carry no id, groups
-/// theirs from 1000 and a name.
-pub(crate) fn profile_items(stored: &Value) -> Result<Vec<MovieProfileItem>, String> {
-    let items = stored
-        .as_array()
-        .ok_or_else(|| "its qualities aren't a list".to_owned())?;
-    items.iter().map(profile_item).collect()
-}
-
-fn profile_item(stored: &Value) -> Result<MovieProfileItem, String> {
-    let number = |value: &Value| value.as_i64().and_then(|id| i32::try_from(id).ok());
-    let quality = match stored.get("quality") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(
-            number(value)
-                .or_else(|| number(value.get("id")?))
-                .ok_or_else(|| format!("a quality isn't an id: {value}"))?,
-        ),
-    };
-    Ok(MovieProfileItem {
-        id: stored.get("id").and_then(number).unwrap_or(0),
-        name: stored
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned),
-        quality,
-        items: match stored.get("items").and_then(Value::as_array) {
-            Some(items) => items.iter().map(profile_item).collect::<Result<_, _>>()?,
-            None => Vec::new(),
-        },
-        allowed: stored
-            .get("allowed")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,31 +687,5 @@ mod tests {
         assert_eq!(read(json!(-1)), "released", "deleted");
         assert_eq!(read(json!("InCinemas")), "inCinemas");
         assert_eq!(minimum_availability(None), "released");
-    }
-
-    #[test]
-    fn radarrs_stored_profile_items_are_read() {
-        let items = profile_items(&json!([
-            {"quality": 0, "items": [], "allowed": false},
-            {"id": 1001, "name": "WEB 1080p", "allowed": true,
-             "items": [{"quality": 3, "items": [], "allowed": true},
-                       {"quality": {"id": 15}, "items": [], "allowed": true}]}
-        ]))
-        .unwrap();
-        assert_eq!(items[0].quality, Some(0));
-        assert_eq!((items[0].id, items[0].allowed), (0, false));
-        assert_eq!(items[1].id, 1001);
-        assert_eq!(items[1].name.as_deref(), Some("WEB 1080p"));
-        assert_eq!(items[1].quality, None);
-        assert_eq!(
-            items[1]
-                .items
-                .iter()
-                .map(|item| item.quality)
-                .collect::<Vec<_>>(),
-            [Some(3), Some(15)]
-        );
-        assert!(profile_items(&json!([{"quality": "x", "allowed": true}])).is_err());
-        assert!(profile_items(&json!({})).is_err());
     }
 }

@@ -12,12 +12,13 @@ use denkeeper_profiles::music_profiles::{MetadataItem, NONE_PROFILE_NAME};
 use serde::Serialize;
 
 use super::lidarr_model::{LidarrArtist, LidarrData, LidarrMetadataProfile, LidarrReleaseProfile};
-use crate::radarr_import::radarr_model::RadarrAutoTag;
-use crate::sonarr_import::import_plan::{
+use crate::upstream_import::plan_item::{
     Action, CONNECTIONS, DOWNLOAD_CLIENTS, INDEXERS, PlanItem, provider_plan, release_profile_key,
     remote_path_key,
 };
-use crate::sonarr_import::sonarr_model::{SonarrDelayProfile, SonarrRemotePathMapping};
+use crate::upstream_import::upstream_model::{
+    UpstreamAutoTag, UpstreamDelayProfile, UpstreamRemotePathMapping,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -344,7 +345,7 @@ fn plan_providers(data: &LidarrData, existing: &MusicExisting, plan: &mut Lidarr
     }
 }
 
-fn remote_path_plan(existing: &MusicExisting, mapping: &SonarrRemotePathMapping) -> PlanItem {
+fn remote_path_plan(existing: &MusicExisting, mapping: &UpstreamRemotePathMapping) -> PlanItem {
     let name = format!("{} {}", mapping.host, mapping.remote_path);
     if mapping.host.trim().is_empty() || mapping.remote_path.trim().is_empty() {
         return PlanItem::skip(name, "it has no host or remote path");
@@ -366,7 +367,7 @@ fn remote_path_plan(existing: &MusicExisting, mapping: &SonarrRemotePathMapping)
 
 /// Lidarr's validators (a name, conditions, each valid) and no music
 /// rule of that name here.
-fn auto_tag_plan(existing: &MusicExisting, rule: &RadarrAutoTag) -> PlanItem {
+fn auto_tag_plan(existing: &MusicExisting, rule: &UpstreamAutoTag) -> PlanItem {
     let name = rule.name.trim();
     if name.is_empty() {
         return PlanItem::skip("Auto tagging rule", "it has no name");
@@ -495,7 +496,7 @@ fn metadata_profile_plan(
 fn delay_profile_plan(
     data: &LidarrData,
     existing: &MusicExisting,
-    profile: &SonarrDelayProfile,
+    profile: &UpstreamDelayProfile,
 ) -> PlanItem {
     if profile.id == 1 {
         return PlanItem {
@@ -615,13 +616,13 @@ impl LidarrPlan {
 mod tests {
     use super::*;
     use crate::lidarr_import::lidarr_model::read_lidarr;
-    use crate::sonarr_import::sqlite_reader::SonarrDatabase;
+    use crate::upstream_import::sqlite_reader::UpstreamDatabase;
     use denkeeper_profiles::music_profiles::MetadataItem;
 
     async fn fixture() -> Option<LidarrData> {
         let folder = tempfile::tempdir().unwrap();
         let path = crate::lidarr_import::test_fixture::lidarr_database(folder.path(), "")?;
-        let database = SonarrDatabase::open(&path, "sqlite3").await.unwrap();
+        let database = UpstreamDatabase::open(&path, "sqlite3").await.unwrap();
         Some(read_lidarr(&database).await.unwrap())
     }
 

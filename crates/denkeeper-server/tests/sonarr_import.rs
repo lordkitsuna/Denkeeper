@@ -13,8 +13,8 @@ use std::time::Duration;
 use denkeeper_db::Secret;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::sonarr_import::dry_run::dry_run;
-use denkeeper_server::sonarr_import::import_plan::Action;
 use denkeeper_server::sonarr_import::test_fixture::sonarr_database;
+use denkeeper_server::upstream_import::plan_item::Action;
 use serde_json::json;
 use sqlx::PgPool;
 use support::FakeTmdb;
@@ -103,7 +103,8 @@ async fn without_a_tmdb_key_only_series_with_tmdb_ids_can_come(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn settings_come_over_and_a_second_run_changes_nothing(pool: PgPool) {
-    use denkeeper_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    use denkeeper_server::sonarr_import::apply_settings::apply_settings;
+    use denkeeper_server::upstream_import::import_log::ImportLog;
     let folder = tempfile::tempdir().unwrap();
     let Some(path) = sonarr_database(
         folder.path(),
@@ -234,7 +235,8 @@ fn serve_series(fake: &FakeTmdb) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_come_over_with_monitoring_and_files(pool: PgPool) {
     use denkeeper_server::sonarr_import::apply_library::apply_library;
-    use denkeeper_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    use denkeeper_server::sonarr_import::apply_settings::apply_settings;
+    use denkeeper_server::upstream_import::import_log::ImportLog;
     let folder = tempfile::tempdir().unwrap();
     let Some(path) = sonarr_database(folder.path(), "") else {
         return;
@@ -384,7 +386,8 @@ async fn series_come_over_with_monitoring_and_files(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgPool) {
     use denkeeper_server::sonarr_import::apply_providers::apply_providers;
-    use denkeeper_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    use denkeeper_server::sonarr_import::apply_settings::apply_settings;
+    use denkeeper_server::upstream_import::import_log::ImportLog;
     let folder = tempfile::tempdir().unwrap();
     let mapped = tempfile::tempdir().unwrap();
     let local = mapped.path().to_str().unwrap().to_owned();
@@ -689,7 +692,8 @@ async fn the_import_command_reports_as_its_message(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_stale_tmdb_id_is_found_again_by_tvdb_id(pool: PgPool) {
     use denkeeper_server::sonarr_import::apply_library::apply_library;
-    use denkeeper_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    use denkeeper_server::sonarr_import::apply_settings::apply_settings;
+    use denkeeper_server::upstream_import::import_log::ImportLog;
     let folder = tempfile::tempdir().unwrap();
     // TMDB merged Kim Possible into 2045; Sonarr still has 9999.
     let Some(path) = sonarr_database(

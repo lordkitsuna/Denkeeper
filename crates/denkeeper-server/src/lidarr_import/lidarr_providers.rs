@@ -17,11 +17,11 @@ use denkeeper_profiles::Library;
 use super::lidarr_model::LidarrData;
 use super::lidarr_plan::LidarrPlan;
 use super::lidarr_run::LidarrIds;
-use crate::sonarr_import::apply_providers::settings;
-use crate::sonarr_import::apply_settings::ImportLog;
-use crate::sonarr_import::dry_run::ImportError;
-use crate::sonarr_import::import_plan::Action;
-use crate::upstream_import::{self, ConditionIds};
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::Action;
+use crate::upstream_import::provider_settings::settings;
+use crate::upstream_import::shared_apply::{self, ConditionIds};
 
 /// Adds the providers the plan creates; Lidarr's indexer ids to the
 /// music's (imported, or here already by name), for the release
@@ -36,7 +36,7 @@ pub async fn apply_music_providers(
     ids: &LidarrIds,
     log: &mut ImportLog,
 ) -> Result<HashMap<i32, i32>, ImportError> {
-    let clients = upstream_import::apply_download_clients(
+    let clients = shared_apply::apply_download_clients(
         pool,
         Library::Music,
         &data.download_clients,
@@ -45,7 +45,7 @@ pub async fn apply_music_providers(
         log,
     )
     .await?;
-    let indexer_ids = upstream_import::apply_indexers(
+    let indexer_ids = shared_apply::apply_indexers(
         pool,
         Library::Music,
         &data.indexers,
@@ -55,7 +55,7 @@ pub async fn apply_music_providers(
         log,
     )
     .await?;
-    upstream_import::apply_connections(
+    shared_apply::apply_connections(
         pool,
         Library::Music,
         &Event::MUSIC,
@@ -65,7 +65,7 @@ pub async fn apply_music_providers(
         log,
     )
     .await?;
-    upstream_import::apply_remote_path_mappings(
+    shared_apply::apply_remote_path_mappings(
         pool,
         &data.remote_path_mappings,
         &plan.remote_path_mappings,
@@ -152,7 +152,7 @@ pub async fn apply_music_lists_and_rules(
             monitor_new_items: list.monitor_new_items.to_owned(),
             quality_profile_id,
             metadata_profile_id,
-            tags: upstream_import::mapped_ids(&list.provider.tags, &ids.tags),
+            tags: shared_apply::mapped_ids(&list.provider.tags, &ids.tags),
         };
         match music::insert_music_import_list(pool, &definition).await {
             Ok(_) => log.done(format!("Import list {name} added")),
@@ -161,7 +161,7 @@ pub async fn apply_music_lists_and_rules(
     }
 
     let kinds = crate::api::metadata_provider::music_implementations();
-    upstream_import::apply_metadata_consumers(
+    shared_apply::apply_metadata_consumers(
         pool,
         Library::Music,
         &kinds,
@@ -189,7 +189,7 @@ pub async fn apply_music_lists_and_rules(
             what: "metadata profile",
         },
     ];
-    upstream_import::apply_auto_tags(
+    shared_apply::apply_auto_tags(
         pool,
         Library::Music,
         &data.auto_tags,

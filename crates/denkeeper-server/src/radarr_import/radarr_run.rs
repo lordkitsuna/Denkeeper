@@ -22,11 +22,11 @@ use super::radarr_model::{RadarrData, RadarrQualityProfile, read_radarr};
 use super::radarr_plan::{MovieExisting, RadarrPlan, plan_radarr_import};
 use super::radarr_providers::{apply_movie_lists_and_rules, apply_movie_providers};
 use crate::import_job::import_progress::ImportProgress;
-use crate::sonarr_import::apply_settings::ImportLog;
-use crate::sonarr_import::dry_run::ImportError;
-use crate::sonarr_import::import_plan::{Action, release_profile_key, remote_path_key};
-use crate::sonarr_import::sqlite_reader::{Program, SonarrDatabase};
-use crate::upstream_import;
+use crate::upstream_import::import_error::ImportError;
+use crate::upstream_import::import_log::ImportLog;
+use crate::upstream_import::plan_item::{Action, release_profile_key, remote_path_key};
+use crate::upstream_import::shared_apply;
+use crate::upstream_import::sqlite_reader::{Program, UpstreamDatabase};
 
 /// What an import found and did.
 #[derive(Debug, Clone)]
@@ -109,7 +109,7 @@ pub async fn run_radarr_import_with(
     dry_run_only: bool,
     progress: &ImportProgress,
 ) -> Result<RadarrReport, ImportError> {
-    let database = SonarrDatabase::open(radarr_db, sqlite_command).await?;
+    let database = UpstreamDatabase::open(radarr_db, sqlite_command).await?;
     database.expect_program(Program::Radarr).await?;
     let data = read_radarr(&database).await?;
     progress
@@ -378,7 +378,7 @@ pub async fn apply_movie_settings(
             }
             continue;
         }
-        match upstream_import::save_format(pool, Library::Movies, format, existing).await {
+        match shared_apply::save_format(pool, Library::Movies, format, existing).await {
             Ok(id) => {
                 ids.custom_formats.insert(format.id, id);
                 log.done(format!(
@@ -450,7 +450,7 @@ async fn apply_delay_profiles(
             continue;
         }
         let default = profile.id == 1;
-        let ours = upstream_import::delay_profile(profile, &ids.tags);
+        let ours = shared_apply::delay_profile(profile, &ids.tags);
         let saved = if default {
             movies::update_movie_delay_profile(pool, &ours)
                 .await
@@ -486,7 +486,7 @@ async fn apply_release_profiles(
         if item.action != Action::Create {
             continue;
         }
-        let tags = upstream_import::mapped_ids(&profile.tags, &ids.tags);
+        let tags = shared_apply::mapped_ids(&profile.tags, &ids.tags);
         // `Some(0)` is any indexer; `None` one that didn't come.
         let indexer = if profile.indexer_id > 0 {
             indexer_ids.get(&profile.indexer_id).copied()

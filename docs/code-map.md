@@ -396,30 +396,40 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/logs/`: log files and `archive.log.zst` (D33): `zstd_frames.rs`,
     `log_archive.rs`, `log_files.rs` (list, read, `ArchiveLogFiles`);
     `database_log.rs`, the database log's `tracing` layer and writer (D124).
-  - `src/sonarr_import/`: importing a Sonarr database (D35):
-    `sqlite_reader.rs` (the `sqlite3` program, read-only, JSON rows),
-    `sonarr_model.rs` (Sonarr's tables typed, its encodings decoded),
+  - `src/sonarr_import/`: importing a Sonarr database (D35), on
+    `upstream_import/`'s reader and plan items:
+    `sonarr_model.rs` (Sonarr's own tables typed),
     `import_plan.rs` (the plan: create, update or skip per item, and its
     report), `dry_run.rs` (reading, TMDB ids from TVDB ids, what
     Denkeeper has), `apply_settings.rs` (tags, root folders, titles,
-    formats, profiles; `IdMap`, `ImportLog`), `episode_match.rs` (Sonarr's
+    formats, profiles; `IdMap`), `episode_match.rs` (Sonarr's
     episodes to ours), `apply_library.rs` (series added and refreshed,
     monitoring, files), `apply_providers.rs` (indexers, download
     clients and connections, validated as the API saves them), `import_run.rs` (a whole
     import and its report; `--import-sonarr`), `test_fixture.rs` (a Sonarr v4 schema,
     `tests/fixtures/sonarr-v4-schema.sql`, with sample rows).
-    `sqlite_reader.rs` also tells which program a database is from.
   - `src/import_job/`: an import's progress and its library added in
     the background (D194): `import_progress.rs` (`ImportProgress`: the
     run's stage and what it's on, written to `import_runs`; untracked
     for the CLI and tests), `library_job.rs` (`ImportLibrary`: the
     staged series, movies and artists added four at a time, resumed
     after a restart; a second import refused meanwhile).
-  - `src/upstream_import.rs`: what the Radarr and Lidarr imports apply
-    alike (providers linked across libraries, metadata consumers, auto
-    tagging, custom formats, tag ids, delay profiles; D200).
+  - `src/upstream_import/`: what the Sonarr, Radarr and Lidarr imports
+    share: `sqlite_reader.rs` (the `sqlite3` program, read-only, JSON
+    rows; which program a database is from), `row_values.rs` (upstream's
+    column encodings decoded, Radarr's and Lidarr's profile items),
+    `upstream_model.rs` (the rows the three read alike typed: tags,
+    quality definitions, custom formats, delay profiles, path mappings,
+    providers, auto tagging rules), `upstream_tables.rs` (a table's rows by
+    name), `plan_item.rs` (`Action`, `PlanItem`, the implementations
+    brought over, provider plans), `import_log.rs` (`ImportLog`),
+    `import_error.rs` (`ImportError`), `provider_settings.rs` (a
+    provider's settings read and validated as the API saves them),
+    `shared_apply.rs` (what they apply alike: providers linked across
+    libraries, metadata consumers, auto tagging, custom formats, tag ids,
+    delay profiles; D200).
   - `src/radarr_import/`: importing a Radarr database into the movies'
-    library (D176), on the Sonarr import's reader and plan items:
+    library (D176), on `upstream_import/`'s reader and plan items:
     `radarr_model.rs` (Radarr's tables typed), `radarr_plan.rs` (the
     plan and its report), `radarr_run.rs` (a whole import:
     `--import-radarr`, `ImportRadarr`; the settings applied),

@@ -14,28 +14,31 @@ use denkeeper_profiles::music_profiles::{
 };
 use serde_json::Value;
 
-use crate::radarr_import::radarr_model::{PROVIDER_COLUMNS, RadarrAutoTag, profile_items};
-use crate::sonarr_import::sonarr_model::{
-    SonarrCustomFormat, SonarrDelayProfile, SonarrProvider, SonarrQualityDefinition,
-    SonarrRemotePathMapping, SonarrTag, date_time, flag, float, format_items, ids, int, json,
-    optional_i64, optional_int, provider, rows, specifications, terms, text,
+use crate::upstream_import::row_values::{
+    date_time, flag, float, format_items, ids, int, json, optional_i64, optional_int,
+    profile_items, specifications, terms, text,
 };
-use crate::sonarr_import::sqlite_reader::{ReadError, Row, SonarrDatabase};
+use crate::upstream_import::sqlite_reader::{ReadError, Row, UpstreamDatabase};
+use crate::upstream_import::upstream_model::{
+    PROVIDER_COLUMNS, UpstreamAutoTag, UpstreamCustomFormat, UpstreamDelayProfile,
+    UpstreamProvider, UpstreamQualityDefinition, UpstreamRemotePathMapping, UpstreamTag, provider,
+};
+use crate::upstream_import::upstream_tables::rows;
 
 /// Everything the import uses, plus counts of what it doesn't bring over.
 #[derive(Debug, Clone, Default)]
 pub struct LidarrData {
     /// Upstream's migration number, when known.
     pub schema_version: Option<i64>,
-    pub tags: Vec<SonarrTag>,
+    pub tags: Vec<UpstreamTag>,
     pub root_folders: Vec<LidarrRootFolder>,
     /// Sizes in kilobits a second, as Denkeeper keeps them.
-    pub quality_definitions: Vec<SonarrQualityDefinition>,
-    pub custom_formats: Vec<SonarrCustomFormat>,
+    pub quality_definitions: Vec<UpstreamQualityDefinition>,
+    pub custom_formats: Vec<UpstreamCustomFormat>,
     pub quality_profiles: Vec<LidarrQualityProfile>,
     pub metadata_profiles: Vec<LidarrMetadataProfile>,
     /// In Lidarr's order (`Order`); the default (its id 1) last.
-    pub delay_profiles: Vec<SonarrDelayProfile>,
+    pub delay_profiles: Vec<UpstreamDelayProfile>,
     pub release_profiles: Vec<LidarrReleaseProfile>,
     /// Lidarr's naming settings, when it has its row.
     pub naming: Option<MusicNamingConfig>,
@@ -43,16 +46,16 @@ pub struct LidarrData {
     pub albums: Vec<LidarrAlbum>,
     pub track_files: Vec<LidarrTrackFile>,
     pub exclusions: Vec<LidarrExclusion>,
-    pub indexers: Vec<SonarrProvider>,
-    pub download_clients: Vec<SonarrProvider>,
+    pub indexers: Vec<UpstreamProvider>,
+    pub download_clients: Vec<UpstreamProvider>,
     /// With Lidarr's events (`On…` columns) by their names.
-    pub connections: Vec<SonarrProvider>,
-    pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
+    pub connections: Vec<UpstreamProvider>,
+    pub remote_path_mappings: Vec<UpstreamRemotePathMapping>,
     pub import_lists: Vec<LidarrImportList>,
     /// Metadata consumers, `enable` as Lidarr's.
-    pub metadata: Vec<SonarrProvider>,
+    pub metadata: Vec<UpstreamProvider>,
     /// Lidarr's rules (its table's shape is Radarr's).
-    pub auto_tags: Vec<RadarrAutoTag>,
+    pub auto_tags: Vec<UpstreamAutoTag>,
     /// Tables not imported (yet), with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -165,7 +168,7 @@ pub struct LidarrExclusion {
 /// are Lidarr's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LidarrImportList {
-    pub provider: SonarrProvider,
+    pub provider: UpstreamProvider,
     pub enable_automatic_add: bool,
     /// API v1's `ImportListMonitorType` name.
     pub should_monitor: &'static str,
@@ -257,7 +260,7 @@ fn metadata_items(
 
 /// Lidarr's `DelayProfileProtocolItem`s (since its migration 43): the
 /// first is the preferred protocol.
-fn delay_profile(row: &crate::sonarr_import::sqlite_reader::Row) -> SonarrDelayProfile {
+fn delay_profile(row: &Row) -> UpstreamDelayProfile {
     let items = json(row, "Items");
     let items = items.as_array().cloned().unwrap_or_default();
     let item = |protocol: &str| {
@@ -283,7 +286,7 @@ fn delay_profile(row: &crate::sonarr_import::sqlite_reader::Row) -> SonarrDelayP
         .and_then(|item| item.get("protocol"))
         .and_then(Value::as_str)
         == Some("TorrentDownloadProtocol");
-    SonarrDelayProfile {
+    UpstreamDelayProfile {
         id: int(row, "Id"),
         enable_usenet: allowed("UsenetDownloadProtocol"),
         enable_torrent: allowed("TorrentDownloadProtocol"),
@@ -302,13 +305,13 @@ fn delay_profile(row: &crate::sonarr_import::sqlite_reader::Row) -> SonarrDelayP
 const NOT_IMPORTED: &[(&str, &str)] = &[("History", "true"), ("Blocklist", "true")];
 
 /// Reads everything the import uses.
-pub async fn read_lidarr(database: &SonarrDatabase) -> Result<LidarrData, ReadError> {
+pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, ReadError> {
     let mut data = LidarrData {
         schema_version: database.schema_version().await?,
         ..LidarrData::default()
     };
     for row in rows(database, "Tags", &["Id", "Label"]).await? {
-        data.tags.push(SonarrTag {
+        data.tags.push(UpstreamTag {
             id: int(&row, "Id"),
             label: text(&row, "Label").unwrap_or_default(),
         });
@@ -359,7 +362,7 @@ pub async fn read_lidarr(database: &SonarrDatabase) -> Result<LidarrData, ReadEr
     )
     .await?
     {
-        data.quality_definitions.push(SonarrQualityDefinition {
+        data.quality_definitions.push(UpstreamQualityDefinition {
             quality_id: int(&row, "Quality"),
             title: text(&row, "Title").unwrap_or_default(),
             min_size: float(&row, "MinSize"),
@@ -379,7 +382,7 @@ pub async fn read_lidarr(database: &SonarrDatabase) -> Result<LidarrData, ReadEr
     )
     .await?
     {
-        data.custom_formats.push(SonarrCustomFormat {
+        data.custom_formats.push(UpstreamCustomFormat {
             id: int(&row, "Id"),
             name: text(&row, "Name").unwrap_or_default(),
             include_when_renaming: flag(&row, "IncludeCustomFormatWhenRenaming"),
@@ -556,7 +559,10 @@ pub async fn read_lidarr(database: &SonarrDatabase) -> Result<LidarrData, ReadEr
 
 /// Indexers, download clients, connections, remote path mappings,
 /// import lists, metadata consumers and auto tagging rules.
-async fn read_providers(database: &SonarrDatabase, data: &mut LidarrData) -> Result<(), ReadError> {
+async fn read_providers(
+    database: &UpstreamDatabase,
+    data: &mut LidarrData,
+) -> Result<(), ReadError> {
     for row in rows(database, "Indexers", &PROVIDER_COLUMNS).await? {
         data.indexers.push(provider(&row));
     }
@@ -591,7 +597,7 @@ async fn read_providers(database: &SonarrDatabase, data: &mut LidarrData) -> Res
     )
     .await?
     {
-        data.remote_path_mappings.push(SonarrRemotePathMapping {
+        data.remote_path_mappings.push(UpstreamRemotePathMapping {
             host: text(&row, "Host").unwrap_or_default(),
             remote_path: text(&row, "RemotePath").unwrap_or_default(),
             local_path: text(&row, "LocalPath").unwrap_or_default(),
@@ -667,7 +673,7 @@ async fn read_providers(database: &SonarrDatabase, data: &mut LidarrData) -> Res
     )
     .await?
     {
-        data.auto_tags.push(RadarrAutoTag {
+        data.auto_tags.push(UpstreamAutoTag {
             name: text(&row, "Name").unwrap_or_default(),
             remove_tags_automatically: flag(&row, "RemoveTagsAutomatically"),
             tags: ids(&json(&row, "Tags")),
@@ -678,7 +684,7 @@ async fn read_providers(database: &SonarrDatabase, data: &mut LidarrData) -> Res
 }
 
 /// The artists, their albums' monitoring and their track files.
-async fn read_library(database: &SonarrDatabase, data: &mut LidarrData) -> Result<(), ReadError> {
+async fn read_library(database: &UpstreamDatabase, data: &mut LidarrData) -> Result<(), ReadError> {
     let tables = [
         "Artists",
         "ArtistMetadata",
