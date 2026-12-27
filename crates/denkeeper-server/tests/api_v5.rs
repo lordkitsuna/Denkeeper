@@ -6115,6 +6115,69 @@ async fn an_upgrade_of_the_same_name_recycles_the_old_file(pool: PgPool) {
     );
 }
 
+/// Upstream's `MediaFileDeletionService` on an upgrade's
+/// `EpisodeFileDeletedEvent` (D93): with "Delete Empty Folders" on, the
+/// season folder the replaced file leaves empty goes as the import
+/// finishes, not at the next scan.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The old file sits in a season folder named otherwise than the
+    // naming settings name it ("Season {season}").
+    let old_folder = folders.series.join("Season 01");
+    let old = old_folder.join("Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv");
+    write_file(&old, 1024);
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(scanned.added, 1, "the old file is the episode's");
+    let mut media = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    media["deleteEmptyFolders"] = json!(true);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(media),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 6)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 1, "an upgrade");
+    write_file(&folders.downloads.join(format!("{name}.mkv")), 2048);
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(
+            &format!("{:040x}", 6),
+            &format!("{name}.mkv"),
+            &folders.downloads,
+        )];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    assert!(
+        folders.series.join(format!("Season 1/{name}.mkv")).exists(),
+        "the new file is in its season folder"
+    );
+    assert!(!old.exists(), "the replaced file is gone");
+    assert!(
+        !old_folder.exists(),
+        "the season folder the replaced file left empty goes with it"
+    );
+    assert!(folders.series.is_dir(), "the series folder stays");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
     let (show, app, transmission, fake) = automatic_setup(&pool).await;

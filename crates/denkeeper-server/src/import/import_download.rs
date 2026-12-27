@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use denkeeper_api::MediaManagementSettingsResource;
 use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload};
 use denkeeper_db::history::{self, NewHistory};
 use denkeeper_db::library::{self, Coverage, ImportedFile, StoredFile};
@@ -528,6 +529,25 @@ pub(crate) fn free_space(series_path: &str) -> Option<i64> {
     i64::try_from(stats.f_bavail.saturating_mul(stats.f_frsize)).ok()
 }
 
+/// Upstream's `MediaFileDeletionService` on a file an import replaced
+/// (`EpisodeFileDeletedEvent`, reason `Upgrade` or `ManualOverride`):
+/// with "Delete Empty Folders" on, the
+/// folders under `folder` left empty go, and `folder` itself when nothing
+/// is left in it (D93). Without this an old season folder stays empty
+/// until the next scan.
+pub(crate) async fn remove_folders_left_empty(
+    media: &MediaManagementSettingsResource,
+    folder: PathBuf,
+) {
+    if !media.delete_empty_folders {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::import::file_attributes::remove_empty_series_folder(&folder);
+    })
+    .await;
+}
+
 /// Upstream's `CopyUsingHardlinks`: a usenet download's files are moved;
 /// a torrent's keep seeding from a hardlink, else a copy (D54).
 pub(crate) fn download_mode(tracked: &TrackedDownload, copy_using_hardlinks: bool) -> Mode {
@@ -780,6 +800,9 @@ impl Placement<'_> {
             })
             .await;
         }
+        if !replaced.is_empty() {
+            remove_folders_left_empty(&media, PathBuf::from(self.series_path)).await;
+        }
         if self.version.is_some() {
             return Ok(Ok(file_id));
         }
@@ -908,6 +931,9 @@ impl Placement<'_> {
                 );
             })
             .await;
+        }
+        if !replaced.is_empty() {
+            remove_folders_left_empty(&media, series_folder.clone()).await;
         }
         if !output.extra_files.is_empty()
             && let Err(error) = crate::import::existing_extras::import_existing_extras(

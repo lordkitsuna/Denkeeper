@@ -629,6 +629,7 @@ impl Placement<'_> {
             }
         };
         let made_folders = staged.made_folders;
+        let replaced_any = old_path.is_some();
         let _ = tokio::task::spawn_blocking(move || {
             transfer::remove_moved_source(&source, &destination, mode);
             if let Some(aside) = aside {
@@ -656,6 +657,12 @@ impl Placement<'_> {
                 None,
                 &made_folders,
             );
+            // Radarr's `MediaFileDeletionService` on the replaced file's
+            // `MovieFileDeletedEvent` (reason `Upgrade`): the folders it
+            // left empty go (D93).
+            if replaced_any && media.delete_empty_folders {
+                crate::import::file_attributes::remove_empty_series_folder(&movie_path);
+            }
         })
         .await;
         // Extras and metadata files are the main file's (D186).
@@ -886,6 +893,7 @@ impl Placement<'_> {
             .map(|old| crate::import::recycle_bin::subfolder(&movie_path, &old.relative_path))
             .unwrap_or_default();
         let folder = movie_path.clone();
+        let replaced_any = old.is_some();
         let _ = tokio::task::spawn_blocking(move || {
             if let Some(path) = old_path.filter(|path| path.is_file())
                 && let Err(error) = crate::import::recycle_bin::recycle_file(
@@ -898,6 +906,10 @@ impl Placement<'_> {
             }
             movie_extras::recycle_movie_extras(&media.recycle_bin, &folder, &old_extras);
             crate::import::file_attributes::after_placing(&media, &placed, None, &[]);
+            // Radarr's `MediaFileDeletionService`, as for any import.
+            if replaced_any && media.delete_empty_folders {
+                crate::import::file_attributes::remove_empty_series_folder(&folder);
+            }
         })
         .await;
         if !scripted.output.extra_files.is_empty() {

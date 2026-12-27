@@ -4327,6 +4327,125 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     );
 }
 
+/// Radarr's `MediaFileDeletionService` on an upgrade's `MovieFileDeletedEvent`
+/// (D93): with "Delete Empty Folders" on, the folder the replaced file
+/// leaves empty goes as the import finishes, not at the next scan.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = i32::try_from(added.body["id"].as_i64().unwrap()).unwrap();
+    let movie_folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    sqlx::query("UPDATE movie_naming_config SET rename_movies = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The file on disk sits in a folder of its own.
+    let old_folder = movie_folder.join("Old");
+    std::fs::create_dir_all(&old_folder).unwrap();
+    let old = old_folder.join("Possible.Heist.2021.1080p.WEB-DL.DD5.1.H.264-GRP.mkv");
+    std::fs::write(&old, vec![7_u8; 1024]).unwrap();
+    let scanned = denkeeper_server::import::movie_disk_scan::scan_movie(&pool, movie_id)
+        .await
+        .unwrap();
+    assert_eq!(scanned.added, 1, "the old file is the movie's");
+    let mut settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    settings["deleteEmptyFolders"] = json!(true);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let watch_folder = tempfile::tempdir().unwrap();
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    let client_id = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Film drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: false,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let bluray = "Possible.Heist.2021.1080p.BluRay.x264-GRP";
+    let download = watch_folder.path().join(bluray);
+    std::fs::create_dir_all(&download).unwrap();
+    std::fs::write(download.join(format!("{bluray}.mkv")), vec![7_u8; 2048]).unwrap();
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let tracked: i32 = sqlx::query_scalar(
+        "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1 RETURNING id",
+    )
+    .bind(bluray)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads WHERE id = $1")
+        .bind(tracked)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "imported", "the Bluray is an upgrade");
+    assert!(
+        movie_folder
+            .join("Possible Heist (2021) Bluray-1080p.mkv")
+            .exists(),
+        "the new file is in the movie folder"
+    );
+    assert!(!old.exists(), "the replaced file is gone");
+    assert!(
+        !old_folder.exists(),
+        "the folder the replaced file left empty goes with it"
+    );
+    assert!(movie_folder.is_dir(), "the movie folder stays");
+}
+
 /// A movie PUT with `moveFiles` (D145): the path changes once `MoveMovie`
 /// has moved the folder; a second move waits for the first.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
