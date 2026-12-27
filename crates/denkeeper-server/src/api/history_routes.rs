@@ -10,13 +10,16 @@ use chrono::Utc;
 use denkeeper_api::{
     EpisodeResource, HistoryResource, PagingResource, SeriesResource, history_event_type,
 };
-use denkeeper_db::history::{self, HistoryEntry, HistoryFilter};
+use denkeeper_db::history::{self, HistoryEntry, HistoryFilter, HistorySort, QualityRanks};
 use denkeeper_db::library::{self, EpisodeFilter};
+use denkeeper_db::profiles;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_parser::quality::Quality;
+use denkeeper_profiles::QualityProfile;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::query::{Query, SortDirection};
+use crate::api::query::{self, Query, SortDirection};
 use crate::api::series_routes::series_resources;
 
 /// Which related resources to embed (`includeSubresources`).
@@ -63,14 +66,75 @@ fn event_name(query: &Query) -> Result<Option<String>, ApiError> {
     )))
 }
 
-/// The paged history, newest first by default. Language and quality
-/// filters wait for quality profiles.
+/// Upstream's sort keys for the paged history.
+#[derive(Debug, Clone, Copy)]
+enum SortKey {
+    Date,
+    SeriesSortTitle,
+    Quality,
+}
+
+/// Upstream's `QualityProfileRankService.ComputeRanks`: each quality's
+/// entry place in its profile as a share of the last place, in
+/// millionths (a group's qualities share their entry's; a lone entry's is
+/// the whole).
+fn quality_ranks(profiles: &[QualityProfile]) -> QualityRanks {
+    const WHOLE: usize = 1_000_000;
+    let mut ranks = QualityRanks::default();
+    for profile in profiles {
+        let count = profile.items.len();
+        let last = count.saturating_sub(1).max(1);
+        for (index, item) in profile.items.iter().enumerate() {
+            let share = if count == 1 {
+                WHOLE
+            } else {
+                index * WHOLE / last
+            };
+            let rank = i32::try_from(share).unwrap_or(i32::MAX);
+            let qualities: Vec<Quality> = match item.quality {
+                Some(quality) => vec![quality],
+                None => item
+                    .items
+                    .iter()
+                    .filter_map(|member| member.quality)
+                    .collect(),
+            };
+            for quality in qualities {
+                ranks.profile_ids.push(profile.id);
+                ranks.quality_ids.push(quality.id);
+                ranks.ranks.push(rank);
+            }
+        }
+    }
+    ranks
+}
+
+/// The paged history (upstream's `GetHistory`), newest first by default:
+/// by event types, episode, download, series, languages and qualities;
+/// sorted by `date`, `series.sortTitle` or `quality` (the quality's rank
+/// in the series' profile).
 pub async fn list(
     State(api): State<ApiState>,
     RawQuery(raw): RawQuery,
 ) -> Result<Json<PagingResource<HistoryResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
     let paging = query.paging()?;
+    let (key, sort_key) = query::pick_sort(
+        query.text("sortKey"),
+        [
+            ("date", SortKey::Date),
+            ("series.sortTitle", SortKey::SeriesSortTitle),
+            ("quality", SortKey::Quality),
+        ],
+        (SortKey::Date, "date"),
+    );
+    let sort = match key {
+        SortKey::Date => HistorySort::Date,
+        SortKey::SeriesSortTitle => HistorySort::SeriesSortTitle,
+        SortKey::Quality => {
+            HistorySort::Quality(quality_ranks(&profiles::quality_profiles(&api.pool).await?))
+        }
+    };
     let direction = query.sort_direction(SortDirection::Descending);
     let mut event_types = Vec::new();
     for value in query.ints("eventType")? {
@@ -83,19 +147,22 @@ pub async fn list(
         episode_id: query.int("episodeId")?,
         download_id: query.text("downloadId").map(str::to_owned),
         series_ids: query.ints("seriesIds")?,
+        languages: query.ints("languages")?,
+        qualities: query.ints("quality")?,
     };
     let include = include(&query)?;
     let total = history::history_count(&api.pool, &filter).await?;
-    let rows = history::history(
+    let rows = history::history_sorted(
         &api.pool,
         &filter,
+        &sort,
         direction.is_ascending(),
         paging.limit(),
         paging.offset(),
     )
     .await?;
     Ok(Json(paging.resource(
-        "date",
+        sort_key,
         direction,
         total,
         resources(&api, rows, include).await?,

@@ -1,0 +1,98 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT r.id AS \"id!\", r.series_id AS \"series_id!\", r.episode_id AS \"episode_id!\",\n               r.source_title AS \"source_title!\",\n               history_quality_json(r.quality_id, r.revision_version, r.revision_real,\n                                    r.revision_is_repack) AS \"quality!\",\n               r.languages AS \"languages!\", r.date AS \"date!\",\n               r.event_type::text AS \"event_type!\", r.download_id, r.data AS \"data!\"\n        FROM (\n            SELECT h.id, h.series_id, h.episode_id, h.event_type, h.date, h.quality_id,\n                   h.revision_version, h.revision_real, h.revision_is_repack,\n                   h.source_title, h.download_id, h.languages, h.data\n            FROM history h\n            WHERE (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))\n            UNION ALL\n            SELECT e.* FROM history_archive a\n            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) e\n            WHERE (cardinality($4::int4[]) = 0 OR a.series_id = ANY($4))\n              AND ($2::int4 IS NULL\n                   OR a.series_id = (SELECT ep.series_id FROM episodes ep WHERE ep.id = $2))\n        ) r\n        JOIN series s ON s.id = r.series_id\n        LEFT JOIN unnest($7::int4[], $8::int4[], $9::int4[])\n                  AS ranked (profile_id, quality_id, rank)\n               ON ranked.profile_id = s.quality_profile_id AND ranked.quality_id = r.quality_id\n        WHERE (cardinality($1::text[]) = 0\n               OR r.event_type = ANY($1::text[]::history_event_type[]))\n          AND ($2::int4 IS NULL OR r.episode_id = $2)\n          AND ($3::text IS NULL OR r.download_id = $3)\n          AND (cardinality($5::int4[]) = 0\n               OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.languages) AS l\n                          WHERE (l ->> 'id')::int4 = ANY($5)))\n          AND (cardinality($6::int4[]) = 0 OR r.quality_id = ANY($6))\n        ORDER BY\n            CASE WHEN $10 = 'series' AND $11 THEN s.sort_title END ASC,\n            CASE WHEN $10 = 'series' AND NOT $11 THEN s.sort_title END DESC,\n            CASE WHEN $10 = 'quality' AND $11 THEN coalesce(ranked.rank, -1) END ASC,\n            CASE WHEN $10 = 'quality' AND NOT $11 THEN coalesce(ranked.rank, -1) END DESC,\n            CASE WHEN $11 THEN r.date END ASC,\n            CASE WHEN NOT $11 THEN r.date END DESC,\n            CASE WHEN $11 THEN r.id END ASC,\n            CASE WHEN NOT $11 THEN r.id END DESC\n        LIMIT $12 OFFSET $13\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "source_title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "quality!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "languages!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "date!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "event_type!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "data!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int4",
+        "Text",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "1f86b256608228a6b27c822cbac43729eb6ac339020c09ab16e3faf5847e5369"
+}

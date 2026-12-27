@@ -81,6 +81,176 @@ pub struct HistoryFilter {
     pub episode_id: Option<i32>,
     pub download_id: Option<String>,
     pub series_ids: Vec<i32>,
+    /// Language ids: a row with any of them.
+    pub languages: Vec<i32>,
+    /// Quality ids: a row of any of them.
+    pub qualities: Vec<i32>,
+}
+
+impl HistoryFilter {
+    /// Filters the ordered walks and the kept counts can't answer, so the
+    /// rows are scanned (archived ones unpacked).
+    fn scans(&self) -> bool {
+        !self.languages.is_empty() || !self.qualities.is_empty()
+    }
+}
+
+/// Each `(profile, quality)` pair's rank in that profile (upstream's
+/// `QualityProfileQualityRanks`): three columns of one table, row by row.
+/// A pair not listed ranks -1, as upstream's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QualityRanks {
+    pub profile_ids: Vec<i32>,
+    pub quality_ids: Vec<i32>,
+    pub ranks: Vec<i32>,
+}
+
+/// Upstream's sort keys for the paged history. Ties go by date, then id,
+/// in the same direction.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum HistorySort {
+    #[default]
+    Date,
+    /// `series.sortTitle`.
+    SeriesSortTitle,
+    /// The quality's rank in its series' profile.
+    Quality(QualityRanks),
+}
+
+/// [`history`] in `sort`'s order. The date's order walks the indexes
+/// as [`history`] does; another scans every matching row, archived ones
+/// unpacked, as no index holds it.
+pub async fn history_sorted(
+    pool: &PgPool,
+    filter: &HistoryFilter,
+    sort: &HistorySort,
+    oldest_first: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<HistoryEntry>, sqlx::Error> {
+    if *sort == HistorySort::Date {
+        return history(pool, filter, oldest_first, limit, offset).await;
+    }
+    scanned_page(pool, filter, sort, oldest_first, limit, offset).await
+}
+
+/// A page of every row, recent and archived, that `filter` matches, in
+/// `sort`'s order: one query over both, for the filters and sorts the
+/// ordered walks can't serve.
+async fn scanned_page(
+    pool: &PgPool,
+    filter: &HistoryFilter,
+    sort: &HistorySort,
+    oldest_first: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<HistoryEntry>, sqlx::Error> {
+    let unranked = QualityRanks::default();
+    let (key, ranks) = match sort {
+        HistorySort::Date => ("date", &unranked),
+        HistorySort::SeriesSortTitle => ("series", &unranked),
+        HistorySort::Quality(ranks) => ("quality", ranks),
+    };
+    sqlx::query_as!(
+        HistoryEntry,
+        r#"
+        SELECT r.id AS "id!", r.series_id AS "series_id!", r.episode_id AS "episode_id!",
+               r.source_title AS "source_title!",
+               history_quality_json(r.quality_id, r.revision_version, r.revision_real,
+                                    r.revision_is_repack) AS "quality!",
+               r.languages AS "languages!", r.date AS "date!",
+               r.event_type::text AS "event_type!", r.download_id, r.data AS "data!"
+        FROM (
+            SELECT h.id, h.series_id, h.episode_id, h.event_type, h.date, h.quality_id,
+                   h.revision_version, h.revision_real, h.revision_is_repack,
+                   h.source_title, h.download_id, h.languages, h.data
+            FROM history h
+            WHERE (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))
+            UNION ALL
+            SELECT e.* FROM history_archive a
+            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) e
+            WHERE (cardinality($4::int4[]) = 0 OR a.series_id = ANY($4))
+              AND ($2::int4 IS NULL
+                   OR a.series_id = (SELECT ep.series_id FROM episodes ep WHERE ep.id = $2))
+        ) r
+        JOIN series s ON s.id = r.series_id
+        LEFT JOIN unnest($7::int4[], $8::int4[], $9::int4[])
+                  AS ranked (profile_id, quality_id, rank)
+               ON ranked.profile_id = s.quality_profile_id AND ranked.quality_id = r.quality_id
+        WHERE (cardinality($1::text[]) = 0
+               OR r.event_type = ANY($1::text[]::history_event_type[]))
+          AND ($2::int4 IS NULL OR r.episode_id = $2)
+          AND ($3::text IS NULL OR r.download_id = $3)
+          AND (cardinality($5::int4[]) = 0
+               OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.languages) AS l
+                          WHERE (l ->> 'id')::int4 = ANY($5)))
+          AND (cardinality($6::int4[]) = 0 OR r.quality_id = ANY($6))
+        ORDER BY
+            CASE WHEN $10 = 'series' AND $11 THEN s.sort_title END ASC,
+            CASE WHEN $10 = 'series' AND NOT $11 THEN s.sort_title END DESC,
+            CASE WHEN $10 = 'quality' AND $11 THEN coalesce(ranked.rank, -1) END ASC,
+            CASE WHEN $10 = 'quality' AND NOT $11 THEN coalesce(ranked.rank, -1) END DESC,
+            CASE WHEN $11 THEN r.date END ASC,
+            CASE WHEN NOT $11 THEN r.date END DESC,
+            CASE WHEN $11 THEN r.id END ASC,
+            CASE WHEN NOT $11 THEN r.id END DESC
+        LIMIT $12 OFFSET $13
+        "#,
+        &filter.event_types,
+        filter.episode_id,
+        filter.download_id,
+        &filter.series_ids,
+        &filter.languages,
+        &filter.qualities,
+        &ranks.profile_ids,
+        &ranks.quality_ids,
+        &ranks.ranks,
+        key,
+        oldest_first,
+        limit,
+        offset,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// How many rows, recent and archived, `filter` matches, scanning them
+/// as [`scanned_page`] does.
+async fn scanned_count(pool: &PgPool, filter: &HistoryFilter) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT count(*) AS "count!"
+        FROM (
+            SELECT h.id, h.series_id, h.episode_id, h.event_type, h.date, h.quality_id,
+                   h.revision_version, h.revision_real, h.revision_is_repack,
+                   h.source_title, h.download_id, h.languages, h.data
+            FROM history h
+            WHERE (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))
+            UNION ALL
+            SELECT e.* FROM history_archive a
+            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) e
+            WHERE (cardinality($4::int4[]) = 0 OR a.series_id = ANY($4))
+              AND ($2::int4 IS NULL
+                   OR a.series_id = (SELECT ep.series_id FROM episodes ep WHERE ep.id = $2))
+        ) r
+        WHERE (cardinality($1::text[]) = 0
+               OR r.event_type = ANY($1::text[]::history_event_type[]))
+          AND ($2::int4 IS NULL OR r.episode_id = $2)
+          AND ($3::text IS NULL OR r.download_id = $3)
+          AND (cardinality($5::int4[]) = 0
+               OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.languages) AS l
+                          WHERE (l ->> 'id')::int4 = ANY($5)))
+          AND (cardinality($6::int4[]) = 0 OR r.quality_id = ANY($6))
+        "#,
+        &filter.event_types,
+        filter.episode_id,
+        filter.download_id,
+        &filter.series_ids,
+        &filter.languages,
+        &filter.qualities,
+    )
+    .fetch_one(pool)
+    .await
 }
 
 /// A page of rows, newest first unless `oldest_first`, from recent history
@@ -91,7 +261,8 @@ pub struct HistoryFilter {
 /// recent rows at or before it (grabs of tracked downloads are never
 /// archived) come after, merged. The archive is unpacked only for a page
 /// that reaches past the rows after the boundary (newest first) or starts
-/// before them (oldest first).
+/// before them (oldest first). A language or quality filter scans the
+/// rows instead.
 pub async fn history(
     pool: &PgPool,
     filter: &HistoryFilter,
@@ -99,6 +270,17 @@ pub async fn history(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<HistoryEntry>, sqlx::Error> {
+    if filter.scans() {
+        return scanned_page(
+            pool,
+            filter,
+            &HistorySort::Date,
+            oldest_first,
+            limit,
+            offset,
+        )
+        .await;
+    }
     let boundary = archive_boundary(pool).await?;
     if oldest_first {
         let archived = archive_count(pool, filter, boundary).await?;
@@ -384,8 +566,12 @@ async fn page_years(
 
 /// How many rows `filter` matches, recent and archived. With no filter
 /// but event types, the counts the database keeps per event type answer
-/// it (`history_counts`, migrations 18 and 24).
+/// it (`history_counts`, migrations 18 and 24); a language or quality
+/// filter scans the rows.
 pub async fn history_count(pool: &PgPool, filter: &HistoryFilter) -> Result<i64, sqlx::Error> {
+    if filter.scans() {
+        return scanned_count(pool, filter).await;
+    }
     if only_event_types(filter) {
         return sqlx::query_scalar!(
             r#"

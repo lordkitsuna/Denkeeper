@@ -3,6 +3,7 @@
 mod history_entry;
 
 pub use history_entry::{
-    HistoryEntry, HistoryFilter, LatestEvent, NewHistory, archive_history, grabbed_history,
-    history, history_count, history_entry, history_since, latest_events, latest_events_for,
+    HistoryEntry, HistoryFilter, HistorySort, LatestEvent, NewHistory, QualityRanks,
+    archive_history, grabbed_history, history, history_count, history_entry, history_since,
+    history_sorted, latest_events, latest_events_for,
 };

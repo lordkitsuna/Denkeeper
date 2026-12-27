@@ -7843,6 +7843,136 @@ async fn history_keeps_a_quality_model_whole(pool: PgPool) {
     assert_eq!(read[0].event_type, "grabbed");
 }
 
+/// Grabs of the show and of a second series, for the paged history's
+/// filters and sorts: `A` (SDTV, English) and `B` (Bluray-1080p, French)
+/// of the show, then `C` (HDTV-720p, English) of "Another Show", which
+/// sorts first by title. Returns the second series' id.
+async fn history_of_two_series(pool: &PgPool, show: &Library) -> i32 {
+    let mut connection = pool.acquire().await.unwrap();
+    let other = library::insert_series(
+        &mut connection,
+        &NewSeries {
+            title: "Another Show".to_owned(),
+            sort_title: "another show".to_owned(),
+            clean_title: "anothershow".to_owned(),
+            title_slug: "another-show".to_owned(),
+            path: "/tv/Another Show".to_owned(),
+            metadata_provider: MetadataProvider::Tmdb,
+            series_type: SeriesType::Standard,
+            quality_profile_id: 1,
+            monitored: true,
+            season_folder: true,
+        },
+    )
+    .await
+    .unwrap();
+    let episode = library::NewEpisode::default();
+    let other_episode = library::insert_episode(&mut connection, other, &episode)
+        .await
+        .unwrap();
+    let rows = [
+        (show.series, show.first, "A", 1, 1, "English"),
+        (show.series, show.first, "B", 7, 2, "French"),
+        (other, other_episode, "C", 4, 1, "English"),
+    ];
+    for (series_id, episode_id, title, quality, language, name) in rows {
+        denkeeper_db::history::NewHistory {
+            series_id,
+            episode_ids: vec![episode_id],
+            source_title: title.to_owned(),
+            quality: json!({"quality": {"id": quality}, "revision": {"version": 1, "real": 0}}),
+            languages: json!([{"id": language, "name": name}]),
+            event_type: "grabbed",
+            download_id: None,
+            data: json!({}),
+        }
+        .insert(&mut connection)
+        .await
+        .unwrap();
+    }
+    other
+}
+
+/// The paged history's titles, in order, after checking the page against
+/// the spec.
+async fn history_titles(app: &Router, spec: &Spec, query: &str) -> (Vec<String>, Value) {
+    let reply = send(app, "GET", &format!("/api/v5/history?{query}"), None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{query}: {}", reply.body);
+    spec.check("get", "/api/v5/history", reply.status, &reply.body);
+    let titles = reply.body["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| record["sourceTitle"].as_str().unwrap().to_owned())
+        .collect();
+    (titles, reply.body)
+}
+
+/// Upstream's `GetHistory`: `languages` and `quality` filter the paged
+/// history (any of each), and `sortKey` sorts it by `date`,
+/// `series.sortTitle` or `quality` (the quality's rank in the series'
+/// profile).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn paged_history_filters_by_language_and_quality_and_sorts(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    history_of_two_series(&pool, &show).await;
+    let app = app(pool.clone());
+
+    let (titles, body) = history_titles(&app, &spec, "").await;
+    assert_eq!(titles, ["C", "B", "A"], "newest first");
+    assert_eq!(body["sortKey"], "date");
+    assert_eq!(body["totalRecords"], 3);
+
+    let (titles, body) = history_titles(&app, &spec, "languages=2").await;
+    assert_eq!(titles, ["B"], "French only");
+    assert_eq!(body["totalRecords"], 1);
+    let (titles, body) = history_titles(&app, &spec, "quality=1&quality=4").await;
+    assert_eq!(titles, ["C", "A"], "SDTV or HDTV-720p");
+    assert_eq!(body["totalRecords"], 2);
+    let (titles, _) = history_titles(&app, &spec, "languages=1&quality=4,7").await;
+    assert_eq!(titles, ["C"], "English and HDTV-720p or Bluray-1080p");
+    let (titles, body) = history_titles(
+        &app,
+        &spec,
+        "languages=1&sortDirection=ascending&pageSize=1&page=2",
+    )
+    .await;
+    assert_eq!(titles, ["C"], "the second English row, oldest first");
+    assert_eq!(body["totalRecords"], 2);
+
+    let (titles, body) =
+        history_titles(&app, &spec, "sortKey=quality&sortDirection=descending").await;
+    assert_eq!(titles, ["B", "C", "A"], "best quality in the profile first");
+    assert_eq!(body["sortKey"], "quality");
+    let (titles, _) = history_titles(&app, &spec, "sortKey=QUALITY&sortDirection=ascending").await;
+    assert_eq!(titles, ["A", "C", "B"], "the key's case is ignored");
+    let (titles, body) = history_titles(
+        &app,
+        &spec,
+        "sortKey=quality&sortDirection=descending&pageSize=2&page=2",
+    )
+    .await;
+    assert_eq!(titles, ["A"], "the sorted rows page");
+    assert_eq!(body["totalRecords"], 3);
+
+    let (titles, body) = history_titles(
+        &app,
+        &spec,
+        "sortKey=series.sortTitle&sortDirection=ascending",
+    )
+    .await;
+    assert_eq!(
+        titles,
+        ["C", "A", "B"],
+        "another show first, then the show's rows by date"
+    );
+    assert_eq!(body["sortKey"], "series.sortTitle");
+    let (titles, body) = history_titles(&app, &spec, "sortKey=unknown").await;
+    assert_eq!(titles, ["C", "B", "A"], "an unknown key sorts by date");
+    assert_eq!(body["sortKey"], "date");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_poll_stores_client_folders_for_the_health_checks(pool: PgPool) {
     library_with_show(&pool).await;
