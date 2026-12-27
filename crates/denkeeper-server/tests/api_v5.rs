@@ -9045,6 +9045,89 @@ async fn held_releases_go_when_due_without_an_rss_sync(pool: PgPool) {
     assert!(pending_rows(&pool).await.is_empty());
 }
 
+/// `torznab_item` published `minutes_ago`, its torrent file at the fake
+/// indexer's `/download/{guid}.torrent`.
+fn fresh_torrent_item(
+    fake: &indexer_support::FakeIndexer,
+    guid: &str,
+    title: &str,
+    minutes_ago: i64,
+) -> String {
+    let published = (chrono::Utc::now() - chrono::Duration::minutes(minutes_ago)).to_rfc2822();
+    torznab_item(guid, title, 9)
+        .replace("Sat, 14 Mar 2015 17:10:42 -0400", &published)
+        .replace(
+            "http://example.invalid",
+            &format!("{}/download", fake.base_url()),
+        )
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_held_release_stays_while_its_indexer_fails_and_goes_once_gone(pool: PgPool) {
+    // Upstream's `ProcessDecisionInternal`: only a torrent the indexer
+    // answers 404 or 410 for rejects the release
+    // (`ReleaseUnavailableException`); any other failure skips it, and a
+    // held release stays held.
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let mut delayed = delay_profile(&[], 0);
+    delayed["torrentDelay"] = json!(60);
+    let saved = send(&app, "PUT", "/api/v5/delayprofile/1", Some(delayed)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let title = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    let item = fresh_torrent_item(&fake, "web", title, 5);
+    fake.with(|state| state.feed = torznab_feed(&[item]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let held = [(title.to_owned(), "delay".to_owned())];
+    assert_eq!(pending_rows(&pool).await, held, "held for the delay");
+    sqlx::query("UPDATE pending_releases SET publish_date = publish_date - interval '2 hours',
+                 release = jsonb_set(release, '{publishDate}', to_jsonb(publish_date - interval '2 hours'))")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Due, but the indexer answers 503: tried, neither grabbed nor held
+    // anew, and the held row stays for the next pass.
+    fake.with(|state| state.download_status = Some(503));
+    let message = denkeeper_server::search::rss_sync::process_pending_releases(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("Pending releases: 1, grabbed: 0, still pending: 0"),
+        "the grab was tried and skipped"
+    );
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "nothing reached the client"
+    );
+    assert_eq!(
+        pending_rows(&pool).await,
+        held,
+        "a failed fetch keeps the release held"
+    );
+
+    // The indexer no longer has the torrent (404): the held release goes.
+    fake.with(|state| state.download_status = None);
+    let message = denkeeper_server::search::rss_sync::process_pending_releases(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("Pending releases: 1, grabbed: 0, still pending: 0"),
+        "the grab was tried again"
+    );
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "nothing reached the client"
+    );
+    assert!(
+        pending_rows(&pool).await.is_empty(),
+        "a release the indexer no longer has isn't held"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_best_quality_on_the_preferred_protocol_skips_the_delay(pool: PgPool) {
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;

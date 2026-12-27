@@ -310,9 +310,9 @@ pub async fn grab_release(
     };
     match grab(&api.pool, &grab_request).await {
         Ok(_) => Ok(Json(request)),
-        Err(GrabError::Release(message)) => Err(ApiError::Conflict(format!(
-            "Getting release from indexer failed: {message}"
-        ))),
+        Err(GrabError::Release(message) | GrabError::Gone(message)) => Err(ApiError::Conflict(
+            format!("Getting release from indexer failed: {message}"),
+        )),
         Err(GrabError::Client(message)) => Err(ApiError::Unavailable(message)),
         Err(GrabError::Planned) => Err(ApiError::Conflict(GrabError::Planned.to_string())),
         Err(GrabError::Database(error)) => Err(error.into()),

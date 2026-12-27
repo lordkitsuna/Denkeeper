@@ -34,7 +34,8 @@ pub struct MovieProcessed {
     /// alone (D186).
     pub grabbed_guids: HashSet<String>,
     pub grabbed: usize,
-    /// Approved but not grabbed: a client failed or the release was gone.
+    /// Approved but not grabbed: a client failed, or the release was gone
+    /// or couldn't be fetched.
     pub failed: usize,
     /// Held as pending releases (delayed, or no client took them).
     pub pending: usize,
@@ -45,8 +46,9 @@ pub struct MovieProcessed {
 /// Temporarily rejected releases are held, the first for a movie as
 /// `delay`, later ones as `fallback`; once a protocol's client failed, the
 /// rest of it are held as `downloadClientUnavailable`. After an RSS sync,
-/// held releases now rejected go. `download_client_id` sends grabs to that
-/// client (a push's choice).
+/// held releases now rejected go, as do those the indexer no longer has
+/// (404 or 410); one that couldn't be fetched otherwise stays held.
+/// `download_client_id` sends grabs to that client (a push's choice).
 ///
 /// # Errors
 /// A database error while recording a grab or holding a release.
@@ -138,10 +140,16 @@ pub async fn process_movie_decisions(
                     drop_grabbed(pool, judge, &quality).await?;
                 }
             }
-            Err(GrabError::Release(message)) => {
+            Err(GrabError::Gone(message)) => {
                 tracing::warn!(%title, %message, "release not available");
                 processed.failed += 1;
                 rejected.push(decision);
+            }
+            Err(GrabError::Release(message)) => {
+                // Radarr's `Skipped`: neither held nor rejected, so a held
+                // release stays for the next pass.
+                tracing::warn!(%title, %message, "couldn't get the release from the indexer");
+                processed.failed += 1;
             }
             Err(GrabError::Client(message)) => {
                 tracing::warn!(%title, %message, "no download client took the release");

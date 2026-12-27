@@ -6,6 +6,7 @@ mod deluge;
 mod download_client;
 mod download_client_error;
 mod download_client_item;
+mod fetch_error;
 mod implementation;
 mod movie_settings;
 mod music_settings;
@@ -32,6 +33,7 @@ pub use transmission::Transmission;
 pub use download_client::{AddRequest, DownloadClient, DownloadSource, RemoveData, SeedGoal};
 pub use download_client_error::DownloadClientError;
 pub use download_client_item::{ClientFolders, DownloadClientItem, DownloadItemStatus};
+pub use fetch_error::FetchError;
 pub use implementation::{DownloadProtocol, Implementation, find_implementation, implementations};
 pub use movie_settings::{
     LIBRARY_SETTINGS, SERIES_ONLY_SETTINGS, is_library_setting, movie_failures, series_settings,

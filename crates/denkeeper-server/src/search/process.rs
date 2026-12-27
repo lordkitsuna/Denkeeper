@@ -20,7 +20,8 @@ pub struct Processed {
     /// Episode ids grabbed, all releases together.
     pub grabbed_episodes: HashSet<i32>,
     pub grabbed: usize,
-    /// Approved but not grabbed: a client failed or the release was gone.
+    /// Approved but not grabbed: a client failed, or the release was gone
+    /// or couldn't be fetched.
     pub failed: usize,
     /// Held as pending releases (delayed, or no client took them).
     pub pending: usize,
@@ -136,8 +137,10 @@ impl<'a> Run<'a> {
 /// rejected releases (the delay) are held; the first for its episodes as
 /// `delay`, later ones as `fallback`. In a season search a single whose
 /// episodes a held pack covers is neither grabbed nor held. After an RSS
-/// sync, held releases now rejected go. `download_client_id` sends grabs
-/// to that client (a pushed release's choice); `None` picks one as usual.
+/// sync, held releases now rejected go, as do those the indexer no longer
+/// has (404 or 410); one that couldn't be fetched otherwise stays held.
+/// `download_client_id` sends grabs to that client (a pushed release's
+/// choice); `None` picks one as usual.
 ///
 /// # Errors
 /// A database error while recording a grab or holding a release.
@@ -218,10 +221,16 @@ pub async fn process_decisions(
                 }
                 run.took(decision);
             }
-            Err(GrabError::Release(message)) => {
+            Err(GrabError::Gone(message)) => {
                 tracing::warn!(%title, %message, "release not available");
                 processed.failed += 1;
                 rejected.push(decision);
+            }
+            Err(GrabError::Release(message)) => {
+                // Upstream's `Skipped`: neither held nor rejected, so a held
+                // release stays for the next pass.
+                tracing::warn!(%title, %message, "couldn't get the release from the indexer");
+                processed.failed += 1;
             }
             Err(GrabError::Client(message)) => {
                 tracing::warn!(%title, %message, "no download client took the release");

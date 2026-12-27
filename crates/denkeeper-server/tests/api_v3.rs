@@ -7981,6 +7981,153 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     assert_eq!(unknown.body["message"], "Movie with ID 999 does not exist");
 }
 
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_held_movie_release_stays_while_its_indexer_fails_and_goes_once_gone(pool: PgPool) {
+    // Radarr's `ProcessDecisionInternal`: only an NZB the indexer answers
+    // 404 or 410 for rejects the release (`ReleaseUnavailableException`);
+    // any other failure skips it, and a held release stays held.
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let fake = indexer_support::FakeIndexer::start().await;
+    fake.with(|state| state.caps = MOVIE_CAPS.to_owned());
+    let settings = json!({"baseUrl": fake.base_url(), "apiPath": "/api", "apiKey": "movie-key",
+                          "categories": [2000]});
+    denkeeper_db::indexers::insert_indexer(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::indexers::IndexerDefinition {
+            name: "Usenet films".to_owned(),
+            implementation: "Newznab".to_owned(),
+            config_contract: "NewznabSettings".to_owned(),
+            settings: settings.as_object().unwrap().clone(),
+            enable_rss: true,
+            enable_automatic_search: true,
+            enable_interactive_search: true,
+            protocol: "usenet".to_owned(),
+            priority: 25,
+            season_search_maximum_single_episode_age: 0,
+            download_client_id: None,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Film drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    // No free space check on the test's disk for a 10 GiB release.
+    let mut media = send(&app, "GET", "/api/v3/config/mediamanagement", None)
+        .await
+        .body;
+    media["skipFreeSpaceCheckWhenImporting"] = json!(true);
+    let saved = send(&app, "PUT", "/api/v3/config/mediamanagement/1", Some(media)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    sqlx::query("UPDATE movie_delay_profiles SET usenet_delay = 60")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let title = "Possible.Heist.2021.1080p.BluRay.x264-PUSH";
+    let pushed = json!({"title": title,
+                        "downloadUrl": format!("{}/download/held.nzb", fake.base_url()),
+                        "protocol": "usenet", "publishDate": chrono::Utc::now().to_rfc3339(),
+                        "indexer": "Usenet films", "size": 10_737_418_240_i64});
+    let held = send(&app, "POST", "/api/v3/release/push", Some(pushed)).await;
+    assert_eq!(held.status, StatusCode::OK, "{}", held.body);
+    assert_eq!(held.body[0]["temporarilyRejected"], true, "{}", held.body);
+    let held_reasons = || async {
+        sqlx::query_scalar::<_, String>("SELECT reason FROM movie_pending_releases")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(held_reasons().await, ["delay"], "held for the delay");
+    let sent = nzb_folder.path().join(format!("{title}.nzb"));
+
+    // Due, but the indexer answers 503: tried, neither grabbed nor held
+    // anew, and the held row stays for the next pass.
+    sqlx::query("UPDATE movie_delay_profiles SET usenet_delay = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    fake.with(|state| state.download_status = Some(503));
+    let message = denkeeper_server::search::rss_sync::process_pending_releases(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("Pending releases: 1, grabbed: 0, still pending: 0"),
+        "the grab was tried and skipped"
+    );
+    assert!(!sent.exists(), "nothing reached the client");
+    assert_eq!(
+        held_reasons().await,
+        ["delay"],
+        "a failed fetch keeps the release held"
+    );
+
+    // The indexer no longer has the NZB (404): the held release goes.
+    fake.with(|state| state.download_status = None);
+    let message = denkeeper_server::search::rss_sync::process_pending_releases(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("Pending releases: 1, grabbed: 0, still pending: 0"),
+        "the grab was tried again"
+    );
+    assert!(!sent.exists(), "nothing reached the client");
+    assert!(
+        held_reasons().await.is_empty(),
+        "a release the indexer no longer has isn't held"
+    );
+}
+
 /// A command as the worker hands it to a handler.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn radarrs_system_routes_read_the_shared_state(pool: PgPool) {

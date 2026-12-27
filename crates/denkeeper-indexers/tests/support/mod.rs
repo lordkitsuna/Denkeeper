@@ -24,8 +24,11 @@ pub struct FakeState {
     pub requests: Vec<String>,
     /// A status to answer everything with instead.
     pub status: Option<u16>,
-    /// Torrent files served under `/download/{name}`.
+    /// Torrent files served under `/download/{name}`; any other name
+    /// answers 404.
     pub files: Vec<(String, Vec<u8>)>,
+    /// A status to answer every `/download/{name}` with instead.
+    pub download_status: Option<u16>,
 }
 
 pub struct FakeIndexer {
@@ -73,6 +76,10 @@ async fn download(
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Response {
     let state = state.lock().expect("fake state");
+    if let Some(status) = state.download_status {
+        let status = StatusCode::from_u16(status).expect("a status");
+        return (status, "unavailable").into_response();
+    }
     match state.files.iter().find(|(file, _)| *file == name) {
         Some((_, bytes)) => (
             [("content-type", "application/x-bittorrent")],

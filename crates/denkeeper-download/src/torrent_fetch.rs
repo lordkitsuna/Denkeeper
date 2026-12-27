@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use crate::DownloadSource;
+use crate::FetchError;
 
 /// How many redirects a torrent download may follow.
 const MAX_REDIRECTS: usize = 5;
@@ -36,10 +37,11 @@ fn http_client() -> Result<reqwest::Client, String> {
 }
 
 /// Downloads `url`, following redirects by hand: one that leads to a magnet
-/// link gives the magnet, as upstream. The error text never holds the URL,
-/// which carries the indexer's key.
-pub async fn fetch_torrent(url: &str) -> Result<DownloadSource, String> {
-    let http = http_client()?;
+/// link gives the magnet, as upstream. A 404 or 410 is
+/// [`FetchError::Gone`]; the error text never holds the URL, which carries
+/// the indexer's key.
+pub async fn fetch_torrent(url: &str) -> Result<DownloadSource, FetchError> {
+    let http = http_client().map_err(FetchError::Failed)?;
     let mut url = url.to_owned();
     for _ in 0..MAX_REDIRECTS {
         let response = http
@@ -47,7 +49,7 @@ pub async fn fetch_torrent(url: &str) -> Result<DownloadSource, String> {
             .header(reqwest::header::ACCEPT, "application/x-bittorrent")
             .send()
             .await
-            .map_err(|error| error.without_url().to_string())?;
+            .map_err(|error| FetchError::Failed(error.without_url().to_string()))?;
         let status = response.status();
         if status.is_redirection() {
             let location = response
@@ -55,36 +57,39 @@ pub async fn fetch_torrent(url: &str) -> Result<DownloadSource, String> {
                 .get(reqwest::header::LOCATION)
                 .and_then(|value| value.to_str().ok())
                 .ok_or_else(|| {
-                    "Remote website tried to redirect without providing a location.".to_owned()
+                    FetchError::Failed(
+                        "Remote website tried to redirect without providing a location.".to_owned(),
+                    )
                 })?;
             if location.starts_with("magnet:") {
                 return Ok(DownloadSource::Magnet(location.to_owned()));
             }
             url = reqwest::Url::parse(&url)
                 .and_then(|base| base.join(location))
-                .map_err(|error| error.to_string())?
+                .map_err(|error| FetchError::Failed(error.to_string()))?
                 .to_string();
             continue;
         }
         if !status.is_success() {
-            return Err(format!(
-                "Downloading torrent failed: HTTP {}",
-                status.as_u16()
-            ));
+            return Err(FetchError::from_status("torrent", status.as_u16()));
         }
         let mut response = response;
         let mut bytes = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|error| error.without_url().to_string())?
+            .map_err(|error| FetchError::Failed(error.without_url().to_string()))?
         {
             if bytes.len() + chunk.len() > MAX_TORRENT_BYTES {
-                return Err("Downloading torrent failed: the file is too large".to_owned());
+                return Err(FetchError::Failed(
+                    "Downloading torrent failed: the file is too large".to_owned(),
+                ));
             }
             bytes.extend_from_slice(&chunk);
         }
         return Ok(DownloadSource::TorrentFile(bytes));
     }
-    Err("Downloading torrent failed: too many redirects".to_owned())
+    Err(FetchError::Failed(
+        "Downloading torrent failed: too many redirects".to_owned(),
+    ))
 }

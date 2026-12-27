@@ -14,8 +14,8 @@ use denkeeper_db::indexers;
 use denkeeper_db::library;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{
-    AddRequest, DownloadSource, SeedGoal, fetch_nzb, fetch_torrent, file_names_from_torrent,
-    info_hash_from_magnet, info_hash_from_torrent, validate_nzb,
+    AddRequest, DownloadSource, FetchError, SeedGoal, fetch_nzb, fetch_torrent,
+    file_names_from_torrent, info_hash_from_magnet, info_hash_from_torrent, validate_nzb,
 };
 use denkeeper_indexers::{Indexer, NewznabSettings, ReleaseInfo};
 use denkeeper_parser::language::Language;
@@ -81,9 +81,15 @@ fn last_used() -> &'static Mutex<HashMap<String, i32>> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum GrabError {
-    /// Fetching the release failed (upstream's `ReleaseDownloadException`, 409).
+    /// Fetching the release failed (upstream's `ReleaseDownloadException`, 409):
+    /// the indexer may still have it.
     #[error("Getting release from indexer failed: {0}")]
     Release(String),
+    /// The indexer no longer has the release: its torrent or NZB answered
+    /// 404 or 410 (upstream's `ReleaseUnavailableException`, 409). Of the
+    /// fetch failures, only this one drops a held release.
+    #[error("Getting release from indexer failed: {0}")]
+    Gone(String),
     /// No client to send it to, or every client refused it.
     #[error("{0}")]
     Client(String),
@@ -211,7 +217,7 @@ pub(crate) async fn release_source(
             .as_deref()
             .filter(|url| !url.trim().is_empty())
             .ok_or_else(|| GrabError::Release("the release has no download URL".to_owned()))?;
-        let data = fetch_nzb(url).await.map_err(GrabError::Release)?;
+        let data = fetch_nzb(url).await.map_err(fetch_failure)?;
         validate_nzb(&file_name, &data).map_err(GrabError::Release)?;
         return Ok((DownloadSource::Nzb(data), String::new(), file_name));
     }
@@ -610,7 +616,7 @@ async fn fetch_source(
             Err(error) if magnet.is_some() => {
                 tracing::debug!(%error, "torrent file unavailable; using the magnet");
             }
-            Err(error) => return Err(GrabError::Release(error)),
+            Err(error) => return Err(fetch_failure(error)),
         }
     }
     if let Some(magnet) = magnet {
@@ -621,7 +627,15 @@ async fn fetch_source(
             "the release has no download URL".to_owned(),
         ));
     };
-    fetch_torrent(url).await.map_err(GrabError::Release)
+    fetch_torrent(url).await.map_err(fetch_failure)
+}
+
+/// A failed fetch as a grab's failure: gone for good, or perhaps not.
+fn fetch_failure(error: FetchError) -> GrabError {
+    match error {
+        FetchError::Gone(message) => GrabError::Gone(message),
+        FetchError::Failed(message) => GrabError::Release(message),
+    }
 }
 
 /// The tracked download and the history rows, together.

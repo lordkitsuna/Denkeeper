@@ -199,7 +199,7 @@ pub async fn grab(
     };
     match grab_movie(&api.pool, &grab_request).await {
         Ok(_) => Ok(Json(posted)),
-        Err(GrabError::Release(message)) => {
+        Err(GrabError::Release(message) | GrabError::Gone(message)) => {
             tracing::error!(%message, "getting release from indexer failed");
             Err(ApiError::Conflict(
                 "Getting release from indexer failed".to_owned(),

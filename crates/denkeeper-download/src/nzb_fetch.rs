@@ -3,9 +3,12 @@
 
 use std::time::Duration;
 
-/// Downloads `url` (redirects followed). The error text never holds the
-/// URL, which carries the indexer's key.
-pub async fn fetch_nzb(url: &str) -> Result<Vec<u8>, String> {
+use crate::FetchError;
+
+/// Downloads `url` (redirects followed). A 404 or 410 is
+/// [`FetchError::Gone`]; the error text never holds the URL, which carries
+/// the indexer's key.
+pub async fn fetch_nzb(url: &str) -> Result<Vec<u8>, FetchError> {
     crate::transmission::install_ring_provider();
     let http = reqwest::Client::builder()
         .proxy(denkeeper_http::proxy())
@@ -13,20 +16,20 @@ pub async fn fetch_nzb(url: &str) -> Result<Vec<u8>, String> {
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| FetchError::Failed(error.to_string()))?;
     let response = http
         .get(url)
         .send()
         .await
-        .map_err(|error| error.without_url().to_string())?;
+        .map_err(|error| FetchError::Failed(error.without_url().to_string()))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("Downloading nzb failed: HTTP {}", status.as_u16()));
+        return Err(FetchError::from_status("nzb", status.as_u16()));
     }
     Ok(response
         .bytes()
         .await
-        .map_err(|error| error.without_url().to_string())?
+        .map_err(|error| FetchError::Failed(error.without_url().to_string()))?
         .to_vec())
 }
 
