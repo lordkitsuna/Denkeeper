@@ -21,6 +21,7 @@ use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
+use denkeeper_test_support::http::send;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -412,47 +413,6 @@ fn app_with(pool: PgPool, musicbrainz: Option<Arc<MusicBrainzClient>>) -> Router
         .with_stub_commands(&["MoveArtist"])
         .with_musicbrainz(musicbrainz)
         .router()
-}
-
-struct Reply {
-    status: StatusCode,
-    location: Option<String>,
-    body: Value,
-}
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Reply {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("X-Api-Key", KEY);
-    let body = match body {
-        Some(json) => {
-            request = request.header(header::CONTENT_TYPE, "application/json");
-            Body::from(json.to_string())
-        }
-        None => Body::empty(),
-    };
-    let response = app
-        .clone()
-        .oneshot(request.body(body).unwrap())
-        .await
-        .unwrap();
-    let status = response.status();
-    let location = response
-        .headers()
-        .get(header::LOCATION)
-        .map(|value| value.to_str().unwrap().to_owned());
-    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
-    let body = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap()
-    };
-    Reply {
-        status,
-        location,
-        body,
-    }
 }
 
 fn names(body: &Value) -> Vec<&str> {

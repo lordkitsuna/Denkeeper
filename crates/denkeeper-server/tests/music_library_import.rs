@@ -7,7 +7,7 @@
 //! Run: DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test music_library_import
 #![cfg(feature = "db-tests")]
 // Unwrapping is fine in tests; clippy's in-test allowance doesn't reach
-// the shared fake MusicBrainz.
+// helper functions.
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};

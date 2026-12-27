@@ -5,7 +5,6 @@
 // Test code, which STYLE.md exempts from `expect` over `unwrap`.
 #![allow(clippy::unwrap_used)]
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,11 +27,10 @@ use denkeeper_server::credentials::{self, InitialUser};
 use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::ui::ui_state::UiState;
 use denkeeper_test_support::app::TestApp;
+use denkeeper_test_support::page::{Call, PASSWORD, REMOTE, Reply, send, sign_in};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-const PASSWORD: &str = "correct horse battery";
-const REMOTE: &str = "203.0.113.7:50000";
 const LOCAL: &str = "192.168.1.20:50000";
 
 fn app(pool: &PgPool, url_base: &str) -> Router {
@@ -140,124 +138,6 @@ async fn setup(pool: &PgPool) {
         },
         "a fresh database gets the default account"
     );
-}
-
-struct Reply {
-    status: StatusCode,
-    location: Option<String>,
-    set_cookie: Vec<String>,
-    body: String,
-}
-
-struct Call<'a> {
-    method: &'a str,
-    uri: &'a str,
-    peer: &'a str,
-    /// The `Host` header.
-    host: &'a str,
-    cookie: Option<&'a str>,
-    origin: Option<&'a str>,
-    form: Option<&'a str>,
-    /// Other headers (`Sec-Fetch-Site`, `Referer`).
-    headers: &'a [(&'static str, &'a str)],
-}
-
-impl<'a> Call<'a> {
-    fn get(uri: &'a str) -> Self {
-        Self {
-            method: "GET",
-            uri,
-            peer: REMOTE,
-            host: "sonarr.test",
-            cookie: None,
-            origin: None,
-            form: None,
-            headers: &[],
-        }
-    }
-
-    fn post(uri: &'a str, form: &'a str) -> Self {
-        Self {
-            method: "POST",
-            uri,
-            peer: REMOTE,
-            host: "sonarr.test",
-            cookie: None,
-            origin: Some("http://sonarr.test"),
-            form: Some(form),
-            headers: &[],
-        }
-    }
-}
-
-async fn send(app: &Router, call: Call<'_>) -> Reply {
-    let mut request = Request::builder()
-        .method(call.method)
-        .uri(call.uri)
-        .header(header::HOST, call.host);
-    if let Some(cookie) = call.cookie {
-        request = request.header(header::COOKIE, cookie);
-    }
-    if let Some(origin) = call.origin {
-        request = request.header(header::ORIGIN, origin);
-    }
-    for (name, value) in call.headers {
-        request = request.header(*name, *value);
-    }
-    let body = match call.form {
-        Some(form) => {
-            request = request.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-            Body::from(form.to_owned())
-        }
-        None => Body::empty(),
-    };
-    let mut request = request.body(body).unwrap();
-    let peer: SocketAddr = call.peer.parse().unwrap();
-    request
-        .extensions_mut()
-        .insert(ConnectInfo(Peer::Tcp(peer)));
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let location = response
-        .headers()
-        .get(header::LOCATION)
-        .map(|value| value.to_str().unwrap().to_owned());
-    let set_cookie = response
-        .headers()
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .map(|value| value.to_str().unwrap().to_owned())
-        .collect();
-    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
-    Reply {
-        status,
-        location,
-        set_cookie,
-        body: String::from_utf8(bytes.to_vec()).unwrap(),
-    }
-}
-
-/// Signs in and returns the `name=value` cookie.
-async fn sign_in(app: &Router, remember: bool) -> String {
-    let form = format!(
-        "username=Denkeeper&password={}&returnUrl=%2Fseries{}",
-        PASSWORD.replace(' ', "+"),
-        if remember { "&rememberMe=on" } else { "" }
-    );
-    let reply = send(app, Call::post("/login", &form)).await;
-    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
-    assert_eq!(
-        reply.location.as_deref(),
-        Some("/series"),
-        "back where it was going"
-    );
-    let cookie = &reply.set_cookie[0];
-    assert!(
-        cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"),
-        "{cookie}"
-    );
-    assert_eq!(cookie.contains("Max-Age=604800"), remember, "{cookie}");
-    cookie.split(';').next().unwrap().to_owned()
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

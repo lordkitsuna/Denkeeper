@@ -6,31 +6,24 @@
 //! Run: DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test music_albums_view
 #![cfg(feature = "db-tests")]
 // Unwrapping is fine in tests; clippy's in-test allowance doesn't reach
-// the shared fake MusicBrainz.
+// helper functions.
 #![allow(clippy::unwrap_used)]
 
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{self, Body};
-use axum::extract::ConnectInfo;
-use axum::http::{Request, StatusCode, header};
+use axum::http::StatusCode;
 use denkeeper_db::Secret;
 use denkeeper_db::music::{self, ArtistMetadataInput, NewArtist};
 use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::{AlbumRefreshOutcome, refresh_album, refresh_artist};
-use denkeeper_server::client_info::Peer;
 use denkeeper_server::credentials;
 use denkeeper_server::music_artists::AlbumDeleteNotices;
 use denkeeper_test_support::app::TestApp;
+use denkeeper_test_support::page::{Call, PASSWORD, send};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tower::ServiceExt;
-
-const PASSWORD: &str = "correct horse battery";
-const PEER: &str = "203.0.113.7:50000";
 
 /// Made-up MusicBrainz ids; nothing here is MusicBrainz's data.
 const ALPHA: &str = "11111111-2222-3333-4444-555555555555";
@@ -55,56 +48,6 @@ fn app(pool: &PgPool) -> Router {
         .router()
 }
 
-struct Reply {
-    status: StatusCode,
-    set_cookie: Vec<String>,
-    body: String,
-}
-
-async fn send(
-    app: &Router,
-    method: &str,
-    uri: &str,
-    cookie: Option<&str>,
-    form: Option<&str>,
-) -> Reply {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(header::HOST, "sonarr.test");
-    if let Some(cookie) = cookie {
-        request = request.header(header::COOKIE, cookie);
-    }
-    let body = match form {
-        Some(form) => {
-            request = request
-                .header(header::ORIGIN, "http://sonarr.test")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-            Body::from(form.to_owned())
-        }
-        None => Body::empty(),
-    };
-    let mut request = request.body(body).unwrap();
-    let peer: SocketAddr = PEER.parse().unwrap();
-    request
-        .extensions_mut()
-        .insert(ConnectInfo(Peer::Tcp(peer)));
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let set_cookie = response
-        .headers()
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .map(|value| value.to_str().unwrap().to_owned())
-        .collect();
-    let bytes = body::to_bytes(response.into_body(), 1 << 22).await.unwrap();
-    Reply {
-        status,
-        set_cookie,
-        body: String::from_utf8(bytes.to_vec()).unwrap(),
-    }
-}
-
 /// The settings row and the account, then signs in: the session cookie.
 async fn signed_in(pool: &PgPool, app: &Router) -> String {
     denkeeper_db::host_settings::api_key(pool).await.unwrap();
@@ -115,13 +58,20 @@ async fn signed_in(pool: &PgPool, app: &Router) -> String {
         "username=Denkeeper&password={}&returnUrl=%2Fmusic",
         PASSWORD.replace(' ', "+")
     );
-    let reply = send(app, "POST", "/login", None, Some(&form)).await;
+    let reply = send(app, Call::post("/login", &form)).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
     reply.set_cookie[0].split(';').next().unwrap().to_owned()
 }
 
 async fn page(app: &Router, cookie: &str, uri: &str) -> String {
-    let reply = send(app, "GET", uri, Some(cookie), None).await;
+    let reply = send(
+        app,
+        Call {
+            cookie: Some(cookie),
+            ..Call::get(uri)
+        },
+    )
+    .await;
     assert_eq!(reply.status, StatusCode::OK, "{uri}: {}", reply.body);
     reply.body
 }

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{self, Body};
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Request, StatusCode};
 use denkeeper_db::Secret;
 use denkeeper_db::movies::MovieHistoryEvent;
 use denkeeper_fakes::indexer::FakeIndexer;
@@ -21,6 +21,7 @@ use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
+use denkeeper_test_support::http::send;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -392,47 +393,6 @@ fn app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
         .with_stub_commands(STUB_COMMANDS)
         .with_tmdb(tmdb)
         .router()
-}
-
-struct Reply {
-    status: StatusCode,
-    location: Option<String>,
-    body: Value,
-}
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Reply {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("X-Api-Key", KEY);
-    let body = match body {
-        Some(json) => {
-            request = request.header(header::CONTENT_TYPE, "application/json");
-            Body::from(json.to_string())
-        }
-        None => Body::empty(),
-    };
-    let response = app
-        .clone()
-        .oneshot(request.body(body).unwrap())
-        .await
-        .unwrap();
-    let status = response.status();
-    let location = response
-        .headers()
-        .get(header::LOCATION)
-        .map(|value| value.to_str().unwrap().to_owned());
-    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
-    let body = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap()
-    };
-    Reply {
-        status,
-        location,
-        body,
-    }
 }
 
 fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {

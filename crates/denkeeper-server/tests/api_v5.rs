@@ -27,6 +27,7 @@ use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::limited_key;
 use denkeeper_server::lifecycle::Lifecycle;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
+use denkeeper_test_support::http::{Caller, Reply, status_with};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -408,73 +409,15 @@ fn app_with(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, lifecycle: Lifecycle) -
         .router()
 }
 
-struct Reply {
-    status: StatusCode,
-    location: Option<String>,
-    /// `Value::Null` for an empty body.
-    body: Value,
-}
+/// Requests here come as Prowlarr's do, with its `User-Agent`: commands
+/// record it (`clientUserAgent`), and the tests check that.
+const PROWLARR: Caller = Caller {
+    api_key: KEY,
+    user_agent: Some("Prowlarr/2.0 (tests)"),
+};
 
 async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Reply {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("X-Api-Key", KEY)
-        .header(header::USER_AGENT, "Prowlarr/2.0 (tests)");
-    let body = match body {
-        Some(json) => {
-            request = request.header(header::CONTENT_TYPE, "application/json");
-            Body::from(json.to_string())
-        }
-        None => Body::empty(),
-    };
-    let response = app
-        .clone()
-        .oneshot(request.body(body).unwrap())
-        .await
-        .unwrap();
-    let status = response.status();
-    let location = response
-        .headers()
-        .get(header::LOCATION)
-        .map(|value| value.to_str().unwrap().to_owned());
-    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
-    let body = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-            panic!(
-                "{status}: not JSON ({error}): {}",
-                String::from_utf8_lossy(&bytes)
-            )
-        })
-    };
-    Reply {
-        status,
-        location,
-        body,
-    }
-}
-
-/// The status `key` gets for `method uri`, with a JSON `body` if any.
-async fn status_with(
-    app: &Router,
-    key: &str,
-    method: &str,
-    uri: &str,
-    body: Option<Value>,
-) -> StatusCode {
-    let request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("X-Api-Key", key)
-        .header(header::CONTENT_TYPE, "application/json");
-    let body = body.map_or_else(Body::empty, |json| Body::from(json.to_string()));
-    app.clone()
-        .oneshot(request.body(body).unwrap())
-        .await
-        .unwrap()
-        .status()
+    PROWLARR.send(app, method, uri, body).await
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
