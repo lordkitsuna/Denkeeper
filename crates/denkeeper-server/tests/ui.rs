@@ -811,6 +811,34 @@ async fn import_list_exclusions_are_listed_added_and_removed(pool: PgPool) {
     )
     .await;
     assert!(form.body.contains(r#"value="1396""#), "{}", form.body);
+    // A delete the API refuses says so, not "Removed.".
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused for the test'; END $$",
+        "CREATE TRIGGER refuse BEFORE DELETE ON import_list_exclusions \
+         FOR EACH ROW EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let refused = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/importlists/exclusion/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.location, None, "not sent on to the notice");
+    assert!(
+        refused.body.contains("Database error"),
+        "the API's message: {}",
+        refused.body
+    );
+    sqlx::query("DROP TRIGGER refuse ON import_list_exclusions")
+        .execute(&pool)
+        .await
+        .unwrap();
     let removed = signed_in(
         &app,
         "POST",
@@ -6148,6 +6176,34 @@ async fn remote_path_mappings_are_added_and_removed(pool: PgPool) {
     )
     .await;
     assert!(edit.body.contains(r#"value="seedbox""#), "{}", edit.body);
+    // A delete the API refuses says so, not "Removed.".
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused for the test'; END $$",
+        "CREATE TRIGGER refuse BEFORE DELETE ON remote_path_mappings \
+         FOR EACH ROW EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let refused = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/downloadclients/remotepath/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.location, None, "not sent on to the notice");
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM remote_path_mappings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1, "still there");
+    sqlx::query("DROP TRIGGER refuse ON remote_path_mappings")
+        .execute(&pool)
+        .await
+        .unwrap();
     let removed = signed_in(
         &app,
         "POST",

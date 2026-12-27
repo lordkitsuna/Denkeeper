@@ -182,10 +182,15 @@ pub async fn delete_mapping(
     Path(id): Path<i32>,
 ) -> Response {
     let path = format!("/api/v5/remotepathmapping/{id}");
-    let _ = ui
+    // As the providers' delete on the same page: a refusal is shown, not
+    // "Removed.".
+    if let Err(error) = ui
         .api()
         .send(Method::DELETE, &path, None, Some(&client))
-        .await;
+        .await
+    {
+        return (StatusCode::BAD_REQUEST, error.summary()).into_response();
+    }
     Redirect::to(&format!(
         "{}/settings/downloadclients?notice=deleted",
         ui.url_base
