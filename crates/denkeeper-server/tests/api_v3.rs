@@ -1133,6 +1133,86 @@ async fn movie_custom_formats_are_their_own_and_score_in_movie_profiles(pool: Pg
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_language_conditions_take_radarrs_languages(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool, None);
+
+    // The schema offers Radarr's list: Any first, Radarr's 45 is Telugu.
+    let schema = send(&app, "GET", "/api/v3/customformat/schema", None).await;
+    assert_eq!(schema.status, StatusCode::OK, "{}", schema.body);
+    let language = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|template| template["implementation"] == "LanguageSpecification")
+        .expect("a language template");
+    let options = language["fields"][0]["selectOptions"].as_array().unwrap();
+    assert_eq!(options.len(), 61, "Radarr's 61 languages");
+    assert_eq!(options[0]["value"], -1);
+    assert_eq!(options[0]["name"], "Any");
+    let named = |value: i64| {
+        options
+            .iter()
+            .find(|option| option["value"] == value)
+            .map(|option| option["name"].clone())
+    };
+    assert_eq!(named(45), Some(json!("Telugu")));
+    assert_eq!(named(56), Some(json!("Mongolian")));
+
+    // Mongolian (56) is Radarr's only: the movies take it, the shows don't.
+    let format = |value: i64| {
+        json!({
+            "name": "Mongolian", "includeCustomFormatWhenRenaming": false,
+            "specifications": [{"name": "Language", "implementation": "LanguageSpecification",
+                "negate": false, "required": false,
+                "fields": [{"name": "value", "value": value}, {"name": "exceptLanguage", "value": false}]}]
+        })
+    };
+    let created = send(&app, "POST", "/api/v3/customformat", Some(format(56))).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v3/customformat",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    let read = send(&app, "GET", &format!("/api/v3/customformat/{id}"), None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.body["specifications"][0]["fields"][0]["value"], 56);
+    let series = send(&app, "POST", "/api/v5/customformat", Some(format(56))).await;
+    assert_eq!(series.status, StatusCode::BAD_REQUEST, "{}", series.body);
+    assert_eq!(
+        series.body[0]["errorMessage"],
+        "Invalid Language condition value: 56"
+    );
+    let nobodys = send(&app, "POST", "/api/v3/customformat", Some(format(59))).await;
+    assert_eq!(nobodys.status, StatusCode::BAD_REQUEST, "{}", nobodys.body);
+    // Sonarr's ids are all Radarr's too: the shows still take theirs.
+    let series = send(&app, "POST", "/api/v5/customformat", Some(format(53))).await;
+    assert_eq!(series.status, StatusCode::CREATED, "{}", series.body);
+
+    // A Mongolian release matches it, by Radarr's id.
+    let parsed = send(
+        &app,
+        "GET",
+        "/api/v3/parse?title=Movie.Title.2025.Mongolian.WEB-DL.h264",
+        None,
+    )
+    .await;
+    assert_eq!(parsed.status, StatusCode::OK, "{}", parsed.body);
+    assert_eq!(
+        parsed.body["languages"],
+        json!([{"id": 56, "name": "Mongolian"}])
+    );
+    assert_eq!(
+        parsed.body["customFormats"],
+        json!([{"id": id, "name": "Mongolian"}])
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_delay_and_release_profiles_are_their_own(pool: PgPool) {
     let spec = Spec::load();
     let app = app(pool, None);

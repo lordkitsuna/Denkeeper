@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use denkeeper_parser::language::Language;
+use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::movie_quality::{Modifier, MovieQualitySource};
 use denkeeper_parser::parsed_episode_info::{ParsedEpisodeInfo, ReleaseType};
 use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
@@ -68,7 +69,8 @@ pub enum Condition {
     },
     /// `ReleaseType`: 0 unknown to 4 multi-season pack.
     ReleaseType(i32),
-    /// A language id (`-2` is the series' original language); with
+    /// A language id, Sonarr's for the shows and Radarr's for the movies
+    /// (D126; `-2` is the series' or movie's original language); with
     /// `except`, any other language matches.
     Language {
         value: i32,
@@ -710,7 +712,13 @@ impl StoredSpecification {
             }
             "LanguageSpecification" => {
                 let value = int_field(fields, "value")?;
-                if Language::by_id(value).is_none() {
+                // Radarr's ids differ from Sonarr's from 26 on and go further.
+                let known = if movies {
+                    MovieLanguage::by_id(value).is_some()
+                } else {
+                    Language::by_id(value).is_some()
+                };
+                if !known {
                     return Err(format!("Invalid Language condition value: {value}"));
                 }
                 let except = match fields.get("exceptLanguage") {
@@ -795,8 +803,8 @@ pub struct FieldShape {
 }
 
 /// Radarr's field definitions for an implementation: the shows' where they
-/// are the same, Radarr's own values for source and indexer flags, and
-/// the movie-only conditions.
+/// are the same, Radarr's own values for source, languages and indexer
+/// flags, and the movie-only conditions.
 #[must_use]
 pub fn movie_fields_of(implementation: &str) -> Vec<FieldShape> {
     let select = |label: &'static str, options: Vec<(i32, String)>| FieldShape {
@@ -838,6 +846,12 @@ pub fn movie_fields_of(implementation: &str) -> Vec<FieldShape> {
         )],
         "YearSpecification" => vec![year("min", "Minimum Year"), year("max", "Maximum Year")],
         "ReleaseTypeSpecification" => Vec::new(),
+        "LanguageSpecification" => language_fields(
+            MovieLanguage::ALL
+                .into_iter()
+                .map(|language| (language.id, language.name))
+                .collect(),
+        ),
         other => fields_of(other),
     }
 }
@@ -908,31 +922,12 @@ pub fn fields_of(implementation: &str) -> Vec<FieldShape> {
                 .zip(RELEASE_TYPES.iter().map(|name| (*name).to_owned()))
                 .collect(),
         )],
-        "LanguageSpecification" => {
-            // Upstream's `LanguageFieldConverter`: Original and Unknown
-            // first, then by name.
-            let mut languages: Vec<Language> = Language::ALL.to_vec();
-            languages.sort_by(|a, b| (a.id > 0).cmp(&(b.id > 0)).then(a.name.cmp(b.name)));
-            vec![
-                select(
-                    "Language",
-                    languages
-                        .iter()
-                        .map(|language| (language.id, language.name.to_owned()))
-                        .collect(),
-                ),
-                FieldShape {
-                    name: "exceptLanguage",
-                    label: "Except Language",
-                    kind: "checkbox",
-                    unit: None,
-                    help_text: Some(
-                        "Matches if any language other than the selected language is present",
-                    ),
-                    options: Vec::new(),
-                },
-            ]
-        }
+        "LanguageSpecification" => language_fields(
+            Language::ALL
+                .into_iter()
+                .map(|language| (language.id, language.name))
+                .collect(),
+        ),
         "IndexerFlagSpecification" => vec![select(
             "Flag",
             INDEXER_FLAGS
@@ -960,6 +955,34 @@ pub fn fields_of(implementation: &str) -> Vec<FieldShape> {
         ],
         _ => Vec::new(),
     }
+}
+
+/// The language condition's fields over `languages` (id, name), Sonarr's
+/// or Radarr's. Upstream's `LanguageFieldConverter` order: the ids up to 0
+/// (Radarr's Any, Original, Unknown) first, then by name.
+fn language_fields(mut languages: Vec<(i32, &'static str)>) -> Vec<FieldShape> {
+    languages.sort_by(|a, b| (a.0 > 0).cmp(&(b.0 > 0)).then(a.1.cmp(b.1)));
+    vec![
+        FieldShape {
+            name: "value",
+            label: "Language",
+            kind: "select",
+            unit: None,
+            help_text: None,
+            options: languages
+                .into_iter()
+                .map(|(id, name)| (id, name.to_owned()))
+                .collect(),
+        },
+        FieldShape {
+            name: "exceptLanguage",
+            label: "Except Language",
+            kind: "checkbox",
+            unit: None,
+            help_text: Some("Matches if any language other than the selected language is present"),
+            options: Vec::new(),
+        },
+    ]
 }
 
 /// Upstream's built-in presets (release title patterns).
@@ -1227,6 +1250,84 @@ mod tests {
             },
             &input
         ));
+    }
+
+    #[test]
+    fn movie_languages_are_radarrs() {
+        let language = |library: Library, value: i32| {
+            StoredSpecification {
+                name: "l".to_owned(),
+                implementation: "LanguageSpecification".to_owned(),
+                negate: false,
+                required: false,
+                fields: json!({"value": value, "exceptLanguage": false})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            }
+            .to_specification_in(library)
+        };
+        // Mongolian and Any are Radarr's only; 59 is no one's.
+        for value in [MovieLanguage::MONGOLIAN.id, MovieLanguage::ANY.id] {
+            assert!(
+                language(Library::Movies, value).is_ok(),
+                "Radarr's language {value}"
+            );
+            assert_eq!(
+                language(Library::Series, value).unwrap_err(),
+                format!("Invalid Language condition value: {value}"),
+                "not Sonarr's"
+            );
+        }
+        assert_eq!(
+            language(Library::Movies, 59).unwrap_err(),
+            "Invalid Language condition value: 59"
+        );
+        // Every stored Sonarr id still loads as a movie condition.
+        for known in Language::ALL {
+            assert!(
+                language(Library::Movies, known.id).is_ok(),
+                "id {} is Radarr's too",
+                known.id
+            );
+        }
+
+        let mongolian = language(Library::Movies, MovieLanguage::MONGOLIAN.id).unwrap();
+        let languages = [MovieLanguage::MONGOLIAN.id];
+        let input = FormatInput {
+            movie: Some(MovieFormatInput {
+                languages: &languages,
+                ..MovieFormatInput::default()
+            }),
+            ..FormatInput::default()
+        };
+        assert!(
+            mongolian.is_satisfied_by(&input),
+            "compared with the release's Radarr ids"
+        );
+
+        let movie_fields = movie_fields_of("LanguageSpecification");
+        assert_eq!(movie_fields[1].name, "exceptLanguage");
+        let options = &movie_fields[0].options;
+        assert_eq!(options.len(), MovieLanguage::ALL.len());
+        assert_eq!(
+            options[..3],
+            [
+                (-1, "Any".to_owned()),
+                (-2, "Original".to_owned()),
+                (0, "Unknown".to_owned())
+            ]
+        );
+        assert!(
+            options.contains(&(45, "Telugu".to_owned())),
+            "Radarr's 45: {options:?}"
+        );
+        let series_options = &fields_of("LanguageSpecification")[0].options;
+        assert_eq!(series_options.len(), Language::ALL.len());
+        assert!(
+            series_options.contains(&(45, "Macedonian".to_owned())),
+            "Sonarr's 45: {series_options:?}"
+        );
     }
 
     #[test]
