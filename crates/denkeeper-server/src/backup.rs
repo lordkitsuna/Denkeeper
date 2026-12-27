@@ -250,19 +250,54 @@ impl Sources {
     }
 }
 
-/// Blocking: writes a backup of `kind` under `root`, then removes backups
-/// of the same kind older than `retention_days` (not manual ones, as
-/// upstream). Unlike upstream, old backups go only once the new one is
-/// written, and while dumps are on the newest backup holding one stays
-/// whatever its age: a run of failed dumps writes config-only backups,
-/// which must not age out the last copy of the database.
+/// Which old backups [`create_with`] removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retention {
+    /// Those older than this many days; less than a day counts as a day.
+    Days(i32),
+    /// None: the general settings can't be read, so their retention isn't
+    /// known, and backups are never removed on a default.
+    Unknown,
+}
+
+impl Retention {
+    /// The retention `settings` name; [`Retention::Unknown`] without them.
+    #[must_use]
+    pub fn of(settings: Option<&GeneralSettingsResource>) -> Self {
+        settings.map_or(Self::Unknown, |settings| {
+            Self::Days(settings.backup_retention)
+        })
+    }
+}
+
+/// [`create_with`] with a known retention, in days.
 ///
 /// # Errors
-/// The folder or the zip can't be written, or there is nothing to put in it.
+/// As [`create_with`].
 pub fn create(
     root: &Path,
     kind: BackupKind,
     retention_days: i32,
+    now: DateTime<Local>,
+    sources: &Sources,
+) -> Result<Created, BackupError> {
+    create_with(root, kind, Retention::Days(retention_days), now, sources)
+}
+
+/// Blocking: writes a backup of `kind` under `root`, then removes backups
+/// of the same kind older than the retention (not manual ones, as
+/// upstream; none when it is unknown). Unlike upstream, old backups go
+/// only once the new one is written, and while dumps are on the newest
+/// backup holding one stays whatever its age: a run of failed dumps
+/// writes config-only backups, which must not age out the last copy of
+/// the database.
+///
+/// # Errors
+/// The folder or the zip can't be written, or there is nothing to put in it.
+pub fn create_with(
+    root: &Path,
+    kind: BackupKind,
+    retention: Retention,
     now: DateTime<Local>,
     sources: &Sources,
 ) -> Result<Created, BackupError> {
@@ -296,13 +331,22 @@ pub fn create(
         let _ = fs::remove_file(&partial);
         return Err(BackupError::Write(path.display().to_string(), error));
     }
-    if kind != BackupKind::Manual {
-        let dumps = if sources.dump.is_some() {
-            DumpBackups::KeepNewest
-        } else {
-            DumpBackups::AgeOut
-        };
-        clean_up(&folder, retention_days, SystemTime::now(), dumps);
+    match (kind, retention) {
+        (BackupKind::Manual, _) => {}
+        (_, Retention::Unknown) => {
+            tracing::warn!(
+                folder = %folder.display(),
+                "the backup retention isn't known (general settings unreadable): old backups kept"
+            );
+        }
+        (_, Retention::Days(retention_days)) => {
+            let dumps = if sources.dump.is_some() {
+                DumpBackups::KeepNewest
+            } else {
+                DumpBackups::AgeOut
+            };
+            clean_up(&folder, retention_days, SystemTime::now(), dumps);
+        }
     }
     Ok(Created { path, dump_failure })
 }
@@ -316,12 +360,14 @@ enum DumpBackups {
     AgeOut,
 }
 
-/// Upstream's `CleanupOldBackups`: by the file's last write.
+/// Upstream's `CleanupOldBackups`: by the file's last write. A retention
+/// under a day (a stored 0, which the API refuses) keeps a day, so a new
+/// backup never removes the ones just made.
 fn clean_up(folder: &Path, retention_days: i32, now: SystemTime, dumps: DumpBackups) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
-    let keep = Duration::from_secs(u64::try_from(retention_days.max(0)).unwrap_or(0) * 86_400);
+    let keep = Duration::from_secs(u64::try_from(retention_days.max(1)).unwrap_or(1) * 86_400);
     let mut backups: Vec<(PathBuf, String, SystemTime)> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -568,9 +614,13 @@ pub async fn run_backup(pool: &PgPool, command: &Command) -> HandlerResult {
     } else {
         BackupKind::Manual
     };
-    let settings = settings(pool)
+    let stored = stored_settings(pool)
         .await
         .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+    // Unreadable settings still get a backup (in the default folder), but
+    // their retention isn't known, so no old backup goes.
+    let retention = Retention::of(stored.as_ref());
+    let settings = stored.unwrap_or_default();
     let root = root_folder(settings.backup_folder.as_deref());
     let planned = crate::dry_run::Planned {
         library: None,
@@ -586,14 +636,14 @@ pub async fn run_backup(pool: &PgPool, command: &Command) -> HandlerResult {
     if crate::dry_run::instead(pool, &planned).await {
         return Ok(Some(crate::dry_run::NOT_DONE.to_owned()));
     }
-    let retention = settings.backup_retention;
     let sources = Sources::running();
     let dumping = sources.dump.is_some();
-    let created =
-        tokio::task::spawn_blocking(move || create(&root, kind, retention, Local::now(), &sources))
-            .await
-            .map_err(|error| CommandError::new(format!("Backup task failed: {error}")))?
-            .map_err(|error| CommandError::new(error.to_string()))?;
+    let created = tokio::task::spawn_blocking(move || {
+        create_with(&root, kind, retention, Local::now(), &sources)
+    })
+    .await
+    .map_err(|error| CommandError::new(format!("Backup task failed: {error}")))?
+    .map_err(|error| CommandError::new(error.to_string()))?;
     if dumping {
         remember_dump_failure(created.dump_failure.clone());
     }
@@ -611,13 +661,47 @@ pub async fn run_backup(pool: &PgPool, command: &Command) -> HandlerResult {
     }))
 }
 
-/// The general settings' backup folder, interval and retention.
+/// The general settings' backup folder, interval and retention;
+/// upstream's defaults, logged, when they can't be read. Only for reading:
+/// [`run_backup`] removes no backup on a default.
 ///
 /// # Errors
 /// The database.
 pub async fn settings(pool: &PgPool) -> Result<GeneralSettingsResource, denkeeper_db::sqlx::Error> {
-    let stored = client_settings::general_settings(pool).await?;
-    Ok(denkeeper_api::case_insensitive::from_value(stored).unwrap_or_default())
+    Ok(stored_settings(pool).await?.unwrap_or_default())
+}
+
+/// The general settings as stored; `None`, logged, when they can't be read.
+///
+/// # Errors
+/// The database.
+async fn stored_settings(
+    pool: &PgPool,
+) -> Result<Option<GeneralSettingsResource>, denkeeper_db::sqlx::Error> {
+    Ok(read_settings(
+        client_settings::general_settings(pool).await?,
+    ))
+}
+
+/// `stored` read as the general settings; `None`, logged, when it doesn't
+/// read or isn't an object (an array could still read as the struct, all
+/// defaults).
+fn read_settings(stored: serde_json::Value) -> Option<GeneralSettingsResource> {
+    if !stored.is_object() {
+        tracing::warn!("general settings unreadable: not an object; old backups are kept");
+        return None;
+    }
+    match denkeeper_api::case_insensitive::from_value(stored) {
+        Ok(settings) => Some(settings),
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "general settings unreadable; the default backup folder is used and old \
+                 backups are kept"
+            );
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -686,6 +770,83 @@ mod tests {
             "postgres://postgres@localhost:5439/sonarr?host=%2Ftmp%2Fpg"
         );
         assert_eq!(password, None);
+    }
+
+    #[test]
+    fn retention_is_a_day_at_least_and_none_unknown() {
+        let folder = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let backup = |name: &str, hours: u64| {
+            let path = folder.path().join(name);
+            fs::write(&path, b"x").unwrap();
+            File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(now - Duration::from_secs(hours * 3600))
+                .unwrap();
+            path
+        };
+        let recent = backup("sonarr_backup_v5.0.0.0_2026.12.14_00.00.00.zip", 12);
+        let old = backup("sonarr_backup_v5.0.0.0_2026.12.12_00.00.00.zip", 48);
+        clean_up(folder.path(), 0, now, DumpBackups::AgeOut);
+        assert!(
+            recent.exists(),
+            "a retention of 0 keeps a day, so a backup 12 hours old stays: {recent:?}"
+        );
+        assert!(
+            !old.exists(),
+            "a backup two days old goes with a retention of 0: {old:?}"
+        );
+
+        assert_eq!(Retention::of(None), Retention::Unknown);
+        let settings = GeneralSettingsResource {
+            backup_retention: 14,
+            ..GeneralSettingsResource::default()
+        };
+        assert_eq!(Retention::of(Some(&settings)), Retention::Days(14));
+        assert_eq!(
+            read_settings(serde_json::json!({"backupRetention": "forever"})),
+            None,
+            "settings that don't read give no retention, not the default 28 days"
+        );
+        assert_eq!(read_settings(serde_json::json!([1, 2])), None);
+        assert_eq!(
+            read_settings(serde_json::json!({"backupRetention": 3}))
+                .map(|settings| settings.backup_retention),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn unknown_retention_removes_no_backup() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().join("denkeeper.toml");
+        fs::write(&config, b"[server]\n").unwrap();
+        let root = folder.path().join("Backups");
+        let scheduled = root.join("scheduled");
+        fs::create_dir_all(&scheduled).unwrap();
+        let old = scheduled.join("sonarr_backup_v5.0.0.0_2020.01.01_00.00.00.zip");
+        zip_with(&old, &["denkeeper.toml"]);
+        set_age(&old, 400);
+        let sources = Sources {
+            config: Some(config),
+            dump: None,
+        };
+        create_with(
+            &root,
+            BackupKind::Scheduled,
+            Retention::Unknown,
+            Local::now(),
+            &sources,
+        )
+        .unwrap();
+        assert!(
+            old.exists(),
+            "without a known retention no old backup goes: {old:?}"
+        );
+        create(&root, BackupKind::Scheduled, 7, Local::now(), &sources).unwrap();
+        assert!(!old.exists(), "with one it does: {old:?}");
     }
 
     #[test]

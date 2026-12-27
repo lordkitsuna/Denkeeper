@@ -245,7 +245,10 @@ and replaced files wait there. System > Recycle Bin lists them: Restore
 puts a file back in its series', movie's or artist's folder and rescans
 it, Delete removes one for good, and Empty Recycle Bin removes them all.
 Files of a deleted series, movie or artist can't be restored there, as
-nothing in the library has their folder any more.
+nothing in the library has their folder any more. If the stored
+recycle bin setting can't be read, nothing is deleted or recycled (and
+the bin isn't cleaned up) until Media Management is saved with a bin
+again; it is never taken as "no bin".
 
 ## Health issues
 

@@ -667,6 +667,87 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
     );
 }
 
+/// Media management settings that don't read never delete permanently: a
+/// recycle bin that reads is kept while another field takes its default,
+/// and one that doesn't stops every delete (and the bin's cleanup) until
+/// the settings are saved with a bin again.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn unreadable_media_settings_delete_nothing_permanently(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let (_disk, root) = root_folder(&app).await;
+    let bin_disk = tempfile::tempdir().unwrap();
+    let bin = bin_disk.path().to_str().unwrap().to_owned();
+    let series_path = format!("{root}/Possible Agents");
+    let file = format!("{series_path}/Season 1/s01e01.mkv");
+    std::fs::create_dir_all(format!("{series_path}/Season 1")).unwrap();
+    std::fs::write(&file, b"video").unwrap();
+    sqlx::query("UPDATE series SET path = $1 WHERE id = $2")
+        .bind(&series_path)
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // The stored bin doesn't read (a hand edit, say): nothing goes.
+    denkeeper_db::client_settings::save_media_management_settings(&pool, &json!({"recycleBin": 5}))
+        .await
+        .unwrap();
+    let delete = format!("/api/v5/episodefile/{}", show.file);
+    let refused = send(&app, "DELETE", &delete, None).await;
+    assert!(
+        refused.status.is_server_error(),
+        "the delete is refused: {} {}",
+        refused.status,
+        refused.body
+    );
+    assert!(
+        std::path::Path::new(&file).is_file(),
+        "the file isn't deleted permanently: {file}"
+    );
+    let cleanup = denkeeper_server::import::recycle_bin::clean_up_recycle_bin(&pool).await;
+    assert!(cleanup.is_err(), "nor is the recycle bin cleaned up");
+    let partial = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(json!({"recycleBinCleanupDays": 3})),
+    )
+    .await;
+    assert_eq!(
+        partial.status,
+        StatusCode::BAD_REQUEST,
+        "a save must name the bin: {}",
+        partial.body
+    );
+    assert_eq!(partial.body[0]["propertyName"], "RecycleBin");
+
+    // Another field that doesn't read: the bin, which does, is used.
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"recycleBin": bin, "recycleBinCleanupDays": "weekly"}),
+    )
+    .await
+    .unwrap();
+    let shown = send(&app, "GET", "/api/v5/settings/mediamanagement", None).await;
+    assert_eq!(
+        (
+            shown.body["recycleBin"].clone(),
+            shown.body["recycleBinCleanupDays"].clone()
+        ),
+        (json!(bin), json!(7)),
+        "{}",
+        shown.body
+    );
+    let deleted = send(&app, "DELETE", &delete, None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert_eq!(
+        std::fs::read(format!("{bin}/Possible Agents/Season 1/s01e01.mkv")).unwrap(),
+        b"video",
+        "the file is in the recycle bin"
+    );
+}
+
 /// D55: the UI settings, kept with upstream's defaults and rules.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn ui_settings_are_validated_and_kept(pool: PgPool) {

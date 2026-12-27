@@ -252,7 +252,16 @@ pub async fn update(
         ));
     }
     let bin = request.recycle_bin.trim().to_owned();
-    if !bin.is_empty() {
+    if media_settings::is_unreadable_bin(&request.recycle_bin) {
+        // Left out while the stored one can't be read: keeping it would
+        // store the placeholder, and a default would delete permanently.
+        failures.push(rule(
+            "RecycleBin",
+            "",
+            "The stored recycle bin can't be read: send recycleBin (empty for none)".to_owned(),
+            Value::Null,
+        ));
+    } else if !bin.is_empty() {
         failures.extend(recycle_bin_failure(&api, &bin).await?);
     }
     if request.use_script_import

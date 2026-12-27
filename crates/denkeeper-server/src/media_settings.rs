@@ -5,9 +5,18 @@ use denkeeper_api::MediaManagementSettingsResource;
 use denkeeper_db::client_settings;
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_profiles::ProperDownloadTypes;
+use serde_json::Value;
+
+/// The recycle bin [`media_management`] gives when the stored one can't
+/// be read. No path holds a NUL, so it names no folder, and the recycle
+/// bin's functions refuse to delete anything with it: falling back to the
+/// default (no bin) would delete files permanently that were meant to be
+/// recycled.
+pub const UNREADABLE_BIN: &str = "\0(media management settings unreadable)";
 
 /// The options; a stored value that doesn't read (it can't, as the API
-/// checks what it saves) falls back to upstream's defaults, logged.
+/// checks what it saves) is upstream's default, logged, except the
+/// recycle bin, which is then [`UNREADABLE_BIN`].
 ///
 /// # Errors
 /// The database's.
@@ -15,12 +24,78 @@ pub async fn media_management(
     pool: &PgPool,
 ) -> Result<MediaManagementSettingsResource, sqlx::Error> {
     let stored = client_settings::media_management_settings(pool).await?;
-    Ok(
-        denkeeper_api::case_insensitive::from_value(stored).unwrap_or_else(|error| {
-            tracing::warn!(%error, "media management settings unreadable; upstream's defaults used");
-            MediaManagementSettingsResource::default()
-        }),
-    )
+    Ok(read_stored(stored))
+}
+
+/// The stored options over upstream's defaults, field by field when the
+/// whole doesn't read: each field that reads keeps its stored value, the
+/// others take the default, and a recycle bin that doesn't read (or
+/// settings that aren't an object) is [`UNREADABLE_BIN`].
+fn read_stored(stored: Value) -> MediaManagementSettingsResource {
+    let read = |value: Value| {
+        denkeeper_api::case_insensitive::from_value::<MediaManagementSettingsResource>(value)
+    };
+    let defaults = MediaManagementSettingsResource::default();
+    let bin_unknown = |defaults: MediaManagementSettingsResource| {
+        tracing::warn!(
+            "media management settings unreadable; upstream's defaults used, and nothing is \
+             deleted until they are saved again"
+        );
+        MediaManagementSettingsResource {
+            recycle_bin: UNREADABLE_BIN.to_owned(),
+            ..defaults
+        }
+    };
+    // Not an object: an array could still read as the struct, all defaults.
+    let Value::Object(fields) = stored else {
+        return bin_unknown(defaults);
+    };
+    let error = match read(Value::Object(fields.clone())) {
+        Ok(settings) => return settings,
+        Err(error) => error,
+    };
+    let Ok(Value::Object(mut merged)) = serde_json::to_value(&defaults) else {
+        return bin_unknown(defaults);
+    };
+    let mut unreadable = Vec::new();
+    for (key, value) in fields {
+        let name = merged
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(&key))
+            .cloned()
+            .unwrap_or_else(|| key.clone());
+        let mut candidate = merged.clone();
+        candidate.insert(name, value);
+        if read(Value::Object(candidate.clone())).is_ok() {
+            merged = candidate;
+        } else {
+            unreadable.push(key);
+        }
+    }
+    let bin_unreadable = unreadable
+        .iter()
+        .any(|key| key.eq_ignore_ascii_case("recycleBin"));
+    tracing::warn!(
+        %error,
+        fields = ?unreadable,
+        bin_unreadable,
+        "media management settings partly unreadable; those fields use upstream's defaults"
+    );
+    match read(Value::Object(merged)) {
+        Ok(settings) if !bin_unreadable => settings,
+        Ok(settings) => MediaManagementSettingsResource {
+            recycle_bin: UNREADABLE_BIN.to_owned(),
+            ..settings
+        },
+        Err(_) => bin_unknown(defaults),
+    }
+}
+
+/// Whether `bin` is [`UNREADABLE_BIN`]: the stored recycle bin couldn't be
+/// read, so nothing may be deleted on its account.
+#[must_use]
+pub fn is_unreadable_bin(bin: &str) -> bool {
+    bin == UNREADABLE_BIN
 }
 
 /// Denkeeper's Hardlinks Only (D191): a torrent's files are hardlinked
@@ -221,6 +296,48 @@ mod tests {
         assert!(
             !threshold.allows(5, 10),
             "50% upgraded is below a threshold of 60%"
+        );
+    }
+
+    #[test]
+    fn unreadable_settings_never_lose_the_recycle_bin() {
+        use serde_json::json;
+        let readable = read_stored(json!({"recycleBin": "/bin", "recycleBinCleanupDays": 3}));
+        assert_eq!(
+            (
+                readable.recycle_bin.as_str(),
+                readable.recycle_bin_cleanup_days
+            ),
+            ("/bin", 3)
+        );
+
+        let partly = read_stored(json!({
+            "RECYCLEBIN": "/bin",
+            "recycleBinCleanupDays": "weekly",
+            "deleteEmptyFolders": true
+        }));
+        assert_eq!(
+            partly.recycle_bin, "/bin",
+            "a field that reads keeps its value when another doesn't"
+        );
+        assert_eq!(
+            partly.recycle_bin_cleanup_days,
+            MediaManagementSettingsResource::default().recycle_bin_cleanup_days,
+            "the field that doesn't read takes the default"
+        );
+        assert!(partly.delete_empty_folders, "the other fields read");
+
+        for stored in [json!({"recycleBin": 5}), json!("garbage"), json!([1, 2])] {
+            let settings = read_stored(stored.clone());
+            assert!(
+                is_unreadable_bin(&settings.recycle_bin),
+                "{stored}: an unreadable bin is never the default (no bin): {:?}",
+                settings.recycle_bin
+            );
+        }
+        assert!(
+            !crate::disk::is_valid_path(UNREADABLE_BIN),
+            "the placeholder is no path"
         );
     }
 

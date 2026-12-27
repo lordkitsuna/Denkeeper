@@ -80,14 +80,28 @@ fn files_under(folder: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
+/// Refuses a `bin` that stands for media management settings that can't
+/// be read ([`media_settings::UNREADABLE_BIN`]): which bin was meant is
+/// unknown, and deleting without one would be permanent.
+fn bin_known(bin: &str) -> io::Result<()> {
+    if media_settings::is_unreadable_bin(bin) {
+        return Err(io::Error::other(
+            "media management settings unreadable; nothing deleted",
+        ));
+    }
+    Ok(())
+}
+
 /// Upstream's `DeleteFolder`: into `bin/<folder name>` (merged with one
 /// there, a file landing on one there numbered as [`recycle_file`]'s), or
 /// gone when `bin` is empty. Blocking.
 ///
 /// # Errors
-/// The move or the delete failing.
+/// The move or the delete failing; the settings' recycle bin unreadable
+/// (nothing is moved or deleted).
 pub fn recycle_folder(bin: &str, path: &Path) -> io::Result<()> {
     crate::dry_run::writes_allowed()?;
+    bin_known(bin)?;
     if bin.trim().is_empty() {
         return fs::remove_dir_all(path);
     }
@@ -108,7 +122,8 @@ pub fn recycle_folder(bin: &str, path: &Path) -> io::Result<()> {
 /// Blocking.
 ///
 /// # Errors
-/// The folder can't be made, or the move or the delete failing.
+/// The folder can't be made, or the move or the delete failing; the
+/// settings' recycle bin unreadable (nothing is moved or deleted).
 pub fn recycle_file(bin: &str, path: &Path, subfolder: &str) -> io::Result<()> {
     recycle_file_to(bin, path, subfolder).map(drop)
 }
@@ -120,6 +135,7 @@ pub fn recycle_file(bin: &str, path: &Path, subfolder: &str) -> io::Result<()> {
 /// As [`recycle_file`].
 pub fn recycle_file_to(bin: &str, path: &Path, subfolder: &str) -> io::Result<Option<PathBuf>> {
     crate::dry_run::writes_allowed()?;
+    bin_known(bin)?;
     if bin.trim().is_empty() {
         return fs::remove_file(path).map(|()| None);
     }
@@ -371,6 +387,12 @@ pub async fn clean_up_recycle_bin(pool: &PgPool) -> HandlerResult {
     let settings = media_settings::media_management(pool)
         .await
         .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+    if media_settings::is_unreadable_bin(&settings.recycle_bin) {
+        return Err(CommandError::new(
+            "Media management settings unreadable: the recycle bin isn't cleaned up. Save them again."
+                .to_owned(),
+        ));
+    }
     let bin = settings.recycle_bin.trim().to_owned();
     let Ok(days) = u32::try_from(settings.recycle_bin_cleanup_days) else {
         return Ok(Some("Recycle bin cleanup is off".to_owned()));
