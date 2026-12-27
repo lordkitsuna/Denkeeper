@@ -7,7 +7,9 @@ file updates its line here. Decision numbers (`D186`) point into
 
 - `crates/denkeeper-server/`: the `denkeeper` binary and its library.
   - `src/main.rs`: arguments (`--print-api-key`, `--reset-password`,
-    `--import-sonarr`, `--import-radarr`, `--import-lidarr`), logging, runtime, SIGINT/SIGTERM.
+    `--import-sonarr`, `--import-radarr`, `--import-lidarr`), logging, runtime, SIGINT/SIGTERM,
+    and the start as steps: the database, the one-shot modes, dry run, the
+    clients, the command registry, the background services, the listeners.
   - `src/config.rs`: TOML file plus `DENKEEPER_*` environment overrides.
   - `src/config_file.rs`: the config file in use, what it holds now, and
     rewriting it for `/settings/general`, one save at a time (D56, D206).

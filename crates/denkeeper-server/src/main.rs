@@ -1,12 +1,19 @@
 //! Denkeeper entry point.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::Context;
-use denkeeper_db::commands::{Worker, WorkerOptions};
-use denkeeper_db::{Database, DatabaseError, DatabaseOptions};
+use denkeeper_db::commands::{Registry, Worker, WorkerOptions};
+use denkeeper_db::log_events::NewLogEvent;
+use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::{Database, DatabaseError, DatabaseOptions, Secret};
+use denkeeper_metadata::cover_art::CoverArtClient;
+use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
+use denkeeper_metadata::tmdb::TmdbClient;
+use denkeeper_metadata::xem::XemClient;
 use denkeeper_server::api::ApiState;
 use denkeeper_server::app_state::AppState;
 use denkeeper_server::config::Config;
@@ -18,7 +25,9 @@ use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::server::Server;
 use denkeeper_server::ui::ui_state::UiState;
 use denkeeper_server::write_sandbox::WritableFolders;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -258,14 +267,69 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         )?,
         max_connections: config.database.max_connections,
     };
+    // Kept to the end: dropping the guard flushes the log file.
+    let Logging {
+        files: log_files,
+        database_events,
+        file_guard: _file_guard,
+    } = start_logging(&config, &mode)?;
 
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("starting the async runtime")?;
+    runtime.block_on(async {
+        let stop = StopSwitch::new();
+        let Some(database) = open_database(&database_options, &stop).await? else {
+            return Ok(Ending::Stopped);
+        };
+        let keys = api_keys(database.pool(), &config).await?;
+        if let Some(ending) = run_account_mode(&mode, database.pool(), &keys.full).await? {
+            return Ok(ending);
+        }
+        if mode == Mode::Serve
+            && let Some(ending) =
+                choose_dry_run(database.pool(), &config, log_files.as_ref()).await?
+        {
+            return Ok(ending);
+        }
+        let tmdb = tmdb_client(&config)?;
+        if let Some(ending) =
+            run_import_mode(&mode, database.pool(), tmdb.as_deref(), &config).await?
+        {
+            return Ok(ending);
+        }
+        let serving = Serving {
+            database,
+            keys,
+            tmdb,
+            log_files,
+            database_events,
+        };
+        serve(&config, serving, &stop).await
+    })
+}
+
+/// What [`start_logging`] set up.
+struct Logging {
+    /// The log folder, when serving with one (D33).
+    files: Option<LogFiles>,
+    /// Events for the database log (D124), waiting until the database is
+    /// open and the server runs.
+    database_events: mpsc::Receiver<NewLogEvent>,
+    /// Flushes the log file when dropped.
+    file_guard: Option<WorkerGuard>,
+}
+
+/// Starts logging. Logs go to stderr so stdout carries only requested
+/// output (`--print-api-key`), safe to capture in scripts. While serving
+/// they also go to a daily file in the log folder (D33), and to the
+/// database log once it is open (D124).
+fn start_logging(config: &Config, mode: &Mode) -> anyhow::Result<Logging> {
     let filter = EnvFilter::try_from_default_env()
         .or_else(|_| EnvFilter::try_new(&config.log.level))
         .context("invalid log level")?;
-    // Logs go to stderr so stdout carries only requested output
-    // (`--print-api-key`), safe to capture in scripts. While serving they
-    // also go to a daily file in the log folder (D33).
-    let (log_files, file_layer, _file_guard) = match log_folder(&config, &mode) {
+    let (files, file_layer, file_guard) = match log_folder(config, mode) {
         Some((files, appender)) => {
             let (writer, guard) = tracing_appender::non_blocking(appender);
             let layer = tracing_subscriber::fmt::layer()
@@ -275,9 +339,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         }
         None => (None, None, None),
     };
-    // The database log (D124): events wait in a channel until the
-    // database is open and the server runs.
-    let (database_log, log_events) = denkeeper_server::logs::database_log::channel();
+    let (database_log, database_events) = denkeeper_server::logs::database_log::channel();
     tracing_subscriber::registry()
         .with(filter)
         .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
@@ -285,397 +347,546 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         .with(database_log)
         .init();
     tracing::info!("{}", version_line());
-    if let Some(files) = &log_files {
+    if let Some(files) = &files {
         tracing::info!(directory = %files.directory.display(), "log files");
     }
+    Ok(Logging {
+        files,
+        database_events,
+        file_guard,
+    })
+}
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .context("starting the async runtime")?;
-    runtime.block_on(async {
-        // One stop switch for everything: a signal flips it, and so does any
-        // part failing, so the rest never runs half-alive.
-        let (stop_tx, stop_rx) = watch::channel(false);
-        let stop_tx = Arc::new(stop_tx);
-        {
-            let stop_tx = stop_tx.clone();
-            tokio::spawn(async move {
-                shutdown_signal().await;
-                let _ = stop_tx.send(true);
-            });
+/// One stop switch for everything: a signal flips it, and so does any
+/// part failing, so the rest never runs half-alive.
+struct StopSwitch {
+    sender: Arc<watch::Sender<bool>>,
+    receiver: watch::Receiver<bool>,
+}
+
+impl StopSwitch {
+    /// The switch, flipped by SIGINT or SIGTERM. Needs the runtime.
+    fn new() -> Self {
+        let (sender, receiver) = watch::channel(false);
+        let sender = Arc::new(sender);
+        let on_signal = sender.clone();
+        tokio::spawn(async move {
+            shutdown_signal().await;
+            let _ = on_signal.send(true);
+        });
+        Self { sender, receiver }
+    }
+
+    fn stop(&self) {
+        let _ = self.sender.send(true);
+    }
+
+    /// Resolves once the switch is flipped.
+    fn stopped(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut receiver = self.receiver.clone();
+        async move {
+            let _ = receiver.wait_for(|stop| *stop).await;
         }
-        let stopped = move || {
-            let mut rx = stop_rx.clone();
-            async move {
-                let _ = rx.wait_for(|stop| *stop).await;
-            }
-        };
+    }
+}
 
-        let database = match Database::connect_then(
-            &database_options,
-            stopped(),
-            denkeeper_server::backup_restore::apply_staged,
-        )
-        .await {
-            Ok(database) => database,
-            Err(DatabaseError::Cancelled) => return Ok(Ending::Stopped),
-            Err(error) => return Err(error).context("opening the database"),
-        };
+/// Connects (waiting for the database until stopped), applies a staged
+/// restore before the migrations (D60), runs them, then puts the stored
+/// proxy settings in use (D97). `None` when stopped while waiting.
+async fn open_database(
+    options: &DatabaseOptions,
+    stop: &StopSwitch,
+) -> anyhow::Result<Option<Database>> {
+    let database = match Database::connect_then(
+        options,
+        stop.stopped(),
+        denkeeper_server::backup_restore::apply_staged,
+    )
+    .await
+    {
+        Ok(database) => database,
+        Err(DatabaseError::Cancelled) => return Ok(None),
+        Err(error) => return Err(error).context("opening the database"),
+    };
+    denkeeper_server::outbound_proxy::apply_stored(database.pool())
+        .await
+        .context("reading the proxy settings")?;
+    Ok(Some(database))
+}
 
-        denkeeper_server::outbound_proxy::apply_stored(database.pool())
-            .await
-            .context("reading the proxy settings")?;
+/// The API keys in use.
+struct ApiKeys {
+    /// The configuration's key, else the one stored in the database.
+    full: Secret,
+    /// The limited key, when one is made (D199).
+    limited: Option<Secret>,
+}
 
-        // Also creates the settings row the UI's settings live in.
-        let stored_key = denkeeper_db::host_settings::api_key(database.pool())
-            .await
-            .context("reading the API key")?;
-        let limited_key = denkeeper_db::host_settings::limited_api_key(database.pool())
-            .await
-            .context("reading the limited API key")?;
-        let api_key = match config.auth.api_key.clone() {
-            Some(key) => {
-                tracing::info!("API key: set in the configuration");
-                key
-            }
-            None => {
-                tracing::info!("API key: stored in the database; show it with --print-api-key");
-                stored_key
-            }
-        };
-        match mode {
-            Mode::PrintApiKey => {
-                println!("{}", api_key.expose());
-                return Ok(Ending::Stopped);
-            }
-            Mode::ResetPassword => {
-                match denkeeper_server::credentials::reset_password(database.pool())
-                    .await
-                    .context("resetting the password")?
-                {
-                    Some((username, password)) => {
-                        println!("{username}\n{}", password.expose());
-                    }
-                    None => anyhow::bail!("there is no web UI account yet"),
-                }
-                return Ok(Ending::Stopped);
-            }
-            Mode::Serve
-            | Mode::ImportSonarr { .. }
-            | Mode::ImportRadarr { .. }
-            | Mode::ImportLidarr { .. } => {}
+/// Reads the stored keys, which also creates the settings row the UI's
+/// settings live in, and says in the log where the key in use comes from.
+async fn api_keys(pool: &PgPool, config: &Config) -> anyhow::Result<ApiKeys> {
+    let stored_key = denkeeper_db::host_settings::api_key(pool)
+        .await
+        .context("reading the API key")?;
+    let limited = denkeeper_db::host_settings::limited_api_key(pool)
+        .await
+        .context("reading the limited API key")?;
+    let full = match config.auth.api_key.clone() {
+        Some(key) => {
+            tracing::info!("API key: set in the configuration");
+            key
         }
-        if mode == Mode::Serve {
-            // Dry run mode (D178): served from a sandboxed child.
-            let chosen = denkeeper_db::host_settings::dry_run(database.pool())
+        None => {
+            tracing::info!("API key: stored in the database; show it with --print-api-key");
+            stored_key
+        }
+    };
+    Ok(ApiKeys { full, limited })
+}
+
+/// `--print-api-key` and `--reset-password`: print and end. `None` for
+/// the other modes.
+async fn run_account_mode(
+    mode: &Mode,
+    pool: &PgPool,
+    api_key: &Secret,
+) -> anyhow::Result<Option<Ending>> {
+    match mode {
+        Mode::PrintApiKey => {
+            println!("{}", api_key.expose());
+            Ok(Some(Ending::Stopped))
+        }
+        Mode::ResetPassword => {
+            match denkeeper_server::credentials::reset_password(pool)
                 .await
-                .context("reading the dry run setting")?;
-            match (chosen, dry_run_supervisor::sandboxed()) {
-                (true, None) => {
-                    tracing::info!("dry run: serving from a sandboxed process");
-                    return Ok(Ending::Supervise(writable_folders(&config, log_files.as_ref())));
+                .context("resetting the password")?
+            {
+                Some((username, password)) => {
+                    println!("{username}\n{}", password.expose());
                 }
-                (false, Some(_)) => {
-                    tracing::info!("dry run turned off: starting again outside the sandbox");
-                    return Ok(Ending::Restart);
-                }
-                (true, Some(enforcement)) => {
-                    match &enforcement {
-                        Enforcement::Unavailable(_) => {
-                            tracing::warn!("dry run: {}", enforcement.describe());
-                        }
-                        Enforcement::Full | Enforcement::Partial => {
-                            tracing::info!("dry run: {}", enforcement.describe());
-                        }
-                    }
-                    denkeeper_server::dry_run::start(enforcement);
-                }
-                (false, None) => {}
+                None => anyhow::bail!("there is no web UI account yet"),
             }
+            Ok(Some(Ending::Stopped))
         }
+        Mode::Serve
+        | Mode::ImportSonarr { .. }
+        | Mode::ImportRadarr { .. }
+        | Mode::ImportLidarr { .. } => Ok(None),
+    }
+}
 
-        let tmdb = match &config.metadata.tmdb_api_key {
-            Some(key) => {
-                tracing::info!("TMDB: key configured");
-                Some(Arc::new(
-                    denkeeper_metadata::tmdb::TmdbClient::new(key.clone())
-                        .context("setting up the TMDB client")?,
-                ))
+/// Dry run mode (D178): served from a sandboxed child. Outside the
+/// sandbox with it chosen, the child is started; inside it with it
+/// turned off, the process starts again outside. Inside with it chosen,
+/// the sandbox's enforcement is put in use and `None` goes on serving.
+async fn choose_dry_run(
+    pool: &PgPool,
+    config: &Config,
+    log_files: Option<&LogFiles>,
+) -> anyhow::Result<Option<Ending>> {
+    let chosen = denkeeper_db::host_settings::dry_run(pool)
+        .await
+        .context("reading the dry run setting")?;
+    match (chosen, dry_run_supervisor::sandboxed()) {
+        (true, None) => {
+            tracing::info!("dry run: serving from a sandboxed process");
+            return Ok(Some(Ending::Supervise(writable_folders(config, log_files))));
+        }
+        (false, Some(_)) => {
+            tracing::info!("dry run turned off: starting again outside the sandbox");
+            return Ok(Some(Ending::Restart));
+        }
+        (true, Some(enforcement)) => {
+            match &enforcement {
+                Enforcement::Unavailable(_) => {
+                    tracing::warn!("dry run: {}", enforcement.describe());
+                }
+                Enforcement::Full | Enforcement::Partial => {
+                    tracing::info!("dry run: {}", enforcement.describe());
+                }
             }
-            None => {
-                tracing::warn!(
-                    "TMDB: no key configured ([metadata] tmdb_api_key or DENKEEPER_TMDB_API_KEY); series can't be refreshed"
-                );
-                None
-            }
-        };
-        if let Mode::ImportSonarr {
-            database: denkeeper_db,
+            denkeeper_server::dry_run::start(enforcement);
+        }
+        (false, None) => {}
+    }
+    Ok(None)
+}
+
+/// The TMDB client on the configured key; without one, nothing is
+/// refreshed from TMDB.
+fn tmdb_client(config: &Config) -> anyhow::Result<Option<Arc<TmdbClient>>> {
+    match &config.metadata.tmdb_api_key {
+        Some(key) => {
+            tracing::info!("TMDB: key configured");
+            Ok(Some(Arc::new(
+                TmdbClient::new(key.clone()).context("setting up the TMDB client")?,
+            )))
+        }
+        None => {
+            tracing::warn!(
+                "TMDB: no key configured ([metadata] tmdb_api_key or DENKEEPER_TMDB_API_KEY); series can't be refreshed"
+            );
+            Ok(None)
+        }
+    }
+}
+
+/// The import modes (D35, D176, D177): the import runs, its report is
+/// printed, and the run ends. `None` for the other modes.
+async fn run_import_mode(
+    mode: &Mode,
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    config: &Config,
+) -> anyhow::Result<Option<Ending>> {
+    let (app, report, log) = match mode {
+        Mode::ImportSonarr {
+            database,
             dry_run,
             sqlite,
-        } = &mode
-        {
+        } => {
             let report = denkeeper_server::sonarr_import::import_run::run_import(
-                database.pool(),
-                tmdb.as_deref(),
-                denkeeper_db,
-                sqlite,
-                *dry_run,
+                pool, tmdb, database, sqlite, *dry_run,
             )
             .await
             .context("importing from Sonarr")?;
-            println!("{}", report.text());
-            // Scripts see a partial import as a failure.
-            let failures = report.log.as_ref().map_or(0, |log| log.failures);
-            if failures > 0 {
-                anyhow::bail!("{failures} item(s) of the Sonarr import failed");
-            }
-            return Ok(Ending::Stopped);
+            ("Sonarr", report.text(), report.log)
         }
-        if let Mode::ImportRadarr {
-            database: radarr_db,
+        Mode::ImportRadarr {
+            database,
             dry_run,
             sqlite,
-        } = &mode
-        {
+        } => {
             let report = denkeeper_server::radarr_import::radarr_run::run_radarr_import(
-                database.pool(),
-                tmdb.as_deref(),
-                radarr_db,
-                sqlite,
-                *dry_run,
+                pool, tmdb, database, sqlite, *dry_run,
             )
             .await
             .context("importing from Radarr")?;
-            println!("{}", report.text());
-            let failures = report.log.as_ref().map_or(0, |log| log.failures);
-            if failures > 0 {
-                anyhow::bail!("{failures} item(s) of the Radarr import failed");
-            }
-            return Ok(Ending::Stopped);
+            ("Radarr", report.text(), report.log)
         }
-        if let Mode::ImportLidarr {
-            database: lidarr_db,
+        Mode::ImportLidarr {
+            database,
             dry_run,
             sqlite,
-        } = &mode
-        {
+        } => {
             // MusicBrainz needs no key (D177).
             let musicbrainz =
-                denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient::configured(
-                    config.metadata.musicbrainz_url.as_deref(),
-                ).ok();
+                match MusicBrainzClient::configured(config.metadata.musicbrainz_url.as_deref()) {
+                    Ok(client) => Some(client),
+                    Err(error) => {
+                        tracing::warn!(%error, "MusicBrainz: client not set up; no music metadata");
+                        None
+                    }
+                };
             let report = denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import(
-                database.pool(),
+                pool,
                 musicbrainz.as_ref(),
-                lidarr_db,
+                database,
                 sqlite,
                 *dry_run,
             )
             .await
             .context("importing from Lidarr")?;
-            println!("{}", report.text());
-            let failures = report.log.as_ref().map_or(0, |log| log.failures);
-            if failures > 0 {
-                anyhow::bail!("{failures} item(s) of the Lidarr import failed");
-            }
-            return Ok(Ending::Stopped);
+            ("Lidarr", report.text(), report.log)
         }
-        initial_user(database.pool(), &config).await?;
-        tokio::spawn(denkeeper_server::logs::database_log::write_events(
-            database.pool().clone(),
-            log_events,
-        ));
+        Mode::Serve | Mode::PrintApiKey | Mode::ResetPassword => return Ok(None),
+    };
+    println!("{report}");
+    // Scripts see a partial import as a failure.
+    let failures = log.as_ref().map_or(0, |log| log.failures);
+    if failures > 0 {
+        anyhow::bail!("{failures} item(s) of the {app} import failed");
+    }
+    Ok(Some(Ending::Stopped))
+}
 
-        // TheXEM for scene numbering (D77); without it, series simply have none.
-        let xem = match denkeeper_metadata::xem::XemClient::new() {
-            Ok(xem) => Some(Arc::new(xem)),
-            Err(error) => {
-                tracing::warn!(%error, "XEM: client not set up; no scene numbering");
-                None
-            }
-        };
-        let mut registry =
-            denkeeper_server::commands::registry(database.pool().clone(), tmdb.clone(), xem);
-        denkeeper_server::commands::register_log_archive(&mut registry, log_files.clone());
-        denkeeper_server::commands::register_history_archive(
-            &mut registry,
-            database.pool().clone(),
-            config.history.archive_after_days,
-        );
-        denkeeper_server::commands::register_health_check(
-            &mut registry,
-            database.pool().clone(),
-            api_key.expose().len(),
-        );
-        // MusicBrainz needs no key (D177); a client that can't be set up
-        // leaves music unrefreshed, as TMDB's absence does the rest.
-        // A self-hosted mirror when configured (D191).
-        let client = denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient::configured(
-            config.metadata.musicbrainz_url.as_deref(),
-        );
-        let musicbrainz = match client {
+/// What serving starts from, once the one-shot modes are ruled out.
+struct Serving {
+    database: Database,
+    keys: ApiKeys,
+    tmdb: Option<Arc<TmdbClient>>,
+    log_files: Option<LogFiles>,
+    database_events: mpsc::Receiver<NewLogEvent>,
+}
+
+/// Serves until stopped: the web UI account, the database log, the
+/// clients, the commands, the background services and the listeners.
+async fn serve(config: &Config, serving: Serving, stop: &StopSwitch) -> anyhow::Result<Ending> {
+    let Serving {
+        database,
+        keys,
+        tmdb,
+        log_files,
+        database_events,
+    } = serving;
+    let pool = database.pool();
+    initial_user(pool, config).await?;
+    tokio::spawn(denkeeper_server::logs::database_log::write_events(
+        pool.clone(),
+        database_events,
+    ));
+    let clients = build_clients(config, tmdb);
+    let registry = Arc::new(build_registry(
+        pool,
+        config,
+        &clients,
+        log_files.clone(),
+        keys.full.expose().len(),
+    ));
+    resume_background_work(pool).await;
+    let lifecycle = Lifecycle::new(stop.sender.clone());
+    let state = AppState {
+        health: Arc::new(database.clone()),
+        ui: UiState::new(pool.clone()),
+        api: ApiState {
+            api_key: Arc::new(keys.full),
+            limited_key: denkeeper_server::api::limited_key::LimitedKey::new(keys.limited),
+            pool: pool.clone(),
+            registry: registry.clone(),
+            url_base: config.server.url_base.as_str().into(),
+            tmdb: clients.tmdb,
+            musicbrainz: clients.musicbrainz,
+            releases: Arc::default(),
+            log_files,
+            lifecycle: lifecycle.clone(),
+        },
+    };
+    let services = Services::spawn(pool, &state, registry, stop);
+
+    let served = async {
+        let server = Server::bind(&config.server, state)
+            .await
+            .context("binding listeners")?;
+        server.serve(stop.stopped()).await.context("serving")
+    }
+    .await;
+    stop.stop();
+    services.finish(served).await?;
+    Ok(if lifecycle.restarting() {
+        Ending::Restart
+    } else {
+        Ending::Stopped
+    })
+}
+
+/// The metadata clients; each is `None` when it can't be set up, said in
+/// the log.
+struct Clients {
+    tmdb: Option<Arc<TmdbClient>>,
+    /// TheXEM for scene numbering (D77); without it, series simply have
+    /// none.
+    xem: Option<Arc<XemClient>>,
+    /// MusicBrainz needs no key (D177); without it music is left
+    /// unrefreshed, as TMDB's absence leaves the rest. A self-hosted
+    /// mirror when configured (D191).
+    musicbrainz: Option<Arc<MusicBrainzClient>>,
+    /// Artist and album images; without it none are kept.
+    covers: Option<Arc<CoverArtClient>>,
+}
+
+/// Sets up the clients beside TMDB's, and AcoustID with the user's key
+/// (D177, 19k): without one files are identified by their tags and names
+/// only.
+fn build_clients(config: &Config, tmdb: Option<Arc<TmdbClient>>) -> Clients {
+    let xem = match XemClient::new() {
+        Ok(xem) => Some(Arc::new(xem)),
+        Err(error) => {
+            tracing::warn!(%error, "XEM: client not set up; no scene numbering");
+            None
+        }
+    };
+    let musicbrainz =
+        match MusicBrainzClient::configured(config.metadata.musicbrainz_url.as_deref()) {
             Ok(client) => Some(Arc::new(client)),
             Err(error) => {
                 tracing::warn!(%error, "MusicBrainz: client not set up; no music metadata");
                 None
             }
         };
-        // AcoustID with the user's key (D177, 19k); without one files are
-        // identified by their tags and names only.
-        if let Some(key) = config.metadata.acoustid_api_key.as_ref() {
-            match denkeeper_metadata::acoustid::AcoustIdClient::new(key.expose()) {
-                Ok(client) => denkeeper_server::music_import::fingerprint::set_acoustid_client(
-                    Arc::new(client),
-                ),
-                Err(error) => {
-                    tracing::warn!(%error, "AcoustID: client not set up; no fingerprinting");
-                }
+    if let Some(key) = config.metadata.acoustid_api_key.as_ref() {
+        match denkeeper_metadata::acoustid::AcoustIdClient::new(key.expose()) {
+            Ok(client) => {
+                denkeeper_server::music_import::fingerprint::set_acoustid_client(Arc::new(client));
             }
-        }
-        let covers = match denkeeper_metadata::cover_art::CoverArtClient::new(
-            config.metadata.fanart_api_key.clone(),
-        ) {
-            Ok(client) => Some(Arc::new(client)),
             Err(error) => {
-                tracing::warn!(%error, "music images: client not set up; none kept");
-                None
+                tracing::warn!(%error, "AcoustID: client not set up; no fingerprinting");
             }
-        };
-        denkeeper_server::music_artists::register(
-            &mut registry,
-            database.pool().clone(),
-            musicbrainz.clone(),
-            covers.clone(),
-        );
-        // The Lidarr import (D177).
-        denkeeper_server::lidarr_import::lidarr_run::register(
-            &mut registry,
-            database.pool().clone(),
-            musicbrainz.clone(),
-        );
-        // The imports' libraries, added in the background (D194); runs a
-        // stop interrupted go on.
-        denkeeper_server::import_job::library_job::register(
-            &mut registry,
-            database.pool().clone(),
-            denkeeper_server::import_job::library_job::LibraryClients {
-                tmdb: tmdb.clone(),
-                musicbrainz: musicbrainz.clone(),
-            },
-        );
-        match denkeeper_server::import_job::library_job::resume(database.pool()).await {
-            Ok(0) => {}
-            Ok(runs) => tracing::info!(runs, "imports: adding their libraries again"),
-            Err(error) => tracing::warn!(%error, "imports: their libraries weren't resumed"),
         }
-        // Music > Library Import (D198): album folders identified and the
-        // confirmed albums added in the background; what a stop
-        // interrupted goes on.
-        denkeeper_server::music_library_import::identify_job::register(
-            &mut registry,
-            database.pool().clone(),
-            musicbrainz.clone(),
-        );
-        denkeeper_server::music_library_import::add_job::register_with_covers(
-            &mut registry,
-            database.pool().clone(),
-            musicbrainz.clone(),
-            covers,
-        );
-        match denkeeper_server::music_library_import::identify_job::resume(database.pool()).await {
-            Ok(0) => {}
-            Ok(roots) => tracing::info!(roots, "music library import: identifying again"),
-            Err(error) => tracing::warn!(%error, "music library import: identifying wasn't resumed"),
+    }
+    let covers = match CoverArtClient::new(config.metadata.fanart_api_key.clone()) {
+        Ok(client) => Some(Arc::new(client)),
+        Err(error) => {
+            tracing::warn!(%error, "music images: client not set up; none kept");
+            None
         }
-        match denkeeper_server::music_library_import::add_job::resume(database.pool()).await {
-            Ok(false) => {}
-            Ok(true) => tracing::info!("music library import: adding the confirmed artists again"),
-            Err(error) => tracing::warn!(%error, "music library import: adding wasn't resumed"),
-        }
-        // The music lists need MusicBrainz too (D177).
-        denkeeper_server::commands::register_import_list_sync(
-            &mut registry,
-            database.pool().clone(),
-            tmdb.clone(),
-            musicbrainz.clone(),
-        );
-        let registry = Arc::new(registry);
-        let lifecycle = Lifecycle::new(stop_tx.clone());
-        let state = AppState {
-            health: Arc::new(database.clone()),
-            ui: UiState::new(database.pool().clone()),
-            api: ApiState {
-                api_key: Arc::new(api_key),
-                limited_key: denkeeper_server::api::limited_key::LimitedKey::new(limited_key),
-                pool: database.pool().clone(),
-                registry: registry.clone(),
-                url_base: config.server.url_base.as_str().into(),
-                tmdb,
-                musicbrainz,
-                releases: Arc::default(),
-                log_files,
-                lifecycle: lifecycle.clone(),
-            },
-        };
+    };
+    Clients {
+        tmdb,
+        xem,
+        musicbrainz,
+        covers,
+    }
+}
+
+/// Every command the server runs: the built-in registry, then the ones
+/// that need the log folder, the settings or the music clients.
+fn build_registry(
+    pool: &PgPool,
+    config: &Config,
+    clients: &Clients,
+    log_files: Option<LogFiles>,
+    api_key_length: usize,
+) -> Registry {
+    let mut registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        clients.tmdb.clone(),
+        clients.xem.clone(),
+    );
+    denkeeper_server::commands::register_log_archive(&mut registry, log_files);
+    denkeeper_server::commands::register_history_archive(
+        &mut registry,
+        pool.clone(),
+        config.history.archive_after_days,
+    );
+    denkeeper_server::commands::register_health_check(&mut registry, pool.clone(), api_key_length);
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        clients.musicbrainz.clone(),
+        clients.covers.clone(),
+    );
+    // The Lidarr import (D177).
+    denkeeper_server::lidarr_import::lidarr_run::register(
+        &mut registry,
+        pool.clone(),
+        clients.musicbrainz.clone(),
+    );
+    // The imports' libraries, added in the background (D194).
+    denkeeper_server::import_job::library_job::register(
+        &mut registry,
+        pool.clone(),
+        denkeeper_server::import_job::library_job::LibraryClients {
+            tmdb: clients.tmdb.clone(),
+            musicbrainz: clients.musicbrainz.clone(),
+        },
+    );
+    // Music > Library Import (D198): album folders identified and the
+    // confirmed albums added in the background.
+    denkeeper_server::music_library_import::identify_job::register(
+        &mut registry,
+        pool.clone(),
+        clients.musicbrainz.clone(),
+    );
+    denkeeper_server::music_library_import::add_job::register_with_covers(
+        &mut registry,
+        pool.clone(),
+        clients.musicbrainz.clone(),
+        clients.covers.clone(),
+    );
+    // The music lists need MusicBrainz too (D177).
+    denkeeper_server::commands::register_import_list_sync(
+        &mut registry,
+        pool.clone(),
+        clients.tmdb.clone(),
+        clients.musicbrainz.clone(),
+    );
+    registry
+}
+
+/// Queues again the background work a stop interrupted: the imports'
+/// libraries (D194) and the music library import's identifying and
+/// adding (D198). A failure is only logged.
+async fn resume_background_work(pool: &PgPool) {
+    match denkeeper_server::import_job::library_job::resume(pool).await {
+        Ok(0) => {}
+        Ok(runs) => tracing::info!(runs, "imports: adding their libraries again"),
+        Err(error) => tracing::warn!(%error, "imports: their libraries weren't resumed"),
+    }
+    match denkeeper_server::music_library_import::identify_job::resume(pool).await {
+        Ok(0) => {}
+        Ok(roots) => tracing::info!(roots, "music library import: identifying again"),
+        Err(error) => tracing::warn!(%error, "music library import: identifying wasn't resumed"),
+    }
+    match denkeeper_server::music_library_import::add_job::resume(pool).await {
+        Ok(false) => {}
+        Ok(true) => tracing::info!("music library import: adding the confirmed artists again"),
+        Err(error) => tracing::warn!(%error, "music library import: adding wasn't resumed"),
+    }
+}
+
+/// The background services, each running until the stop switch flips.
+struct Services {
+    live_events: JoinHandle<()>,
+    scheduler: JoinHandle<()>,
+    notifications: JoinHandle<()>,
+    /// The command worker; its end flips the switch, so a worker that
+    /// fails stops the server.
+    worker: JoinHandle<Result<(), denkeeper_db::sqlx::Error>>,
+}
+
+impl Services {
+    /// Starts the UI's live updates, the scheduler, notification delivery
+    /// and the command worker.
+    fn spawn(pool: &PgPool, state: &AppState, registry: Arc<Registry>, stop: &StopSwitch) -> Self {
         let live_events = {
             let live = state.ui.live.clone();
-            let pool = database.pool().clone();
-            let stopped = stopped();
+            let pool = pool.clone();
+            let stopped = stop.stopped();
             tokio::spawn(async move { live.listen(pool, stopped).await })
         };
         let scheduler = {
-            let pool = database.pool().clone();
+            let pool = pool.clone();
             let registry = registry.clone();
-            let stopped = stopped();
-            tokio::spawn(async move { denkeeper_server::scheduler::run(pool, &registry, stopped).await })
+            let stopped = stop.stopped();
+            tokio::spawn(
+                async move { denkeeper_server::scheduler::run(pool, &registry, stopped).await },
+            )
         };
         let notifications = {
-            let pool = database.pool().clone();
-            let stopped = stopped();
-            tokio::spawn(async move { denkeeper_server::notifications::delivery::run(pool, stopped).await })
+            let pool = pool.clone();
+            let stopped = stop.stopped();
+            tokio::spawn(async move {
+                denkeeper_server::notifications::delivery::run(pool, stopped).await
+            })
         };
-        let worker = Worker::new(database.pool().clone(), registry, WorkerOptions::default());
+        let worker = Worker::new(pool.clone(), registry, WorkerOptions::default());
         let worker = {
-            let stop_tx = stop_tx.clone();
-            let stopped = stopped();
+            let stop_sender = stop.sender.clone();
+            let stopped = stop.stopped();
             tokio::spawn(async move {
                 let result = worker.run(stopped).await;
-                let _ = stop_tx.send(true);
+                let _ = stop_sender.send(true);
                 result
             })
         };
-
-        let served = async {
-            let server = Server::bind(&config.server, state)
-                .await
-                .context("binding listeners")?;
-            server.serve(stopped()).await.context("serving")
+        Self {
+            live_events,
+            scheduler,
+            notifications,
+            worker,
         }
-        .await;
-        let _ = stop_tx.send(true);
+    }
 
-        let worked = worker
+    /// Waits for every service after the switch flipped; `served` is how
+    /// serving ended. The worker's failure is an error, after serving's;
+    /// the others' crashes are only logged.
+    async fn finish(self, served: anyhow::Result<()>) -> anyhow::Result<()> {
+        let worked = self
+            .worker
             .await
             .context("command worker crashed")?
             .context("command worker");
-        if let Err(error) = live_events.await {
+        if let Err(error) = self.live_events.await {
             tracing::warn!(%error, "live updates crashed");
         }
-        if let Err(error) = scheduler.await {
+        if let Err(error) = self.scheduler.await {
             tracing::warn!(%error, "scheduler crashed");
         }
-        if let Err(error) = notifications.await {
+        if let Err(error) = self.notifications.await {
             tracing::warn!(%error, "notification delivery crashed");
         }
-        served.and(worked)?;
-        Ok(if lifecycle.restarting() {
-            Ending::Restart
-        } else {
-            Ending::Stopped
-        })
-    })
+        served.and(worked)
+    }
 }
 
 /// How [`run`] ended.
