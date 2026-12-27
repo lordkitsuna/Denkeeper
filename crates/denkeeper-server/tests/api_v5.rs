@@ -16086,3 +16086,113 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         "the main version's grabs stay; the version's history went with it"
     );
 }
+
+/// A version's delete re-checks the queue under its lock before any of
+/// its files goes (D181's order): a download of the version in the queue
+/// keeps the version with its files; once it is done, the version goes,
+/// then its files.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_version_kept_for_its_download_keeps_its_files(pool: PgPool) {
+    let (show, _app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    let version = denkeeper_db::library::add_series_version(&pool, show.series, "2160p", 1, true)
+        .await
+        .unwrap();
+    let versioned = folders
+        .series
+        .join("Season 2/Possible Agents - S02E01 - 2160p.mkv");
+    write_file(&versioned, 2048);
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(scanned.added, 1, "the version's file");
+
+    let episode: i32 = sqlx::query_scalar(
+        "SELECT id FROM episodes WHERE series_id = $1
+         AND display_season_number = 1 AND display_episode_number = 3",
+    )
+    .bind(show.series)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-VER";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("ver", name, 9)]));
+    let row = denkeeper_db::library::series_version(&pool, show.series, version)
+        .await
+        .unwrap()
+        .unwrap();
+    let decisions = denkeeper_server::search::release_search::interactive_search_for(
+        &pool,
+        denkeeper_server::search::release_search::SearchTarget::Episode(episode),
+        Some(row),
+    )
+    .await
+    .unwrap();
+    let approved = decisions
+        .iter()
+        .find(|decision| decision.release.title == name)
+        .unwrap();
+    assert!(approved.approved(), "{:?}", approved.rejections);
+    denkeeper_server::search::grab::grab(
+        &pool,
+        &denkeeper_server::search::grab::GrabRequest {
+            decision: approved.clone(),
+            series_id: show.series,
+            episode_ids: vec![episode],
+            declared: false,
+            download_client_id: None,
+            series_tags: Vec::new(),
+            recent: false,
+            source: denkeeper_server::search::grab::ReleaseSource::InteractiveSearch,
+            version_id: Some(version),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+
+    let kept = denkeeper_server::import::episode_version_files::delete_version(
+        &pool,
+        show.series,
+        version,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        denkeeper_db::library::SeriesVersionDeletion::DownloadsInQueue
+    );
+    assert!(versioned.is_file(), "the version keeps its file");
+    assert_eq!(
+        denkeeper_db::library::episode_version_files(&pool, show.series, Some(version))
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "and its record"
+    );
+
+    sqlx::query("UPDATE tracked_downloads SET state = 'imported'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let deleted = denkeeper_server::import::episode_version_files::delete_version(
+        &pool,
+        show.series,
+        version,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        deleted,
+        denkeeper_db::library::SeriesVersionDeletion::Deleted
+    );
+    assert!(!versioned.exists(), "its file went after the version");
+    assert!(
+        denkeeper_db::library::series_versions(&pool, Some(&[show.series]))
+            .await
+            .unwrap()
+            .is_empty(),
+        "the version is gone"
+    );
+}

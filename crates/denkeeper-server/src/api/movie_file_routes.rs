@@ -354,20 +354,7 @@ pub(crate) async fn delete_files_of(
             continue;
         };
         let movie_path = FilePath::new(&movie.path).to_path_buf();
-        let root = movie_path
-            .parent()
-            .map(|parent| parent.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let checked = root.clone();
-        let problem = tokio::task::spawn_blocking(move || root_folder_problem(&checked))
-            .await
-            .map_err(|error| ApiError::Internal(error.to_string()))?;
-        if let Some(problem) = problem {
-            tracing::warn!(root = %root, problem, "not deleting movie files");
-            return Err(ApiError::Conflict(format!(
-                "Movie's root folder ({root}) {problem}."
-            )));
-        }
+        check_root(&movie_path).await?;
         let full = movie_path.join(&file.relative_path);
         if crate::dry_run::active() {
             // Planned (D178): the file and its row stay.
@@ -422,6 +409,106 @@ pub(crate) async fn delete_files_of(
         }
     }
     Ok(())
+}
+
+/// Radarr's guard before a movie file is deleted: the folder holding the
+/// movie's folder must be there and hold folders.
+///
+/// # Errors
+/// `Conflict` when it doesn't (likely an unmounted share).
+async fn check_root(movie_path: &FilePath) -> Result<(), ApiError> {
+    let root = movie_path
+        .parent()
+        .map(|parent| parent.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let checked = root.clone();
+    let problem = tokio::task::spawn_blocking(move || root_folder_problem(&checked))
+        .await
+        .map_err(|error| ApiError::Internal(error.to_string()))?;
+    if let Some(problem) = problem {
+        tracing::warn!(root = %root, problem, "not deleting movie files");
+        return Err(ApiError::Conflict(format!(
+            "Movie's root folder ({root}) {problem}."
+        )));
+    }
+    Ok(())
+}
+
+/// Deletes an extra version of `movie_id` with its file (D186) in D181's
+/// order: the root folder checked, then the version's rows (its file's
+/// with them) go under its lock, refused while a download of it is in
+/// the queue (D192), and only once that is committed does its file go to
+/// the recycle bin, with the `MovieFileDelete` notice. A grab linking a
+/// download in between thus leaves the version with its file. The
+/// file's history goes with the version's. Not for dry run mode, whose
+/// callers plan instead.
+///
+/// # Errors
+/// `Conflict` when the root folder is missing or empty; the file can't
+/// be removed (the version is gone by then); the database's.
+pub(crate) async fn delete_version_with_file(
+    pool: &PgPool,
+    movie_id: i32,
+    version: i32,
+) -> Result<movies::MovieVersionDeletion, ApiError> {
+    let file = movies::movie_version_files(pool, &[movie_id])
+        .await?
+        .into_iter()
+        .find(|found| found.version_id == version)
+        .map(|found| found.file);
+    let movie = movies::movie(pool, movie_id).await?;
+    if let (Some(_), Some(movie)) = (&file, &movie) {
+        check_root(FilePath::new(&movie.path)).await?;
+    }
+    let deleted = movies::delete_movie_version(pool, movie_id, version).await?;
+    let (movies::MovieVersionDeletion::Deleted, Some(file), Some(movie)) = (deleted, file, movie)
+    else {
+        return Ok(deleted);
+    };
+    let media = crate::media_settings::media_management(pool).await?;
+    let movie_path = FilePath::new(&movie.path).to_path_buf();
+    let full = movie_path.join(&file.relative_path);
+    let target = full.clone();
+    let bin = media.recycle_bin.clone();
+    let subfolder = crate::import::recycle_bin::subfolder(&movie_path, &file.relative_path);
+    let removed = tokio::task::spawn_blocking(move || {
+        if target.is_file() {
+            crate::import::recycle_bin::recycle_file(&bin, &target, &subfolder).map(|()| true)
+        } else {
+            Ok(false)
+        }
+    })
+    .await
+    .map_err(|error| ApiError::Internal(error.to_string()))?;
+    match removed {
+        Ok(true) => tracing::info!(path = %full.display(), "movie version's file deleted"),
+        Ok(false) => {}
+        Err(error) => {
+            tracing::error!(path = %full.display(), %error, "unable to delete movie file");
+            return Err(ApiError::Internal("Unable to delete movie file".to_owned()));
+        }
+    }
+    let mut connection = pool.acquire().await?;
+    let mut notice = crate::notifications::notice_builder::movie_notice(
+        &mut connection,
+        denkeeper_notifications::Event::MovieFileDelete,
+        movie_id,
+    )
+    .await?;
+    notice.file = Some(crate::notifications::notice_builder::movie_notice_file(
+        &movie.path,
+        &file,
+    ));
+    notice.delete_reason = Some("Manual".to_owned());
+    crate::notifications::notice_builder::queue(&mut connection, &notice).await?;
+    drop(connection);
+    if media.delete_empty_folders {
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::import::file_attributes::remove_empty_series_folder(&movie_path);
+        })
+        .await;
+    }
+    Ok(movies::MovieVersionDeletion::Deleted)
 }
 
 /// Why the folder can't be trusted: missing, or with no folders in it

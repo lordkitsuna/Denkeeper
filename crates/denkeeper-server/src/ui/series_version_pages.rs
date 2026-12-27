@@ -205,9 +205,11 @@ pub async fn update(
     back(&ui, &slug, "versionSaved")
 }
 
-/// `POST /series/{slug}/versions/{id}/delete`: removes a version, its
-/// files to the recycle bin first (left behind, files named for a
-/// version that's gone could be taken as the main one's).
+/// `POST /series/{slug}/versions/{id}/delete`: removes a version, then
+/// its files to the recycle bin (left behind, files named for a version
+/// that's gone could be taken as the main one's). Never the files first:
+/// a grab linking a download in between keeps the version, which would
+/// then be left without them.
 pub async fn delete(
     State(ui): State<UiState>,
     Path((slug, version)): Path<(String, i32)>,
@@ -227,30 +229,29 @@ pub async fn delete(
         Ok(_) => return in_queue(),
         Err(error) => return page_frame::server_error(&error),
     }
-    let files = match library::episode_version_files(&ui.pool, id, Some(version)).await {
-        Ok(files) => files,
-        Err(error) => return page_frame::server_error(&error),
-    };
-    match crate::import::episode_version_files::delete_version_files(&ui.pool, id, &files, "Manual")
-        .await
-    {
-        Ok(()) => {}
-        Err(ApiError::Conflict(message)) => {
-            return (StatusCode::BAD_REQUEST, message).into_response();
-        }
-        Err(error) => return page_frame::server_error(&format!("{error:?}")),
-    }
-    // Dry run (D178): the files' deletes were planned and their records
+    // Dry run (D178): the files' deletes are planned and their records
     // stay, so the version stays too; without it, its files would read
     // as the main version's at the next scan (D192).
     if crate::dry_run::active() {
-        return (StatusCode::CONFLICT, crate::dry_run::NOT_DONE).into_response();
+        let files = match library::episode_version_files(&ui.pool, id, Some(version)).await {
+            Ok(files) => files,
+            Err(error) => return page_frame::server_error(&error),
+        };
+        let planned = crate::import::episode_version_files::delete_version_files(
+            &ui.pool, id, &files, "Manual",
+        );
+        return match planned.await {
+            Ok(()) => (StatusCode::CONFLICT, crate::dry_run::NOT_DONE).into_response(),
+            Err(ApiError::Conflict(message)) => (StatusCode::BAD_REQUEST, message).into_response(),
+            Err(error) => page_frame::server_error(&format!("{error:?}")),
+        };
     }
-    match library::delete_series_version(&ui.pool, id, version).await {
+    match crate::import::episode_version_files::delete_version(&ui.pool, id, version).await {
         Ok(SeriesVersionDeletion::Deleted) => back(&ui, &slug, "versionDeleted"),
         Ok(SeriesVersionDeletion::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(SeriesVersionDeletion::DownloadsInQueue) => in_queue(),
-        Err(error) => page_frame::server_error(&error),
+        Err(ApiError::Conflict(message)) => (StatusCode::BAD_REQUEST, message).into_response(),
+        Err(error) => page_frame::server_error(&format!("{error:?}")),
     }
 }
 

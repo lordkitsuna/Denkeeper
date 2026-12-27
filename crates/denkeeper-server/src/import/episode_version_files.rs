@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use denkeeper_db::history::NewHistory;
-use denkeeper_db::library::{self, EpisodeVersionFile, SeriesVersionRow};
+use denkeeper_db::library::{self, EpisodeVersionFile, SeriesVersionDeletion, SeriesVersionRow};
 use denkeeper_db::sqlx::{Connection, PgPool};
 use serde_json::{Map, Value, json};
 
@@ -96,6 +96,84 @@ pub async fn delete_version_files(
         .await;
     }
     Ok(())
+}
+
+/// Deletes a version of `series_id` with its files (D186) in D181's
+/// order: the root folder checked, then the version's rows (its files'
+/// with them) go under its lock, refused while a download of it is in
+/// the queue (D192), and only once that is committed do its files go to
+/// the recycle bin. A grab linking a download in between thus leaves the
+/// version with its files. Their history goes with the version's. Not
+/// for dry run mode, whose callers plan instead.
+///
+/// # Errors
+/// `Conflict` when the root folder is missing or empty; a file that
+/// can't be removed (the version is gone by then); the database's.
+pub async fn delete_version(
+    pool: &PgPool,
+    series_id: i32,
+    version: i32,
+) -> Result<SeriesVersionDeletion, ApiError> {
+    let files = library::episode_version_files(pool, series_id, Some(version)).await?;
+    let view = library::series_views(pool, Some(&[series_id]))
+        .await?
+        .into_iter()
+        .next();
+    if let Some(view) = view.as_ref().filter(|_| !files.is_empty()) {
+        let root = view.root_folder_path();
+        let checked = root.clone();
+        let problem = tokio::task::spawn_blocking(move || root_folder_problem(&checked))
+            .await
+            .map_err(|error| ApiError::Internal(error.to_string()))?;
+        if let Some(problem) = problem {
+            tracing::warn!(root = %root, problem, "not deleting version files");
+            return Err(ApiError::Conflict(format!(
+                "Series' root folder ({root}) {problem}."
+            )));
+        }
+    }
+    let deleted = library::delete_series_version(pool, series_id, version).await?;
+    let (SeriesVersionDeletion::Deleted, Some(view)) = (deleted, view) else {
+        return Ok(deleted);
+    };
+    if files.is_empty() {
+        return Ok(deleted);
+    }
+    let media = crate::media_settings::media_management(pool).await?;
+    let folder = Path::new(&view.path).to_path_buf();
+    let bin = media.recycle_bin.clone();
+    let paths: Vec<String> = files.into_iter().map(|file| file.relative_path).collect();
+    let failed = tokio::task::spawn_blocking(move || {
+        let mut failed = None;
+        for relative in paths {
+            let full = folder.join(&relative);
+            if !full.is_file() {
+                continue;
+            }
+            let subfolder = crate::import::recycle_bin::subfolder(&folder, &relative);
+            match crate::import::recycle_bin::recycle_file(&bin, &full, &subfolder) {
+                Ok(()) => tracing::info!(path = %full.display(), "version's episode file deleted"),
+                Err(error) => {
+                    tracing::error!(path = %full.display(), %error, "unable to delete episode file");
+                    if failed.is_none() {
+                        failed = Some(error);
+                    }
+                }
+            }
+        }
+        if media.delete_empty_folders {
+            crate::import::file_attributes::remove_empty_series_folder(&folder);
+        }
+        failed
+    })
+    .await
+    .map_err(|error| ApiError::Internal(error.to_string()))?;
+    match failed {
+        None => Ok(deleted),
+        Some(error) => Err(ApiError::Internal(format!(
+            "Unable to delete episode file: {error}"
+        ))),
+    }
 }
 
 /// A version file's record goes with its linked `episodeFileDeleted`

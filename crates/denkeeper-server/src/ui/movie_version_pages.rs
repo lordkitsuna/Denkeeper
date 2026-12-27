@@ -200,24 +200,28 @@ pub async fn delete(
         }
         Err(error) => return page_frame::server_error(&error),
     }
-    // Its file goes to the recycle bin first: left behind, a file named
-    // for a version that's gone could be taken as the main one.
-    let had_file = match delete_version_file(&ui, id, version).await {
-        Ok(had_file) => had_file,
-        Err(response) => return response,
-    };
     // Dry run (D178): the file's deletion is only planned, so the version
     // stays with it (D192).
-    if had_file && crate::dry_run::active() {
-        return (
-            StatusCode::BAD_REQUEST,
-            "Dry run mode: the version's file is only planned to go, so the version stays.",
-        )
-            .into_response();
+    if crate::dry_run::active() {
+        let had_file = match delete_version_file(&ui, id, version).await {
+            Ok(had_file) => had_file,
+            Err(response) => return response,
+        };
+        if had_file {
+            return (
+                StatusCode::BAD_REQUEST,
+                "Dry run mode: the version's file is only planned to go, so the version stays.",
+            )
+                .into_response();
+        }
     }
     // Counted again with the version locked: a grab may have linked a
-    // download since the check above (D192).
-    match movies::delete_movie_version(&ui.pool, id, version).await {
+    // download since the check above (D192). Its file goes to the recycle
+    // bin once the version is gone (left behind, a file named for a
+    // version that's gone could be taken as the main one), never before,
+    // which would leave a version kept for its download without its file.
+    let deleted = crate::api::movie_file_routes::delete_version_with_file(&ui.pool, id, version);
+    match deleted.await {
         Ok(MovieVersionDeletion::Deleted) => back(&ui, &slug, "versionDeleted"),
         Ok(MovieVersionDeletion::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(MovieVersionDeletion::InQueue) => (
@@ -225,7 +229,8 @@ pub async fn delete(
             "The version has downloads in the queue; remove them first.",
         )
             .into_response(),
-        Err(error) => page_frame::server_error(&error),
+        Err(ApiError::Conflict(message)) => (StatusCode::BAD_REQUEST, message).into_response(),
+        Err(error) => page_frame::server_error(&format!("{error:?}")),
     }
 }
 
