@@ -1411,6 +1411,10 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/series/{id}/season",
             routing::put(series_edit::update_season),
         )
+        .route(
+            "/api/v5/series/{id}/folder",
+            routing::get(series_routes::folder),
+        )
         .route("/api/v5/episode", routing::get(episode_routes::list))
         .route(
             "/api/v5/episode/monitor",

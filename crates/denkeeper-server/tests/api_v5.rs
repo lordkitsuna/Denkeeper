@@ -83,6 +83,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/series/{id}"),
     ("delete", "/api/v5/series/{id}"),
     ("put", "/api/v5/series/{id}/season"),
+    ("get", "/api/v5/series/{id}/folder"),
     ("put", "/api/v5/episode/{id}"),
     ("put", "/api/v5/episode/monitor"),
     ("get", "/api/v5/series/lookup"),
@@ -1468,6 +1469,61 @@ async fn new_series_folders_follow_the_series_folder_format(pool: PgPool) {
     assert_eq!(
         added.body["path"],
         format!("{root}/Possible Agents [tmdbid-{SHOW}]")
+    );
+}
+
+/// Upstream's `SeriesFolderController`: the folder the naming settings give
+/// a stored series, with the language it is named in.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn series_folder_follows_the_series_folder_format(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let path = format!("/api/v5/series/{}/folder", show.series);
+    let plain = send(&app, "GET", &path, None).await;
+    assert_eq!(plain.status, StatusCode::OK, "{}", plain.body);
+    spec.check(
+        "get",
+        "/api/v5/series/{id}/folder",
+        plain.status,
+        &plain.body,
+    );
+    assert_eq!(
+        plain.body,
+        json!({"language": {"id": 1, "name": "English"}, "folder": "Possible Agents"}),
+        "the default format, in the title's language"
+    );
+
+    sqlx::query(
+        "UPDATE naming_config SET series_folder_format = '{Series Title} [tmdbid-{TmdbId}]'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let french = send(&app, "GET", &format!("{path}?language=2"), None).await;
+    assert_eq!(french.status, StatusCode::OK, "{}", french.body);
+    assert_eq!(
+        french.body,
+        json!({
+            "language": {"id": 2, "name": "French"},
+            "folder": format!("Possible Agents [tmdbid-{SHOW}]")
+        }),
+        "no translation kept: the title, in the asked-for language"
+    );
+    let unknown = send(&app, "GET", &format!("{path}?language=9999"), None).await;
+    assert_eq!(
+        unknown.body["language"],
+        json!({"id": 1, "name": "English"}),
+        "an unknown language falls back to the series': {}",
+        unknown.body
+    );
+
+    let missing = send(&app, "GET", "/api/v5/series/999999/folder", None).await;
+    assert_eq!(
+        missing.status,
+        StatusCode::NOT_FOUND,
+        "no such series: {}",
+        missing.body
     );
 }
 

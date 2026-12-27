@@ -7,6 +7,8 @@ use chrono::Utc;
 use denkeeper_api::SeriesResource;
 use denkeeper_db::library::{self, ExternalProvider, SeriesType};
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_parser::language::Language;
+use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
@@ -63,6 +65,34 @@ pub async fn get(
         .next()
         .map(Json)
         .ok_or(ApiError::NotFound)
+}
+
+/// `GET /api/v5/series/{id}/folder`: the folder the naming settings give
+/// the series (upstream's `SeriesFolderController.GetFolder`), 404 for an
+/// unknown series.
+///
+/// Upstream names the folder from the series' translation into `language`
+/// when it has one, else from its title. Series keep no translations or
+/// language of their own here (D52), and the stored title is TMDB's
+/// English one, so the folder always comes from the title. The language
+/// is the one asked for when upstream knows it (upstream's answer for a
+/// series without that translation), else English, the title's.
+pub async fn folder(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Value>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let language = query
+        .int("language")?
+        .and_then(Language::by_id)
+        .unwrap_or(Language::ENGLISH);
+    let info = library::series_search_info(&api.pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let folder =
+        naming_inputs::series_folder(&api.pool, &naming_inputs::naming_series(&info)).await?;
+    Ok(Json(json!({"language": language, "folder": folder})))
 }
 
 /// TMDB candidates for `term`; series already in the library come back as
