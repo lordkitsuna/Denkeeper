@@ -1,0 +1,489 @@
+//! Sonarr's API v5 (`/api/v5`), one function per area.
+
+use axum::Router;
+use axum::routing;
+
+use crate::api::api_state::ApiState;
+use crate::api::connection_provider::Connections;
+use crate::api::download_client_provider::DownloadClients;
+use crate::api::import_list_provider::ImportLists;
+use crate::api::indexer_provider::Indexers;
+use crate::api::metadata_provider::MetadataConsumers;
+use crate::api::router::provider_router::provider_router;
+use crate::api::{
+    auto_tagging_routes, backup_routes, blocklist_routes, calendar_feed, calendar_routes,
+    client_settings_routes, command_routes, custom_filter_routes, custom_format_routes,
+    delay_profile_routes, episode_file_routes, episode_routes, filesystem_routes,
+    general_settings_routes, health_routes, history_routes, import_list_exclusion_routes,
+    import_list_settings_routes, language_routes, log_routes, manual_import_routes,
+    media_cover_routes, media_management_routes, naming_routes, parse_routes, quality_routes,
+    queue_routes, release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
+    series_editor_routes, series_routes, system_routes, tag_routes, ui_settings_routes,
+    wanted_routes,
+};
+
+/// Every area's routes, without the key check: `app::router` adds it once
+/// the three APIs are merged.
+pub(super) fn routes() -> Router<ApiState> {
+    Router::new()
+        .merge(providers())
+        .merge(commands())
+        .merge(series())
+        .merge(episodes())
+        .merge(releases())
+        .merge(activity())
+        .merge(wanted())
+        .merge(calendar())
+        .merge(system())
+        .merge(settings())
+        .merge(profiles())
+}
+
+/// Sonarr's providers (upstream's `ProviderControllerBase`).
+fn providers() -> Router<ApiState> {
+    Router::new()
+        .merge(provider_router::<Connections>("/api/v5/connection"))
+        .merge(provider_router::<DownloadClients>("/api/v5/downloadclient"))
+        .merge(provider_router::<Indexers>("/api/v5/indexer"))
+        .merge(provider_router::<ImportLists>("/api/v5/importlist"))
+        .merge(provider_router::<MetadataConsumers>("/api/v5/metadata"))
+}
+
+/// Commands: queued, listed and cancelled.
+fn commands() -> Router<ApiState> {
+    Router::new()
+        .route(
+            "/api/v5/command",
+            routing::get(command_routes::list).post(command_routes::create),
+        )
+        .route(
+            "/api/v5/command/{id}",
+            routing::get(command_routes::get).delete(command_routes::cancel),
+        )
+}
+
+/// The series, their seasons, the bulk editors and the posters.
+fn series() -> Router<ApiState> {
+    Router::new()
+        .route(
+            "/api/v5/mediacover/{series_id}/{filename}",
+            routing::get(media_cover_routes::cover),
+        )
+        .route(
+            "/api/v5/series",
+            routing::get(series_routes::list).post(series_add::create),
+        )
+        .route("/api/v5/series/import", routing::post(series_add::import))
+        .route("/api/v5/series/lookup", routing::get(series_routes::lookup))
+        .route(
+            "/api/v5/seasonpass",
+            routing::post(season_pass_routes::update),
+        )
+        .route(
+            "/api/v5/series/editor",
+            routing::put(series_editor_routes::update).delete(series_editor_routes::delete),
+        )
+        .route(
+            "/api/v5/series/{id}",
+            routing::get(series_routes::get)
+                .put(series_edit::update)
+                .delete(series_add::delete),
+        )
+        .route(
+            "/api/v5/series/{id}/season",
+            routing::put(series_edit::update_season),
+        )
+        .route(
+            "/api/v5/series/{id}/folder",
+            routing::get(series_routes::folder),
+        )
+}
+
+/// Episodes and episode files, renaming and manual import.
+fn episodes() -> Router<ApiState> {
+    Router::new()
+        .route(
+            "/api/v5/episodefile",
+            routing::get(episode_file_routes::list),
+        )
+        .route(
+            "/api/v5/episodefile/bulk",
+            routing::put(episode_file_routes::update_bulk).delete(episode_file_routes::delete_bulk),
+        )
+        .route(
+            "/api/v5/episodefile/{id}",
+            routing::get(episode_file_routes::get)
+                .put(episode_file_routes::update)
+                .delete(episode_file_routes::delete),
+        )
+        .route("/api/v5/rename", routing::get(rename_routes::previews))
+        .route("/api/v5/rename/bulk", routing::get(rename_routes::bulk))
+        .route(
+            "/api/v5/manualimport",
+            routing::get(manual_import_routes::list).post(manual_import_routes::reprocess),
+        )
+        .route("/api/v5/episode", routing::get(episode_routes::list))
+        .route(
+            "/api/v5/episode/monitor",
+            routing::put(series_edit::update_episodes),
+        )
+        .route(
+            "/api/v5/episode/{id}",
+            routing::get(episode_routes::get).put(series_edit::update_episode),
+        )
+}
+
+/// Release searches, grabs and pushes, and the parser.
+fn releases() -> Router<ApiState> {
+    Router::new()
+        .route(
+            "/api/v5/release",
+            routing::get(release_routes::search).post(release_routes::grab_release),
+        )
+        .route("/api/v5/release/push", routing::post(release_push::push))
+        .route("/api/v5/parse", routing::get(parse_routes::parse))
+}
+
+/// The queue, history and blocklist.
+fn activity() -> Router<ApiState> {
+    Router::new()
+        .route("/api/v5/blocklist", routing::get(blocklist_routes::list))
+        .route(
+            "/api/v5/blocklist/bulk",
+            routing::delete(blocklist_routes::bulk_delete),
+        )
+        .route(
+            "/api/v5/blocklist/{id}",
+            routing::delete(blocklist_routes::delete),
+        )
+        .route(
+            "/api/v5/history/failed/{id}",
+            routing::post(history_routes::mark_failed),
+        )
+        .route("/api/v5/history", routing::get(history_routes::list))
+        .route("/api/v5/history/since", routing::get(history_routes::since))
+        .route(
+            "/api/v5/history/series",
+            routing::get(history_routes::series),
+        )
+        .route(
+            "/api/v5/history/season",
+            routing::get(history_routes::season),
+        )
+        .route(
+            "/api/v5/history/episode",
+            routing::get(history_routes::episode),
+        )
+        .route("/api/v5/queue", routing::get(queue_routes::list))
+        .route(
+            "/api/v5/queue/bulk",
+            routing::delete(queue_routes::bulk_delete),
+        )
+        .route(
+            "/api/v5/queue/grab/bulk",
+            routing::post(queue_routes::grab_bulk),
+        )
+        .route("/api/v5/queue/grab/{id}", routing::post(queue_routes::grab))
+        .route("/api/v5/queue/details", routing::get(queue_routes::details))
+        .route("/api/v5/queue/status", routing::get(queue_routes::status))
+        .route("/api/v5/queue/{id}", routing::delete(queue_routes::delete))
+}
+
+/// Missing and cutoff unmet episodes.
+fn wanted() -> Router<ApiState> {
+    Router::new()
+        .route(
+            "/api/v5/wanted/missing",
+            routing::get(wanted_routes::missing),
+        )
+        .route(
+            "/api/v5/wanted/missing/{id}",
+            routing::get(wanted_routes::episode),
+        )
+        .route("/api/v5/wanted/cutoff", routing::get(wanted_routes::cutoff))
+        .route(
+            "/api/v5/wanted/cutoff/{id}",
+            routing::get(wanted_routes::episode),
+        )
+}
+
+/// The calendar and its iCal feed.
+fn calendar() -> Router<ApiState> {
+    Router::new()
+        .route("/api/v5/calendar", routing::get(calendar_routes::list))
+        // Upstream's routes ignore case; calendar apps keep `Sonarr.ics`.
+        .route(
+            "/feed/v5/calendar/sonarr.ics",
+            routing::get(calendar_feed::get),
+        )
+        .route(
+            "/feed/v5/calendar/Sonarr.ics",
+            routing::get(calendar_feed::get),
+        )
+        .route("/api/v5/calendar/{id}", routing::get(calendar_routes::get))
+}
+
+/// Status, health, logs, backups, tasks, restart and the file system.
+fn system() -> Router<ApiState> {
+    Router::new()
+        .route("/api/v5/log", routing::get(log_routes::events))
+        .route("/api/v5/log/file", routing::get(log_routes::list))
+        .route(
+            "/api/v5/log/file/{filename}",
+            routing::get(log_routes::file),
+        )
+        .route("/api/v5/health", routing::get(health_routes::list))
+        .route("/api/v5/system/status", routing::get(system_routes::status))
+        .route("/api/v5/system/backup", routing::get(backup_routes::list))
+        .route(
+            "/api/v5/system/backup/{id}",
+            routing::delete(backup_routes::delete),
+        )
+        .route(
+            "/api/v5/system/backup/restore/{id}",
+            routing::post(backup_routes::restore),
+        )
+        // Upstream allows uploads up to 5 GB.
+        .route(
+            "/api/v5/system/backup/restore/upload",
+            routing::post(backup_routes::restore_upload)
+                .layer(axum::extract::DefaultBodyLimit::max(5_000_000_000)),
+        )
+        .route(
+            "/api/v5/system/restart",
+            routing::post(system_routes::restart),
+        )
+        .route(
+            "/api/v5/system/shutdown",
+            routing::post(system_routes::shutdown),
+        )
+        .route("/api/v5/system/task", routing::get(system_routes::tasks))
+        .route(
+            "/api/v5/system/task/{id}",
+            routing::get(system_routes::task),
+        )
+        .route(
+            "/api/v5/diskspace",
+            routing::get(filesystem_routes::disk_space),
+        )
+        .route(
+            "/api/v5/filesystem",
+            routing::get(filesystem_routes::contents),
+        )
+        .route(
+            "/api/v5/filesystem/type",
+            routing::get(filesystem_routes::entity_type),
+        )
+        .route(
+            "/api/v5/filesystem/mediafiles",
+            routing::get(filesystem_routes::media_files),
+        )
+}
+
+/// Settings, root folders, remote path mappings, list exclusions, tags, custom filters and
+/// languages.
+fn settings() -> Router<ApiState> {
+    Router::new()
+        .route(
+            "/api/v5/customfilter",
+            routing::get(custom_filter_routes::list).post(custom_filter_routes::create),
+        )
+        .route(
+            "/api/v5/customfilter/{id}",
+            routing::get(custom_filter_routes::get)
+                .put(custom_filter_routes::update)
+                .delete(custom_filter_routes::delete),
+        )
+        .route(
+            "/api/v5/tag",
+            routing::get(tag_routes::list).post(tag_routes::create),
+        )
+        .route("/api/v5/tag/detail", routing::get(tag_routes::list_details))
+        .route(
+            "/api/v5/tag/detail/{id}",
+            routing::get(tag_routes::get_details),
+        )
+        .route(
+            "/api/v5/tag/{id}",
+            routing::get(tag_routes::get)
+                .put(tag_routes::update)
+                .delete(tag_routes::delete),
+        )
+        .route("/api/v5/settings/naming", routing::get(naming_routes::get))
+        .route(
+            "/api/v5/settings/naming/examples",
+            routing::get(naming_routes::examples),
+        )
+        .route(
+            "/api/v5/settings/naming/{id}",
+            routing::get(naming_routes::get_by_id).put(naming_routes::update),
+        )
+        .route(
+            "/api/v5/settings/mediamanagement",
+            routing::get(media_management_routes::get),
+        )
+        .route(
+            "/api/v5/settings/mediamanagement/{id}",
+            routing::get(media_management_routes::get_by_id).put(media_management_routes::update),
+        )
+        .route(
+            "/api/v5/settings/general",
+            routing::get(general_settings_routes::get),
+        )
+        .route(
+            "/api/v5/settings/general/{id}",
+            routing::get(general_settings_routes::get_by_id).put(general_settings_routes::update),
+        )
+        .route("/api/v5/language", routing::get(language_routes::list))
+        .route("/api/v5/language/{id}", routing::get(language_routes::get))
+        .route("/api/v5/settings/ui", routing::get(ui_settings_routes::get))
+        .route(
+            "/api/v5/settings/ui/{id}",
+            routing::get(ui_settings_routes::get_by_id).put(ui_settings_routes::update),
+        )
+        .route(
+            "/api/v5/settings/indexer",
+            routing::get(client_settings_routes::get_indexer),
+        )
+        .route(
+            "/api/v5/settings/indexer/{id}",
+            routing::get(client_settings_routes::get_indexer_by_id)
+                .put(client_settings_routes::update_indexer),
+        )
+        .route(
+            "/api/v5/settings/downloadclient",
+            routing::get(client_settings_routes::get_download_client),
+        )
+        .route(
+            "/api/v5/settings/downloadclient/{id}",
+            routing::get(client_settings_routes::get_download_client_by_id)
+                .put(client_settings_routes::update_download_client),
+        )
+        .route(
+            "/api/v5/settings/importlist",
+            routing::get(import_list_settings_routes::get),
+        )
+        .route(
+            "/api/v5/settings/importlist/{id}",
+            routing::get(import_list_settings_routes::get_by_id)
+                .put(import_list_settings_routes::update),
+        )
+        .route(
+            "/api/v5/importlistexclusion",
+            routing::get(import_list_exclusion_routes::list)
+                .post(import_list_exclusion_routes::create),
+        )
+        .route(
+            "/api/v5/importlistexclusion/bulk",
+            routing::delete(import_list_exclusion_routes::bulk_delete),
+        )
+        .route(
+            "/api/v5/importlistexclusion/{id}",
+            routing::get(import_list_exclusion_routes::get)
+                .put(import_list_exclusion_routes::update)
+                .delete(import_list_exclusion_routes::delete),
+        )
+        .route(
+            "/api/v5/remotepathmapping",
+            routing::get(remote_path_mapping_routes::list).post(remote_path_mapping_routes::create),
+        )
+        .route(
+            "/api/v5/remotepathmapping/{id}",
+            routing::get(remote_path_mapping_routes::get)
+                .put(remote_path_mapping_routes::update)
+                .delete(remote_path_mapping_routes::delete),
+        )
+        .route(
+            "/api/v5/rootfolder",
+            routing::get(root_folder_routes::list).post(root_folder_routes::create),
+        )
+        .route(
+            "/api/v5/rootfolder/{id}",
+            routing::get(root_folder_routes::get).delete(root_folder_routes::delete),
+        )
+}
+
+/// Quality definitions, quality, delay and release profiles, custom formats and auto tagging.
+fn profiles() -> Router<ApiState> {
+    Router::new()
+        .route(
+            "/api/v5/autotagging",
+            routing::get(auto_tagging_routes::list).post(auto_tagging_routes::create),
+        )
+        .route(
+            "/api/v5/autotagging/schema",
+            routing::get(auto_tagging_routes::schema),
+        )
+        .route(
+            "/api/v5/autotagging/{id}",
+            routing::get(auto_tagging_routes::get)
+                .put(auto_tagging_routes::update)
+                .delete(auto_tagging_routes::delete),
+        )
+        .route(
+            "/api/v5/customformat",
+            routing::get(custom_format_routes::list).post(custom_format_routes::create),
+        )
+        .route(
+            "/api/v5/customformat/bulk",
+            routing::put(custom_format_routes::bulk_update)
+                .delete(custom_format_routes::bulk_delete),
+        )
+        .route(
+            "/api/v5/customformat/schema",
+            routing::get(custom_format_routes::schema),
+        )
+        .route(
+            "/api/v5/customformat/{id}",
+            routing::get(custom_format_routes::get)
+                .put(custom_format_routes::update)
+                .delete(custom_format_routes::delete),
+        )
+        .route(
+            "/api/v5/qualitydefinition",
+            routing::get(quality_routes::list_definitions).put(quality_routes::update_definitions),
+        )
+        .route(
+            "/api/v5/qualitydefinition/{id}",
+            routing::get(quality_routes::get_definition).put(quality_routes::update_definition),
+        )
+        .route(
+            "/api/v5/delayprofile",
+            routing::get(delay_profile_routes::list).post(delay_profile_routes::create),
+        )
+        .route(
+            "/api/v5/delayprofile/reorder/{id}",
+            routing::put(delay_profile_routes::reorder),
+        )
+        .route(
+            "/api/v5/delayprofile/{id}",
+            routing::get(delay_profile_routes::get)
+                .put(delay_profile_routes::update)
+                .delete(delay_profile_routes::delete),
+        )
+        .route(
+            "/api/v5/releaseprofile",
+            routing::get(release_profile_routes::list).post(release_profile_routes::create),
+        )
+        .route(
+            "/api/v5/releaseprofile/{id}",
+            routing::get(release_profile_routes::get)
+                .put(release_profile_routes::update)
+                .delete(release_profile_routes::delete),
+        )
+        .route(
+            "/api/v5/qualityprofile",
+            routing::get(quality_routes::list_profiles).post(quality_routes::create_profile),
+        )
+        .route(
+            "/api/v5/qualityprofile/schema",
+            routing::get(quality_routes::profile_schema),
+        )
+        .route(
+            "/api/v5/qualityprofile/{id}",
+            routing::get(quality_routes::get_profile)
+                .put(quality_routes::update_profile)
+                .delete(quality_routes::delete_profile),
+        )
+}

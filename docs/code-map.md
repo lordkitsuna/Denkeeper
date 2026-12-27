@@ -411,7 +411,10 @@ file updates its line here. Decision numbers (`D186`) point into
     `tests/fixtures/lidarr-schema.sql`, with made-up rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `api_state.rs` (`ApiState`, what the
-    handlers share), `api_info.rs` (`GET /api`), `router.rs` (route table, key check),
+    handlers share), `api_info.rs` (`GET /api`), `router/` (the route table:
+    `app.rs` merges the areas behind the key check, `v5.rs`, `v3.rs` and
+    `v1.rs` one function per area, `provider_router.rs` a provider kind's
+    routes),
     `api_key.rs` (the key check, full or limited), `limited_key.rs` (what
     the limited key may do, D199), `api_error.rs` (Sonarr error shapes), `body.rs` (JSON
     bodies read case-insensitively, as upstream's binder), `query.rs` (ASP.NET-style
