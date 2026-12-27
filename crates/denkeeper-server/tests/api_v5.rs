@@ -35,7 +35,8 @@ mod indexer_support;
 )]
 mod receiver_support;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -281,16 +282,40 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/tag/detail/{id}"),
 ];
 
-/// Sonarr's spec, with response schemas turned into JSON Schema validators.
+/// Sonarr's spec, parsed once per test binary ([`SPEC`]), with each response's
+/// JSON Schema validator compiled the first time a test needs it.
 struct Spec {
     document: Value,
+    /// The spec's `components` as JSON Schema, with the patches [`SPEC`]
+    /// makes; every validator's `$ref`s point into them.
+    components: Value,
+    /// Compiled validators, by what they check (`method path status` for
+    /// a response).
+    validators: Mutex<HashMap<String, Arc<jsonschema::Validator>>>,
 }
 
+/// Parsing the spec and converting its components takes a while, and the
+/// tests check hundreds of responses: it is done once.
+static SPEC: LazyLock<Spec> = LazyLock::new(|| {
+    let document: Value = serde_json::from_str(denkeeper_api::OPENAPI_V5).unwrap();
+    let mut components = document["components"].clone();
+    to_json_schema(&mut components);
+    // Upstream's spec lists only the base properties of `Command`, but real
+    // command bodies carry the command's own arguments too.
+    components["schemas"]["Command"]["additionalProperties"] = Value::Bool(true);
+    // Exclusions carry `tmdbId` beside upstream's `tvdbId` (D46).
+    components["schemas"]["ImportListExclusionResource"]["properties"]["tmdbId"] =
+        json!({"type": "integer", "format": "int32"});
+    Spec {
+        document,
+        components,
+        validators: Mutex::default(),
+    }
+});
+
 impl Spec {
-    fn load() -> Self {
-        Self {
-            document: serde_json::from_str(denkeeper_api::OPENAPI_V5).unwrap(),
-        }
+    fn load() -> &'static Self {
+        &SPEC
     }
 
     fn has_operation(&self, method: &str, path: &str) -> bool {
@@ -311,19 +336,7 @@ impl Spec {
             );
             return;
         };
-        let mut root = schema.clone();
-        let mut components = self.document["components"].clone();
-        to_json_schema(&mut components);
-        // Upstream's spec lists only the base properties of `Command`, but real
-        // command bodies carry the command's own arguments too.
-        components["schemas"]["Command"]["additionalProperties"] = Value::Bool(true);
-        // Exclusions carry `tmdbId` beside upstream's `tvdbId` (D46).
-        components["schemas"]["ImportListExclusionResource"]["properties"]["tmdbId"] =
-            json!({"type": "integer", "format": "int32"});
-        root.insert("components".to_owned(), components);
-        let mut root = Value::Object(root);
-        to_json_schema(&mut root);
-        let validator = jsonschema::draft202012::new(&root).unwrap();
+        let validator = self.validator(&format!("{method} {path} {}", status.as_str()), schema);
         let errors: Vec<String> = validator
             .iter_errors(body)
             .map(|error| format!("{error} at {}", error.instance_path()))
@@ -333,6 +346,25 @@ impl Spec {
             "{method} {path} {status} breaks the spec:\n{}\nbody: {body}",
             errors.join("\n")
         );
+    }
+
+    /// The validator for `schema`, its `$ref`s resolved against the
+    /// prepared components; compiled on the first call with `key`, and
+    /// the same one returned for that key afterwards. The lock isn't held
+    /// while compiling: two tests may both compile one, and the first
+    /// kept wins.
+    fn validator(&self, key: &str, schema: &Map<String, Value>) -> Arc<jsonschema::Validator> {
+        let cached = self.validators.lock().unwrap().get(key).cloned();
+        if let Some(validator) = cached {
+            return validator;
+        }
+        let mut root = schema.clone();
+        root.insert("components".to_owned(), self.components.clone());
+        let mut root = Value::Object(root);
+        to_json_schema(&mut root);
+        let compiled = Arc::new(jsonschema::draft202012::new(&root).unwrap());
+        let mut validators = self.validators.lock().unwrap();
+        Arc::clone(validators.entry(key.to_owned()).or_insert(compiled))
     }
 }
 
@@ -1205,15 +1237,14 @@ async fn lookup_searches_tmdb_and_knows_library_series(pool: PgPool) {
 
 /// `body` is a non-empty `ValidationFailure` array; returns the first failure.
 fn first_validation_failure<'a>(spec: &Spec, body: &'a Value) -> &'a Value {
-    let mut schema = json!({"type": "array", "minItems": 1,
-                            "items": {"$ref": "#/components/schemas/ValidationFailure"}})
-    .as_object()
-    .unwrap()
-    .clone();
-    let mut components = spec.document["components"].clone();
-    to_json_schema(&mut components);
-    schema.insert("components".to_owned(), components);
-    let validator = jsonschema::draft202012::new(&Value::Object(schema)).unwrap();
+    let schema = json!({"type": "array", "minItems": 1,
+                        "items": {"$ref": "#/components/schemas/ValidationFailure"}});
+    // The components' patches (`Command`, exclusions) aren't reachable
+    // from `ValidationFailure`.
+    let validator = spec.validator(
+        "a ValidationFailure array, not empty",
+        schema.as_object().unwrap(),
+    );
     assert!(
         validator.is_valid(body),
         "not a ValidationFailure array: {body}"
@@ -1387,7 +1418,7 @@ async fn root_folder_paths_are_validated_in_upstream_order(pool: PgPool) {
         ),
     ] {
         let body = failure(path).await;
-        let first = first_validation_failure(&spec, &body);
+        let first = first_validation_failure(spec, &body);
         assert_eq!(first["propertyName"], "Path");
         assert_eq!(first["errorCode"], code, "{body}");
         assert_eq!(first["errorMessage"], message.as_str());
@@ -1402,7 +1433,7 @@ async fn root_folder_paths_are_validated_in_upstream_order(pool: PgPool) {
     .await;
     assert_eq!(added.status, StatusCode::CREATED);
     let again = failure(json!(format!("{root}//"))).await;
-    let first = first_validation_failure(&spec, &again);
+    let first = first_validation_failure(spec, &again);
     assert_eq!(first["errorCode"], "RootFolderValidator");
     assert_eq!(
         first["errorMessage"],
@@ -1758,7 +1789,7 @@ async fn add_refresh_and_delete_a_series(pool: PgPool) {
     // Again, by either id: already added.
     let again = send(&app, "POST", "/api/v5/series", Some(request.clone())).await;
     assert_eq!(again.status, StatusCode::BAD_REQUEST);
-    let failure = first_validation_failure(&spec, &again.body);
+    let failure = first_validation_failure(spec, &again.body);
     assert_eq!(
         (
             failure["propertyName"].as_str(),
@@ -1771,7 +1802,7 @@ async fn add_refresh_and_delete_a_series(pool: PgPool) {
     by_tvdb["tvdbId"] = json!(70001);
     let again = send(&app, "POST", "/api/v5/series", Some(by_tvdb.clone())).await;
     assert_eq!(
-        first_validation_failure(&spec, &again.body)["propertyName"],
+        first_validation_failure(spec, &again.body)["propertyName"],
         "TvdbId"
     );
 
@@ -1835,7 +1866,7 @@ async fn adding_a_series_is_validated_as_upstream(pool: PgPool) {
     let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
     let (disk, root) = root_folder(&app).await;
     let failures = |body: &Value| -> Vec<(String, String)> {
-        first_validation_failure(&spec, body);
+        first_validation_failure(spec, body);
         body.as_array()
             .unwrap()
             .iter()
@@ -2124,7 +2155,7 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
     bad["tags"] = json!([999]);
     let reply = send(&app, "PUT", &uri, Some(bad)).await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
-    first_validation_failure(&spec, &reply.body);
+    first_validation_failure(spec, &reply.body);
     let codes: Vec<&str> = reply
         .body
         .as_array()
@@ -2150,7 +2181,7 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
     let reply = send(&app, "PUT", &uri, Some(unknown)).await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     assert_eq!(
-        first_validation_failure(&spec, &reply.body)["errorMessage"],
+        first_validation_failure(spec, &reply.body)["errorMessage"],
         "Quality Profile does not exist"
     );
 
@@ -2852,7 +2883,7 @@ async fn download_clients_are_validated_tested_and_masked(pool: PgPool) {
     )
     .await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
-    first_validation_failure(&spec, &reply.body);
+    first_validation_failure(spec, &reply.body);
     assert_eq!(reply.body[0]["propertyName"], "Username");
     assert_eq!(reply.body[0]["errorMessage"], "Authentication Failure");
 
@@ -3350,7 +3381,7 @@ async fn indexers_are_validated_tested_and_masked(pool: PgPool) {
     no_categories["fields"][3]["value"] = json!([]);
     let reply = send(&app, "POST", "/api/v5/indexer", Some(no_categories)).await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
-    first_validation_failure(&spec, &reply.body);
+    first_validation_failure(spec, &reply.body);
     assert_eq!(
         reply.body[0]["errorMessage"],
         "Either 'Categories' or 'Anime Categories' must be provided"
@@ -4015,7 +4046,7 @@ async fn quality_definitions_list_and_retitle(pool: PgPool) {
     let blank = send(&app, "PUT", &path, Some(one)).await;
     assert_eq!(blank.status, StatusCode::BAD_REQUEST);
     assert_eq!(
-        first_validation_failure(&spec, &blank.body)["propertyName"],
+        first_validation_failure(spec, &blank.body)["propertyName"],
         "Title"
     );
 
@@ -4098,7 +4129,7 @@ async fn quality_profiles_are_validated_and_kept_while_used(pool: PgPool) {
             "Must contain at least one allowed quality"
         ]
     );
-    first_validation_failure(&spec, &refused.body);
+    first_validation_failure(spec, &refused.body);
 
     // Allow the WEB 720p group and make it the cutoff.
     let web = profile["items"]
@@ -4138,7 +4169,7 @@ async fn quality_profiles_are_validated_and_kept_while_used(pool: PgPool) {
     let too_big = send(&app, "PUT", &path, Some(changed.clone())).await;
     assert_eq!(too_big.status, StatusCode::BAD_REQUEST);
     assert_eq!(
-        first_validation_failure(&spec, &too_big.body)["propertyName"],
+        first_validation_failure(spec, &too_big.body)["propertyName"],
         "Items[1].MaxSize"
     );
 
@@ -5820,7 +5851,7 @@ async fn custom_formats_are_validated_and_scored_in_profiles(pool: PgPool) {
     .await;
     assert_eq!(taken.status, StatusCode::BAD_REQUEST);
     assert_eq!(
-        first_validation_failure(&spec, &taken.body)["errorMessage"],
+        first_validation_failure(spec, &taken.body)["errorMessage"],
         "Must be unique."
     );
     let broken = send(
@@ -5832,7 +5863,7 @@ async fn custom_formats_are_validated_and_scored_in_profiles(pool: PgPool) {
     .await;
     assert_eq!(broken.status, StatusCode::BAD_REQUEST);
     assert_eq!(
-        first_validation_failure(&spec, &broken.body)["propertyName"],
+        first_validation_failure(spec, &broken.body)["propertyName"],
         "Value"
     );
     let empty = send(
@@ -5900,7 +5931,7 @@ async fn custom_formats_are_validated_and_scored_in_profiles(pool: PgPool) {
     let missing = send(&app, "PUT", "/api/v5/qualityprofile/1", Some(scored)).await;
     assert_eq!(missing.status, StatusCode::BAD_REQUEST);
     assert_eq!(
-        first_validation_failure(&spec, &missing.body)["propertyName"],
+        first_validation_failure(spec, &missing.body)["propertyName"],
         "FormatItems"
     );
 
@@ -8387,22 +8418,22 @@ async fn paged_history_filters_by_language_and_quality_and_sorts(pool: PgPool) {
     history_of_two_series(&pool, &show).await;
     let app = app(pool.clone());
 
-    let (titles, body) = history_titles(&app, &spec, "").await;
+    let (titles, body) = history_titles(&app, spec, "").await;
     assert_eq!(titles, ["C", "B", "A"], "newest first");
     assert_eq!(body["sortKey"], "date");
     assert_eq!(body["totalRecords"], 3);
 
-    let (titles, body) = history_titles(&app, &spec, "languages=2").await;
+    let (titles, body) = history_titles(&app, spec, "languages=2").await;
     assert_eq!(titles, ["B"], "French only");
     assert_eq!(body["totalRecords"], 1);
-    let (titles, body) = history_titles(&app, &spec, "quality=1&quality=4").await;
+    let (titles, body) = history_titles(&app, spec, "quality=1&quality=4").await;
     assert_eq!(titles, ["C", "A"], "SDTV or HDTV-720p");
     assert_eq!(body["totalRecords"], 2);
-    let (titles, _) = history_titles(&app, &spec, "languages=1&quality=4,7").await;
+    let (titles, _) = history_titles(&app, spec, "languages=1&quality=4,7").await;
     assert_eq!(titles, ["C"], "English and HDTV-720p or Bluray-1080p");
     let (titles, body) = history_titles(
         &app,
-        &spec,
+        spec,
         "languages=1&sortDirection=ascending&pageSize=1&page=2",
     )
     .await;
@@ -8410,14 +8441,14 @@ async fn paged_history_filters_by_language_and_quality_and_sorts(pool: PgPool) {
     assert_eq!(body["totalRecords"], 2);
 
     let (titles, body) =
-        history_titles(&app, &spec, "sortKey=quality&sortDirection=descending").await;
+        history_titles(&app, spec, "sortKey=quality&sortDirection=descending").await;
     assert_eq!(titles, ["B", "C", "A"], "best quality in the profile first");
     assert_eq!(body["sortKey"], "quality");
-    let (titles, _) = history_titles(&app, &spec, "sortKey=QUALITY&sortDirection=ascending").await;
+    let (titles, _) = history_titles(&app, spec, "sortKey=QUALITY&sortDirection=ascending").await;
     assert_eq!(titles, ["A", "C", "B"], "the key's case is ignored");
     let (titles, body) = history_titles(
         &app,
-        &spec,
+        spec,
         "sortKey=quality&sortDirection=descending&pageSize=2&page=2",
     )
     .await;
@@ -8426,7 +8457,7 @@ async fn paged_history_filters_by_language_and_quality_and_sorts(pool: PgPool) {
 
     let (titles, body) = history_titles(
         &app,
-        &spec,
+        spec,
         "sortKey=series.sortTitle&sortDirection=ascending",
     )
     .await;
@@ -8436,7 +8467,7 @@ async fn paged_history_filters_by_language_and_quality_and_sorts(pool: PgPool) {
         "another show first, then the show's rows by date"
     );
     assert_eq!(body["sortKey"], "series.sortTitle");
-    let (titles, body) = history_titles(&app, &spec, "sortKey=unknown").await;
+    let (titles, body) = history_titles(&app, spec, "sortKey=unknown").await;
     assert_eq!(titles, ["C", "B", "A"], "an unknown key sorts by date");
     assert_eq!(body["sortKey"], "date");
 }
@@ -8464,7 +8495,7 @@ async fn history_says_whether_a_quality_is_below_the_cutoff(pool: PgPool) {
 
     // "Any" doesn't upgrade: its first allowed quality, SDTV, is the
     // cutoff, which every row meets.
-    let (_, body) = history_titles(&app, &spec, "").await;
+    let (_, body) = history_titles(&app, spec, "").await;
     assert_eq!(
         below(&body["records"]),
         [
@@ -8478,7 +8509,7 @@ async fn history_says_whether_a_quality_is_below_the_cutoff(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let (_, body) = history_titles(&app, &spec, "").await;
+    let (_, body) = history_titles(&app, spec, "").await;
     assert_eq!(
         below(&body["records"]),
         [
@@ -9204,7 +9235,7 @@ async fn delay_profiles_are_validated_ordered_and_kept(pool: PgPool) {
     .await;
     assert_eq!(untagged.status, StatusCode::BAD_REQUEST);
     assert_eq!(
-        first_validation_failure(&spec, &untagged.body)["errorMessage"],
+        first_validation_failure(spec, &untagged.body)["errorMessage"],
         "'Tags' must not be empty."
     );
     let mut neither = delay_profile(&[tags[0]], -5);
@@ -9267,7 +9298,7 @@ async fn delay_profiles_are_validated_ordered_and_kept(pool: PgPool) {
     )
     .await;
     assert_eq!(
-        first_validation_failure(&spec, &taken.body)["errorMessage"],
+        first_validation_failure(spec, &taken.body)["errorMessage"],
         "One or more tags is used in another profile"
     );
 
@@ -9318,7 +9349,7 @@ async fn delay_profiles_are_validated_ordered_and_kept(pool: PgPool) {
     )
     .await;
     assert_eq!(
-        first_validation_failure(&spec, &tagged_default.body)["errorMessage"],
+        first_validation_failure(spec, &tagged_default.body)["errorMessage"],
         "Collection Must Be Empty"
     );
     let undeletable = send(&app, "DELETE", "/api/v5/delayprofile/1", None).await;
@@ -10124,7 +10155,7 @@ async fn tags_are_lower_case_reused_and_kept_while_used(pool: PgPool) {
     )
     .await;
     assert_eq!(
-        first_validation_failure(&spec, &bad.body)["errorMessage"],
+        first_validation_failure(spec, &bad.body)["errorMessage"],
         "Allowed characters a-z, 0-9 and -"
     );
     let empty = send(&app, "POST", "/api/v5/tag", Some(json!({"label": ""}))).await;
@@ -10212,7 +10243,7 @@ async fn release_profiles_are_validated_and_show_in_tag_details(pool: PgPool) {
     )
     .await;
     assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
-    first_validation_failure(&spec, &invalid.body);
+    first_validation_failure(spec, &invalid.body);
     let messages: Vec<&str> = invalid
         .body
         .as_array()
@@ -10237,7 +10268,7 @@ async fn release_profiles_are_validated_and_show_in_tag_details(pool: PgPool) {
     )
     .await;
     assert_eq!(
-        first_validation_failure(&spec, &nothing.body)["errorMessage"],
+        first_validation_failure(spec, &nothing.body)["errorMessage"],
         "'Must contain' or 'Must not contain' is required"
     );
 
@@ -11762,7 +11793,7 @@ async fn naming_settings_are_validated_and_give_examples(pool: PgPool) {
     )
     .await;
     assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
-    first_validation_failure(&spec, &invalid.body);
+    first_validation_failure(spec, &invalid.body);
     let messages: Vec<&str> = invalid
         .body
         .as_array()
@@ -11842,7 +11873,7 @@ async fn remote_path_mappings_are_validated_and_kept_as_directories(pool: PgPool
     )
     .await;
     assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
-    first_validation_failure(&spec, &invalid.body);
+    first_validation_failure(spec, &invalid.body);
     let messages: Vec<&str> = invalid
         .body
         .as_array()

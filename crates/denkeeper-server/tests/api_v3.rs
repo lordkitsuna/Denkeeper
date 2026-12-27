@@ -21,7 +21,8 @@ mod indexer_support;
 )]
 mod receiver_support;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -270,15 +271,37 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v3/config/importlist/{id}"),
 ];
 
+/// Radarr's spec, parsed once per test binary ([`SPEC`]), with each response's
+/// JSON Schema validator compiled the first time a test needs it.
 struct Spec {
     document: Value,
+    /// The spec's `components` as JSON Schema, with the patches [`SPEC`]
+    /// makes; every validator's `$ref`s point into them.
+    components: Value,
+    /// Compiled validators, by what they check (`method path status` for
+    /// a response).
+    validators: Mutex<HashMap<String, Arc<jsonschema::Validator>>>,
 }
 
+/// Parsing the spec and converting its components takes a while, and the
+/// tests check hundreds of responses: it is done once.
+static SPEC: LazyLock<Spec> = LazyLock::new(|| {
+    let document: Value = serde_json::from_str(denkeeper_api::OPENAPI_RADARR_V3).unwrap();
+    let mut components = document["components"].clone();
+    to_json_schema(&mut components);
+    // Upstream's spec lists only the base properties of `Command`, but real
+    // command bodies carry the command's own arguments too.
+    components["schemas"]["Command"]["additionalProperties"] = Value::Bool(true);
+    Spec {
+        document,
+        components,
+        validators: Mutex::default(),
+    }
+});
+
 impl Spec {
-    fn load() -> Self {
-        Self {
-            document: serde_json::from_str(denkeeper_api::OPENAPI_RADARR_V3).unwrap(),
-        }
+    fn load() -> &'static Self {
+        &SPEC
     }
 
     fn has_operation(&self, method: &str, path: &str) -> bool {
@@ -299,14 +322,7 @@ impl Spec {
             );
             return;
         };
-        let mut root = schema.clone();
-        let mut components = self.document["components"].clone();
-        to_json_schema(&mut components);
-        components["schemas"]["Command"]["additionalProperties"] = Value::Bool(true);
-        root.insert("components".to_owned(), components);
-        let mut root = Value::Object(root);
-        to_json_schema(&mut root);
-        let validator = jsonschema::draft202012::new(&root).unwrap();
+        let validator = self.validator(&format!("{method} {path} {}", status.as_str()), schema);
         let errors: Vec<String> = validator
             .iter_errors(body)
             .map(|error| format!("{error} at {}", error.instance_path()))
@@ -316,6 +332,25 @@ impl Spec {
             "{method} {path} {status} breaks the spec:\n{}\nbody: {body}",
             errors.join("\n")
         );
+    }
+
+    /// The validator for `schema`, its `$ref`s resolved against the
+    /// prepared components; compiled on the first call with `key`, and
+    /// the same one returned for that key afterwards. The lock isn't held
+    /// while compiling: two tests may both compile one, and the first
+    /// kept wins.
+    fn validator(&self, key: &str, schema: &Map<String, Value>) -> Arc<jsonschema::Validator> {
+        let cached = self.validators.lock().unwrap().get(key).cloned();
+        if let Some(validator) = cached {
+            return validator;
+        }
+        let mut root = schema.clone();
+        root.insert("components".to_owned(), self.components.clone());
+        let mut root = Value::Object(root);
+        to_json_schema(&mut root);
+        let compiled = Arc::new(jsonschema::draft202012::new(&root).unwrap());
+        let mut validators = self.validators.lock().unwrap();
+        Arc::clone(validators.entry(key.to_owned()).or_insert(compiled))
     }
 }
 
