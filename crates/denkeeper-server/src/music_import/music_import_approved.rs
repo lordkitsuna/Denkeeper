@@ -801,7 +801,9 @@ struct ScriptedTrack<'a> {
 /// again (2): its media info is read again, as the file may have
 /// changed (a transcode), and it takes the name the settings then give.
 /// Then it is recorded as any import and the files it replaces are
-/// recycled; the source is the script's.
+/// recycled; the source is the script's. The rename is an import's
+/// (D181): placed beside the name, recorded, named, a replaced file of
+/// that name set aside and recycled after the commit.
 async fn import_scripted(
     pool: &PgPool,
     loaded: &mut Loaded,
@@ -810,58 +812,100 @@ async fn import_scripted(
     mut record: NewTrackFile,
     scripted: ScriptedTrack<'_>,
 ) -> Result<Result<i32, String>, sqlx::Error> {
-    let mut placed = scripted.destination.to_path_buf();
-    if scripted.decision == ScriptDecision::RenameRequested {
-        let reading = placed.clone();
+    let script_file = scripted.destination.to_path_buf();
+    let renamed = if scripted.decision == ScriptDecision::RenameRequested {
+        let reading = script_file.clone();
         let tag = tokio::task::spawn_blocking(move || read_audio_tag(&reading)).await;
         if let Some(tag) = tag.ok().filter(|tag| tag.is_valid) {
             record.media_info = tag.media_info.to_json();
         }
-        let renamed = destination(context, scripted.naming, decision, &record);
-        if let Some(renamed) = renamed.filter(|renamed| *renamed != placed) {
-            let (from, to) = (placed.clone(), renamed.clone());
-            let moved = tokio::task::spawn_blocking(move || {
-                // Nothing else may be at the new name (Lidarr's
-                // `DestinationAlreadyExistsException`).
-                if std::fs::symlink_metadata(&to).is_ok() {
-                    return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
-                }
-                transfer::place(&from, &to, Mode::Move)
-                    .and_then(|temporary| transfer::finish(&temporary, &to, &from, Mode::Move))
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)));
-            if let Err(error) = moved {
-                return Ok(Err(format!(
-                    "Couldn't rename {} to {}: {error}",
-                    placed.display(),
-                    renamed.display()
-                )));
-            }
-            placed = renamed;
-        }
-    }
+        destination(context, scripted.naming, decision, &record)
+            .filter(|renamed| *renamed != script_file)
+    } else {
+        None
+    };
     // A script that said it placed the file but left none: nothing to
     // record.
-    let (exists, made_folders) = {
-        let (check, mut made) = (placed.clone(), scripted.missing_folders);
-        tokio::task::spawn_blocking(move || {
-            made.retain(|folder| folder.is_dir());
-            (check.is_file(), made)
-        })
-        .await
-        .unwrap_or_default()
+    let exists = {
+        let check = script_file.clone();
+        tokio::task::spawn_blocking(move || check.is_file())
+            .await
+            .unwrap_or(false)
     };
     if !exists {
         return Ok(Err(format!(
             "Script didn't place the file at {}",
-            placed.display()
+            script_file.display()
         )));
     }
+    let placed = renamed.clone().unwrap_or_else(|| script_file.clone());
     record.path = placed.to_string_lossy().into_owned();
-    let (file_id, old_extras, transaction) =
-        record_import(pool, context, decision, &record, scripted.old_files).await?;
-    transaction.commit().await?;
+    let (file_id, old_extras, aside) = if let Some(renamed) = &renamed {
+        let not_renamed = |error: std::io::Error| {
+            format!(
+                "Couldn't rename {} to {}: {error}",
+                script_file.display(),
+                renamed.display()
+            )
+        };
+        // Nothing else may be at the new name (Lidarr's
+        // `DestinationAlreadyExistsException`) but a file the import
+        // replaces.
+        let same_name = scripted
+            .old_files
+            .iter()
+            .any(|old| Path::new(&old.path) == renamed.as_path());
+        if !same_name {
+            let to = renamed.clone();
+            let taken = tokio::task::spawn_blocking(move || std::fs::symlink_metadata(&to).is_ok())
+                .await
+                .unwrap_or(true);
+            if taken {
+                return Ok(Err(not_renamed(std::io::Error::from(
+                    std::io::ErrorKind::AlreadyExists,
+                ))));
+            }
+        }
+        let staged =
+            match Staged::stage(scripted.artist_path, &script_file, renamed, Mode::Move).await {
+                Ok(staged) => staged,
+                Err(error) => return Ok(Err(not_renamed(error))),
+            };
+        let (file_id, old_extras, transaction) = staged
+            .recorded(record_import(
+                pool,
+                context,
+                decision,
+                &record,
+                scripted.old_files,
+            ))
+            .await?;
+        let named = staged
+            .name_and_commit(
+                same_name,
+                transaction,
+                "script's track file renamed but not recorded",
+            )
+            .await?;
+        match named {
+            Ok(aside) => (file_id, old_extras, aside),
+            Err(error) => return Ok(Err(not_renamed(error))),
+        }
+    } else {
+        let (file_id, old_extras, transaction) =
+            record_import(pool, context, decision, &record, scripted.old_files).await?;
+        transaction.commit().await?;
+        (file_id, old_extras, None)
+    };
+    let made_folders = {
+        let mut made = scripted.missing_folders;
+        tokio::task::spawn_blocking(move || {
+            made.retain(|folder| folder.is_dir());
+            made
+        })
+        .await
+        .unwrap_or_default()
+    };
     loaded
         .replaced
         .entry(scripted.album_id)
@@ -881,7 +925,15 @@ async fn import_scripted(
         .filter(|old| *old != placed)
         .collect();
     let bin = context.settings.recycle_bin.clone();
+    let named = placed.clone();
     let _ = tokio::task::spawn_blocking(move || {
+        if renamed.is_some() {
+            transfer::remove_moved_source(&script_file, &named, Mode::Move);
+        }
+        if let Some(aside) = aside {
+            let folder = named.parent().unwrap_or(Path::new(""));
+            aside.recycle(&bin, &recycle_subfolder(folder, &parent));
+        }
         recycle_music_extras(&bin, &old_extras);
         for old in old_paths.iter().filter(|old| old.is_file()) {
             let folder = old.parent().unwrap_or(Path::new(""));

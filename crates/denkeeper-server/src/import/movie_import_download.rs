@@ -835,29 +835,18 @@ impl Placement<'_> {
         let movie = &self.loaded.row;
         let movie_path = PathBuf::from(&movie.path);
         let destination = movie_path.join(scripted.named_path);
-        let mut placed = scripted
+        let script_file = scripted
             .output
             .media_file
             .clone()
             .unwrap_or_else(|| destination.clone());
-        if scripted.output.decision == ScriptDecision::RenameRequested && placed != destination {
-            let (from, to) = (placed.clone(), destination.clone());
-            let renamed = tokio::task::spawn_blocking(move || {
-                let mode = transfer::Mode::Move;
-                transfer::place(&from, &to, mode)
-                    .and_then(|temporary| transfer::finish(&temporary, &to, &from, mode))
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)));
-            if let Err(error) = renamed {
-                return Ok(Err(format!(
-                    "Couldn't rename {} to {}: {error}",
-                    placed.display(),
-                    destination.display()
-                )));
-            }
-            placed = destination;
-        }
+        let rename = scripted.output.decision == ScriptDecision::RenameRequested
+            && script_file != destination;
+        let placed = if rename {
+            destination.clone()
+        } else {
+            script_file.clone()
+        };
         let Ok(relative) = placed.strip_prefix(&movie_path) else {
             return Ok(Err(format!(
                 "Script output media file is outside the movie folder: {}",
@@ -868,23 +857,63 @@ impl Placement<'_> {
         // A script that said it placed the file but left none: nothing to
         // record.
         let exists = {
-            let placed = placed.clone();
-            tokio::task::spawn_blocking(move || placed.is_file())
+            let script_file = script_file.clone();
+            tokio::task::spawn_blocking(move || script_file.is_file())
                 .await
                 .unwrap_or(false)
         };
         if !exists {
             return Ok(Err(format!(
                 "Script output media file doesn't exist: {}",
-                placed.display()
+                script_file.display()
             )));
         }
         let media = crate::media_settings::media_management(pool).await?;
         let old = scripted.old;
         let old_ids: Vec<i32> = old.iter().map(|old| old.id).collect();
         let old_extras = movie_extras::extras_to_recycle(pool, &old_ids).await?;
-        let (file_id, transaction) = self.record(pool, decision, &relative_path, old).await?;
-        transaction.commit().await?;
+        // A rename is an import's (D181): placed beside the name, recorded,
+        // named, the replaced file of that name set aside and recycled
+        // after the commit.
+        let (file_id, aside) = if rename {
+            let renamed = |error: std::io::Error| {
+                format!(
+                    "Couldn't rename {} to {}: {error}",
+                    script_file.display(),
+                    destination.display()
+                )
+            };
+            let staged = match Staged::stage(
+                &movie_path,
+                &script_file,
+                &destination,
+                transfer::Mode::Move,
+            )
+            .await
+            {
+                Ok(staged) => staged,
+                Err(error) => return Ok(Err(renamed(error))),
+            };
+            let (file_id, transaction) = staged
+                .recorded(self.record(pool, decision, &relative_path, old))
+                .await?;
+            let same_name = old.is_some_and(|old| old.relative_path == relative_path);
+            let named = staged
+                .name_and_commit(
+                    same_name,
+                    transaction,
+                    "script's movie file renamed but not recorded",
+                )
+                .await?;
+            match named {
+                Ok(aside) => (file_id, aside),
+                Err(error) => return Ok(Err(renamed(error))),
+            }
+        } else {
+            let (file_id, transaction) = self.record(pool, decision, &relative_path, old).await?;
+            transaction.commit().await?;
+            (file_id, None)
+        };
         // The replaced file, unless the script put the new one in its
         // place, and its extras go to the recycle bin; then permissions
         // (D93).
@@ -897,6 +926,12 @@ impl Placement<'_> {
         let folder = movie_path.clone();
         let replaced_any = old.is_some();
         let _ = tokio::task::spawn_blocking(move || {
+            if rename {
+                transfer::remove_moved_source(&script_file, &placed, transfer::Mode::Move);
+            }
+            if let Some(aside) = aside {
+                aside.recycle(&media.recycle_bin, &old_subfolder);
+            }
             if let Some(path) = old_path.filter(|path| path.is_file())
                 && let Err(error) = crate::import::recycle_bin::recycle_file(
                     &media.recycle_bin,

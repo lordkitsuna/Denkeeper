@@ -6659,6 +6659,95 @@ async fn an_upgrade_of_the_same_name_recycles_the_old_file(pool: PgPool) {
     );
 }
 
+/// An import script asking for its file to be named (`RenameRequested`)
+/// onto the file it upgrades: the old one is set aside and recycled, as
+/// in any import (D181), not overwritten.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_scripts_rename_onto_the_upgraded_file_recycles_it(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut naming = send(&app, "GET", "/api/v5/settings/naming", None)
+        .await
+        .body;
+    naming["renameEpisodes"] = json!(true);
+    naming["standardEpisodeFormat"] = json!("{Series Title} - S{season:00}E{episode:00}");
+    naming["seasonFolderFormat"] = json!("Season {season}");
+    let saved = send(&app, "PUT", "/api/v5/settings/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let scripts = tempfile::tempdir().unwrap();
+    let script = scripts.path().join("import.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nplaced=\"$(dirname \"$2\")/scripted.mkv\"\n\
+         mkdir -p \"$(dirname \"$2\")\" && cp \"$1\" \"$placed\"\n\
+         echo \"[MediaFile] $placed\"\necho '[MoveStatus] RenameRequested'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = folders.downloads.parent().unwrap().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let mut media = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    media["recycleBin"] = json!(bin.to_string_lossy());
+    media["useScriptImport"] = json!(true);
+    media["scriptImportPath"] = json!(script.to_string_lossy());
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(media),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let named = folders.series.join("Season 1/Possible Agents - S01E03.mkv");
+    write_file(&named, 1024);
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(scanned.added, 1);
+
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 6)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 1, "an upgrade");
+    write_file(&folders.downloads.join(format!("{name}.mkv")), 2048);
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(
+            &format!("{:040x}", 6),
+            &format!("{name}.mkv"),
+            &folders.downloads,
+        )];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::metadata(&named).unwrap().len(),
+        2048,
+        "the script's file took the name"
+    );
+    assert!(
+        !folders.series.join("Season 1/scripted.mkv").exists(),
+        "the script's name goes"
+    );
+    let recycled = bin.join("Possible Agents/Season 1/Possible Agents - S01E03.mkv");
+    assert_eq!(
+        std::fs::metadata(&recycled).map(|file| file.len()).ok(),
+        Some(1024),
+        "the old file is in the recycle bin"
+    );
+}
+
 /// Upstream's `MediaFileDeletionService` on an upgrade's
 /// `EpisodeFileDeletedEvent` (D93): with "Delete Empty Folders" on, the
 /// season folder the replaced file leaves empty goes as the import

@@ -839,9 +839,11 @@ impl Placement<'_> {
 
     /// The file the script placed (upstream's `MoveComplete`), renamed to
     /// the naming settings' path when it asked (`RenameRequested`), then
-    /// recorded as any import. Its extras: those the script named are found
-    /// by a look at the series folder (D87); the source's are imported
-    /// unless it said `[PreventExtraImport]`.
+    /// recorded as any import. The rename is an import's (D181): placed
+    /// beside the name, recorded, named, a replaced file of that name set
+    /// aside and recycled after the commit. Its extras: those the script
+    /// named are found by a look at the series folder (D87); the source's
+    /// are imported unless it said `[PreventExtraImport]`.
     async fn import_scripted(
         &self,
         pool: &PgPool,
@@ -852,27 +854,16 @@ impl Placement<'_> {
     ) -> Result<Result<i32, String>, sqlx::Error> {
         let series_folder = PathBuf::from(self.series_path);
         let destination = series_folder.join(named_path);
-        let mut placed = output
+        let scripted = output
             .media_file
             .clone()
             .unwrap_or_else(|| destination.clone());
-        if output.decision == ScriptDecision::RenameRequested && placed != destination {
-            let (from, to) = (placed.clone(), destination.clone());
-            let renamed = tokio::task::spawn_blocking(move || {
-                transfer::place(&from, &to, Mode::Move)
-                    .and_then(|temporary| transfer::finish(&temporary, &to, &from, Mode::Move))
-            })
-            .await
-            .unwrap_or_else(|error| Err(std::io::Error::other(error)));
-            if let Err(error) = renamed {
-                return Ok(Err(format!(
-                    "Couldn't rename {} to {}: {error}",
-                    placed.display(),
-                    destination.display()
-                )));
-            }
-            placed = destination;
-        }
+        let rename = output.decision == ScriptDecision::RenameRequested && scripted != destination;
+        let placed = if rename {
+            destination.clone()
+        } else {
+            scripted.clone()
+        };
         let Ok(relative) = placed.strip_prefix(&series_folder) else {
             return Ok(Err(format!(
                 "Script output media file is outside the series folder: {}",
@@ -887,10 +878,43 @@ impl Placement<'_> {
         } else {
             library::episode_files_extras(pool, &replaced_ids).await?
         };
-        let (file_id, transaction) = self
-            .record(pool, decision, &relative_path, replaced)
-            .await?;
-        transaction.commit().await?;
+        let (file_id, aside) = if rename {
+            let renamed = |error: std::io::Error| {
+                format!(
+                    "Couldn't rename {} to {}: {error}",
+                    scripted.display(),
+                    destination.display()
+                )
+            };
+            let staged =
+                match Staged::stage(&series_folder, &scripted, &destination, Mode::Move).await {
+                    Ok(staged) => staged,
+                    Err(error) => return Ok(Err(renamed(error))),
+                };
+            let (file_id, transaction) = staged
+                .recorded(self.record(pool, decision, &relative_path, replaced))
+                .await?;
+            let replaced_here = replaced
+                .iter()
+                .any(|file| file.relative_path == relative_path);
+            let named = staged
+                .name_and_commit(
+                    replaced_here,
+                    transaction,
+                    "script's file renamed but not recorded",
+                )
+                .await?;
+            match named {
+                Ok(aside) => (file_id, aside),
+                Err(error) => return Ok(Err(renamed(error))),
+            }
+        } else {
+            let (file_id, transaction) = self
+                .record(pool, decision, &relative_path, replaced)
+                .await?;
+            transaction.commit().await?;
+            (file_id, None)
+        };
         let old: Vec<PathBuf> = replaced
             .iter()
             .filter(|file| file.relative_path != relative_path)
@@ -904,7 +928,19 @@ impl Placement<'_> {
             .and_then(|episode| episode.air_date_utc);
         {
             let (series_folder, settings) = (series_folder.clone(), media.clone());
+            let named_relative = relative_path.clone();
             let _ = tokio::task::spawn_blocking(move || {
+                if rename {
+                    transfer::remove_moved_source(&scripted, &placed, Mode::Move);
+                }
+                // The replaced file of the same name, now that the import
+                // is recorded.
+                if let Some(aside) = aside {
+                    aside.recycle(
+                        &settings.recycle_bin,
+                        &crate::import::recycle_bin::subfolder(&series_folder, &named_relative),
+                    );
+                }
                 for path in old {
                     let relative = path
                         .strip_prefix(&series_folder)
