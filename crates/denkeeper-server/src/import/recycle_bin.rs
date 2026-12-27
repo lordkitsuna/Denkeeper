@@ -123,7 +123,15 @@ pub fn recycle_file_to(bin: &str, path: &Path, subfolder: &str) -> io::Result<Op
     if bin.trim().is_empty() {
         return fs::remove_file(path).map(|()| None);
     }
-    let folder = Path::new(bin).join(subfolder);
+    // Plain names only: an absolute subfolder or one climbing out would
+    // put the file outside the bin (`join` of an absolute path is that
+    // path), even back in its own folder under another name.
+    let mut folder = PathBuf::from(bin);
+    for part in Path::new(subfolder).components() {
+        if let std::path::Component::Normal(name) = part {
+            folder.push(name);
+        }
+    }
     fs::create_dir_all(&folder)?;
     let name = path
         .file_name()
@@ -447,6 +455,27 @@ mod tests {
         recycle_file("", &series.join("Season 1/e3.mkv"), "").expect("deleted");
         recycle_folder(" ", &series).expect("deleted");
         assert!(!series.exists());
+    }
+
+    #[test]
+    fn a_subfolder_never_leads_out_of_the_bin() {
+        let disk = tempfile::tempdir().expect("a temporary folder");
+        let bin = disk.path().join("bin");
+        let folder = disk.path().join("elsewhere");
+        fs::create_dir_all(&folder).expect("made");
+        let file = folder.join("01.flac");
+        fs::write(&file, b"x").expect("written");
+        let absolute = folder.to_string_lossy().into_owned();
+        let went = recycle_file_to(&bin.to_string_lossy(), &file, &absolute)
+            .expect("recycled")
+            .expect("into the bin");
+        assert!(went.starts_with(&bin), "in the bin: {}", went.display());
+        assert!(!folder.join("01_2.flac").exists(), "not renamed in place");
+        fs::write(&file, b"y").expect("written");
+        let went = recycle_file_to(&bin.to_string_lossy(), &file, "../../up")
+            .expect("recycled")
+            .expect("into the bin");
+        assert_eq!(went, bin.join("up/01.flac"), "climbing dropped");
     }
 
     #[test]

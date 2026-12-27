@@ -1260,7 +1260,7 @@ async fn grab_flags(pool: &PgPool, download_id: &str) -> Result<i32, sqlx::Error
 /// Where in the recycle bin a file from `folder` goes: its place under
 /// the artists' `root`, or, for a folder outside it, the folder's own
 /// name (a whole absolute path would make the join leave the bin).
-fn recycle_subfolder(folder: &Path, root: &Path) -> String {
+pub(crate) fn recycle_subfolder(folder: &Path, root: &Path) -> String {
     match folder.strip_prefix(root) {
         Ok(relative) => relative.to_string_lossy().into_owned(),
         Err(_) => folder

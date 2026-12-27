@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 use crate::import::file_attributes::remove_empty_subfolders;
 use crate::import::recycle_bin::recycle_file;
 use crate::music_import::music_extras::recycle_extras_of_deleted;
+use crate::music_import::music_import_approved::recycle_subfolder;
 use crate::music_search::music_grab::music_flag_names;
 
 /// Why files weren't deleted.
@@ -142,14 +143,14 @@ async fn artist_subfolder(
     if !artist_folder {
         return Ok(None);
     }
-    let parent = Path::new(file).parent().unwrap_or(Path::new(""));
-    Ok(Some(
-        parent
-            .strip_prefix(&root)
-            .unwrap_or(parent)
-            .to_string_lossy()
-            .into_owned(),
-    ))
+    Ok(Some(bin_subfolder(&root, file)))
+}
+
+/// `file`'s folder relative to `root`; for a file outside `root`, its
+/// folder's name alone, as an import's replaced files, so it goes into
+/// the bin rather than back into its own folder.
+fn bin_subfolder(root: &Path, file: &str) -> String {
+    recycle_subfolder(Path::new(file).parent().unwrap_or(Path::new("")), root)
 }
 
 /// Why the folder can't be trusted, in Lidarr's words.
@@ -318,6 +319,31 @@ mod tests {
         fs::create_dir_all(artist.join("Album/CD1")).unwrap();
         remove_empty_music_folders(&artist, Some(&artist.join("Album")));
         assert!(!artist.exists());
+    }
+
+    #[test]
+    fn a_file_outside_the_root_goes_into_the_bin() {
+        let root = Path::new("/music");
+        assert_eq!(
+            bin_subfolder(root, "/music/Artist/Album/01.flac"),
+            "Artist/Album"
+        );
+        assert_eq!(bin_subfolder(root, "/elsewhere/Album/01.flac"), "Album");
+        assert_eq!(bin_subfolder(root, "/01.flac"), "");
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        let outside = dir.path().join("elsewhere/Album/01.flac");
+        fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        fs::write(&outside, b"x").unwrap();
+        let subfolder = bin_subfolder(Path::new("/music"), &outside.to_string_lossy());
+        recycle_file(&bin.to_string_lossy(), &outside, &subfolder).unwrap();
+        assert!(!outside.exists(), "the file left its folder");
+        assert!(
+            !dir.path().join("elsewhere/Album/01_2.flac").exists(),
+            "not renamed in place"
+        );
+        assert!(bin.join("Album/01.flac").is_file(), "in the bin");
     }
 
     #[test]
