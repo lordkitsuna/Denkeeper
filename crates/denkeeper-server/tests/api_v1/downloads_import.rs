@@ -650,7 +650,8 @@ async fn a_downloaded_albums_scan_imports_a_folder_with_its_extras(pool: PgPool)
     assert!(
         artist_path
             .join("Second (2005)/Made Up Band - Second - 02 - Two.flac")
-            .is_file()
+            .is_file(),
+        "the scan places the second track under the naming format"
     );
     assert!(!scanned.exists(), "moved, the folder deleted");
     let extras = || {
@@ -683,7 +684,8 @@ async fn a_downloaded_albums_scan_imports_a_folder_with_its_extras(pool: PgPool)
     assert!(
         artist_path
             .join("Second (2005)/Made Up Band - Second - 01 - One.lrc")
-            .is_file()
+            .is_file(),
+        "the track's lyrics follow it into the album folder under its new name"
     );
     // The import made the album's folder: its `album.nfo`; each file's
     // WDTV `.xml`. The artist's folder was there: no `artist.nfo` yet.
@@ -700,7 +702,10 @@ async fn a_downloaded_albums_scan_imports_a_folder_with_its_extras(pool: PgPool)
         track_xml.contains("<track_name>One</track_name>"),
         "{track_xml}"
     );
-    assert!(!artist_path.join("artist.nfo").exists());
+    assert!(
+        !artist_path.join("artist.nfo").exists(),
+        "the artist's folder was already there, so the import writes no artist.nfo"
+    );
     // Images come from covers kept under the shared `MediaCover` folder,
     // which other tests in this binary write for the same ids: left out.
     let metadata = || {
@@ -876,7 +881,11 @@ async fn wanted_albums_and_renamed_files_follow_the_music_library(pool: PgPool) 
     assert_eq!(below.body["sortKey"], "releaseDate");
     assert_eq!(below.body["sortDirection"], "descending");
     assert_eq!(below.body["records"][0]["title"], "Second");
-    assert!(below.body["records"][0].get("artist").is_none());
+    assert!(
+        below.body["records"][0].get("artist").is_none(),
+        "the cutoff list leaves the album's artist out: {}",
+        below.body
+    );
     let search = || {
         let pool = pool.clone();
         async move {
@@ -973,11 +982,15 @@ async fn wanted_albums_and_renamed_files_follow_the_music_library(pool: PgPool) 
         renamed.as_deref(),
         Some("1 selected track files renamed for Made Up Band")
     );
-    assert!(artist_path.join("First (2001)/01 One.flac").is_file());
+    assert!(
+        artist_path.join("First (2001)/01 One.flac").is_file(),
+        "renaming the selected file gives it the new format's name"
+    );
     assert!(
         !artist_path
             .join("First (2001)/Made Up Band - First - 01 - One.flac")
-            .exists()
+            .exists(),
+        "the renamed file leaves nothing under its old name"
     );
     let history: Vec<(String, String)> = sqlx::query_as(
         "SELECT data->>'sourcePath', data->>'path' FROM music_history
@@ -990,9 +1003,15 @@ async fn wanted_albums_and_renamed_files_follow_the_music_library(pool: PgPool) 
     assert!(
         history[0]
             .0
-            .ends_with("First (2001)/Made Up Band - First - 01 - One.flac")
+            .ends_with("First (2001)/Made Up Band - First - 01 - One.flac"),
+        "the rename's history keeps the old path: {:?}",
+        history[0]
     );
-    assert!(history[0].1.ends_with("First (2001)/01 One.flac"));
+    assert!(
+        history[0].1.ends_with("First (2001)/01 One.flac"),
+        "the rename's history keeps the new path: {:?}",
+        history[0]
+    );
     let all = registry
         .get("RenameArtist")
         .unwrap()
@@ -1003,17 +1022,33 @@ async fn wanted_albums_and_renamed_files_follow_the_music_library(pool: PgPool) 
         all.as_deref(),
         Some("2 track files renamed for Made Up Band")
     );
-    assert!(artist_path.join("Second (2005)/02 Two.flac").is_file());
+    assert!(
+        artist_path.join("Second (2005)/02 Two.flac").is_file(),
+        "renaming the whole artist renames its other album's file too"
+    );
     // The extras follow their files' new names, the metadata too.
-    assert!(artist_path.join("Second (2005)/01 One.xml").is_file());
+    assert!(
+        artist_path.join("Second (2005)/01 One.xml").is_file(),
+        "the metadata file follows its track's new name"
+    );
     assert!(
         !artist_path
             .join("Second (2005)/Made Up Band - Second - 01 - One.xml")
-            .exists()
+            .exists(),
+        "the metadata file leaves nothing under its old name"
     );
-    assert!(artist_path.join("Second (2005)/album.nfo").is_file());
-    assert!(artist_path.join("Second (2005)/01 One.lrc").is_file());
-    assert!(artist_path.join("Second (2005)/02 Two.srt").is_file());
+    assert!(
+        artist_path.join("Second (2005)/album.nfo").is_file(),
+        "the album's own metadata file stays in place"
+    );
+    assert!(
+        artist_path.join("Second (2005)/01 One.lrc").is_file(),
+        "the lyrics follow their track's new name"
+    );
+    assert!(
+        artist_path.join("Second (2005)/02 Two.srt").is_file(),
+        "the subtitle follows its track's new name"
+    );
     assert_eq!(
         extras()
             .await
@@ -1037,7 +1072,9 @@ async fn wanted_albums_and_renamed_files_follow_the_music_library(pool: PgPool) 
     assert!(
         paths
             .iter()
-            .all(|path| path.ends_with(" One.flac") || path.ends_with(" Two.flac"))
+            .all(|path| path.ends_with(" One.flac") || path.ends_with(" Two.flac")),
+        "every track file has its renamed path: {:?}",
+        paths
     );
     assert!(
         paths.iter().all(|path| !path.contains("Made Up Band - ")),
@@ -1064,7 +1101,11 @@ async fn wanted_albums_and_renamed_files_follow_the_music_library(pool: PgPool) 
     assert_eq!(import["isUpgrade"], false);
     assert_eq!(import["downloadClient"], "Music drop");
     assert_eq!(import["downloadClientType"], "UsenetBlackhole");
-    assert!(!import["trackFiles"].as_array().unwrap().is_empty());
+    assert!(
+        !import["trackFiles"].as_array().unwrap().is_empty(),
+        "the import event lists the track files it imported: {}",
+        import
+    );
     assert_eq!(
         import["tracks"].as_array().unwrap().len(),
         import["trackFiles"].as_array().unwrap().len()
@@ -1215,8 +1256,14 @@ async fn rescans_and_manual_imports_match_the_music_library_again(pool: PgPool) 
     assert_eq!(missing, ["MissingFromDisk"]);
     // The missing file's extra goes with it (no recycle bin: deleted);
     // the extra gone from disk is forgotten.
-    assert!(!artist_path.join("Second (2005)/02 Two.srt").exists());
-    assert!(!artist_path.join("Second (2005)/02 Two.xml").exists());
+    assert!(
+        !artist_path.join("Second (2005)/02 Two.srt").exists(),
+        "the missing file's subtitle is deleted with it"
+    );
+    assert!(
+        !artist_path.join("Second (2005)/02 Two.xml").exists(),
+        "the missing file's metadata file is deleted with it"
+    );
     assert_eq!(extras().await, []);
     // The scan writes what the consumers want: the artist's NFO, each
     // album's, each file's `.xml`.
@@ -1225,8 +1272,14 @@ async fn rescans_and_manual_imports_match_the_music_library_again(pool: PgPool) 
         artist_nfo.contains("<name>Made Up Band</name>"),
         "{artist_nfo}"
     );
-    assert!(artist_path.join("First (2001)/album.nfo").is_file());
-    assert!(artist_path.join("First (2001)/02 Two.xml").is_file());
+    assert!(
+        artist_path.join("First (2001)/album.nfo").is_file(),
+        "the album's metadata file is written for the album folder"
+    );
+    assert!(
+        artist_path.join("First (2001)/02 Two.xml").is_file(),
+        "each track's metadata file is written beside it"
+    );
     let recorded: Vec<(String, String)> = metadata().await;
     let expected = [
         ("TrackMetadata", "First (2001)/01 One.xml"),
@@ -1409,7 +1462,9 @@ async fn rescans_and_manual_imports_match_the_music_library_again(pool: PgPool) 
         additional[0]["path"]
             .as_str()
             .unwrap()
-            .starts_with(artist_path.to_str().unwrap())
+            .starts_with(artist_path.to_str().unwrap()),
+        "the extra item is the file already in the artist's folder: {}",
+        kept.body
     );
     let one_file = folder.join("02 Two.flac");
     let single = send(
@@ -1499,7 +1554,10 @@ async fn rescans_and_manual_imports_match_the_music_library_again(pool: PgPool) 
     )
     .await;
     assert_eq!(copied.as_deref(), Some("Imported 1 track file(s)"));
-    assert!(artist_path.join("Second (2005)/02 Two.flac").is_file());
+    assert!(
+        artist_path.join("Second (2005)/02 Two.flac").is_file(),
+        "a copy import places the track in the album folder"
+    );
     assert!(one_file.is_file(), "copied");
     let (by_hand, by_hand_folder) = finish(
         "Made Up Band - First (2001) [WEB FLAC]",
@@ -1940,7 +1998,8 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
         std::fs::symlink_metadata(scanned.join(".denkeeper-split"))
             .unwrap()
             .file_type()
-            .is_symlink()
+            .is_symlink(),
+        "the download's own staging-named link is left as it was"
     );
 
     // A finished download holding an image: cut by the poll's import,
@@ -1997,7 +2056,8 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
     assert!(
         artist_path
             .join("Second (2005)/Made Up Band - Second - 02 - Two.flac")
-            .is_file()
+            .is_file(),
+        "the tracked download's track is placed in the album folder"
     );
     let settled: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT relative_path, state, track_file_id IS NOT NULL FROM download_files
@@ -2031,13 +2091,20 @@ async fn a_music_import_never_deletes_another_librarys_folder(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    assert!(!delete_music_folder_if_done(&pool, &movies).await.unwrap());
+    assert!(
+        !delete_music_folder_if_done(&pool, &movies).await.unwrap(),
+        "a movies root folder is never deleted by a music import"
+    );
     assert!(
         !delete_music_folder_if_done(&pool, disk.path())
             .await
-            .unwrap()
+            .unwrap(),
+        "a folder no root folder belongs to is never deleted by a music import"
     );
-    assert!(movies.join("A Film (2001)/a.mkv").is_file());
+    assert!(
+        movies.join("A Film (2001)/a.mkv").is_file(),
+        "the movie's file stays on disk"
+    );
 
     let music = disk.path().join("music");
     std::fs::create_dir_all(music.join("Band")).unwrap();
@@ -2059,6 +2126,12 @@ async fn a_music_import_never_deletes_another_librarys_folder(pool: PgPool) {
     )
     .await;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
-    assert!(!delete_if_done(&pool, &music).await.unwrap());
-    assert!(music.join("Band/cover.jpg").is_file());
+    assert!(
+        !delete_if_done(&pool, &music).await.unwrap(),
+        "a music root folder itself is never deleted"
+    );
+    assert!(
+        music.join("Band/cover.jpg").is_file(),
+        "the music root folder keeps its files"
+    );
 }

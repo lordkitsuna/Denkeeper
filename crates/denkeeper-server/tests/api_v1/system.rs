@@ -63,7 +63,11 @@ async fn music_health_is_lidarrs(pool: PgPool) {
             .map(|issue| issue["source"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert!(!sources(&healthy.body).contains(&"RootFolderCheck".to_owned()));
+    assert!(
+        !sources(&healthy.body).contains(&"RootFolderCheck".to_owned()),
+        "a music root folder on disk raises no root folder issue: {}",
+        healthy.body
+    );
     let added = send(
         &app,
         "POST",
@@ -217,7 +221,11 @@ async fn the_music_calendar_is_lidarrs(pool: PgPool) {
     let calendar = send(&app, "GET", "/api/v1/calendar", None).await;
     spec.check("get", "/api/v1/calendar", calendar.status, &calendar.body);
     assert_eq!(titles(&calendar.body), ["First"]);
-    assert!(calendar.body[0].get("artist").is_none());
+    assert!(
+        calendar.body[0].get("artist").is_none(),
+        "the calendar leaves the album's artist out: {}",
+        calendar.body
+    );
     let all = send(
         &app,
         "GET",
@@ -352,7 +360,10 @@ async fn lidarrs_system_routes_read_the_shared_state(pool: PgPool) {
     let id = backups.body[0]["id"].as_i64().unwrap();
     let deleted = send(&app, "DELETE", &format!("/api/v1/system/backup/{id}"), None).await;
     assert_eq!(deleted.status, StatusCode::OK, "Lidarr's 200");
-    assert!(!std::path::Path::new(&format!("{root}/manual/{manual}")).exists());
+    assert!(
+        !std::path::Path::new(&format!("{root}/manual/{manual}")).exists(),
+        "deleting the backup removes its file from disk"
+    );
 
     denkeeper_db::commands::ensure_scheduled_task(&pool, "RssSync", 15)
         .await

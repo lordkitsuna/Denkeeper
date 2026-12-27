@@ -406,7 +406,10 @@ async fn an_albums_releases_and_the_rss_feed_are_decided_as_lidarrs(pool: PgPool
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert!(!second_tracks.is_empty());
+    assert!(
+        !second_tracks.is_empty(),
+        "the second album has monitored tracks to give files"
+    );
     for track in &second_tracks {
         sqlx::query(
             "WITH f AS (
@@ -494,7 +497,8 @@ async fn a_music_release_is_grabbed_to_the_blackhole_and_kept_in_the_history(poo
         nzb_folder
             .path()
             .join("Made Up Band - Second (2005) [FLAC].nzb")
-            .exists()
+            .exists(),
+        "the grab writes the release's NZB to the blackhole folder"
     );
     let (event, album, quality, data): (String, Option<i32>, i32, Value) = sqlx::query_as(
         "SELECT event_type::text, album_id, quality_id, data FROM music_history WHERE artist_id = $1",
@@ -822,7 +826,11 @@ async fn music_downloads_are_polled_into_lidarrs_queue(pool: PgPool) {
     assert_eq!(item["artist"]["id"], artist);
     assert_eq!(item["album"]["id"], second);
     assert_eq!(item["downloadForced"], false);
-    assert!(item["customFormats"].is_array());
+    assert!(
+        item["customFormats"].is_array(),
+        "the queue item carries its custom formats as a list: {}",
+        item
+    );
     let bare = send(&app, "GET", "/api/v1/queue", None).await;
     assert!(
         bare.body["records"][0].get("artist").is_none(),
@@ -851,7 +859,11 @@ async fn music_downloads_are_polled_into_lidarrs_queue(pool: PgPool) {
             "Nobody Here - Nothing (2010) [FLAC]"
         ]
     );
-    assert!(all.body["records"][1].get("artistId").is_none());
+    assert!(
+        all.body["records"][1].get("artistId").is_none(),
+        "a queue record matching no artist has no artistId: {}",
+        all.body
+    );
     let filtered = send(
         &app,
         "GET",
@@ -978,7 +990,10 @@ async fn music_searches_skip_queued_albums_and_a_failed_grab_searches_again(pool
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(last_search.is_some());
+    assert!(
+        last_search.is_some(),
+        "the album search records when it ran"
+    );
     let searched = denkeeper_server::music_search::music_search_commands::artist_search(
         &pool,
         &command("ArtistSearch", json!({"artistId": artist})),
@@ -1225,7 +1240,11 @@ async fn music_queue_items_are_removed_and_releases_held_until_grabbed(pool: PgP
     assert_eq!(item["title"], "Made Up Band - Second (2005) [FLAC]");
     assert!(item.get("trackedDownloadState").is_none(), "{item}");
     assert!(item.get("downloadId").is_none(), "{item}");
-    assert!(item["estimatedCompletionTime"].is_string());
+    assert!(
+        item["estimatedCompletionTime"].is_string(),
+        "a delayed release shows when it will be grabbed: {}",
+        item
+    );
     let status = send(&app, "GET", "/api/v1/queue/status", None).await;
     assert_eq!(
         (&status.body["totalCount"], &status.body["count"]),
@@ -1684,7 +1703,11 @@ async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
     )
     .await;
     spec.check("get", "/api/v1/parse", other.status, &other.body);
-    assert!(other.body.get("artist").is_none());
+    assert!(
+        other.body.get("artist").is_none(),
+        "a title naming no artist in the library parses without one: {}",
+        other.body
+    );
     assert_eq!(other.body["albums"], json!([]));
     assert_eq!(other.body["parsedAlbumInfo"]["artistName"], "Someone Else");
     assert_eq!(other.body["customFormatScore"], 0);

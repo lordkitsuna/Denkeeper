@@ -618,8 +618,14 @@ async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
     denkeeper_server::import::series_folder::move_artist(&pool, &command("MoveArtist", body))
         .await
         .unwrap();
-    assert!(moved.join("First/01 One.flac").is_file());
-    assert!(!old.exists());
+    assert!(
+        moved.join("First/01 One.flac").is_file(),
+        "moving the artist carries its album folder to the new path"
+    );
+    assert!(
+        !old.exists(),
+        "moving the artist leaves nothing at the old path"
+    );
     let got = send(&app, "GET", &format!("/api/v1/artist/{id}"), None)
         .await
         .body;

@@ -89,7 +89,9 @@ async fn music_indexers_are_lidarrs_and_linked_to_the_other_copies(pool: PgPool)
             .as_array()
             .unwrap()
             .iter()
-            .any(|field| field["name"] == "seedCriteria.discographySeedTime")
+            .any(|field| field["name"] == "seedCriteria.discographySeedTime"),
+        "the Torznab template lists the discography seed time, empty: {}",
+        torznab_template
     );
     let flags = send(&app, "GET", "/api/v1/indexerflag", None).await;
     spec.check("get", "/api/v1/indexerflag", flags.status, &flags.body);
@@ -327,11 +329,17 @@ async fn music_download_clients_are_lidarrs_and_linked_to_the_other_copies(pool:
         .iter()
         .map(|field| field["name"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"recentMusicPriority"));
+    assert!(
+        names.contains(&"recentMusicPriority"),
+        "qBittorrent's template has the recent music priority: {:?}",
+        names
+    );
     assert!(
         !names
             .iter()
-            .any(|name| name.starts_with("tv") || *name == "addSeriesTags")
+            .any(|name| name.starts_with("tv") || *name == "addSeriesTags"),
+        "qBittorrent's music template has none of Sonarr's TV fields: {:?}",
+        names
     );
 
     // A music client, linked to the shows' and the movies' copies; each
@@ -601,7 +609,11 @@ async fn music_metadata_consumers_are_lidarrs(pool: PgPool) {
     spec.check("get", "/api/v1/metadata", listed.status, &listed.body);
     let seeded = listed.body.as_array().unwrap();
     assert_eq!(seeded.len(), 3, "Lidarr's three, seeded");
-    assert!(seeded.iter().all(|consumer| consumer["enable"] == false));
+    assert!(
+        seeded.iter().all(|consumer| consumer["enable"] == false),
+        "Lidarr's three metadata consumers are seeded off: {}",
+        listed.body
+    );
     let mut kodi = seeded[0].clone();
     assert_eq!(kodi["implementation"], "XbmcMetadata");
     let kodi_id = kodi["id"].as_i64().unwrap();
@@ -630,7 +642,9 @@ async fn music_metadata_consumers_are_lidarrs(pool: PgPool) {
             .as_array()
             .unwrap()
             .iter()
-            .all(|consumer| consumer["enable"] == false)
+            .all(|consumer| consumer["enable"] == false),
+        "turning on a music consumer leaves the series consumers off: {}",
+        shows.body
     );
 }
 
@@ -668,7 +682,9 @@ async fn music_connections_have_lidarrs_events_and_link_to_the_other_copies(pool
             .as_array()
             .unwrap()
             .iter()
-            .all(|field| field["name"] != "mapFrom")
+            .all(|field| field["name"] != "mapFrom"),
+        "Emby's music connection has no path mapping fields: {}",
+        emby
     );
     let telegram_template = template("Telegram");
     assert_eq!(telegram_template["supportsOnRename"], false);

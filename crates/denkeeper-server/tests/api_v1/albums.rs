@@ -435,7 +435,11 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     assert_eq!(first["mediumCount"], 1);
     assert_eq!(first["duration"], 2000);
     assert_eq!(first["statistics"]["totalTrackCount"], 2);
-    assert!(first.get("artist").is_none());
+    assert!(
+        first.get("artist").is_none(),
+        "the album list leaves its artist out: {}",
+        first
+    );
     let first_id = first["id"].as_i64().unwrap();
     let second_id = albums.body[1]["id"].as_i64().unwrap();
 
@@ -463,9 +467,13 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
         cover["remoteUrl"],
         "https://coverartarchive.org/release-group/a3/front"
     );
-    assert!(cover["url"].as_str().unwrap().starts_with(&format!(
-        "/MediaCover/Albums/{second_id}/cover.jpg?lastWrite="
-    )));
+    assert!(
+        cover["url"].as_str().unwrap().starts_with(&format!(
+            "/MediaCover/Albums/{second_id}/cover.jpg?lastWrite="
+        )),
+        "the cover is served from the local cover cache: {}",
+        cover
+    );
     assert_eq!(first["images"], json!([]), "no front cover in the archive");
     let image = |uri: String| {
         app.clone().oneshot(
@@ -683,7 +691,10 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
         .await
         .unwrap();
     assert!(by_tags[0].release.is_none(), "no tags, no candidate");
-    assert!(bodies.lock().unwrap().is_empty());
+    assert!(
+        bodies.lock().unwrap().is_empty(),
+        "with fingerprinting off, AcoustID is never asked"
+    );
     let by_prints = identify_with(&pool, untagged, none, config, 2026, Some(&acoustid))
         .await
         .unwrap();
@@ -726,7 +737,10 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     let nobody = identify(&pool, tagged("Nobody", "Nothing", None), none, config, 2026)
         .await
         .unwrap();
-    assert!(nobody[0].release.is_none());
+    assert!(
+        nobody[0].release.is_none(),
+        "tags naming no known artist find no release"
+    );
     let second_album = IdentificationOverrides {
         album_id: Some(i32::try_from(second_id).unwrap()),
         ..IdentificationOverrides::default()
@@ -763,7 +777,10 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert!(unknown_album[0].release.is_none());
+    assert!(
+        unknown_album[0].release.is_none(),
+        "an album title the artist doesn't have finds no release"
+    );
     assert_eq!(
         unknown_album[0].overrides, artist_only,
         "the overrides as given"
@@ -977,7 +994,11 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     assert_eq!(stray.body.as_array().unwrap().len(), 1);
     assert_eq!(stray.body[0]["artistId"], 0);
     assert_eq!(stray.body[0]["albumId"], 0);
-    assert!(stray.body[0].get("customFormats").is_none());
+    assert!(
+        stray.body[0].get("customFormats").is_none(),
+        "an unmapped file has no custom formats: {}",
+        stray.body
+    );
     let one = send(
         &app,
         "GET",
@@ -1049,7 +1070,10 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     )
     .await;
     assert_eq!(deleted.status, StatusCode::OK);
-    assert!(!folder.join("01 - Song.flac").exists());
+    assert!(
+        !folder.join("01 - Song.flac").exists(),
+        "deleting the track file removes it from disk"
+    );
     let history: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM music_history
          WHERE event_type = 'trackFileDeleted' AND track_id = $1 AND data->>'reason' = 'Manual'",
@@ -1084,7 +1108,10 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     .await;
     assert_eq!(bulk.status, StatusCode::OK);
     assert_eq!(bulk.body, json!({}));
-    assert!(!unmapped_path.exists());
+    assert!(
+        !unmapped_path.exists(),
+        "the bulk delete removes the unmapped file from disk"
+    );
 
     let deleted = send(
         &app,

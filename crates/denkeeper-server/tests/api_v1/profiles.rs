@@ -710,7 +710,11 @@ async fn music_delay_and_release_profiles_are_the_music_librarys(pool: PgPool) {
             .as_i64()
             .unwrap()
     };
-    assert!(order(&moved.body, second) < order(&moved.body, first));
+    assert!(
+        order(&moved.body, second) < order(&moved.body, first),
+        "a reorder with no afterId moves the profile to the top: {}",
+        moved.body
+    );
     let moved = send(
         &app,
         "PUT",
@@ -718,7 +722,11 @@ async fn music_delay_and_release_profiles_are_the_music_librarys(pool: PgPool) {
         None,
     )
     .await;
-    assert!(order(&moved.body, second) > order(&moved.body, first));
+    assert!(
+        order(&moved.body, second) > order(&moved.body, first),
+        "the profile moves to just after the one afterId names: {}",
+        moved.body
+    );
     let default = send(&app, "DELETE", "/api/v1/delayprofile/1", None).await;
     assert_eq!(default.status, StatusCode::METHOD_NOT_ALLOWED);
 

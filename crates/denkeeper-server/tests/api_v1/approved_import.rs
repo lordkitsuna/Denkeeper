@@ -196,7 +196,9 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
     assert!(
         again
             .iter()
-            .all(|result| result.result_type() == MusicImportResultType::Imported)
+            .all(|result| result.result_type() == MusicImportResultType::Imported),
+        "importing the same files again replaces the imported ones: {:?}",
+        again
     );
     let files = send(
         &app,
@@ -217,7 +219,8 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
     assert!(
         album_folder
             .join("Made Up Band - First - 01 - One.flac")
-            .is_file()
+            .is_file(),
+        "the replacement keeps the named file in the album folder"
     );
     let deleted: Vec<String> = sqlx::query_scalar(
         "SELECT data->>'reason' FROM music_history WHERE event_type = 'trackFileDeleted'",
@@ -259,7 +262,11 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(paths_now.len(), 2);
-    assert!(paths_now.contains(&placed.to_string_lossy().into_owned()));
+    assert!(
+        paths_now.contains(&placed.to_string_lossy().into_owned()),
+        "the file imported in place keeps its own path: {:?}",
+        paths_now
+    );
     let history_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM music_history")
         .fetch_one(&pool)
         .await
@@ -283,7 +290,9 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
     assert!(
         tagged
             .iter()
-            .all(|result| result.result_type() == MusicImportResultType::Imported)
+            .all(|result| result.result_type() == MusicImportResultType::Imported),
+        "with tag writing on, every file still imports: {:?}",
+        tagged
     );
     let (album_mbid, release_mbid, size): (String, String, i64) = sqlx::query_as(
         "SELECT al.foreign_album_id, r.foreign_release_id, tf.size

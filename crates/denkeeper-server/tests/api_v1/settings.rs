@@ -35,7 +35,10 @@ async fn music_root_folders_carry_lidarrs_settings(pool: PgPool) {
     )
     .await;
     assert_eq!(tag.status, StatusCode::CREATED);
-    assert!(tag.location.unwrap().contains("/api/v1/tag/"));
+    assert!(
+        tag.location.unwrap().contains("/api/v1/tag/"),
+        "the created tag's Location header points at the tag"
+    );
     let tag = tag.body["id"].clone();
 
     let missing = send(
@@ -427,7 +430,11 @@ async fn music_settings_are_lidarrs(pool: PgPool) {
     assert_eq!(media["fileDate"], "none");
     assert_eq!(media["watchLibraryForChanges"], true);
     assert_eq!(media["allowFingerprinting"], "newFiles");
-    assert!(media.get("episodeTitleRequired").is_none());
+    assert!(
+        media.get("episodeTitleRequired").is_none(),
+        "Lidarr's media settings leave out Sonarr's episode title setting: {}",
+        media
+    );
     let metadata = send(&app, "GET", "/api/v1/config/metadataprovider", None)
         .await
         .body;
@@ -463,7 +470,10 @@ async fn music_settings_are_lidarrs(pool: PgPool) {
     let music = denkeeper_server::media_settings::music_media_management(&pool)
         .await
         .unwrap();
-    assert!(music.create_empty_artist_folders);
+    assert!(
+        music.create_empty_artist_folders,
+        "the music library keeps its own empty artist folders setting"
+    );
     let bad = send(
         &app,
         "PUT",
@@ -478,7 +488,11 @@ async fn music_settings_are_lidarrs(pool: PgPool) {
     ui["expandSingleByDefault"] = json!(true);
     let saved = send(&app, "PUT", "/api/v1/config/ui/1", Some(ui)).await;
     assert_eq!(saved.body["expandSingleByDefault"], true);
-    assert!(saved.body.get("timeZone").is_none());
+    assert!(
+        saved.body.get("timeZone").is_none(),
+        "Lidarr's UI settings have no time zone: {}",
+        saved.body
+    );
     let bad = send(
         &app,
         "PUT",
@@ -505,7 +519,11 @@ async fn music_settings_are_lidarrs(pool: PgPool) {
     assert_eq!(saved.body["writeAudioTags"], "newFiles");
     assert_eq!(saved.body["embedCoverArt"], true);
     let host = send(&app, "GET", "/api/v1/config/host", None).await.body;
-    assert!(host.get("trustedNetworks").is_none());
+    assert!(
+        host.get("trustedNetworks").is_none(),
+        "Lidarr's host settings have no trusted networks: {}",
+        host
+    );
     assert_eq!(host["trustCgnatIpAddresses"], false);
 }
 
