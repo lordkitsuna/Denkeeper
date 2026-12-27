@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE tracks t SET track_file_id = m.file\n        FROM unnest($1::int4[], $2::int4[]) AS m(track, file)\n        WHERE t.id = m.track\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d68fb4a58e95039e9b5cba7fd40ae7241ec966761488554b5a47f5eb1d42a0d6"
+}

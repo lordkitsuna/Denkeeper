@@ -270,6 +270,14 @@ pub async fn refresh_artist<R: RemovedAlbums + Sync>(
         albums_removed,
         ..ArtistRefreshReport::default()
     };
+    // A release MusicBrainz moved between two of these albums is moved,
+    // with its files, by the album it's now under, whichever is first.
+    let releases: Vec<String> = details
+        .albums
+        .iter()
+        .flat_map(|album| &album.releases)
+        .map(|release| release.foreign_release_id.clone())
+        .collect();
     for album in &details.albums {
         let is_new = !existing
             .iter()
@@ -282,6 +290,7 @@ pub async fn refresh_artist<R: RemovedAlbums + Sync>(
             artist.artist_metadata_id,
             &input,
             monitored,
+            &releases,
             now,
         )
         .await?;
@@ -423,6 +432,7 @@ pub async fn write_album_details(
         artist_metadata_id,
         &input,
         monitored_if_new,
+        &[],
         Utc::now(),
     )
     .await?;

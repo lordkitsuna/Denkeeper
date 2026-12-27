@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE music_history h SET track_id = m.target\n        FROM unnest($1::int4[], $2::int4[]) AS m(track, target)\n        WHERE h.track_id = m.track\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "736a863fb1d494dba69606cb9185a2d75960f19a5e9859b24e77b1b3897c973a"
+}

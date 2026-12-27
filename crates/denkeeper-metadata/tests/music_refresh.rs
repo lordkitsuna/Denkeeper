@@ -390,3 +390,267 @@ async fn albums_added_by_hand_or_with_files_stay(pool: PgPool) {
     assert!(removals.taken().is_empty(), "only a3 was removed");
     assert_eq!(missing.to_string(), "Album with ID 999 does not exist");
 }
+
+/// A track file of `album`'s, linked to the track `track`; its id.
+async fn add_file(pool: &PgPool, album: &str, track: &str, path: &str) -> i32 {
+    let file: i32 = sqlx::query_scalar(
+        "INSERT INTO track_files (album_id, path, size, modified, quality_id)
+         SELECT id, $2, 1, now(), (SELECT min(quality) FROM music_quality_definitions)
+         FROM albums WHERE foreign_album_id = $1 RETURNING id",
+    )
+    .bind(album)
+    .bind(path)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE tracks SET track_file_id = $1 WHERE foreign_track_id = $2")
+        .bind(file)
+        .bind(track)
+        .execute(pool)
+        .await
+        .unwrap();
+    file
+}
+
+/// The MusicBrainz id of the album a track file is recorded under.
+async fn file_album(pool: &PgPool, file: i32) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT al.foreign_album_id FROM track_files tf
+         LEFT JOIN albums al ON al.id = tf.album_id WHERE tf.id = $1",
+    )
+    .bind(file)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// The file a track holds.
+async fn track_file(pool: &PgPool, track: &str) -> Option<i32> {
+    sqlx::query_scalar("SELECT track_file_id FROM tracks WHERE foreign_track_id = $1")
+        .bind(track)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn releases_of(pool: &PgPool, album: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT r.foreign_release_id FROM album_releases r JOIN albums al ON al.id = r.album_id
+         WHERE al.foreign_album_id = $1 ORDER BY 1",
+    )
+    .bind(album)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn tracks_of(pool: &PgPool, release: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT t.foreign_track_id FROM tracks t JOIN album_releases r ON r.id = t.album_release_id
+         WHERE r.foreign_release_id = $1 ORDER BY 1",
+    )
+    .bind(release)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Release b1, with a file, moves from album a1 to a2 at MusicBrainz;
+/// `a2_first` lists a2 first, so it is written first.
+async fn a_moved_release_takes_its_files(pool: PgPool, a2_first: bool) {
+    let fake = FakeMusicBrainz::start().await;
+    let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
+    let artist = add(&pool).await;
+    let b1 = release("b1", vec![track("c1", 1, ARTIST)]);
+    let b2 = release("b2", vec![track("c2", 1, ARTIST)]);
+    let b3 = release("b3", vec![track("c3", 1, ARTIST)]);
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a1", "2001"), ("a2", "2005")],
+        &[
+            (
+                "a1",
+                json!({"release-count": 2, "releases": [b1.clone(), b2.clone()]}),
+            ),
+            ("a2", json!({"release-count": 1, "releases": [b3.clone()]})),
+        ],
+    );
+    let removals = Removals::default();
+    refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
+    let file = add_file(&pool, "a1", "c1", "/music/Made Up Band/Album a1/01.flac").await;
+
+    let groups = if a2_first {
+        [("a2", "2005"), ("a1", "2001")]
+    } else {
+        [("a1", "2001"), ("a2", "2005")]
+    };
+    serve(
+        &fake,
+        "Made Up Band",
+        &groups,
+        &[
+            ("a1", json!({"release-count": 1, "releases": [b2]})),
+            ("a2", json!({"release-count": 2, "releases": [b3, b1]})),
+        ],
+    );
+    let report = refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
+    assert_eq!(report.albums_removed, 0, "both albums are still listed");
+    assert_eq!(releases_of(&pool, "a1").await, ["b2"], "b1 left a1");
+    assert_eq!(releases_of(&pool, "a2").await, ["b1", "b3"], "b1 is a2's");
+    assert_eq!(
+        track_file(&pool, "c1").await,
+        Some(file),
+        "b1's track keeps its file"
+    );
+    assert_eq!(
+        file_album(&pool, file).await.as_deref(),
+        Some("a2"),
+        "the file went with its release"
+    );
+    assert_eq!(
+        monitored_releases(&pool).await,
+        ["b2", "b3"],
+        "one release monitored in each album"
+    );
+
+    let a1 = album_id(&pool, "a1").await;
+    let deleted = music::delete_album(&pool, a1, true).await.unwrap();
+    assert_eq!(
+        deleted,
+        Some(Vec::new()),
+        "deleting a1 with its files deletes none of a2's"
+    );
+    assert_eq!(
+        file_album(&pool, file).await.as_deref(),
+        Some("a2"),
+        "the file is still a2's"
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_release_moved_to_an_album_written_first_takes_its_files(pool: PgPool) {
+    a_moved_release_takes_its_files(pool, true).await;
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_release_moved_to_an_album_written_last_takes_its_files(pool: PgPool) {
+    a_moved_release_takes_its_files(pool, false).await;
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_dropped_release_or_track_hands_its_file_on(pool: PgPool) {
+    let fake = FakeMusicBrainz::start().await;
+    let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
+    let artist = add(&pool).await;
+    let removals = Removals::default();
+    let of_recording = |id: &str, recording: &str| {
+        let mut made = track(id, 1, ARTIST);
+        made["recording"]["id"] = json!(recording);
+        made
+    };
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a1", "2001")],
+        &[(
+            "a1",
+            json!({"release-count": 1, "releases": [release("b1", vec![track("c1", 1, ARTIST)])]}),
+        )],
+    );
+    refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
+    let file = add_file(&pool, "a1", "c1", "/music/Made Up Band/Album a1/01.flac").await;
+
+    // MusicBrainz drops b1 for b2, which has c1's recording under
+    // another track id, and b4, which has more tracks (so it is its
+    // pick) and one at c1's position.
+    let b4 = release("b4", vec![track("c20", 1, ARTIST), track("c21", 2, ARTIST)]);
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a1", "2001")],
+        &[(
+            "a1",
+            json!({"release-count": 2, "releases": [
+                b4.clone(), release("b2", vec![of_recording("c9", "rec-c1")])]}),
+        )],
+    );
+    refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
+    assert_eq!(releases_of(&pool, "a1").await, ["b2", "b4"], "b1 is gone");
+    assert_eq!(
+        track_file(&pool, "c9").await,
+        Some(file),
+        "the file moved to the track of the same recording"
+    );
+    assert_eq!(
+        track_file(&pool, "c20").await,
+        None,
+        "not by position first"
+    );
+    assert_eq!(
+        monitored_releases(&pool).await,
+        ["b2"],
+        "the release the files moved to is monitored, as b1 was"
+    );
+
+    // b2's track gets another id: the file moves to it.
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a1", "2001")],
+        &[(
+            "a1",
+            json!({"release-count": 2, "releases": [
+                b4, release("b2", vec![of_recording("c10", "rec-c1")])]}),
+        )],
+    );
+    refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
+    assert_eq!(tracks_of(&pool, "b2").await, ["c10"], "c9 is gone");
+    assert_eq!(
+        track_file(&pool, "c10").await,
+        Some(file),
+        "c10 has the file"
+    );
+    assert_eq!(monitored_releases(&pool).await, ["b2"], "b2 kept monitored");
+
+    // MusicBrainz now has b3 alone, with another song at another
+    // position: nothing takes the file, so b2 stays with it.
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a1", "2001")],
+        &[(
+            "a1",
+            json!({"release-count": 1, "releases": [release("b3", vec![track("c11", 2, ARTIST)])]}),
+        )],
+    );
+    refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
+    assert_eq!(
+        releases_of(&pool, "a1").await,
+        ["b2", "b3"],
+        "b2 is kept for its file, b4 had none"
+    );
+    assert_eq!(track_file(&pool, "c10").await, Some(file), "still linked");
+    assert_eq!(
+        monitored_releases(&pool).await,
+        ["b2"],
+        "the release kept for its file stays monitored"
+    );
+    assert_eq!(
+        file_album(&pool, file).await.as_deref(),
+        Some("a1"),
+        "the file stayed a1's"
+    );
+}

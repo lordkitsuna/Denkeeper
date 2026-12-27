@@ -500,11 +500,26 @@ pub async fn delete_albums_except(
 /// `MonitorSingleRelease`): of the monitored ones (the stored ones'
 /// flags, MusicBrainz's choice for new ones; all when none is) the one
 /// with most tracks, the first of equals.
+///
+/// Track files follow their tracks (Lidarr's
+/// `RefreshAlbumService.GetLocalChildren`): a release moved here from
+/// another album brings its files along. A stored release MusicBrainz
+/// no longer lists for the album is left alone when it is among
+/// `also_written`, the releases the caller writes under other albums in
+/// the same transaction (this album's own may be among them too): that
+/// album's write moves it with its files, whichever is written first.
+/// Any other is deleted, its files first moved to the tracks of one
+/// listed release (by recording, else by medium and position; Lidarr
+/// merges through old ids, which MusicBrainz doesn't give). One whose
+/// files no listed release takes whole stays, so no file loses its
+/// tracks. A deleted monitored release hands its flag to the release
+/// its files moved to; one that stays keeps it.
 pub async fn write_album(
     connection: &mut PgConnection,
     artist_metadata_id: i32,
     album: &AlbumInput,
     monitored_if_new: bool,
+    also_written: &[String],
     now: DateTime<Utc>,
 ) -> Result<i32, sqlx::Error> {
     let album_id = sqlx::query_scalar!(
@@ -536,27 +551,13 @@ pub async fn write_album(
     .fetch_one(&mut *connection)
     .await?;
 
-    let keep: Vec<String> = album
-        .releases
-        .iter()
-        .map(|release| release.foreign_release_id.clone())
-        .collect();
-    sqlx::query!(
-        "DELETE FROM album_releases WHERE album_id = $1 AND NOT (foreign_release_id = ANY($2))",
-        album_id,
-        &keep
-    )
-    .execute(&mut *connection)
-    .await?;
-    let stored: Vec<(String, bool)> = sqlx::query!(
-        "SELECT foreign_release_id, monitored FROM album_releases WHERE album_id = $1",
+    let stored = sqlx::query!(
+        "SELECT id, foreign_release_id, monitored FROM album_releases
+         WHERE album_id = $1 ORDER BY id",
         album_id
     )
     .fetch_all(&mut *connection)
-    .await?
-    .into_iter()
-    .map(|row| (row.foreign_release_id, row.monitored))
-    .collect();
+    .await?;
     // Upstream's order: monitored ones first considered, most tracks wins.
     let flags: Vec<bool> = album
         .releases
@@ -564,8 +565,8 @@ pub async fn write_album(
         .map(|release| {
             stored
                 .iter()
-                .find(|(id, _)| *id == release.foreign_release_id)
-                .map_or(release.monitored, |(_, monitored)| *monitored)
+                .find(|row| row.foreign_release_id == release.foreign_release_id)
+                .map_or(release.monitored, |row| row.monitored)
         })
         .collect();
     let any_monitored = flags.iter().any(|flag| *flag);
@@ -589,30 +590,124 @@ pub async fn write_album(
     )
     .execute(&mut *connection)
     .await?;
-    for (at, release) in album.releases.iter().enumerate() {
-        write_release(connection, album_id, release, chosen == Some(at)).await?;
+    let mut written = Vec::with_capacity(album.releases.len());
+    for release in &album.releases {
+        written.push(write_release(connection, album_id, release).await?);
+    }
+    let mut monitored = chosen.and_then(|at| written.get(at).copied());
+
+    let dropped: Vec<_> = stored
+        .iter()
+        .filter(|row| {
+            !also_written.contains(&row.foreign_release_id)
+                && !album
+                    .releases
+                    .iter()
+                    .any(|release| release.foreign_release_id == row.foreign_release_id)
+        })
+        .collect();
+    if !dropped.is_empty() {
+        let dropped_ids: Vec<i32> = dropped.iter().map(|row| row.id).collect();
+        let with_files: Vec<LinkedTrack> = linked_tracks(connection, &dropped_ids)
+            .await?
+            .into_iter()
+            .filter(|track| track.track_file_id.is_some())
+            .collect();
+        let mut listed_tracks = if with_files.is_empty() {
+            Vec::new()
+        } else {
+            linked_tracks(connection, &written).await?
+        };
+        let mut deleted = Vec::with_capacity(dropped.len());
+        for row in dropped {
+            let files: Vec<&LinkedTrack> = with_files
+                .iter()
+                .filter(|track| track.album_release_id == row.id)
+                .collect();
+            if !files.is_empty() {
+                let Some((target, moves)) = release_file_moves(&files, &listed_tracks, &written)
+                else {
+                    if row.monitored {
+                        monitored = Some(row.id);
+                    }
+                    continue;
+                };
+                move_track_files(connection, &moves).await?;
+                for file_move in &moves {
+                    if let Some(track) = listed_tracks
+                        .iter_mut()
+                        .find(|track| track.id == file_move.to_track)
+                    {
+                        track.track_file_id = Some(file_move.track_file_id);
+                    }
+                }
+                if row.monitored {
+                    monitored = Some(target);
+                }
+            }
+            deleted.push(row.id);
+        }
+        sqlx::query!("DELETE FROM album_releases WHERE id = ANY($1)", &deleted)
+            .execute(&mut *connection)
+            .await?;
+    }
+    if let Some(release_id) = monitored {
+        sqlx::query!(
+            "UPDATE album_releases SET monitored = true WHERE id = $1",
+            release_id
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
+
+    // The files of releases moved here from another album, and their
+    // extra files, are this album's now.
+    let moved = sqlx::query_scalar!(
+        r#"
+        UPDATE track_files tf SET album_id = $1
+        FROM tracks t JOIN album_releases r ON r.id = t.album_release_id
+        WHERE r.album_id = $1 AND t.track_file_id = tf.id AND tf.album_id IS DISTINCT FROM $1
+        RETURNING tf.id AS "id!"
+        "#,
+        album_id
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    if !moved.is_empty() {
+        sqlx::query!(
+            "UPDATE music_extra_files SET album_id = $1 WHERE track_file_id = ANY($2)",
+            album_id,
+            &moved
+        )
+        .execute(&mut *connection)
+        .await?;
     }
     Ok(album_id)
 }
 
+/// Adds or updates a release under `album_id`, unmonitored
+/// ([`write_album`] picks the monitored one), then its tracks; its id.
+/// A stored track MusicBrainz no longer lists for it is deleted, but
+/// one with a file first hands it to a listed track without one, of the
+/// same recording, else at the same medium and position; one whose file
+/// no track takes stays, so the file keeps its track.
 async fn write_release(
     connection: &mut PgConnection,
     album_id: i32,
     release: &ReleaseInput,
-    monitored: bool,
-) -> Result<(), sqlx::Error> {
+) -> Result<i32, sqlx::Error> {
     let track_count = i32::try_from(release.tracks.len()).unwrap_or(i32::MAX);
     let release_id = sqlx::query_scalar!(
         r#"
         INSERT INTO album_releases (album_id, foreign_release_id, title, status, duration,
             labels, countries, disambiguation, release_date, media, track_count, monitored)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, false)
         ON CONFLICT (foreign_release_id) DO UPDATE SET
             album_id = EXCLUDED.album_id, title = EXCLUDED.title, status = EXCLUDED.status,
             duration = EXCLUDED.duration, labels = EXCLUDED.labels,
             countries = EXCLUDED.countries, disambiguation = EXCLUDED.disambiguation,
             release_date = EXCLUDED.release_date, media = EXCLUDED.media,
-            track_count = EXCLUDED.track_count, monitored = EXCLUDED.monitored
+            track_count = EXCLUDED.track_count, monitored = false
         RETURNING id
         "#,
         album_id,
@@ -626,20 +721,12 @@ async fn write_release(
         release.release_date,
         release.media,
         track_count,
-        monitored,
     )
     .fetch_one(&mut *connection)
     .await?;
 
     let tracks = &release.tracks;
     let ids: Vec<String> = tracks.iter().map(|t| t.foreign_track_id.clone()).collect();
-    sqlx::query!(
-        "DELETE FROM tracks WHERE album_release_id = $1 AND NOT (foreign_track_id = ANY($2))",
-        release_id,
-        &ids
-    )
-    .execute(&mut *connection)
-    .await?;
     let recordings: Vec<String> = tracks
         .iter()
         .map(|t| t.foreign_recording_id.clone())
@@ -675,9 +762,197 @@ async fn write_release(
         &durations,
         &media,
     )
+    .execute(&mut *connection)
+    .await?;
+
+    let (mut listed, dropped): (Vec<LinkedTrack>, Vec<LinkedTrack>) =
+        linked_tracks(connection, &[release_id])
+            .await?
+            .into_iter()
+            .partition(|track| ids.contains(&track.foreign_track_id));
+    if dropped.is_empty() {
+        return Ok(release_id);
+    }
+    let mut moves = Vec::new();
+    let mut deleted = Vec::with_capacity(dropped.len());
+    for track in &dropped {
+        if track.track_file_id.is_none() {
+            deleted.push(track.id);
+        } else if let Some(file_move) =
+            take_file(track, &mut listed, TrackMatch::RecordingOrPosition)
+        {
+            moves.push(file_move);
+            deleted.push(track.id);
+        }
+    }
+    move_track_files(connection, &moves).await?;
+    sqlx::query!("DELETE FROM tracks WHERE id = ANY($1)", &deleted)
+        .execute(connection)
+        .await?;
+    Ok(release_id)
+}
+
+/// A stored track as a refresh moves files between tracks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinkedTrack {
+    id: i32,
+    album_release_id: i32,
+    foreign_track_id: String,
+    foreign_recording_id: String,
+    medium_number: i32,
+    /// Its position on its medium.
+    absolute_track_number: i32,
+    track_file_id: Option<i32>,
+}
+
+/// A track file handed from a track MusicBrainz dropped to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrackFileMove {
+    from_track: i32,
+    to_track: i32,
+    track_file_id: i32,
+}
+
+/// How a dropped track's file finds the track it moves to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrackMatch {
+    /// One of the same MusicBrainz recording only.
+    Recording,
+    /// One of the same recording, else one at the same medium and position.
+    RecordingOrPosition,
+}
+
+/// The tracks of the releases `release_ids`, in medium and position order.
+async fn linked_tracks(
+    connection: &mut PgConnection,
+    release_ids: &[i32],
+) -> Result<Vec<LinkedTrack>, sqlx::Error> {
+    sqlx::query_as!(
+        LinkedTrack,
+        r#"
+        SELECT id, album_release_id, foreign_track_id, foreign_recording_id, medium_number,
+               absolute_track_number, track_file_id
+        FROM tracks WHERE album_release_id = ANY($1)
+        ORDER BY album_release_id, medium_number, absolute_track_number, id
+        "#,
+        release_ids
+    )
+    .fetch_all(connection)
+    .await
+}
+
+/// Links each move's file to its new track, and points what named the
+/// old track (Library Import's leftovers, the history) at the new one,
+/// before the old track is deleted.
+async fn move_track_files(
+    connection: &mut PgConnection,
+    moves: &[TrackFileMove],
+) -> Result<(), sqlx::Error> {
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let from: Vec<i32> = moves.iter().map(|file_move| file_move.from_track).collect();
+    let to: Vec<i32> = moves.iter().map(|file_move| file_move.to_track).collect();
+    let files: Vec<i32> = moves
+        .iter()
+        .map(|file_move| file_move.track_file_id)
+        .collect();
+    sqlx::query!(
+        r#"
+        UPDATE tracks t SET track_file_id = m.file
+        FROM unnest($1::int4[], $2::int4[]) AS m(track, file)
+        WHERE t.id = m.track
+        "#,
+        &to,
+        &files
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        UPDATE music_library_leftovers l SET track_id = m.target
+        FROM unnest($1::int4[], $2::int4[]) AS m(track, target)
+        WHERE l.track_id = m.track
+        "#,
+        &from,
+        &to
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        UPDATE music_history h SET track_id = m.target
+        FROM unnest($1::int4[], $2::int4[]) AS m(track, target)
+        WHERE h.track_id = m.track
+        "#,
+        &from,
+        &to
+    )
     .execute(connection)
     .await?;
     Ok(())
+}
+
+/// Where the files of a dropped release go (its tracks holding one,
+/// `files`): into the first of `releases` (their tracks among `targets`)
+/// that takes every one by recording, else the first that takes every
+/// one by recording or by medium and position. The release and the
+/// moves; `None` when no release takes them all.
+fn release_file_moves(
+    files: &[&LinkedTrack],
+    targets: &[LinkedTrack],
+    releases: &[i32],
+) -> Option<(i32, Vec<TrackFileMove>)> {
+    for by in [TrackMatch::Recording, TrackMatch::RecordingOrPosition] {
+        for release in releases {
+            let mut candidates: Vec<LinkedTrack> = targets
+                .iter()
+                .filter(|track| track.album_release_id == *release)
+                .cloned()
+                .collect();
+            let moves: Option<Vec<TrackFileMove>> = files
+                .iter()
+                .map(|track| take_file(track, &mut candidates, by))
+                .collect();
+            if let Some(moves) = moves {
+                return Some((*release, moves));
+            }
+        }
+    }
+    None
+}
+
+/// Hands `track`'s file to a track of `targets` without one (marked as
+/// holding it then): one of the same recording, else, by
+/// `RecordingOrPosition`, one at the same medium and position. `None`
+/// when `track` has no file or no track takes it.
+fn take_file(
+    track: &LinkedTrack,
+    targets: &mut [LinkedTrack],
+    by: TrackMatch,
+) -> Option<TrackFileMove> {
+    let file = track.track_file_id?;
+    let at = targets
+        .iter()
+        .position(|target| {
+            target.track_file_id.is_none()
+                && target.foreign_recording_id == track.foreign_recording_id
+        })
+        .or_else(|| match by {
+            TrackMatch::Recording => None,
+            TrackMatch::RecordingOrPosition => targets.iter().position(|target| {
+                target.track_file_id.is_none()
+                    && target.medium_number == track.medium_number
+                    && target.absolute_track_number == track.absolute_track_number
+            }),
+        })?;
+    let target = targets.get_mut(at)?;
+    target.track_file_id = Some(file);
+    Some(TrackFileMove {
+        from_track: track.id,
+        to_track: target.id,
+        track_file_id: file,
+    })
 }
 
 /// Marks the artist refreshed.
@@ -1173,4 +1448,104 @@ pub async fn mark_album_added(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(
+        id: i32,
+        release: i32,
+        recording: &str,
+        position: i32,
+        file: Option<i32>,
+    ) -> LinkedTrack {
+        LinkedTrack {
+            id,
+            album_release_id: release,
+            foreign_track_id: format!("t{id}"),
+            foreign_recording_id: recording.to_owned(),
+            medium_number: 1,
+            absolute_track_number: position,
+            track_file_id: file,
+        }
+    }
+
+    fn moved(from_track: i32, to_track: i32, track_file_id: i32) -> TrackFileMove {
+        TrackFileMove {
+            from_track,
+            to_track,
+            track_file_id,
+        }
+    }
+
+    #[test]
+    fn a_dropped_releases_files_go_whole_to_one_release() {
+        let dropped = [
+            track(1, 10, "r1", 1, Some(100)),
+            track(2, 10, "r2", 2, Some(200)),
+        ];
+        let files: Vec<&LinkedTrack> = dropped.iter().collect();
+        // Release 20 has both songs at other positions; 30 the same
+        // positions with other recordings: same recordings win.
+        let targets = [
+            track(3, 30, "x1", 1, None),
+            track(4, 30, "x2", 2, None),
+            track(5, 20, "r2", 1, None),
+            track(6, 20, "r1", 2, None),
+        ];
+        assert_eq!(
+            release_file_moves(&files, &targets, &[30, 20]),
+            Some((20, vec![moved(1, 6, 100), moved(2, 5, 200)])),
+            "by recording first, though 30 is listed first"
+        );
+        assert_eq!(
+            release_file_moves(&files, &targets[..2], &[30, 20]),
+            Some((30, vec![moved(1, 3, 100), moved(2, 4, 200)])),
+            "else by medium and position"
+        );
+        // One file finds no track in either: the release keeps them all.
+        let short = [track(3, 30, "x1", 1, None), track(5, 20, "r2", 1, None)];
+        assert_eq!(
+            release_file_moves(&files, &short, &[30, 20]),
+            None,
+            "no release takes every file"
+        );
+    }
+
+    #[test]
+    fn a_file_moves_only_to_a_track_without_one() {
+        let dropped = track(1, 10, "r1", 1, Some(100));
+        let mut targets = vec![
+            track(2, 20, "r1", 1, Some(300)),
+            track(3, 20, "r9", 1, None),
+        ];
+        assert_eq!(
+            take_file(&dropped, &mut targets, TrackMatch::Recording),
+            None,
+            "the same recording already has a file"
+        );
+        assert_eq!(
+            take_file(&dropped, &mut targets, TrackMatch::RecordingOrPosition),
+            Some(moved(1, 3, 100)),
+            "the free track at its position"
+        );
+        assert_eq!(
+            targets.get(1).and_then(|target| target.track_file_id),
+            Some(100),
+            "marked as holding it"
+        );
+        assert_eq!(
+            take_file(&dropped, &mut targets, TrackMatch::RecordingOrPosition),
+            None,
+            "no free track left"
+        );
+        let no_file = track(4, 10, "r1", 1, None);
+        assert_eq!(
+            take_file(&no_file, &mut targets, TrackMatch::RecordingOrPosition),
+            None,
+            "nothing to move"
+        );
+    }
 }

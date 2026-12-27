@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE track_files tf SET album_id = $1\n        FROM tracks t JOIN album_releases r ON r.id = t.album_release_id\n        WHERE r.album_id = $1 AND t.track_file_id = tf.id AND tf.album_id IS DISTINCT FROM $1\n        RETURNING tf.id AS \"id!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9780122506111af02a811b5bf8db14877a6c9d6cd625b435dab58091da6c069e"
+}

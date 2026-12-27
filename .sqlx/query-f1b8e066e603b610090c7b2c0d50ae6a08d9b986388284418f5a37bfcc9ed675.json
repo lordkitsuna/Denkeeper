@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_extra_files SET album_id = $1 WHERE track_file_id = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f1b8e066e603b610090c7b2c0d50ae6a08d9b986388284418f5a37bfcc9ed675"
+}

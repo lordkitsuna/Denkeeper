@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, album_release_id, foreign_track_id, foreign_recording_id, medium_number,\n               absolute_track_number, track_file_id\n        FROM tracks WHERE album_release_id = ANY($1)\n        ORDER BY album_release_id, medium_number, absolute_track_number, id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "album_release_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "album_release_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "foreign_track_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "foreign_track_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "foreign_recording_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "foreign_recording_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "medium_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "medium_number"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "absolute_track_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "absolute_track_number"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "track_file_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "track_file_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "8e5f20ffc5beb62c0c282efc0cbc77e898810ecf7933e2f3a1f35253e108734f"
+}
