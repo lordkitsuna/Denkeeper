@@ -147,7 +147,11 @@ async fn radarrs_settings_keep_their_own_fields(pool: PgPool) {
     );
     assert_eq!(media.body["fileDate"], "none");
     assert_eq!(media.body["autoUnmonitorPreviouslyDownloadedMovies"], false);
-    assert!(media.body.get("episodeTitleRequired").is_none());
+    assert!(
+        media.body.get("episodeTitleRequired").is_none(),
+        "Radarr's media settings leave out Sonarr's episode title setting: {}",
+        media.body
+    );
     let mut changed = media.body.clone();
     changed["fileDate"] = json!("cinemas");
     changed["createEmptyMovieFolders"] = json!(true);
@@ -216,7 +220,11 @@ async fn radarrs_settings_keep_their_own_fields(pool: PgPool) {
     spec.check("get", "/api/v3/config/ui", ui.status, &ui.body);
     assert_eq!(ui.body["movieRuntimeFormat"], "hoursMinutes");
     assert_eq!(ui.body["movieInfoLanguage"], 1);
-    assert!(ui.body.get("headerColor").is_none());
+    assert!(
+        ui.body.get("headerColor").is_none(),
+        "Radarr's UI settings leave out the header color: {}",
+        ui.body
+    );
     let mut changed = ui.body.clone();
     changed["movieRuntimeFormat"] = json!("minutes");
     let saved = send(&app, "PUT", "/api/v3/config/ui/1", Some(changed)).await;

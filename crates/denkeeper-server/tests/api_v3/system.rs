@@ -124,7 +124,10 @@ async fn radarrs_system_routes_read_the_shared_state(pool: PgPool) {
     let id = backups.body[0]["id"].as_i64().unwrap();
     let deleted = send(&app, "DELETE", &format!("/api/v3/system/backup/{id}"), None).await;
     assert_eq!(deleted.status, StatusCode::OK, "Radarr's 200");
-    assert!(!std::path::Path::new(&format!("{root}/manual/{manual}")).exists());
+    assert!(
+        !std::path::Path::new(&format!("{root}/manual/{manual}")).exists(),
+        "deleting the backup removes its file from disk"
+    );
     let missing = send(&app, "POST", "/api/v3/system/backup/restore/12345", None).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 

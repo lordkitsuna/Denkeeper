@@ -102,7 +102,10 @@ async fn movie_calendar_feed_and_wanted(pool: PgPool) {
         "the digital release"
     );
     let july = "/api/v3/calendar?start=2022-06-30&end=2022-07-02";
-    assert!(titles(&send(&app, "GET", july, None).await.body).is_empty());
+    assert!(
+        titles(&send(&app, "GET", july, None).await.body).is_empty(),
+        "no release of the movie falls in early July"
+    );
     let unmonitored = send(&app, "GET", &format!("{july}&unmonitored=true"), None).await;
     assert_eq!(titles(&unmonitored.body), ["Probable Heist"]);
     let both = send(

@@ -84,7 +84,9 @@ async fn indexers_are_each_librarys_copy_linked(pool: PgPool) {
             .as_array()
             .unwrap()
             .iter()
-            .all(|field| field["name"] != "animeCategories")
+            .all(|field| field["name"] != "animeCategories"),
+        "Radarr's Newznab schema has no anime categories: {}",
+        newznab
     );
     assert_eq!(newznab["presets"].as_array().unwrap().len(), 10);
     let languages = newznab["fields"]
@@ -392,11 +394,17 @@ async fn download_clients_are_each_librarys_copy_linked(pool: PgPool) {
         .iter()
         .map(|field| field["name"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"recentMoviePriority"));
+    assert!(
+        names.contains(&"recentMoviePriority"),
+        "qBittorrent's movie template has the recent movie priority: {:?}",
+        names
+    );
     assert!(
         !names
             .iter()
-            .any(|name| name.starts_with("tv") || *name == "addSeriesTags")
+            .any(|name| name.starts_with("tv") || *name == "addSeriesTags"),
+        "qBittorrent's movie template has none of Sonarr's TV fields: {:?}",
+        names
     );
     let older = qbittorrent["fields"]
         .as_array()
@@ -566,7 +574,9 @@ async fn connections_are_each_librarys_copy_linked(pool: PgPool) {
             .as_array()
             .unwrap()
             .iter()
-            .all(|field| field["name"] != "linkPreview")
+            .all(|field| field["name"] != "linkPreview"),
+        "Radarr's Telegram template has no link preview field: {}",
+        telegram
     );
     let discord_template = template("Discord");
     assert_eq!(

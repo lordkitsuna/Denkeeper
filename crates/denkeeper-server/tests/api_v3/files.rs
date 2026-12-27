@@ -148,12 +148,14 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
     assert!(
         searched("MissingMoviesSearch")
             .await
-            .starts_with("Completed search for 0 movies.")
+            .starts_with("Completed search for 0 movies."),
+        "a movie with its file is no longer missing, so the search finds none"
     );
     assert!(
         searched("CutoffUnmetMoviesSearch")
             .await
-            .starts_with("Completed search for 0 movies.")
+            .starts_with("Completed search for 0 movies."),
+        "a file meeting the profile's cutoff leaves nothing to upgrade"
     );
 
     // Its releases are judged against it: the upgrade specifications read
@@ -208,7 +210,8 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
     assert!(
         searched("CutoffUnmetMoviesSearch")
             .await
-            .starts_with("Completed search for 1 movies.")
+            .starts_with("Completed search for 1 movies."),
+        "a file below the cutoff puts the movie in the cutoff search"
     );
 
     // The editors: only what is sent; never Any or Original.
@@ -310,11 +313,18 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
     )
     .await;
     assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
-    assert!(!std::path::Path::new(&format!("{movie_path}/{name}")).exists());
+    assert!(
+        !std::path::Path::new(&format!("{movie_path}/{name}")).exists(),
+        "deleting the movie file removes it from disk"
+    );
     let movie = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
     assert_eq!(movie.body["hasFile"], false);
     assert_eq!(movie.body["monitored"], false, "unmonitored on delete");
-    assert!(movie.body.get("movieFile").is_none());
+    assert!(
+        movie.body.get("movieFile").is_none(),
+        "a movie without its file has no movieFile: {}",
+        movie.body
+    );
     let history = send(
         &app,
         "GET",
@@ -818,8 +828,14 @@ async fn a_movie_folder_is_moved(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(message, Some(format!("Moved to {}", new_folder.display())));
-    assert!(new_folder.join("movie.mkv").exists());
-    assert!(!old_folder.exists());
+    assert!(
+        new_folder.join("movie.mkv").exists(),
+        "the move carries the movie's file into the new folder"
+    );
+    assert!(
+        !old_folder.exists(),
+        "the move leaves nothing in the old folder"
+    );
     let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
     assert_eq!(shown.body["path"], new_folder.display().to_string());
     let pending: Option<String> = sqlx::query_scalar("SELECT pending_path FROM movies")

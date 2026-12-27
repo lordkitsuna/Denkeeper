@@ -296,7 +296,11 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
             && searches[0].ends_with("&tmdbid=910001&imdbid=9100010"),
         "{searches:?}"
     );
-    assert!(searches.iter().all(|query| !query.contains("q=")));
+    assert!(
+        searches.iter().all(|query| !query.contains("q=")),
+        "the id search never falls back to a title query: {:?}",
+        searches
+    );
 
     let releases = found.body.as_array().unwrap();
     let titles: Vec<&str> = releases
@@ -378,7 +382,8 @@ async fn a_searched_movie_release_is_grabbed(pool: PgPool) {
         nzb_folder
             .path()
             .join("Possible.Heist.2021.1080p.BluRay.x264-GRP.nzb")
-            .exists()
+            .exists(),
+        "the grab writes the release's NZB to the blackhole folder"
     );
     let (event, quality, title, data): (String, i32, String, Value) = sqlx::query_as(
         "SELECT event_type::text, quality_id, source_title, data FROM movie_history WHERE movie_id = $1",
@@ -511,7 +516,8 @@ async fn a_movie_version_is_judged_on_its_own(pool: PgPool) {
         load_movie_version(&pool, id, version + 1)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "a version id the movie doesn't have loads nothing"
     );
     assert_eq!(
         denkeeper_db::movies::version_downloads_in_queue(&pool, version)
@@ -642,7 +648,11 @@ async fn a_movie_grab_is_in_radarrs_history(pool: PgPool) {
         &of_movie.body,
     );
     assert_eq!(of_movie.body.as_array().unwrap().len(), 1);
-    assert!(of_movie.body[0].get("movie").is_none());
+    assert!(
+        of_movie.body[0].get("movie").is_none(),
+        "the movie's own history leaves the movie out: {}",
+        of_movie.body
+    );
     let since = send(
         &app,
         "GET",
@@ -726,10 +736,18 @@ async fn a_movie_blocklist_rejects_lists_and_clears(pool: PgPool) {
             .contains(&json!("Release is blocklisted")),
         "{web}"
     );
-    assert!(web.get("history").is_none());
+    assert!(
+        web.get("history").is_none(),
+        "a release never grabbed has no history: {}",
+        web
+    );
     let bluray = by_guid("bluray");
     assert!(bluray["history"]["grabbed"].is_string(), "{bluray}");
-    assert!(bluray["history"].get("failed").is_none());
+    assert!(
+        bluray["history"].get("failed").is_none(),
+        "a grabbed release with no failure has no failed time: {}",
+        bluray
+    );
     let blocklist = send(
         &app,
         "GET",
@@ -897,8 +915,16 @@ async fn pushed_movie_releases_are_judged_as_rss(pool: PgPool) {
     assert_eq!(held_item["movie"]["id"], movie_id);
     assert_eq!(held_item["quality"]["quality"]["name"], "Bluray-1080p");
     assert_eq!(held_item["indexer"], "Usenet films");
-    assert!(held_item.get("downloadId").is_none());
-    assert!(held_item["estimatedCompletionTime"].is_string());
+    assert!(
+        held_item.get("downloadId").is_none(),
+        "a delayed release has no download id yet: {}",
+        held_item
+    );
+    assert!(
+        held_item["estimatedCompletionTime"].is_string(),
+        "a delayed release shows when it will be grabbed: {}",
+        held_item
+    );
     let counts = send(&app, "GET", "/api/v3/queue/status", None).await;
     spec.check("get", "/api/v3/queue/status", counts.status, &counts.body);
     assert_eq!(
@@ -922,7 +948,11 @@ async fn pushed_movie_releases_are_judged_as_rss(pool: PgPool) {
         &details.body,
     );
     assert_eq!(details.body.as_array().unwrap().len(), 1);
-    assert!(details.body[0].get("movie").is_none());
+    assert!(
+        details.body[0].get("movie").is_none(),
+        "the queue details leave the movie out unless asked: {}",
+        details.body
+    );
     sqlx::query("UPDATE movie_delay_profiles SET usenet_delay = 0")
         .execute(&pool)
         .await
@@ -958,7 +988,8 @@ async fn pushed_movie_releases_are_judged_as_rss(pool: PgPool) {
         nzb_folder
             .path()
             .join("Possible.Heist.2021.1080p.BluRay.x264-PUSH.nzb")
-            .exists()
+            .exists(),
+        "a pushed, approved release is grabbed to the blackhole folder"
     );
     let source: String = sqlx::query_scalar(
         "SELECT data->>'releaseSource' FROM movie_history ORDER BY id DESC LIMIT 1",
@@ -1081,7 +1112,11 @@ async fn the_movie_queue_is_cleared_and_the_movie_searches_run(pool: PgPool) {
     assert_eq!(item["statusMessages"], json!([]));
     assert_eq!(item["downloadClient"], "Film drop");
     assert_eq!(item["quality"]["quality"]["name"], "Bluray-1080p");
-    assert!(item["downloadId"].is_string());
+    assert!(
+        item["downloadId"].is_string(),
+        "the queue item carries the client's download id: {}",
+        item
+    );
     let shows = send(&app, "GET", "/api/v5/queue", None).await;
     assert_eq!(
         shows.body["totalRecords"], 0,
@@ -1238,7 +1273,8 @@ async fn the_movie_queue_is_cleared_and_the_movie_searches_run(pool: PgPool) {
         nzb_folder
             .path()
             .join("Possible.Heist.2021.1080p.BluRay.x264-HELD.nzb")
-            .exists()
+            .exists(),
+        "grabbing the pending release writes its NZB to the blackhole folder"
     );
     let held_left: i64 = sqlx::query_scalar("SELECT count(*) FROM movie_pending_releases")
         .fetch_one(&pool)
@@ -1421,7 +1457,11 @@ async fn the_movie_queue_is_cleared_and_the_movie_searches_run(pool: PgPool) {
     assert_eq!(feeds.status, StatusCode::OK, "{}", feeds.body);
     spec.check("get", "/api/v3/release", feeds.status, &feeds.body);
     let listed = feeds.body.as_array().unwrap();
-    assert!(!listed.is_empty());
+    assert!(
+        !listed.is_empty(),
+        "without a movie, the RSS feeds' releases are listed: {}",
+        feeds.body
+    );
     assert!(
         listed
             .iter()

@@ -390,7 +390,11 @@ async fn tmdb_lists_are_read_through_tmdb(pool: PgPool) {
         .map(|seen| seen.query.clone())
         .collect();
     assert_eq!(pages.len(), 2, "both pages: {pages:?}");
-    assert!(pages.iter().all(|query| query.contains("with_companies=3")));
+    assert!(
+        pages.iter().all(|query| query.contains("with_companies=3")),
+        "every page asks TMDB for the company's movies: {:?}",
+        pages
+    );
     assert!(pages[1].contains("page=2"), "{pages:?}");
     let library = send(&app, "GET", "/api/v3/movie", None).await;
     assert_eq!(library.body[0]["tmdbId"], 920_040);

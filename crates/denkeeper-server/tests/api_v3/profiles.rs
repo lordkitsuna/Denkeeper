@@ -219,9 +219,21 @@ async fn movie_custom_formats_are_their_own_and_score_in_movie_profiles(pool: Pg
         Some(&"IndexerSpecification"),
         "D191"
     );
-    assert!(implementations.contains(&"EditionSpecification"));
-    assert!(implementations.contains(&"YearSpecification"));
-    assert!(!implementations.contains(&"ReleaseTypeSpecification"));
+    assert!(
+        implementations.contains(&"EditionSpecification"),
+        "Radarr's custom format schema has the edition condition: {:?}",
+        implementations
+    );
+    assert!(
+        implementations.contains(&"YearSpecification"),
+        "Radarr's custom format schema has the year condition: {:?}",
+        implementations
+    );
+    assert!(
+        !implementations.contains(&"ReleaseTypeSpecification"),
+        "Radarr's custom format schema leaves out Sonarr's release type condition: {:?}",
+        implementations
+    );
 
     let extended = json!({
         "name": "Extended",
@@ -673,9 +685,21 @@ async fn movie_auto_tagging_has_radarrs_rules(pool: PgPool) {
         .iter()
         .map(|c| c["implementation"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"KeywordSpecification"));
-    assert!(names.contains(&"RuntimeSpecification"));
-    assert!(!names.contains(&"NetworkSpecification"));
+    assert!(
+        names.contains(&"KeywordSpecification"),
+        "Radarr's auto tagging schema has the keyword condition: {:?}",
+        names
+    );
+    assert!(
+        names.contains(&"RuntimeSpecification"),
+        "Radarr's auto tagging schema has the runtime condition: {:?}",
+        names
+    );
+    assert!(
+        !names.contains(&"NetworkSpecification"),
+        "Radarr's auto tagging schema leaves out Sonarr's network condition: {:?}",
+        names
+    );
     let runtime = schema
         .body
         .as_array()

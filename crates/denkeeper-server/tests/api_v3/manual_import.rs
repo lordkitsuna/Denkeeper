@@ -94,7 +94,11 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
     assert_eq!(main["folderName"], release);
     assert_eq!(main["quality"]["quality"]["name"], "Bluray-1080p");
     assert_eq!(main["rejections"], json!([]), "{main}");
-    assert!(main["qualityWeight"].as_i64().unwrap() > 0);
+    assert!(
+        main["qualityWeight"].as_i64().unwrap() > 0,
+        "the release's quality has a weight to rank by: {}",
+        main
+    );
     assert_eq!(
         item("sample.mkv")["rejections"],
         json!([{"reason": "Sample", "type": "permanent"}])
@@ -148,7 +152,7 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
     .unwrap();
     assert!(video.exists(), "copied, not moved");
     let imported = movie_folder.join("Possible Heist.mkv");
-    assert!(imported.exists());
+    assert!(imported.exists(), "the copy is placed in the movie folder");
     let files = send(
         &app,
         "GET",
@@ -186,8 +190,16 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
     let own = own.body.as_array().unwrap();
     assert_eq!(own.len(), 2, "{own:?}");
     assert_eq!(own[0]["relativePath"], "Possible Heist.mkv");
-    assert!(own[0]["movieFileId"].as_i64().is_some());
-    assert!(own[1].get("movieFileId").is_none());
+    assert!(
+        own[0]["movieFileId"].as_i64().is_some(),
+        "the movie's own file is listed with its movie file id: {:?}",
+        own
+    );
+    assert!(
+        own[1].get("movieFileId").is_none(),
+        "another video beside the movie's file has no movie file id: {:?}",
+        own
+    );
     let unknown_movie = send(&app, "GET", "/api/v3/manualimport?movieId=99999", None).await;
     assert_eq!(unknown_movie.status, StatusCode::NOT_FOUND);
 
@@ -244,13 +256,20 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert!(message.unwrap().starts_with("Manually imported 1 files"));
+    assert!(
+        message.unwrap().starts_with("Manually imported 1 files"),
+        "a scan of a download folder imports its file"
+    );
     assert!(!second.exists(), "the emptied download folder is gone");
-    assert!(movie_folder.join("Possible Heist.mkv").exists());
+    assert!(
+        movie_folder.join("Possible Heist.mkv").exists(),
+        "the scan places the file in the movie folder"
+    );
     assert!(
         run("DownloadedMoviesScan", json!({"path": "/nowhere/at/all"}))
             .await
-            .is_err()
+            .is_err(),
+        "a scan of a path that doesn't exist fails"
     );
 
     // D192: manual import and a movie's extra versions. A file named for
@@ -381,7 +400,10 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
         version_files[0].file.relative_path,
         "Possible Heist - Remux.mkv"
     );
-    assert!(movie_folder.join("Possible Heist - Remux.mkv").exists());
+    assert!(
+        movie_folder.join("Possible Heist - Remux.mkv").exists(),
+        "the version's file is placed in the movie folder under its suffixed name"
+    );
     assert_eq!(
         denkeeper_db::movies::movie_files(&pool, Some(&[movie]), None)
             .await

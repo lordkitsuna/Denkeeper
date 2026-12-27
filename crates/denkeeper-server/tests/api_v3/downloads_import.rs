@@ -270,7 +270,8 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     assert!(
         movie_folder
             .join("Possible Heist (2021) WEBDL-1080p.en.srt")
-            .exists()
+            .exists(),
+        "the subtitle is placed beside the movie under its new name"
     );
 
     // A Bluray replaces it: the old file's record goes with an Upgrade.
@@ -289,7 +290,8 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     assert!(
         movie_folder
             .join("Possible Heist (2021) Bluray-1080p.mkv")
-            .exists()
+            .exists(),
+        "the better file is placed in the movie folder"
     );
     let deleted: String = sqlx::query_scalar(
         "SELECT data->>'reason' FROM movie_history WHERE event_type = 'movieFileDeleted'",
@@ -380,7 +382,8 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     assert!(
         movie_folder
             .join("Possible Heist [Bluray-1080p].mkv")
-            .exists()
+            .exists(),
+        "renaming the selected file gives it the new format's name"
     );
     assert!(
         movie_folder
@@ -421,7 +424,10 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         message.as_deref(),
         Some("1 movie files renamed for Possible Heist")
     );
-    assert!(movie_folder.join("Possible.Heist.mkv").exists());
+    assert!(
+        movie_folder.join("Possible.Heist.mkv").exists(),
+        "renaming the whole movie gives its file the new format's name"
+    );
     assert_eq!(
         extras(movie_id).await[0]["relativePath"],
         "Possible.Heist.en.forced.srt"
@@ -640,7 +646,10 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         "{}",
         version_files[0].file.relative_path
     );
-    assert!(!version_folder.join(format!("{versioned}.mkv")).exists());
+    assert!(
+        !version_folder.join(format!("{versioned}.mkv")).exists(),
+        "the version's download is moved out of its folder"
+    );
     assert_eq!(
         denkeeper_db::movies::movie_files(&pool, None, None)
             .await
@@ -677,7 +686,8 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         denkeeper_db::movies::movie_version_files(&pool, &[i32::try_from(movie_id).unwrap()])
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "a rescan forgets the version whose file is gone"
     );
     let missing: String = sqlx::query_scalar(
         "SELECT h.data->>'reason' FROM movie_history h
@@ -730,8 +740,14 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         renamed[0].file.relative_path,
         "Possible.Heist - Extra Cut.mkv"
     );
-    assert!(movie_folder.join("Possible.Heist - Extra Cut.mkv").exists());
-    assert!(!by_hand_version.exists());
+    assert!(
+        movie_folder.join("Possible.Heist - Extra Cut.mkv").exists(),
+        "renaming the movie renames its version's file too"
+    );
+    assert!(
+        !by_hand_version.exists(),
+        "the version's file leaves nothing under its old name"
+    );
     let renamed_history: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM movie_history h JOIN movie_history_versions v ON v.history_id = h.id
          WHERE h.event_type = 'movieFileRenamed' AND v.version_id = $1",
@@ -820,7 +836,8 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         .await
         .unwrap()
         .iter()
-        .all(|row| row.source_title != "Possible.Heist.2021.1080p.BluRay.x264-BAD")
+        .all(|row| row.source_title != "Possible.Heist.2021.1080p.BluRay.x264-BAD"),
+        "the version's failed release is not recorded as a failure of the main file"
     );
     assert_eq!(
         denkeeper_db::movies::delete_movie_version(

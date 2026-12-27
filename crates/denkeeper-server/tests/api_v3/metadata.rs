@@ -72,7 +72,11 @@ async fn movie_metadata_consumers_are_radarrs(pool: PgPool) {
     spec.check("get", "/api/v3/metadata", listed.status, &listed.body);
     let consumers = listed.body.as_array().unwrap();
     assert_eq!(consumers.len(), 4, "Radarr's four, seeded");
-    assert!(consumers.iter().all(|consumer| consumer["enable"] == false));
+    assert!(
+        consumers.iter().all(|consumer| consumer["enable"] == false),
+        "Radarr's four metadata consumers are seeded off: {}",
+        listed.body
+    );
     let emby = consumers
         .iter()
         .find(|consumer| consumer["implementation"] == "MediaBrowserMetadata")
@@ -87,7 +91,11 @@ async fn movie_metadata_consumers_are_radarrs(pool: PgPool) {
         .find(|consumer| consumer["implementation"] == "XbmcMetadata")
         .unwrap()
         .clone();
-    assert!(kodi.get("message").is_none());
+    assert!(
+        kodi.get("message").is_none(),
+        "a consumer with nothing to warn of has no message: {}",
+        kodi
+    );
     let kodi_id = kodi["id"].as_i64().unwrap();
     kodi["enable"] = json!(true);
     for field in kodi["fields"].as_array_mut().unwrap() {
@@ -119,7 +127,11 @@ async fn movie_metadata_consumers_are_radarrs(pool: PgPool) {
         .unwrap();
     assert_eq!(show_kodi["enable"], false);
     assert_eq!(show_kodi["fields"][0]["name"], "seriesMetadata");
-    assert!(show_kodi["fields"][0].get("section").is_none());
+    assert!(
+        show_kodi["fields"][0].get("section").is_none(),
+        "the series consumer's fields have no Radarr section: {}",
+        show_kodi
+    );
     let show_id = show_kodi["id"].as_i64().unwrap();
     let wrong = send(&app, "GET", &format!("/api/v3/metadata/{show_id}"), None).await;
     assert_eq!(wrong.status, StatusCode::NOT_FOUND);
@@ -199,7 +211,10 @@ async fn kodi_files_are_written_for_movies(pool: PgPool) {
         json!({"movieIds": [movie_id], "isNewMovie": true}),
     )
     .await;
-    assert!(!nfo.exists() && !folder.join("poster.jpg").exists());
+    assert!(
+        !nfo.exists() && !folder.join("poster.jpg").exists(),
+        "with the consumer off, a refresh writes no NFO and no poster"
+    );
 
     sqlx::query(
         "UPDATE metadata_consumers SET enable = true
@@ -269,8 +284,14 @@ async fn kodi_files_are_written_for_movies(pool: PgPool) {
     .unwrap();
     run("RenameMovie", json!({"movieIds": [movie_id]})).await;
     let renamed = folder.join("Possible Heist.nfo");
-    assert!(renamed.exists() && !nfo.exists());
-    assert!(folder.join("Possible Heist.mkv").exists());
+    assert!(
+        renamed.exists() && !nfo.exists(),
+        "a rename moves the NFO to the movie's new name"
+    );
+    assert!(
+        folder.join("Possible Heist.mkv").exists(),
+        "a rename gives the movie's file its new name"
+    );
 
     // Deleting the file recycles its NFO; the images stay.
     let file_id = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None)
@@ -286,8 +307,11 @@ async fn kodi_files_are_written_for_movies(pool: PgPool) {
     )
     .await;
     assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
-    assert!(!renamed.exists());
-    assert!(folder.join("poster.jpg").exists());
+    assert!(!renamed.exists(), "deleting the movie file deletes its NFO");
+    assert!(
+        folder.join("poster.jpg").exists(),
+        "deleting the movie file keeps the movie's poster"
+    );
 }
 
 /// Metadata files already in a movie folder are recorded as their
@@ -387,7 +411,10 @@ async fn existing_and_player_metadata_for_movies(pool: PgPool) {
             row("movie.nfo", "XbmcMetadata", "MovieMetadata", true),
         ]
     );
-    assert!(!folder.join("movie.xml").exists());
+    assert!(
+        !folder.join("movie.xml").exists(),
+        "with every consumer off, no Emby file is written"
+    );
 
     sqlx::query(
         "UPDATE metadata_consumers SET enable = true
@@ -434,7 +461,16 @@ async fn existing_and_player_metadata_for_movies(pool: PgPool) {
     .await
     .unwrap();
     run("RenameMovie", json!({"movieIds": [movie_id]})).await;
-    assert!(folder.join("Possible Heist.xml").exists());
-    assert!(!folder.join(&xml).exists());
-    assert!(folder.join("movie.xml").exists());
+    assert!(
+        folder.join("Possible Heist.xml").exists(),
+        "a rename moves WDTV's file to the movie's new name"
+    );
+    assert!(
+        !folder.join(&xml).exists(),
+        "WDTV's file leaves nothing under its old name"
+    );
+    assert!(
+        folder.join("movie.xml").exists(),
+        "Emby's movie.xml keeps its fixed name through a rename"
+    );
 }

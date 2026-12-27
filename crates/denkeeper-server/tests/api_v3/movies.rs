@@ -84,7 +84,10 @@ async fn movies_are_looked_up_added_edited_and_deleted(pool: PgPool) {
 
     let tag = send(&app, "POST", "/api/v3/tag", Some(json!({"label": "films"}))).await;
     assert_eq!(tag.status, StatusCode::CREATED);
-    assert!(tag.location.unwrap().starts_with("/api/v3/tag/"));
+    assert!(
+        tag.location.unwrap().starts_with("/api/v3/tag/"),
+        "the created tag's Location header points at the tag"
+    );
     let tag_id = tag.body["id"].as_i64().unwrap();
 
     // Adding validates, then writes TMDB's details at once.
@@ -207,7 +210,10 @@ async fn movies_are_looked_up_added_edited_and_deleted(pool: PgPool) {
     .await;
     assert_eq!(command.status, StatusCode::CREATED, "{}", command.body);
     spec.check("post", "/api/v3/command", command.status, &command.body);
-    assert!(command.location.unwrap().starts_with("/api/v3/command/"));
+    assert!(
+        command.location.unwrap().starts_with("/api/v3/command/"),
+        "the queued command's Location header points at the command"
+    );
 
     let deleted = send(&app, "DELETE", &format!("/api/v3/movie/{id}"), None).await;
     assert_eq!(deleted.status, StatusCode::OK);
@@ -1064,7 +1070,11 @@ async fn radarrs_import_parse_folder_and_filters(pool: PgPool) {
     )
     .await;
     spec.check("get", "/api/v3/parse", unknown.status, &unknown.body);
-    assert!(unknown.body.get("movie").is_none());
+    assert!(
+        unknown.body.get("movie").is_none(),
+        "a title naming no movie in the library parses without one: {}",
+        unknown.body
+    );
     assert_eq!(unknown.body["parsedMovieInfo"]["year"], 1999);
     let garbage = send(&app, "GET", "/api/v3/parse?title=x", None).await;
     assert_eq!(garbage.body, json!({"id": 0, "title": "x"}));
