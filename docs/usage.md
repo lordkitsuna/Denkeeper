@@ -120,7 +120,9 @@ Unavailable and the log says why.
   removed from the library, never imported, not grabbed by Denkeeper)
   and leftovers in the download folders, and the music copies Library
   Import left because the library has a better one, for you to pick and
-  remove. Anything with a file hardlinked into the library stays off it. The
+  remove. Anything with a file hardlinked into the library stays off it,
+  and downloads Denkeeper didn't grab are listed only from a client with
+  a category, label or directory set for that library. The
   list comes 50 to a page and can be narrowed to one reason; Pick All on
   This Page checks a page's items, and Clean All takes every item the
   list (or the chosen reason) shows, on every page, to the same
@@ -165,8 +167,11 @@ background:
   thumbnails don't. A `cover.jpg` is left in the album's folder, and the
   old folder is removed once nothing else is left in it.
 - Where a folder holds an album twice (FLAC and Opus), the better copy
-  is imported and the other is listed on Activity > Cleanup as "A better
-  copy is in the library", for you to remove or keep.
+  is imported. The other copy's files of the tracks it brought are listed
+  on Activity > Cleanup as "A better copy is in the library", for you to
+  remove or keep; files of tracks it lacks stay where they are. Files the
+  library already had are listed as "The library already has this
+  track". Removing them sends them to the recycle bin when one is set.
 
 Local albums are never refreshed from MusicBrainz, searched for or
 upgraded. Music's View menu switches between Artists and Albums: Albums

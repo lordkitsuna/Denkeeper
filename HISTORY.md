@@ -3714,3 +3714,12 @@ An audit checked that settings and functions do what they say and are called whe
 - Delete Empty Folders after an upgrade (shows and movies); the scheduled refresh writes metadata files for series it only rescans; syncing one movie or music list no longer pushes back the scheduled sync; three unused functions and two stale comments gone.
 - Lidarr's artist resource answers `addOptions` under Lidarr's names, as read (the field-by-field reading let a PascalCase body through to the answer).
 - Written by five worktree agents without builds, merged and tested once. The 20 changed or added HTTP tests fail against the old source on the behaviour changed.
+
+## 2026-12-26: Data safety audit, first fixes (D204)
+
+- An audit of five areas (file operations, deletes, saves, downloads, backups and migrations) for data lost, misplaced or deleted wrongly; its findings are ranked in three rounds. This round fixes the four that destroyed data.
+- A restore whose `pg_restore` fails leaves the database as it was (G6); staging refuses a dump `pg_restore --list` can't read.
+- Activity > Cleanup reads a movie or music client copy's own category, and offers downloads it didn't grab only from a copy with a category.
+- Music Library Import lists another copy's files only for tracks the library has; a kept-back file reads "The library already has this track"; leftovers are checked again before removal and go to the recycle bin (migration 134 drops the older unchecked rows).
+- A folder or file moved onto itself through a symlink, bind mount or letter case is left in place; symlinks in moved folders move as links.
+- Written by four worktree agents without builds, merged and tested once. Against the old code (or with each fix taken out), the restore, both Cleanup, both move and the leftover re-check tests fail.

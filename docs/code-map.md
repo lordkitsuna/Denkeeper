@@ -204,7 +204,9 @@ file updates its line here. Decision numbers (`D186`) point into
     the message, removal from the client, the redownload gate; D200),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22),
-    `cleanup.rs` (the download folder cleanup list, D15; a deleted
+    `cleanup.rs` (the download folder cleanup list, D15; each copy by its
+    own category, Library Import leftovers checked again and recycled,
+    D204; a deleted
     item's downloads removed by `RemoveDeletedDownloads`, D188), `stalled.rs`
     (stalled downloads failed after each poll; D187), `path_mappings.rs`
     (the stored remote path mappings for the clients; D41).
@@ -231,6 +233,7 @@ file updates its line here. Decision numbers (`D186`) point into
     rename in every library: plan, move, record or put back, permissions;
     D200), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
+    destination told by device, inode and name, D204; via a
     `.partial~` name, named before the import's record commits; D180;
     a replaced file `SetAside` and recycled after the commit, D181), `import_download.rs` (importing `importPending`
     downloads with `download_files` outcomes, named by the naming
@@ -522,7 +525,7 @@ file updates its line here. Decision numbers (`D186`) point into
     the Lidarr import (D177). `tests/music_library_import.rs`: Music >
     Library Import's walk and identification on the fake MusicBrainz;
     `tests/music_library_add.rs`: its adds (albums from MusicBrainz and
-    local ones, files moved and tagged, copies left over);
+    local ones, files moved and tagged, copies left over per track, D204);
     `tests/music_albums_view.rs`: the Albums view, the artist page's
     filter, and local albums left alone by refreshes and searches; all
     against PostgreSQL (D198).
@@ -792,7 +795,7 @@ file updates its line here. Decision numbers (`D186`) point into
     `music_folder_albums`, migration 131; D198),
     `music_local_album.rs` (storing a local album with its artist,
     release and tracks; D198), `music_leftover.rs` (the copies Library
-    Import left, for Cleanup; D198), `music_album_card.rs` (the Albums
+    Import left, for Cleanup, each naming its track; D198, D204), `music_album_card.rs` (the Albums
     view's cards; D198),
     `music_artist.rs` (artists, their metadata, albums, releases and
     tracks; what a refresh writes), `music_album.rs` (albums as the

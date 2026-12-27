@@ -231,7 +231,9 @@ the database (custom format).
 Restoring (System > Backup > Restore, or uploading a backup) puts the
 config file back at once and loads the database dump at the next start,
 in one transaction: the database is emptied and filled from the dump, or
-left as it was if anything fails (System > Status then says why). It needs
+left as it was if anything fails, `pg_restore` included (System > Status
+then says why). A backup whose dump `pg_restore` can't read is refused
+when it is restored or uploaded. It needs
 `pg_restore` and `psql` with the CVE-2025-8714 fix (PostgreSQL 13.22,
 14.19, 15.14, 16.10, 17.6, 18 or later). Only restore backups you trust: a
 dump's SQL runs as Denkeeper's database role. While dry run mode is on, a

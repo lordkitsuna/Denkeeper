@@ -991,6 +991,14 @@ the `#[sqlx::test]` databases kept the old set until
 `crates/denkeeper-db/src/database.rs` was touched (D91's seed rows were
 missing). Touch it, or anything in the crate, after adding a migration.
 
+### G6. `psql --single-transaction` commits whatever came before EOF (2026-12-26)
+psql wraps its input in `BEGIN`/`COMMIT` and sends the `COMMIT` when the
+input ends without a failed statement. Piped from a `pg_restore` that
+failed, it committed the restore's `DROP SCHEMA` with nothing after it.
+A restore opens its own transaction and writes `COMMIT` only once
+`pg_restore` has exited successfully (D204); an input that ends without
+one is rolled back when psql disconnects.
+
 ## D29. Web UI: askama, forms sign-in, sessions in the database (2026-12-07)
 Settles what D5 left open.
 - Templates: askama (Jinja-like files under `crates/sonarr-server/templates`,
@@ -1899,9 +1907,10 @@ The owner's choice: automatic, at the next start.
 - A dump is staged in `sonarr-rs-restore/` beside the config file and
   loaded at the next start, after the server answers and before the
   migrations (`Database::connect_then`): `pg_restore --no-owner
-  --no-privileges` writes the script, `psql --single-transaction
-  ON_ERROR_STOP=1` runs `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`
-  and then the script. Dropping the schema first means tables from a newer
+  --no-privileges` writes the script, `psql ON_ERROR_STOP=1` runs
+  `BEGIN; DROP SCHEMA public CASCADE; CREATE SCHEMA public;`, the script,
+  and `COMMIT` once `pg_restore` has succeeded (D204; at first
+  `--single-transaction`, which committed after a failed `pg_restore`, G6). Dropping the schema first means tables from a newer
   version don't survive into the older one; the one transaction means a
   failure leaves the database as it was. Then the migrations bring the
   restored schema up to date.
@@ -7114,3 +7123,50 @@ smaller findings. Where it departs from upstream:
   always stored here).
 - **Delete Empty Folders** also runs after an import replaces a file,
   for the shows and movies (Lidarr skips upgrades).
+
+## D204. Data safety audit, first fixes (2026-12-26)
+
+An audit for data lost, misplaced or deleted wrongly (`.agent-tmp`
+notes; five areas). The first round fixes the four ways it found to
+destroy data:
+- **A failed restore leaves the database as it was** (D61 promised it;
+  G6). The restore sends `BEGIN`, the drops and `pg_restore`'s script to
+  psql, and `COMMIT` only after `pg_restore` exited successfully and the
+  whole script reached psql. Staging refuses a dump `pg_restore --list`
+  can't read ("The backup's database dump can't be read"); that check
+  reads the table of contents only, so a dump cut short in its data is
+  caught at the restore.
+- **Activity > Cleanup reads each copy's own category.** A movie or music
+  copy of a client is connected as its library reads it (`series_settings`,
+  D130), as grabs and polls already were; before, it listed the shows'
+  default category or the whole client, and Clean All removed other apps'
+  downloads with their data. "Not grabbed by Denkeeper" is offered only
+  from a copy that keeps to its own category, label or directory
+  (`DownloadClient::has_own_category`; a blackhole always does). A
+  download is listed once per link, from the first copy that offers it.
+- **Library Import's other copies are listed per track** (D198). Another
+  copy's file is listed as "A better copy is in the library" only as a
+  copy of a track the library now has from the best copy, tied by number
+  on the same disc, title, or name but for the extension, with nothing
+  differing. Tracks the best copy lacks keep their only files, unlisted.
+  A kept-back file (the library already had the track) reads "The library
+  already has this track". Each leftover names its track (migration 134;
+  rows from before name none and are dropped, their files left where they
+  are). Cleanup lists and removes a leftover only while its album is
+  there, its track has a library file other than it, and it isn't a
+  library file itself, checked again right before removal; removed ones
+  go to the recycle bin when one is set. Which copy is the better one is
+  unchanged.
+- **A move tells its destination by itself, not by its path.** A
+  destination that is the source under another path (a symlinked or
+  bind-mounted folder, another letter case on a case-insensitive
+  filesystem) moves nothing: only a new spelling of the folder's name is
+  taken, through a hidden name beside it, and the new path is recorded.
+  Before, each file was linked to `.partial~`, renamed onto itself (a
+  no-op) and removed as the source, and the folder was then deleted. A
+  source is removed only when it is another name than the destination
+  (one folder, by device and inode, and one name), never by the inode
+  alone, since a hardlinked move's destination always shares it. A folder
+  inside that the destination reaches again is refused. Symbolic links in
+  a folder moved file by file move as links, never over something there,
+  and a link left behind keeps its folder.
