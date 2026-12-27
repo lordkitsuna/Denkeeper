@@ -1230,6 +1230,132 @@ async fn an_episode_deleted_during_an_archive_move_keeps_the_moved_rows(pool: Pg
     assert_eq!(unpacked, 6, "the packed rows are `kept`'s six");
 }
 
+/// The archive move keeps an open grab, one no later outcome of its
+/// download follows, so a poll after its client's deletion still rebuilds
+/// it (migration 137, D205); a closed one goes with its outcome. A tracked
+/// download's outcomes stay with its grabs, and go with them once it is
+/// untracked.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_archive_move_keeps_open_grabs(pool: PgPool) {
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(&mut connection, &new_series("Kim Possible"))
+        .await
+        .unwrap();
+    let pilot = episode(&mut connection, series, "Pilot").await;
+    sqlx::query(
+        r#"
+        INSERT INTO history (series_id, episode_id, source_title, quality_id, date, event_type,
+                             download_id)
+        VALUES ($1, $2, 'Open', 1, '2025-02-01 12:00:00+00', 'grabbed', 'open'),
+               ($1, $2, 'Done', 1, '2025-02-01 12:00:00+00', 'grabbed', 'done'),
+               ($1, $2, 'Done', 1, '2025-02-02 12:00:00+00', 'downloadFolderImported', 'done'),
+               ($1, $2, 'Again', 1, '2025-02-01 12:00:00+00', 'grabbed', 'again'),
+               ($1, $2, 'Again', 1, '2025-02-02 12:00:00+00', 'downloadFailed', 'again'),
+               ($1, $2, 'Again', 1, '2025-02-03 12:00:00+00', 'grabbed', 'again'),
+               ($1, $2, 'None', 1, '2025-02-01 12:00:00+00', 'grabbed', NULL),
+               ($1, $2, 'None', 1, '2025-02-02 12:00:00+00', 'downloadFolderImported', NULL),
+               ($1, $2, 'Tracked', 1, '2025-02-01 12:00:00+00', 'grabbed', 'tracked'),
+               ($1, $2, 'Tracked', 1, '2025-02-02 12:00:00+00', 'downloadFolderImported',
+                'tracked')
+        "#,
+    )
+    .bind(series)
+    .bind(pilot)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO download_clients (name, implementation, config_contract, protocol, library)
+         VALUES ('Transmission', 'Transmission', 'TransmissionSettings', 'torrent', 'series')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title,
+                                        output_path, total_size, remaining_size, client_status,
+                                        state)
+         SELECT id, 'tracked', 'torrent', 'Tracked', '/downloads/tracked', 1, 0, 'completed',
+                'imported'
+         FROM download_clients",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let cutoff = "2025-06-01T00:00:00Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    let recent = |pool: PgPool| async move {
+        sqlx::query_as::<_, (Option<String>, String)>(
+            "SELECT download_id, event_type::text FROM history ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let archived = |pool: PgPool| async move {
+        sqlx::query_as::<_, (Option<String>, String)>(
+            "SELECT r.download_id, r.event_type::text FROM history_archive a,
+                    LATERAL history_archive_entries(a.series_id, a.rows) r
+             ORDER BY r.id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let row = |download: Option<&str>, event: &str| (download.map(str::to_owned), event.to_owned());
+
+    let moved: i64 = sqlx::query_scalar("SELECT history_archive_move($1)")
+        .bind(cutoff)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        moved, 6,
+        "the closed grabs, their outcomes and the rows without an id move"
+    );
+    assert_eq!(
+        recent(pool.clone()).await,
+        [
+            row(Some("open"), "grabbed"),
+            row(Some("again"), "grabbed"),
+            row(Some("tracked"), "grabbed"),
+            row(Some("tracked"), "downloadFolderImported"),
+        ],
+        "the open grabs and the tracked download's rows stay"
+    );
+    assert_eq!(
+        archived(pool.clone()).await,
+        [
+            row(Some("done"), "grabbed"),
+            row(Some("done"), "downloadFolderImported"),
+            row(Some("again"), "grabbed"),
+            row(Some("again"), "downloadFailed"),
+            row(None, "grabbed"),
+            row(None, "downloadFolderImported"),
+        ],
+        "a closed grab is archived with its outcome, rows without an id as before"
+    );
+
+    // The client deleted, its download's grab is closed by its import and
+    // both go; the open grabs still stay.
+    sqlx::query("DELETE FROM download_clients")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let moved: i64 = sqlx::query_scalar("SELECT history_archive_move($1)")
+        .bind(cutoff)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(moved, 2, "the untracked download's grab and import move");
+    assert_eq!(
+        recent(pool.clone()).await,
+        [row(Some("open"), "grabbed"), row(Some("again"), "grabbed")],
+        "only the open grabs stay"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_deleted_versions_history_goes_with_it_archived_too(pool: PgPool) {
     use denkeeper_db::history;

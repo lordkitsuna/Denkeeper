@@ -813,7 +813,9 @@ pub async fn history_entry(pool: &PgPool, id: i32) -> Result<Option<HistoryEntry
 }
 
 /// Moves history dated before `cutoff` into the archive (migration 24),
-/// except grabs of downloads still tracked. Returns how many rows moved.
+/// except a tracked download's grabs and outcomes and open grabs, which no
+/// later outcome of their download follows (migration 137). Returns how
+/// many rows moved.
 pub async fn archive_history(pool: &PgPool, cutoff: DateTime<Utc>) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar!(r#"SELECT history_archive_move($1) AS "moved!""#, cutoff)
         .fetch_one(pool)
@@ -822,7 +824,7 @@ pub async fn archive_history(pool: &PgPool, cutoff: DateTime<Utc>) -> Result<i64
 
 /// A download's `grabbed` rows, newest first (upstream's
 /// `GetGrabbedHistory`). Recent history only: grabs of tracked downloads
-/// are never archived.
+/// and open grabs are never archived.
 pub async fn grabbed_history(
     pool: &PgPool,
     download_id: &str,
