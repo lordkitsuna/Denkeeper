@@ -521,7 +521,9 @@ fn compare_music_decisions(a: &MusicDecision, b: &MusicDecision, now: DateTime<U
     let (x, y) = (&a.ranking, &b.ranking);
     let quality = || {
         let by_index = x.quality_index.cmp(&y.quality_index);
-        if !x.compare_revisions {
+        // Both or neither: one ranked and one not must compare the same
+        // way round, or the sort's order isn't total.
+        if !(x.compare_revisions && y.compare_revisions) {
             return by_index;
         }
         by_index.then_with(|| a.quality.revision.cmp(&b.quality.revision))
@@ -831,6 +833,35 @@ mod tests {
             first(vec![proper, scored]).release.title,
             "scored",
             "the score over a proper when propers aren't preferred"
+        );
+    }
+
+    #[test]
+    fn a_revision_counts_only_when_both_rankings_compare_it() {
+        let judge = judge(None);
+        let plain = decided(
+            &judge,
+            &[1],
+            Q::MP3_256,
+            version(1, 0),
+            usenet("plain", 0, 0),
+            None,
+        );
+        let mut proper = decided(
+            &judge,
+            &[1],
+            Q::MP3_256,
+            version(2, 0),
+            usenet("proper", 0, 0),
+            None,
+        );
+        assert!(plain.ranking.compare_revisions, "propers are preferred");
+        proper.ranking.compare_revisions = false;
+        let now = now();
+        assert_eq!(
+            compare_music_decisions(&plain, &proper, now),
+            compare_music_decisions(&proper, &plain, now).reverse(),
+            "the comparison is the same both ways round"
         );
     }
 
