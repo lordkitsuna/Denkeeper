@@ -310,7 +310,12 @@ mod tests {
         assert_eq!(quality_weight(&unknown), unknown.revision.version);
         let flac = parse_music_quality("Artist - Album [FLAC]", None, 0, 0);
         let mp3 = parse_music_quality("Artist - Album [MP3-320]", None, 0, 0);
-        assert!(quality_weight(&flac) > quality_weight(&mp3));
+        assert!(
+            quality_weight(&flac) > quality_weight(&mp3),
+            "FLAC weighs more than MP3-320: {} against {}",
+            quality_weight(&flac),
+            quality_weight(&mp3)
+        );
         // Version 1, the first revision.
         assert_eq!(quality_weight(&flac) % 100, flac.revision.version);
     }

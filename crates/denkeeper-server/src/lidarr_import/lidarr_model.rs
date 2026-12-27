@@ -850,8 +850,12 @@ mod tests {
                 "releaseStatus",
                 &RELEASE_STATUSES
             )
-            .is_err()
+            .is_err(),
+            "a release status number Lidarr doesn't have is refused"
         );
-        assert!(metadata_items(&json!("x"), "releaseStatus", &RELEASE_STATUSES).is_err());
+        assert!(
+            metadata_items(&json!("x"), "releaseStatus", &RELEASE_STATUSES).is_err(),
+            "a metadata list that isn't a list is refused"
+        );
     }
 }

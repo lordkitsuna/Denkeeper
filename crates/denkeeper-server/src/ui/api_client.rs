@@ -211,9 +211,12 @@ mod tests {
             &json!({"message": "No TMDB key"}),
         );
         assert_eq!(error.summary(), "No TMDB key");
-        assert!(matches!(
-            refusal(StatusCode::NOT_FOUND, &Value::Null),
-            ApiCallError::NotFound
-        ));
+        assert!(
+            matches!(
+                refusal(StatusCode::NOT_FOUND, &Value::Null),
+                ApiCallError::NotFound
+            ),
+            "a 404 without a body reads as not found"
+        );
     }
 }

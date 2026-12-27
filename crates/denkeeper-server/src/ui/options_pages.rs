@@ -1106,7 +1106,9 @@ mod tests {
             theme
                 .options
                 .iter()
-                .any(|(key, _, chosen)| key == "dark" && *chosen)
+                .any(|(key, _, chosen)| key == "dark" && *chosen),
+            "the saved theme is the chosen option: {:?}",
+            theme.options
         );
     }
 

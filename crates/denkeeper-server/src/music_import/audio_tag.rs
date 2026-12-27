@@ -585,7 +585,10 @@ mod tests {
             .save_to_path(&path, WriteOptions::default())
             .unwrap();
         let read = read_audio_tag(&path);
-        assert!(read.is_valid);
+        assert!(
+            read.is_valid,
+            "a FLAC file with Vorbis comments reads as a valid tag: {read:?}"
+        );
         assert_eq!(read.title.as_deref(), Some("One (feat. Someone)"));
         assert_eq!(read.album_artists, ["Made Up Band"]);
         assert_eq!((read.track, read.track_count, read.disc), (2, 9, 1));
@@ -673,7 +676,10 @@ mod tests {
         let path = folder.path().join("Made Up Band - First [FLAC].flac");
         std::fs::write(&path, b"not audio").unwrap();
         let read = read_audio_tag(&path);
-        assert!(!read.is_valid);
+        assert!(
+            !read.is_valid,
+            "a file that isn't audio reads as no valid tag"
+        );
         assert_eq!(read.quality.quality.name, "FLAC");
         assert_eq!(file_track_info(&read, country), FileTrackInfo::default());
     }

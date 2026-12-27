@@ -487,7 +487,10 @@ mod tests {
         .collect();
         let rows = posted_rows(&fields);
         assert_eq!(rows.len(), 2);
-        assert!(rows[0].checked && !rows[1].checked);
+        assert!(
+            rows[0].checked && !rows[1].checked,
+            "only the row whose box was ticked is checked"
+        );
         assert_eq!((rows[0].quality_id, rows[1].album_id), (6, 7));
         assert_eq!(track_ids(&rows[1]), [3, 4]);
     }

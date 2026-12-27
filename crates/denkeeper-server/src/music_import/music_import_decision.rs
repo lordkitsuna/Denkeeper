@@ -1057,7 +1057,9 @@ mod tests {
             ["Not an upgrade for existing track file(s). New Quality is MP3-192"]
         );
         assert!(
-            track_rejections(&judge, &settings, &file(MusicQuality::FLAC), 1, &none).is_empty()
+            track_rejections(&judge, &settings, &file(MusicQuality::FLAC), 1, &none).is_empty(),
+            "FLAC is an upgrade on the MP3 on disk: {:?}",
+            track_rejections(&judge, &settings, &file(MusicQuality::FLAC), 1, &none)
         );
         let mut lower_revision = file(MusicQuality::MP3_320);
         lower_revision.quality.revision.version = 0;
@@ -1073,7 +1075,11 @@ mod tests {
             ["Not enough free space", "File is still being unpacked"]
         );
         unpacking.existing = true;
-        assert!(track_rejections(&judge, &settings, &unpacking, 2, &none).is_empty());
+        assert!(
+            track_rejections(&judge, &settings, &unpacking, 2, &none).is_empty(),
+            "a file already in the library skips the space and unpacking checks: {:?}",
+            track_rejections(&judge, &settings, &unpacking, 2, &none)
+        );
         judge.free_space = None;
         judge.facts.tracks[1].2 = Some(5);
         assert_eq!(

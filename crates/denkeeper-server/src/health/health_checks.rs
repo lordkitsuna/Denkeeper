@@ -1110,7 +1110,11 @@ mod tests {
 
     #[test]
     fn a_healthy_setup_has_no_issues() {
-        assert!(run_checks(&healthy()).is_empty());
+        assert!(
+            run_checks(&healthy()).is_empty(),
+            "a healthy setup reports no issues: {:?}",
+            reasons(&healthy())
+        );
     }
 
     #[test]
@@ -1294,7 +1298,11 @@ mod tests {
         // One of two, failing for longer than six hours: not this check's.
         input.indexers[1].disabled_till = None;
         input.indexers[0].initial_failure = Some(now - Duration::hours(7));
-        assert!(reasons(&input).is_empty());
+        assert!(
+            reasons(&input).is_empty(),
+            "an indexer failing for over six hours is another check's: {:?}",
+            reasons(&input)
+        );
         input.indexers[0].initial_failure = Some(now - Duration::hours(1));
         let issues = run_checks(&input);
         assert_eq!(

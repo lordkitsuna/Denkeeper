@@ -2224,7 +2224,10 @@ mod tests {
         assert_eq!(groups[0].albums[0].secondary_types, "Live");
         assert_eq!(groups[0].albums[0].tracks, "0 / 12");
         assert_eq!(groups[0].albums[0].link, "/music/album/");
-        assert!(groups[1].albums[0].monitored);
+        assert!(
+            groups[1].albums[0].monitored,
+            "the monitored album shows so"
+        );
     }
 
     #[test]

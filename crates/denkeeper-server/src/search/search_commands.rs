@@ -695,7 +695,10 @@ mod tests {
             "MissingEpisodeSearch",
         )
         .unwrap();
-        assert!(!not.monitored);
+        assert!(
+            !not.monitored,
+            "monitored false searches unmonitored episodes too"
+        );
     }
 
     fn episode(number: i32, aired_days_ago: Option<i64>) -> EpisodeView {
@@ -865,7 +868,10 @@ mod tests {
             counts_as_aired(&first, &season, now),
             "episode 2 aired after it"
         );
-        assert!(counts_as_aired(&second, &season, now));
+        assert!(
+            counts_as_aired(&second, &season, now),
+            "an episode with a past air date has aired"
+        );
         assert!(
             !counts_as_aired(&third, &season, now),
             "nothing aired after it"

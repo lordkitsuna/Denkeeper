@@ -1166,7 +1166,10 @@ mod tests {
             file_quality(&serde_json::json!({"quality": 5})).map(|model| model.quality),
             Some(Quality::WEBDL_720P)
         );
-        assert!(file_quality(&serde_json::json!({})).is_none());
+        assert!(
+            file_quality(&serde_json::json!({})).is_none(),
+            "a file without a quality reads as none"
+        );
     }
 
     #[test]

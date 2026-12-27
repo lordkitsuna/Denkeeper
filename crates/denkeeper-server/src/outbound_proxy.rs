@@ -109,7 +109,10 @@ mod tests {
             ("me", "secret")
         );
         assert_eq!(proxy.bypass_filter, "*.lan");
-        assert!(!proxy.bypass_local_addresses);
+        assert!(
+            !proxy.bypass_local_addresses,
+            "the local-address bypass is read as off"
+        );
         settings.proxy_type = "HTTP".to_owned();
         assert_eq!(
             from_settings(&settings).map(|proxy| proxy.kind),

@@ -721,6 +721,9 @@ mod tests {
         ] {
             assert!(!is_version_extra(main, &stems, &names), "{main}");
         }
-        assert!(!is_version_extra("Possible Heist - 4K.en.srt", &[], &[]));
+        assert!(
+            !is_version_extra("Possible Heist - 4K.en.srt", &[], &[]),
+            "with no versions, no extra is a version's"
+        );
     }
 }

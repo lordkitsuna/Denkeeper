@@ -372,8 +372,14 @@ mod tests {
         let options = Connections::options_from_body(&body, implementation).unwrap();
         assert_eq!(options.events, [Event::Grab, Event::Download]);
         assert_eq!(options.names(), ["Grab", "Download"]);
-        assert!(Connections::is_enabled(&options));
-        assert!(Connections::options_from_body(&json!({"onGrab": "yes"}), implementation).is_err());
+        assert!(
+            Connections::is_enabled(&options),
+            "a connection with an event turned on is enabled"
+        );
+        assert!(
+            Connections::options_from_body(&json!({"onGrab": "yes"}), implementation).is_err(),
+            "an event flag that isn't a boolean is refused"
+        );
         let json = Connections::options_json(&options, Some(implementation));
         assert_eq!(
             json["link"],

@@ -178,6 +178,9 @@ mod tests {
         assert_eq!(flat["seedCriteria.seedRatio"], 1.5);
         assert_eq!(flat["seedCriteria.seedTime"], 60);
         assert_eq!(flat["categories"], js!([5030, 5040]));
-        assert!(!flat.contains_key("seedCriteria"));
+        assert!(
+            !flat.contains_key("seedCriteria"),
+            "a nested object flattens into its fields, not itself: {flat:?}"
+        );
     }
 }

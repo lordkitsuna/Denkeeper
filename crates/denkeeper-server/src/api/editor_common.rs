@@ -153,6 +153,9 @@ mod tests {
             ApplyTags::parse(Some("REPLACE")).unwrap(),
             ApplyTags::Replace
         );
-        assert!(ApplyTags::parse(Some("merge")).is_err());
+        assert!(
+            ApplyTags::parse(Some("merge")).is_err(),
+            "merge is no way to apply tags"
+        );
     }
 }

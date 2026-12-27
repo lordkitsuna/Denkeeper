@@ -552,7 +552,11 @@ mod tests {
             (series.tvdb_id, series.tmdb_id, series.tv_maze_id),
             (269_613, 60_622, 0)
         );
-        assert!((series.rating - 8.3).abs() < f64::EPSILON);
+        assert!(
+            (series.rating - 8.3).abs() < f64::EPSILON,
+            "the rating is carried over: {}",
+            series.rating
+        );
         assert_eq!(
             series.original_language,
             Some(serde_json::json!({"id": 1, "name": "English"}))

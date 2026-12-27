@@ -53,7 +53,10 @@ mod tests {
 
     #[test]
     fn scene_names_follow_upstream() {
-        assert!(is_scene_title("Show.S01E01.1080p.WEB-DL-GRP"));
+        assert!(
+            is_scene_title("Show.S01E01.1080p.WEB-DL-GRP"),
+            "a dotted name with a group is a scene name"
+        );
         assert!(!is_scene_title("Show S01E01 1080p WEB-DL-GRP"), "spaces");
         assert!(!is_scene_title("Show.S01E01.1080p.WEB-DL"), "no group");
         let download = parse_title("Show.S01E01.1080p.WEB-DL-GRP.mkv");

@@ -220,6 +220,9 @@ mod tests {
             log_folder: Some(std::env::temp_dir()),
             socket_path: None,
         };
-        assert!(ProbeFolder::make(&writable).is_err());
+        assert!(
+            ProbeFolder::make(&writable).is_err(),
+            "no probe folder is made in the log folder"
+        );
     }
 }

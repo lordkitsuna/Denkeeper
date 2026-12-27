@@ -152,6 +152,9 @@ mod tests {
             (info.level, info.logger.as_str()),
             ("info", "server::scheduler")
         );
-        assert!(receiver.try_recv().is_err());
+        assert!(
+            receiver.try_recv().is_err(),
+            "events below info are not kept"
+        );
     }
 }

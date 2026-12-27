@@ -241,7 +241,10 @@ mod tests {
         let down =
             failure_of(&IndexerError::Unavailable("timeout".to_owned()), now).expect("counts");
         assert_eq!(down.minimum_back_off, Duration::zero());
-        assert!(failure_of(&IndexerError::Settings("bad".to_owned()), now).is_none());
+        assert!(
+            failure_of(&IndexerError::Settings("bad".to_owned()), now).is_none(),
+            "a settings error is the user's to fix, not an indexer failure"
+        );
         let remembered = IndexerError::Remembered(Box::new(IndexerError::Unavailable(
             "The request timed out".to_owned(),
         )));

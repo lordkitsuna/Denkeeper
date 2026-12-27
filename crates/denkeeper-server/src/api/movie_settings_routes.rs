@@ -369,7 +369,10 @@ mod tests {
         let view = radarr_view(shared, &stored, &MEDIA);
         assert_eq!(view["fileDate"], "cinemas");
         assert_eq!(view["autoRenameFolders"], false);
-        assert!(view.get("episodeTitleRequired").is_none());
+        assert!(
+            view.get("episodeTitleRequired").is_none(),
+            "Sonarr's episode fields are left out of Radarr's view: {view}"
+        );
 
         let sent = json!({"FILEDATE": "Release", "recycleBin": "/bin",
                           "episodeTitleRequired": "never", "unknown": 1});
@@ -385,6 +388,9 @@ mod tests {
             "the shows' own fields and fileDate stay"
         );
         assert_eq!(Value::Object(own), json!({"movieFileDate": "release"}));
-        assert!(split(&json!({"movieRuntimeFormat": "days"}), json!({}), &UI).is_err());
+        assert!(
+            split(&json!({"movieRuntimeFormat": "days"}), json!({}), &UI).is_err(),
+            "a runtime format Radarr doesn't have is refused"
+        );
     }
 }

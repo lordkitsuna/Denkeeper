@@ -1752,6 +1752,6 @@ mod tests {
         let controls: Vec<&str> = fields.iter().map(|field| field.control).collect();
         assert_eq!(controls, ["password", "list", "checkbox"]);
         assert_eq!(fields[1].value, "5030, 5040");
-        assert!(fields[2].checked);
+        assert!(fields[2].checked, "a checkbox set true is checked");
     }
 }

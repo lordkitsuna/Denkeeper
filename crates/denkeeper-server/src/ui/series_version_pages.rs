@@ -343,6 +343,6 @@ mod tests {
         assert_eq!((items[0].files, items[0].size.as_str()), (2, "2 KiB"));
         assert_eq!(items[0].quality_profile, "Ultra-HD");
         assert_eq!(items[1].files, 1);
-        assert!(!items[1].monitored);
+        assert!(!items[1].monitored, "the unmonitored version shows so");
     }
 }

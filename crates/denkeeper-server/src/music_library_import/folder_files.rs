@@ -583,10 +583,10 @@ mod tests {
     #[test]
     fn a_folder_is_spent_with_only_files_that_dont_go() {
         assert!(is_spent(&[]), "an empty folder");
-        assert!(is_spent(&[
-            listed("a.m3u", 1),
-            listed("Disc 1/Thumbs.db", 1)
-        ]));
+        assert!(
+            is_spent(&[listed("a.m3u", 1), listed("Disc 1/Thumbs.db", 1)]),
+            "a folder of only a playlist and Thumbs.db is spent"
+        );
         assert!(
             !is_spent(&[listed("a.m3u", 1), listed("01.opus", 1)]),
             "a copy"

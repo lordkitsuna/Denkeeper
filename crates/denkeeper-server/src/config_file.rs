@@ -346,7 +346,10 @@ mod tests {
             "no temporary file left"
         );
         std::fs::write(&file, "not = [toml").expect("written");
-        assert!(matches!(save_to(&file, &change), Err(SaveError::Toml(..))));
+        assert!(
+            matches!(save_to(&file, &change), Err(SaveError::Toml(..))),
+            "a file that isn't TOML is refused, not overwritten"
+        );
         assert_eq!(
             std::fs::read_to_string(&file).expect("read"),
             "not = [toml",

@@ -231,7 +231,10 @@ mod tests {
 
     #[test]
     fn the_defaults_pass_and_empty_formats_fail_each_rule() {
-        assert!(failures(&MovieNamingConfig::default()).is_empty());
+        assert!(
+            failures(&MovieNamingConfig::default()).is_empty(),
+            "the default naming passes every rule"
+        );
         let empty = MovieNamingConfig {
             standard_movie_format: String::new(),
             movie_folder_format: String::new(),

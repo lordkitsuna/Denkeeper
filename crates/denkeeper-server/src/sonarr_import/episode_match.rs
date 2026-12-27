@@ -352,7 +352,10 @@ mod tests {
     fn an_air_date_shared_by_two_episodes_matches_neither() {
         let ours = library(Vec::new(), Vec::new(), &[(10, 7), (11, 7)]);
         let matches = match_episodes(&[&theirs(1, 5, 5, Some(7))], &ours);
-        assert!(matches.matched.is_empty());
+        assert!(
+            matches.matched.is_empty(),
+            "an air date two episodes share matches neither"
+        );
         assert_eq!(matches.unmatched, [1]);
     }
 }

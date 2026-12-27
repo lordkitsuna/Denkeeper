@@ -338,7 +338,10 @@ mod tests {
             allowed(&profile, "primaryAlbumTypes", "albumType"),
             ["Album"]
         );
-        assert!(allowed(&profile, "secondaryAlbumTypes", "albumType").is_empty());
+        assert!(
+            allowed(&profile, "secondaryAlbumTypes", "albumType").is_empty(),
+            "a kind with no box ticked allows nothing"
+        );
         assert_eq!(
             allowed(&profile, "releaseStatuses", "releaseStatus"),
             ["Official"]

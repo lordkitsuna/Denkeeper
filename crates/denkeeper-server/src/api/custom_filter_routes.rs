@@ -161,8 +161,14 @@ mod tests {
             filters: Some(vec![json!({"key": "monitored", "value": [true]}); rows]),
             ..CustomFilterRequest::default()
         };
-        assert!(check_rows(&CustomFilterRequest::default()).is_ok());
-        assert!(check_rows(&with(MAX_FILTER_ROWS)).is_ok());
+        assert!(
+            check_rows(&CustomFilterRequest::default()).is_ok(),
+            "a filter without rows is accepted"
+        );
+        assert!(
+            check_rows(&with(MAX_FILTER_ROWS)).is_ok(),
+            "a filter at the row cap is accepted"
+        );
         let refused = check_rows(&with(MAX_FILTER_ROWS + 1));
         assert!(
             matches!(&refused, Err(ApiError::Validation(failures)) if failures.len() == 1),

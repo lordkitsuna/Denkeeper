@@ -644,7 +644,10 @@ mod tests {
             wanted_extensions("srt, .nfo,,  ass "),
             [".srt", ".nfo", ".ass"]
         );
-        assert!(wanted_extensions(" ").is_empty());
+        assert!(
+            wanted_extensions(" ").is_empty(),
+            "a blank setting wants no extensions"
+        );
     }
 
     #[test]
@@ -797,7 +800,10 @@ mod tests {
         let done = move_renamed(root.path(), moves, "not moved");
         let ids: Vec<i32> = done.iter().map(|(extra, _, _)| extra.id).collect();
         assert_eq!(ids, [1], "only the free name is taken: {done:?}");
-        assert!(root.path().join("Season 1/New Name.en.srt").is_file());
+        assert!(
+            root.path().join("Season 1/New Name.en.srt").is_file(),
+            "the subtitle takes its free new name"
+        );
         assert_eq!(
             fs::read(&untracked).unwrap(),
             b"watched",

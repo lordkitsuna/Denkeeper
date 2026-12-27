@@ -727,7 +727,10 @@ mod tests {
         let before = std::fs::read(&seeding).unwrap();
         let mut new = read_audio_tag(&path);
         new.title = Some("One".to_owned());
-        assert!(rewrite_file(&path, new, None, false).is_some());
+        assert!(
+            rewrite_file(&path, new, None, false).is_some(),
+            "the retag writes the file anew"
+        );
         assert_eq!(read_audio_tag(&path).title.as_deref(), Some("One"));
         assert_eq!(
             std::fs::read(&seeding).unwrap(),

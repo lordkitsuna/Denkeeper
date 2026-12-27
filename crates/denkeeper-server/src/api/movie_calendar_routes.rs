@@ -233,6 +233,9 @@ mod tests {
         let none = Query::parse(None).unwrap();
         assert_eq!(release_types(&none).unwrap(), RELEASE_TYPES);
         let bad = Query::parse(Some("releaseTypes=tv")).unwrap();
-        assert!(release_types(&bad).is_err());
+        assert!(
+            release_types(&bad).is_err(),
+            "a release type Radarr doesn't have is refused"
+        );
     }
 }

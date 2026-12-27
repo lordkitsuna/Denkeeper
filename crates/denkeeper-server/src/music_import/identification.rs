@@ -554,7 +554,10 @@ mod tests {
                 mb_extra: Vec::new(),
             },
         };
-        assert!(!should_fingerprint(Some(&close)));
+        assert!(
+            !should_fingerprint(Some(&close)),
+            "a close match is not fingerprinted"
+        );
         let mut far = Distance::new();
         far.add(Penalty::AlbumId, 1.0);
         let mut poor = close.clone();

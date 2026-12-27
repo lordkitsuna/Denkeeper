@@ -961,7 +961,10 @@ mod tests {
         let two = roksbox_xml(&SeriesFacts::default(), &episodes());
         assert_eq!(two.matches("<video>").count(), 2);
         assert!(two.contains("</video>\n<video>"), "{two}");
-        assert!(two.contains("<mpaa>UNRATED</mpaa>"));
+        assert!(
+            two.contains("<mpaa>UNRATED</mpaa>"),
+            "an episode without a rating is UNRATED: {two}"
+        );
     }
 
     #[test]

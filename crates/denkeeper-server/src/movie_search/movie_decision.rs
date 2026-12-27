@@ -790,7 +790,10 @@ mod tests {
     fn releases_are_decided_as_radarr() {
         let judge = judge();
         let usenet = DownloadProtocol::Usenet;
-        assert!(decide(release("garbage", 1, usenet, 1), 25, None, Mode::Rss).is_none());
+        assert!(
+            decide(release("garbage", 1, usenet, 1), 25, None, Mode::Rss).is_none(),
+            "a title that doesn't parse gets no decision"
+        );
         let unparsed = decide(
             release("garbage", 1, usenet, 1),
             25,

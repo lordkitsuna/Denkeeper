@@ -388,7 +388,10 @@ mod tests {
         assert_eq!(resource["audioCodec"], "FLAC");
         assert_eq!(resource["audioBits"], "24bit");
         assert_eq!(resource["audioSampleRate"], "48kHz");
-        assert!(media_info_resource(&json!({})).is_none());
+        assert!(
+            media_info_resource(&json!({})).is_none(),
+            "a file without media info has no media info resource"
+        );
     }
 
     #[test]

@@ -368,7 +368,8 @@ mod tests {
         assert_eq!(off.metadata(&movie(), false), None);
         assert!(
             off.images(&movie().images, "Possible Heist (2021)")
-                .is_empty()
+                .is_empty(),
+            "WDTV with images turned off writes no images"
         );
         assert_eq!(
             MovieConsumer::from_settings("PlexMetadata", &Map::new()),
@@ -401,7 +402,10 @@ mod tests {
                 ("fanart.jpg".to_owned(), "fanart.jpg".to_owned())
             ]
         );
-        assert!(pairs(consumer(EMBY)).is_empty());
+        assert!(
+            pairs(consumer(EMBY)).is_empty(),
+            "Emby writes no movie images"
+        );
         assert_eq!(
             pairs(consumer(ROKSBOX)),
             [(

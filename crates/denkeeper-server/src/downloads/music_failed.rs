@@ -362,12 +362,18 @@ mod tests {
         assert_eq!(row.size, Some(1000));
         assert_eq!(row.indexer_flags, 9);
         assert_eq!(row.torrent_info_hash, None);
-        assert!(row.published_date.is_some());
+        assert!(
+            row.published_date.is_some(),
+            "the failed release's publish date is kept"
+        );
         let torrent = event(Some(3), "TorrentDownloadProtocol");
         let row = music_blocklist_row(&failed(&torrent, vec![3])).unwrap();
         assert_eq!(row.torrent_info_hash.as_deref(), Some("hash"));
         let unknown = event(Some(3), "Other");
-        assert!(music_blocklist_row(&failed(&unknown, vec![3])).is_none());
+        assert!(
+            music_blocklist_row(&failed(&unknown, vec![3])).is_none(),
+            "an unknown protocol makes no blocklist row"
+        );
 
         let history = failed_history(&failed(&usenet, vec![3, 4]));
         assert_eq!(history.len(), 2);

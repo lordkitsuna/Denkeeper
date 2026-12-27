@@ -767,7 +767,10 @@ mod tests {
             no_albums.rejections[0].message,
             "Unable to parse albums from release name"
         );
-        assert!(!no_albums.download_allowed);
+        assert!(
+            !no_albums.download_allowed,
+            "a release without albums can't be downloaded"
+        );
         let found = decided(
             &judge,
             &[1],

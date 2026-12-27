@@ -637,6 +637,6 @@ mod tests {
         let to = folder.path().join("Season 1/Show - S01E01.mkv");
         move_file(&from, &to).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"renamed");
-        assert!(!from.exists());
+        assert!(!from.exists(), "a move leaves nothing at the old name");
     }
 }

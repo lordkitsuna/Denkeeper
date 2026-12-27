@@ -437,11 +437,17 @@ mod tests {
         assert_eq!(output.media_file, Some(video));
         assert_eq!(output.extra_files, [PathBuf::from("/nowhere/a.srt")]);
         assert_eq!(output.decision, ScriptDecision::RenameRequested);
-        assert!(!output.import_extras);
+        assert!(
+            !output.import_extras,
+            "[PreventExtraImport] turns the extras' import off"
+        );
 
         let plain = read_output(["[MoveStatus]DeferMove"]).unwrap();
         assert_eq!(plain.decision, ScriptDecision::DeferMove);
-        assert!(plain.import_extras && plain.media_file.is_none());
+        assert!(
+            plain.import_extras && plain.media_file.is_none(),
+            "without output lines, extras import and no media file is named"
+        );
         assert_eq!(
             read_output([]).unwrap().decision,
             ScriptDecision::MoveComplete

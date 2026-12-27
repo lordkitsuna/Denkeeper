@@ -1030,6 +1030,9 @@ mod tests {
             aliases: Vec::new(),
             ..criteria
         };
-        assert!(searched_aliases(&unaliased, AliasSearch::One).is_empty());
+        assert!(
+            searched_aliases(&unaliased, AliasSearch::One).is_empty(),
+            "an artist without aliases searches no alias"
+        );
     }
 }

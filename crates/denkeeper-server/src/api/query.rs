@@ -247,7 +247,13 @@ mod tests {
         assert_eq!(query.int("seasonNumber").unwrap(), None);
         assert_eq!(query.ints("episodeIds").unwrap(), vec![1, 2, 3]);
         assert_eq!(query.text("Term"), Some("a b"));
-        assert!(query.int("term").is_err());
-        assert!(Query::parse(None).unwrap().ints("x").unwrap().is_empty());
+        assert!(
+            query.int("term").is_err(),
+            "a value that isn't a number is refused as one"
+        );
+        assert!(
+            Query::parse(None).unwrap().ints("x").unwrap().is_empty(),
+            "no query string has no list"
+        );
     }
 }

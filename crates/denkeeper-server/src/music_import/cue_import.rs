@@ -277,7 +277,10 @@ mod tests {
                 .map(|image| image.image.relative_path.as_str()),
             Some("Album/Album.flac")
         );
-        assert!(cut.image_of(&other).is_none());
+        assert!(
+            cut.image_of(&other).is_none(),
+            "a track not cut from an image has no image"
+        );
         assert_eq!(cut.tracks(), [one]);
     }
 
@@ -324,7 +327,10 @@ mod tests {
             staging: vec![made.clone(), replaced.clone()],
         };
         cut.clean_up().await;
-        assert!(!made.exists());
+        assert!(
+            !made.exists(),
+            "a staging folder the import made is removed: {made:?}"
+        );
         assert!(
             std::fs::symlink_metadata(&replaced).is_ok(),
             "the link is left"

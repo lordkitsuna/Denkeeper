@@ -233,7 +233,10 @@ mod tests {
 
     #[test]
     fn the_defaults_pass_and_empty_formats_fail_each_rule() {
-        assert!(failures(&MusicNamingConfig::default()).is_empty());
+        assert!(
+            failures(&MusicNamingConfig::default()).is_empty(),
+            "the default naming passes every rule"
+        );
         let empty = MusicNamingConfig {
             standard_track_format: String::new(),
             multi_disc_track_format: String::new(),

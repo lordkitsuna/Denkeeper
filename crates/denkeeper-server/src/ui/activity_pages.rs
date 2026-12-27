@@ -1143,7 +1143,10 @@ mod tests {
     fn pages_count_up() {
         let pager = Pager::new(2, 101, String::new());
         assert_eq!(pager.pages, 3);
-        assert!(pager.has_previous() && pager.has_next());
+        assert!(
+            pager.has_previous() && pager.has_next(),
+            "page 2 of 3 has a previous and a next page"
+        );
         assert_eq!(Pager::new(1, 0, String::new()).pages, 1);
     }
 

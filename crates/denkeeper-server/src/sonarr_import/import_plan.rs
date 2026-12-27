@@ -543,7 +543,11 @@ mod tests {
             plan.download_clients[1].note.as_deref(),
             Some("Denkeeper has no UTorrent download client yet")
         );
-        assert!(plan.not_imported.is_empty());
+        assert!(
+            plan.not_imported.is_empty(),
+            "no table is left out of the import: {:?}",
+            plan.not_imported
+        );
         assert_eq!(
             actions(&plan.delay_profiles),
             [Action::Skip, Action::Update],
