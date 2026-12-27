@@ -82,11 +82,14 @@ pub struct Staged {
 }
 
 /// Blocking: puts back `zip`'s config file over `config_target` (when
-/// there is one) and stages its dump in `staging`. Nothing changes when
-/// the zip can't be read, a dump can't be restored here, or nothing in it
-/// can (only a config file, without one in use); the programs
-/// are checked, and the dump read with `pg_restore --list`, first so that
-/// shows now, not at the restart.
+/// there is one) and stages its dump in `staging`, replacing a dump staged
+/// before (also when `zip` has none). All or nothing: both are written
+/// beside where they go and put in place together, so on any failure the
+/// config file and what was staged before stay as they were. The programs
+/// are checked, and the dump read with `pg_restore --list`, first so a
+/// dump that can't be restored here shows now, not at the restart. A
+/// backup with nothing that can be restored here (only a config file,
+/// without one in use) is refused.
 ///
 /// # Errors
 /// See [`RestoreError`].
@@ -134,57 +137,143 @@ pub fn stage(
         }
         restricts_scripts(&setup.pg_restore_command).map_err(RestoreError::Programs)?;
     }
+    let mut partials = Partials::default();
+    let written = write_partials(
+        &mut archive,
+        Entries {
+            dump: dump_index,
+            config: config_index,
+        },
+        staging,
+        config_target,
+        setup,
+        &mut partials,
+    );
+    if let Err(error) = written {
+        partials.discard();
+        return Err(error);
+    }
+    partials.commit(staging)
+}
+
+/// The indexes of a backup's entries that [`stage`] restores.
+#[derive(Debug, Clone, Copy)]
+struct Entries {
+    dump: Option<usize>,
+    config: Option<usize>,
+}
+
+/// The files [`stage`] wrote before putting them in place.
+#[derive(Debug, Default)]
+struct Partials {
+    /// The dump, to go to the staging folder's [`DUMP_NAME`].
+    dump: Option<PathBuf>,
+    /// The config file and where it goes.
+    config: Option<(PathBuf, PathBuf)>,
+}
+
+impl Partials {
+    /// Removes what was written; nothing staged before is touched.
+    fn discard(&self) {
+        if let Some(partial) = &self.dump {
+            let _ = fs::remove_file(partial);
+        }
+        if let Some((partial, _)) = &self.config {
+            let _ = fs::remove_file(partial);
+        }
+    }
+
+    /// Puts the dump and the config file in place together. A dump staged
+    /// by an earlier restore is set aside first: it comes back when this
+    /// one can't be put in place, and is removed when it is, even by a
+    /// restore without a dump, so the next start applies what was
+    /// restored last.
+    fn commit(self, staging: &Path) -> Result<Staged, RestoreError> {
+        let staged_dump = staging.join(DUMP_NAME);
+        let earlier = staging.join(format!("{DUMP_NAME}.earlier~"));
+        let had_earlier = match fs::rename(&staged_dump, &earlier) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => {
+                self.discard();
+                return Err(RestoreError::Io(staged_dump.display().to_string(), error));
+            }
+        };
+        let put_back = || {
+            if had_earlier && let Err(error) = fs::rename(&earlier, &staged_dump) {
+                tracing::warn!(%error, "could not put the dump staged before back");
+            }
+        };
+        if let Some(partial) = &self.dump
+            && let Err(error) = fs::rename(partial, &staged_dump)
+        {
+            self.discard();
+            put_back();
+            return Err(RestoreError::Io(staged_dump.display().to_string(), error));
+        }
+        if let Some((partial, target)) = &self.config
+            && let Err(error) = fs::rename(partial, target)
+        {
+            self.discard();
+            if self.dump.is_some() {
+                let _ = fs::remove_file(&staged_dump);
+            }
+            put_back();
+            return Err(RestoreError::Io(target.display().to_string(), error));
+        }
+        if had_earlier && let Err(error) = fs::remove_file(&earlier) {
+            tracing::warn!(%error, "could not remove the dump staged before");
+        }
+        Ok(Staged {
+            config: self.config.is_some(),
+            database: self.dump.is_some(),
+        })
+    }
+}
+
+/// Writes the backup's dump and config file beside where they go, each
+/// recorded in `partials` as soon as it is created so a failure can
+/// remove it. The dump is read with `pg_restore --list` before it counts.
+fn write_partials(
+    archive: &mut zip::ZipArchive<File>,
+    entries: Entries,
+    staging: &Path,
+    config_target: Option<&Path>,
+    setup: &RestoreSetup,
+    partials: &mut Partials,
+) -> Result<(), RestoreError> {
+    let not_backup = |error: zip::result::ZipError| RestoreError::NotBackup(error.to_string());
     let io_error = |path: &Path| {
         let path = path.display().to_string();
         move |error: io::Error| RestoreError::Io(path, error)
     };
-    let mut database = false;
-    if let Some(index) = dump_index {
+    if let Some(index) = entries.dump {
         fs::create_dir_all(staging).map_err(io_error(staging))?;
-        let target = staging.join(DUMP_NAME);
         let partial = staging.join(format!("{DUMP_NAME}.partial~"));
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| not_backup(error.to_string()))?;
+        let mut entry = archive.by_index(index).map_err(not_backup)?;
         let mut out = backup::private_file(&partial).map_err(io_error(&partial))?;
+        partials.dump = Some(partial.clone());
         io::copy(&mut entry, &mut out)
             .and_then(|_| out.sync_all())
-            .map_err(|error| {
-                let _ = fs::remove_file(&partial);
-                RestoreError::Io(target.display().to_string(), error)
-            })?;
+            .map_err(io_error(&partial))?;
         drop(out);
-        // An earlier staged dump stays when this one can't be read.
-        if let Err(problem) = readable_dump(&setup.pg_restore_command, &partial) {
-            let _ = fs::remove_file(&partial);
-            return Err(RestoreError::UnreadableDump(problem));
-        }
-        fs::rename(&partial, &target).map_err(|error| {
-            let _ = fs::remove_file(&partial);
-            RestoreError::Io(target.display().to_string(), error)
-        })?;
-        database = true;
+        readable_dump(&setup.pg_restore_command, &partial).map_err(RestoreError::UnreadableDump)?;
     }
-    let mut config = false;
-    if let (Some(index), Some(target)) = (config_index, config_target) {
+    if let (Some(index), Some(target)) = (entries.config, config_target) {
         let mut text = Vec::new();
         archive
             .by_index(index)
-            .map_err(|error| not_backup(error.to_string()))?
+            .map_err(not_backup)?
             .read_to_end(&mut text)
             .map_err(io_error(target))?;
         let partial = target.with_extension("toml.partial~");
         let mut out = backup::private_file(&partial).map_err(io_error(&partial))?;
+        partials.config = Some((partial.clone(), target.to_path_buf()));
         out.write_all(&text)
             .and_then(|()| out.sync_all())
-            .and_then(|()| fs::rename(&partial, target))
-            .map_err(|error| {
-                let _ = fs::remove_file(&partial);
-                RestoreError::Io(target.display().to_string(), error)
-            })?;
-        config = true;
+            .map_err(io_error(&partial))?;
     }
-    Ok(Staged { config, database })
+    Ok(())
 }
 
 /// The running server's [`stage`].
@@ -621,6 +710,103 @@ mod tests {
             "upstream's message leads: {refused}"
         );
         assert!(!staging.exists(), "nothing is staged");
+    }
+
+    fn listing_setup(folder: &Path) -> RestoreSetup {
+        let ok = script(
+            folder,
+            "ok",
+            "[ \"$1\" = --version ] && echo 'pg_restore (PostgreSQL) 19.0'\n\
+             [ \"$1\" = --list ] && echo '; Archive created at 2026-12-14 11:00:00 UTC'\n\
+             exit 0",
+        );
+        RestoreSetup {
+            pg_restore_command: ok.clone(),
+            psql_command: ok,
+            database_url: None,
+        }
+    }
+
+    #[test]
+    fn a_config_that_cant_be_put_back_stages_no_dump() {
+        let folder = tempfile::tempdir().unwrap();
+        let setup = listing_setup(folder.path());
+        let staging = folder.path().join(STAGING_FOLDER);
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(DUMP_NAME), b"earlier").unwrap();
+        // A folder where the config file should be: it can't be replaced.
+        let config = folder.path().join("denkeeper.toml");
+        fs::create_dir_all(&config).unwrap();
+        let zip = backup_zip(
+            folder.path(),
+            &[("denkeeper.toml", b"new"), (DUMP_NAME, b"PGDMP")],
+        );
+        let refused = stage(&zip, &staging, Some(&config), &setup).unwrap_err();
+        assert!(
+            matches!(refused, RestoreError::Io(..)),
+            "the config can't be written: {refused}"
+        );
+        assert_eq!(
+            fs::read(staging.join(DUMP_NAME)).unwrap(),
+            b"earlier",
+            "the dump staged before stays, not this backup's"
+        );
+        let mut left: Vec<String> = fs::read_dir(&staging)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, [DUMP_NAME], "no partial or set-aside file is left");
+        assert!(
+            !folder.path().join("denkeeper.toml.partial~").exists(),
+            "no partial config is left"
+        );
+        assert!(config.is_dir(), "the config target is untouched");
+    }
+
+    #[test]
+    fn the_last_restore_is_what_is_staged() {
+        let folder = tempfile::tempdir().unwrap();
+        let setup = listing_setup(folder.path());
+        let staging = folder.path().join(STAGING_FOLDER);
+        let config = folder.path().join("denkeeper.toml");
+        fs::write(&config, "old").unwrap();
+        let with_dump = backup_zip(
+            folder.path(),
+            &[("denkeeper.toml", b"first"), (DUMP_NAME, b"PGDMP")],
+        );
+        let staged = stage(&with_dump, &staging, Some(&config), &setup).unwrap();
+        assert!(
+            staged.database && staged.config,
+            "both restored: {staged:?}"
+        );
+        assert!(staging.join(DUMP_NAME).exists(), "the dump is staged");
+
+        // A later backup of only the config: the earlier dump goes, so the
+        // next start doesn't load a database from another backup.
+        let config_only = backup_zip(folder.path(), &[("denkeeper.toml", b"second")]);
+        let staged = stage(&config_only, &staging, Some(&config), &setup).unwrap();
+        assert_eq!(
+            staged,
+            Staged {
+                config: true,
+                database: false
+            },
+            "only the config is restored"
+        );
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "second",
+            "the last config"
+        );
+        assert!(
+            !staging.join(DUMP_NAME).exists(),
+            "the earlier staged dump is removed"
+        );
+        assert!(
+            !staging.join(format!("{DUMP_NAME}.earlier~")).exists(),
+            "nothing is left set aside"
+        );
     }
 
     #[test]
