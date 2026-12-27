@@ -1122,6 +1122,114 @@ async fn archived_history_reads_as_before(pool: PgPool) {
     assert_eq!(counted, actual, "totals follow a series delete");
 }
 
+/// An episode deleted while an archive move into the same chunk is
+/// uncommitted waits for it, and then takes only its own rows out of the
+/// chunk: the moved rows stay (migration 136). Before, the delete stored
+/// the chunk it had read before the move, and the moved rows were lost.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_episode_deleted_during_an_archive_move_keeps_the_moved_rows(pool: PgPool) {
+    use std::time::Duration;
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(&mut connection, &new_series("Kim Possible"))
+        .await
+        .unwrap();
+    let gone = episode(&mut connection, series, "Gone").await;
+    let kept = episode(&mut connection, series, "Kept").await;
+    // 3 rows of `gone` and 2 of `kept` in February 2025, 4 more of `kept`
+    // in August: all in the series' 2025 chunk.
+    sqlx::query(
+        r#"
+        INSERT INTO history (series_id, episode_id, source_title, quality_id, date, event_type)
+        SELECT $1, CASE WHEN n < 3 THEN $2 ELSE $3 END, 'Release ' || n, 1,
+               CASE WHEN n < 5 THEN timestamptz '2025-02-01 12:00:00+00'
+                    ELSE timestamptz '2025-08-01 12:00:00+00' END + n * interval '1 day',
+               'downloadFolderImported'::history_event_type
+        FROM generate_series(0, 8) n
+        "#,
+    )
+    .bind(series)
+    .bind(gone)
+    .bind(kept)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let cutoff = |date: &str| date.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    let first_move: i64 = sqlx::query_scalar("SELECT history_archive_move($1)")
+        .bind(cutoff("2025-05-01T00:00:00Z"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(first_move, 5, "the February rows are archived first");
+
+    // The move of August's rows, left uncommitted.
+    let mut mover = pool.begin().await.unwrap();
+    let second_move: i64 = sqlx::query_scalar("SELECT history_archive_move($1)")
+        .bind(cutoff("2025-12-01T00:00:00Z"))
+        .fetch_one(&mut *mover)
+        .await
+        .unwrap();
+    assert_eq!(second_move, 4, "the August rows move into the same chunk");
+
+    let mut deleter = pool.acquire().await.unwrap();
+    let deleter_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *deleter)
+        .await
+        .unwrap();
+    let deletion =
+        tokio::spawn(
+            async move { library::delete_episodes_without_files(&mut deleter, &[gone]).await },
+        );
+    let waiting = async {
+        loop {
+            let wait: Option<String> =
+                sqlx::query_scalar("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1")
+                    .bind(deleter_pid)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            if wait.as_deref() == Some("Lock") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("the delete waits for the uncommitted move");
+    mover.commit().await.unwrap();
+    let deleted = tokio::time::timeout(Duration::from_secs(10), deletion)
+        .await
+        .expect("the delete finishes once the move commits")
+        .unwrap()
+        .unwrap();
+    assert_eq!(deleted, vec![gone], "the episode is deleted");
+
+    let (recent, archived, counted): (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM history),
+                (SELECT coalesce(sum(row_count), 0) FROM history_archive)::int8,
+                (SELECT coalesce(sum(count), 0) FROM history_counts)::int8",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (recent, archived),
+        (0, 6),
+        "every row of `kept` is archived, none of `gone`'s"
+    );
+    assert_eq!(counted, 6, "the totals count the archived rows");
+    let unpacked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM history_archive a,
+                LATERAL history_archive_entries(a.series_id, a.rows) r
+         WHERE r.episode_id = $1",
+    )
+    .bind(kept)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unpacked, 6, "the packed rows are `kept`'s six");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_deleted_versions_history_goes_with_it_archived_too(pool: PgPool) {
     use denkeeper_db::history;

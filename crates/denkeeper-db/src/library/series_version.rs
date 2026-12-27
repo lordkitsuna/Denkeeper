@@ -205,8 +205,18 @@ pub async fn delete_series_version(
     if series_version_downloads_in_queue(&mut *transaction, id).await? > 0 {
         return Ok(SeriesVersionDeletion::DownloadsInQueue);
     }
-    // Archived rows are taken out of their packed chunks (migration 128),
-    // recent ones deleted; the links then go with the version.
+    // Recent rows are deleted first: an archive move holding some is waited
+    // for, so the archive is then read with what it moved, and the series'
+    // archive lock comes after the row locks, as in the move (migration
+    // 136). Archived rows are taken out of their packed chunks (migration
+    // 128); the links then go with the version.
+    sqlx::query!(
+        "DELETE FROM history
+         WHERE id IN (SELECT history_id FROM history_series_versions WHERE version_id = $1)",
+        id,
+    )
+    .execute(&mut *transaction)
+    .await?;
     sqlx::query_scalar!(
         r#"
         SELECT history_archive_forget(
@@ -217,13 +227,6 @@ pub async fn delete_series_version(
         id,
     )
     .fetch_one(&mut *transaction)
-    .await?;
-    sqlx::query!(
-        "DELETE FROM history
-         WHERE id IN (SELECT history_id FROM history_series_versions WHERE version_id = $1)",
-        id,
-    )
-    .execute(&mut *transaction)
     .await?;
     sqlx::query!("DELETE FROM series_versions WHERE id = $1", id)
         .execute(&mut *transaction)
