@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 use denkeeper_db::library;
@@ -43,6 +43,55 @@ fn ignored(name: &str, is_dir: bool) -> bool {
 /// 100 MiB of files or any link stayed behind in a source folder (left in
 /// place then).
 pub fn move_folder(source: &Path, destination: &Path) -> io::Result<()> {
+    move_folder_as(source, destination, Collisions::Replace).map(drop)
+}
+
+/// [`move_folder`] into the recycle bin: merged with a folder of that name
+/// there, but a file, link or folder that would land on something there
+/// (other than a folder to merge with) takes the next free number
+/// (`name_2.ext`), as a recycled file does, so nothing the bin holds is
+/// replaced. Where the folder went: `destination`, or numbered when
+/// something other than a folder is there. Blocking.
+///
+/// # Errors
+/// As [`move_folder`].
+pub fn move_folder_into_bin(source: &Path, destination: &Path) -> io::Result<PathBuf> {
+    move_folder_as(source, destination, Collisions::Number)
+}
+
+/// What a folder move does with a name taken in the destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Collisions {
+    /// A file replaces what is there (`MoveSeries` into an existing
+    /// folder, as upstream's `TransferFolder`); a link stays behind.
+    Replace,
+    /// The next free number: the recycle bin.
+    Number,
+}
+
+impl Collisions {
+    /// Where an entry named `target` goes: `target`, or with
+    /// [`Collisions::Number`] the next free number when something other
+    /// than a real folder to merge into (`merges`) is there.
+    fn target(self, target: PathBuf, merges: bool) -> PathBuf {
+        if self == Self::Replace {
+            return target;
+        }
+        match fs::symlink_metadata(&target) {
+            Ok(there) if merges && there.is_dir() => target,
+            Ok(_) => crate::import::recycle_bin::free_name(&target),
+            Err(_) => target,
+        }
+    }
+}
+
+/// [`move_folder`], names taken handled as `collisions` says; where the
+/// folder went.
+fn move_folder_as(
+    source: &Path,
+    destination: &Path,
+    collisions: Collisions,
+) -> io::Result<PathBuf> {
     crate::dry_run::writes_allowed()?;
     if source == destination {
         return Err(io::Error::other(format!(
@@ -51,19 +100,21 @@ pub fn move_folder(source: &Path, destination: &Path) -> io::Result<()> {
         )));
     }
     if transfer::same_file(source, destination)? {
-        return respell(source, destination);
+        return respell(source, destination).map(|()| destination.to_path_buf());
     }
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
     }
+    let destination = collisions.target(destination.to_path_buf(), true);
     if !destination.exists() {
-        match fs::rename(source, destination) {
-            Ok(()) => return Ok(()),
+        match fs::rename(source, &destination) {
+            Ok(()) => return Ok(destination),
             Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {}
             Err(error) => return Err(error),
         }
     }
-    move_contents(source, destination)
+    move_contents(source, &destination, collisions)?;
+    Ok(destination)
 }
 
 /// `destination` is the folder `source` under another path. When it is
@@ -106,8 +157,9 @@ fn respell(source: &Path, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Upstream's recursive `TransferFolder` in move mode.
-fn move_contents(source: &Path, destination: &Path) -> io::Result<()> {
+/// Upstream's recursive `TransferFolder` in move mode, names taken in
+/// `destination` handled as `collisions` says.
+fn move_contents(source: &Path, destination: &Path, collisions: Collisions) -> io::Result<()> {
     // A folder inside reached again in the destination (a link there to
     // it, say): moving onto itself, then removing the source, would
     // delete it.
@@ -126,9 +178,9 @@ fn move_contents(source: &Path, destination: &Path) -> io::Result<()> {
         if ignored(&name.to_string_lossy(), kind.is_dir()) {
             continue;
         }
-        let target = destination.join(&name);
+        let target = collisions.target(destination.join(&name), kind.is_dir());
         if kind.is_dir() {
-            move_contents(&entry.path(), &target)?;
+            move_contents(&entry.path(), &target, collisions)?;
         } else if kind.is_file() {
             let temporary = transfer::place(&entry.path(), &target, Mode::Move)?;
             transfer::finish(&temporary, &target, &entry.path(), Mode::Move)?;

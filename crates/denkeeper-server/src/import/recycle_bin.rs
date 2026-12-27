@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use denkeeper_db::commands::{CommandError, HandlerResult};
 use denkeeper_db::sqlx::PgPool;
 
-use crate::import::series_folder::move_folder;
+use crate::import::series_folder::move_folder_into_bin;
 use crate::media_settings;
 
 /// Marks a file as recycled now: the cleanup counts from this time. Only
@@ -81,7 +81,8 @@ fn files_under(folder: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
 }
 
 /// Upstream's `DeleteFolder`: into `bin/<folder name>` (merged with one
-/// there), or gone when `bin` is empty. Blocking.
+/// there, a file landing on one there numbered as [`recycle_file`]'s), or
+/// gone when `bin` is empty. Blocking.
 ///
 /// # Errors
 /// The move or the delete failing.
@@ -93,8 +94,7 @@ pub fn recycle_folder(bin: &str, path: &Path) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::other(format!("{} has no folder name", path.display())))?;
-    let destination = Path::new(bin).join(name);
-    move_folder(path, &destination)?;
+    let destination = move_folder_into_bin(path, &Path::new(bin).join(name))?;
     let mut files = Vec::new();
     files_under(&destination, &mut files)?;
     for file in files {
@@ -128,23 +128,7 @@ pub fn recycle_file_to(bin: &str, path: &Path, subfolder: &str) -> io::Result<Op
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::other(format!("{} has no file name", path.display())))?;
-    let mut destination = folder.join(name);
-    let stem = path
-        .file_stem()
-        .unwrap_or(name)
-        .to_string_lossy()
-        .into_owned();
-    let extension = path
-        .extension()
-        .map(|ext| ext.to_string_lossy().into_owned());
-    let mut index = 1;
-    while destination.exists() {
-        index += 1;
-        destination = folder.join(match &extension {
-            Some(extension) => format!("{stem}_{index}.{extension}"),
-            None => format!("{stem}_{index}"),
-        });
-    }
+    let destination = free_name(&folder.join(name));
     let temporary =
         crate::import::transfer::place(path, &destination, crate::import::transfer::Mode::Move)?;
     crate::import::transfer::finish(
@@ -155,6 +139,33 @@ pub fn recycle_file_to(bin: &str, path: &Path, subfolder: &str) -> io::Result<Op
     )?;
     touch(&destination);
     Ok(Some(destination))
+}
+
+/// `wanted` when nothing is there, else the first of `stem_2.ext`,
+/// `stem_3.ext`… beside it that is free (a link there counts, even a
+/// broken one): upstream's `DeleteFile` numbering, so a recycled file
+/// never replaces one in the bin.
+pub(crate) fn free_name(wanted: &Path) -> PathBuf {
+    let folder = wanted.parent().unwrap_or(Path::new(""));
+    let name = wanted.file_name().unwrap_or_default();
+    let stem = wanted
+        .file_stem()
+        .unwrap_or(name)
+        .to_string_lossy()
+        .into_owned();
+    let extension = wanted
+        .extension()
+        .map(|ext| ext.to_string_lossy().into_owned());
+    let mut destination = wanted.to_path_buf();
+    let mut index = 1;
+    while fs::symlink_metadata(&destination).is_ok() {
+        index += 1;
+        destination = folder.join(match &extension {
+            Some(extension) => format!("{stem}_{index}.{extension}"),
+            None => format!("{stem}_{index}"),
+        });
+    }
+    destination
 }
 
 /// The folder recycled files of a series go under: the series folder's
@@ -436,6 +447,55 @@ mod tests {
         recycle_file("", &series.join("Season 1/e3.mkv"), "").expect("deleted");
         recycle_folder(" ", &series).expect("deleted");
         assert!(!series.exists());
+    }
+
+    #[test]
+    fn a_folder_recycled_onto_recycled_files_numbers_its_own() {
+        let disk = tempfile::tempdir().expect("a temporary folder");
+        let bin = disk.path().join("bin");
+        let bin_text = bin.to_string_lossy().into_owned();
+        let series = disk.path().join("tv/Show");
+        fs::create_dir_all(series.join("Season 1")).expect("made");
+        // An upgrade recycled the old copy first.
+        fs::write(series.join("Season 1/e1.mkv"), b"old").expect("written");
+        recycle_file(
+            &bin_text,
+            &series.join("Season 1/e1.mkv"),
+            &subfolder(&series, "Season 1/e1.mkv"),
+        )
+        .expect("recycled");
+        fs::write(series.join("Season 1/e1.mkv"), b"current").expect("written");
+        fs::write(series.join("Season 1/e2.mkv"), b"two").expect("written");
+        recycle_folder(&bin_text, &series).expect("recycled");
+        assert!(!series.exists(), "the folder went");
+        let read = |relative: &str| fs::read(bin.join(relative)).expect(relative);
+        assert_eq!(read("Show/Season 1/e1.mkv"), b"old", "kept");
+        assert_eq!(read("Show/Season 1/e1_2.mkv"), b"current", "numbered");
+        assert_eq!(read("Show/Season 1/e2.mkv"), b"two", "merged");
+
+        // Another root's folder of the same name, a broken link in the bin
+        // counting as taken, and a file in the bin where a folder goes.
+        let movie = disk.path().join("movies/Show");
+        fs::create_dir_all(movie.join("Season 1")).expect("made");
+        fs::create_dir_all(movie.join("extras")).expect("made");
+        fs::write(movie.join("Season 1/e1.mkv"), b"other root").expect("written");
+        fs::write(movie.join("Season 1/e3.mkv"), b"three").expect("written");
+        fs::write(movie.join("extras/a.mkv"), b"extra").expect("written");
+        std::os::unix::fs::symlink(disk.path().join("gone"), bin.join("Show/Season 1/e3.mkv"))
+            .expect("linked");
+        fs::write(bin.join("Show/extras"), b"a file").expect("written");
+        recycle_folder(&bin_text, &movie).expect("recycled");
+        assert_eq!(read("Show/Season 1/e1.mkv"), b"old", "still kept");
+        assert_eq!(read("Show/Season 1/e1_3.mkv"), b"other root");
+        assert_eq!(read("Show/Season 1/e3_2.mkv"), b"three");
+        assert!(
+            fs::symlink_metadata(bin.join("Show/Season 1/e3.mkv"))
+                .expect("there")
+                .is_symlink(),
+            "the link stays"
+        );
+        assert_eq!(read("Show/extras"), b"a file", "the file stays");
+        assert_eq!(read("Show/extras_2/a.mkv"), b"extra", "the folder numbered");
     }
 
     #[test]
