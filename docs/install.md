@@ -233,7 +233,12 @@ config file back at once and loads the database dump at the next start,
 in one transaction: the database is emptied and filled from the dump, or
 left as it was if anything fails, `pg_restore` included (System > Status
 then says why). A backup whose dump `pg_restore` can't read is refused
-when it is restored or uploaded. It needs
+when it is restored or uploaded, as is a backup with only a config file
+when Denkeeper runs without one. If another connection holds the
+database's locks, the restore gives up after 30 seconds and changes
+nothing. Old backups are deleted only after a new one is written, and
+while database dumps are on the newest backup holding the database is
+always kept. It needs
 `pg_restore` and `psql` with the CVE-2025-8714 fix (PostgreSQL 13.22,
 14.19, 15.14, 16.10, 17.6, 18 or later). Only restore backups you trust: a
 dump's SQL runs as Denkeeper's database role. While dry run mode is on, a
