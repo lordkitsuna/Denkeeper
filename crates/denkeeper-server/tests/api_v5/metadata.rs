@@ -592,6 +592,251 @@ async fn roksbox_wdtv_and_plex_files_are_written(pool: PgPool) {
     assert!(xml.starts_with("<details>\n  <id>"), "{xml}");
 }
 
+/// A series folder for the show with its first episode file's metadata
+/// written by `consumer`, turned on; the folder's holder and path.
+async fn written_for(
+    pool: &PgPool,
+    server_folders: &TestFolders,
+    show: &crate::common::Library,
+    consumer: &str,
+) -> (tempfile::TempDir, std::path::PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let series_folder = folder.path().join("Possible Agents");
+    std::fs::create_dir_all(series_folder.join("Season 1")).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(series_folder.to_str().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE metadata_consumers SET enable = true
+         WHERE implementation = $1 AND library = 'series'",
+    )
+    .bind(consumer)
+    .execute(pool)
+    .await
+    .unwrap();
+    denkeeper_server::metadata_files::write_series(pool, server_folders, show.series, None)
+        .await
+        .unwrap();
+    (folder, series_folder)
+}
+
+/// The episode file renamed while a file no row knows holds its metadata
+/// file's new name (D206): the rename leaves the metadata file under its
+/// old name, and the episode changes, so the next write has something new
+/// to say.
+async fn rename_onto_a_users_file(
+    pool: &PgPool,
+    show: &crate::common::Library,
+    series_folder: &std::path::Path,
+    taken: &str,
+) {
+    std::fs::write(series_folder.join(taken), b"mine").unwrap();
+    let renamed = "Season 1/Possible Agents - S01E01.mkv";
+    denkeeper_server::metadata_files::move_after_rename(pool, series_folder, show.file, renamed)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE episode_files SET relative_path = $2 WHERE id = $1")
+        .bind(show.file)
+        .bind(renamed)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE episodes SET title = 'Changed Title' WHERE id = $1")
+        .bind(show.first)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// D206: Kodi's episode NFO kept under its old name by a rename (a file no
+/// row knows holds the new one) stays there with its row through later
+/// writes, which neither move it over that file nor write there. Once that
+/// file is the release's own (a recorded other extra), it is moved aside
+/// as `-orig` first and the NFO follows, as upstream's
+/// `ProcessEpisodeMetadata` (`RenameOtherExtraFile`, then the move).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_episode_nfo_never_takes_a_new_name_another_file_holds(pool: PgPool) {
+    use denkeeper_server::metadata_files::write_series;
+    let server_folders = TestFolders::new();
+    let show = library_with_show(&pool).await;
+    let (_folder, series_folder) = written_for(&pool, &server_folders, &show, "XbmcMetadata").await;
+    let (old, new) = (
+        "Season 1/s01e01.nfo",
+        "Season 1/Possible Agents - S01E01.nfo",
+    );
+    let read = |relative: &str| {
+        std::fs::read_to_string(series_folder.join(relative)).unwrap_or_else(|error| {
+            panic!(
+                "{relative}: {error}; folder holds {:?}",
+                walk(&series_folder)
+            )
+        })
+    };
+    assert!(
+        read(old).contains("<episodedetails>"),
+        "the first write puts the NFO under the file's name: {}",
+        read(old)
+    );
+    let recorded = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT relative_path FROM extra_files WHERE metadata_type = 'EpisodeMetadata'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(recorded().await, [old]);
+
+    rename_onto_a_users_file(&pool, &show, &series_folder, new).await;
+    assert_eq!(recorded().await, [old], "the rename leaves the NFO's row");
+    write_series(&pool, &server_folders, show.series, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        read(new),
+        "mine",
+        "the file at the NFO's new name is neither replaced nor written over"
+    );
+    assert!(
+        read(old).contains("<episodedetails>"),
+        "the NFO stays under its old name: {}",
+        read(old)
+    );
+    assert_eq!(
+        recorded().await,
+        [old],
+        "the NFO's row stays on its old name"
+    );
+
+    // The file at the new name is the release's own: moved aside first.
+    sqlx::query(
+        "INSERT INTO extra_files (series_id, episode_file_id, season_number, kind,
+                                  relative_path, extension)
+         VALUES ($1, $2, 1, 'other', $3, '.nfo')",
+    )
+    .bind(show.series)
+    .bind(show.file)
+    .bind(new)
+    .execute(&pool)
+    .await
+    .unwrap();
+    write_series(&pool, &server_folders, show.series, None)
+        .await
+        .unwrap();
+    let aside = format!("{new}-orig");
+    assert_eq!(read(&aside), "mine", "the release's file is kept aside");
+    assert!(
+        read(new).contains("<title>Changed Title</title>"),
+        "the NFO follows to its new name and is written there: {}",
+        read(new)
+    );
+    assert!(
+        !series_folder.join(old).exists(),
+        "nothing is left under the NFO's old name: {:?}",
+        walk(&series_folder)
+    );
+    let rows = sqlx::query_as::<_, (String, String)>(
+        "SELECT kind, relative_path FROM extra_files WHERE episode_file_id = $1
+         ORDER BY relative_path",
+    )
+    .bind(show.file)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("metadata".to_owned(), new.to_owned()),
+            ("other".to_owned(), aside),
+        ]
+    );
+}
+
+/// D206 for the players' files (D91): Roksbox's episode XML kept under
+/// its old name by a rename stays there with its row through later
+/// writes, never moved over nor written over the file at its new name,
+/// nor over the release's own file there once that is recorded.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_players_episode_file_never_takes_a_new_name_another_file_holds(pool: PgPool) {
+    use denkeeper_server::metadata_files::write_series;
+    let server_folders = TestFolders::new();
+    let show = library_with_show(&pool).await;
+    let (_folder, series_folder) =
+        written_for(&pool, &server_folders, &show, "RoksboxMetadata").await;
+    let (old, new) = (
+        "Season 1/s01e01.xml",
+        "Season 1/Possible Agents - S01E01.xml",
+    );
+    let read = |relative: &str| {
+        std::fs::read_to_string(series_folder.join(relative)).unwrap_or_else(|error| {
+            panic!(
+                "{relative}: {error}; folder holds {:?}",
+                walk(&series_folder)
+            )
+        })
+    };
+    assert!(
+        read(old).starts_with("<video>"),
+        "the first write puts the XML under the file's name: {}",
+        read(old)
+    );
+    let recorded = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT relative_path FROM extra_files
+             WHERE consumer = 'RoksboxMetadata' AND metadata_type = 'EpisodeMetadata'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(recorded().await, [old]);
+
+    rename_onto_a_users_file(&pool, &show, &series_folder, new).await;
+    write_series(&pool, &server_folders, show.series, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        read(new),
+        "mine",
+        "the file at the XML's new name is neither replaced nor written over"
+    );
+    assert!(
+        read(old).starts_with("<video>") && !read(old).contains("Changed Title"),
+        "the XML stays under its old name as it was: {}",
+        read(old)
+    );
+    assert_eq!(
+        recorded().await,
+        [old],
+        "the XML's row stays on its old name"
+    );
+
+    // The release's own file there: left alone too.
+    sqlx::query(
+        "INSERT INTO extra_files (series_id, episode_file_id, season_number, kind,
+                                  relative_path, extension)
+         VALUES ($1, $2, 1, 'other', $3, '.xml')",
+    )
+    .bind(show.series)
+    .bind(show.file)
+    .bind(new)
+    .execute(&pool)
+    .await
+    .unwrap();
+    write_series(&pool, &server_folders, show.series, None)
+        .await
+        .unwrap();
+    assert_eq!(read(new), "mine", "the release's file is left as it is");
+    assert!(
+        read(old).starts_with("<video>"),
+        "the XML stays under its old name: {}",
+        read(old)
+    );
+    assert_eq!(recorded().await, [old]);
+}
+
 /// Every file under `root`, relative, for failure messages.
 fn walk(root: &std::path::Path) -> Vec<String> {
     let mut found = Vec::new();

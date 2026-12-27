@@ -14,7 +14,7 @@ use denkeeper_profiles::Library;
 
 use super::movie_consumers::{MOVIE_IMAGE, MOVIE_METADATA, MovieConsumer};
 use super::movie_kodi::{self, NfoCredit, NfoMovie};
-use super::writer::{hash, move_unless_taken, write_file};
+use super::writer::{Followed, follow_to_new_name, hash, move_unless_taken, write_file};
 use crate::folders::Folders;
 
 /// The movies' consumers with whether each is on.
@@ -410,8 +410,9 @@ async fn facts(
 
 /// Radarr's `ProcessMovieMetadata`: the consumer's file for a movie
 /// file, moved to its current name and written unless what it would say
-/// is what it says. `fresh` (an import) compares with nothing: Radarr
-/// passes no existing files.
+/// is what it says; while another file holds that name it stays under
+/// its old one, with its row, and nothing is written (D206). `fresh` (an
+/// import) compares with nothing: Radarr passes no existing files.
 async fn movie_metadata(
     pool: &PgPool,
     context: &mut Context,
@@ -439,11 +440,10 @@ async fn movie_metadata(
     };
     if let Some(found) = &found
         && found.relative_path != relative
+        && follow_to_new_name(&context.folder.join(&found.relative_path), &full).await
+            == Followed::Stayed
     {
-        let from = context.folder.join(&found.relative_path);
-        if let Err(error) = tokio::fs::rename(&from, &full).await {
-            tracing::warn!(path = %from.display(), %error, "metadata file not moved to its new name");
-        }
+        return Ok(());
     }
     let hash = hash(&contents);
     if found.as_ref().is_some_and(|found| {

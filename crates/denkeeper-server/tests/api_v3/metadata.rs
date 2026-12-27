@@ -474,3 +474,132 @@ async fn existing_and_player_metadata_for_movies(pool: PgPool) {
         "Emby's movie.xml keeps its fixed name through a rename"
     );
 }
+
+/// D206 for movies: the NFO kept under its old name by a rename (a file
+/// no row knows holds the new one) stays there with its row through the
+/// next scan, which neither moves it over that file nor writes there
+/// (Radarr's `ProcessMovieMetadata` moves without overwriting).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_nfo_never_takes_a_new_name_another_file_holds(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    for size in ["original", "w342", "w185"] {
+        tmdb.serve(&format!("/t/p/{size}/poster.jpg"), json!("poster bytes"));
+    }
+    let client = tmdb_client(&tmdb);
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+    let folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("Possible.Heist.2021.1080p.BluRay.x264-GRP.mkv"),
+        vec![7_u8; 2048],
+    )
+    .unwrap();
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
+    let run = |name: &'static str, body: Value| {
+        let registry = &registry;
+        async move {
+            registry
+                .get(name)
+                .unwrap()
+                .start(command(name, body))
+                .await
+                .unwrap()
+        }
+    };
+    let read = |relative: &str| {
+        std::fs::read_to_string(folder.join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let recorded = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT relative_path FROM movie_extra_files WHERE metadata_type = 'MovieMetadata'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    run(
+        "RefreshMovie",
+        json!({"movieIds": [movie_id], "isNewMovie": true}),
+    )
+    .await;
+    sqlx::query(
+        "UPDATE metadata_consumers SET enable = true
+         WHERE library = 'movies' AND implementation = 'XbmcMetadata'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    run("RescanMovie", json!({"movieId": movie_id})).await;
+    let (old, new) = (
+        "Possible.Heist.2021.1080p.BluRay.x264-GRP.nfo",
+        "Possible Heist.nfo",
+    );
+    assert!(
+        read(old).contains("<title>Possible Heist</title>"),
+        "the scan writes the NFO under the movie file's name: {}",
+        read(old)
+    );
+    assert_eq!(recorded().await, [old]);
+
+    std::fs::write(folder.join(new), b"mine").unwrap();
+    sqlx::query(
+        "UPDATE movie_naming_config SET rename_movies = true,
+                standard_movie_format = '{Movie Title}'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    run("RenameMovie", json!({"movieIds": [movie_id]})).await;
+    assert!(
+        folder.join("Possible Heist.mkv").exists(),
+        "a rename gives the movie's file its new name"
+    );
+    assert_eq!(recorded().await, [old], "the rename leaves the NFO's row");
+
+    run("RescanMovie", json!({"movieId": movie_id})).await;
+    assert_eq!(
+        read(new),
+        "mine",
+        "the file at the NFO's new name is neither replaced nor written over"
+    );
+    assert!(
+        read(old).contains("<title>Possible Heist</title>"),
+        "the NFO stays under its old name: {}",
+        read(old)
+    );
+    assert_eq!(
+        recorded().await,
+        [old],
+        "the NFO's row stays on its old name"
+    );
+}

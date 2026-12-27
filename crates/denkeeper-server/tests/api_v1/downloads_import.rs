@@ -1585,6 +1585,124 @@ async fn rescans_and_manual_imports_match_the_music_library_again(pool: PgPool) 
     assert!(!by_hand_folder.exists(), "only the notes were left");
 }
 
+/// D206 for music: a track's `.xml` and an album's `album.nfo` kept under
+/// their old names by a rename (files no row knows hold the new ones)
+/// stay there with their rows through the next scan, which neither moves
+/// them over those files nor writes there.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_metadata_never_takes_a_new_name_another_file_holds(pool: PgPool) {
+    let Imported {
+        server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist,
+        artist_path,
+        _nzb_folder,
+        _watch_folder,
+        client_id,
+        downloads,
+    } = imported_artist(pool.clone()).await;
+    finish_three_downloads(&pool, &server_folders, client_id, &downloads).await;
+    scan_second(&app, &pool, &server_folders).await;
+    let (old_xml, old_nfo) = (
+        "Second (2005)/Made Up Band - Second - 01 - One.xml",
+        "Second (2005)/album.nfo",
+    );
+    let (new_xml, new_nfo) = ("Second/01 One.xml", "Second/album.nfo");
+    let read = |relative: &str| {
+        std::fs::read_to_string(artist_path.join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    assert!(
+        read(old_xml).contains("<track_name>One</track_name>"),
+        "the scan wrote the track's XML: {}",
+        read(old_xml)
+    );
+    assert!(
+        read(old_nfo).starts_with("<album>"),
+        "the scan wrote the album's NFO: {}",
+        read(old_nfo)
+    );
+    let recorded = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT relative_path FROM music_extra_files
+                 WHERE metadata_type IN ('AlbumMetadata', 'TrackMetadata')",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let on_old_names = |rows: &[String]| {
+        [old_xml, old_nfo]
+            .iter()
+            .all(|old| rows.iter().any(|row| row == old))
+            && [new_xml, new_nfo]
+                .iter()
+                .all(|new| rows.iter().all(|row| row != new))
+    };
+
+    // The album's new folder holds files no row knows at both new names.
+    std::fs::create_dir_all(artist_path.join("Second")).unwrap();
+    for taken in [new_xml, new_nfo] {
+        std::fs::write(artist_path.join(taken), b"mine").unwrap();
+    }
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["standardTrackFormat"] = json!("{Album Title}/{track:00} {Track Title}");
+    send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
+    registry
+        .get("RenameArtist")
+        .unwrap()
+        .start(command("RenameArtist", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+    assert!(
+        artist_path.join("Second/01 One.flac").is_file(),
+        "the rename moves the track into the album's new folder"
+    );
+    let rows = recorded().await;
+    assert!(
+        on_old_names(&rows),
+        "the rename leaves both files' rows on their old names: {rows:?}"
+    );
+
+    let rescan = json!({"folders": [artist_path.display().to_string()], "artistIds": [artist]});
+    registry
+        .get("RescanFolders")
+        .unwrap()
+        .start(command("RescanFolders", rescan))
+        .await
+        .unwrap();
+    for taken in [new_xml, new_nfo] {
+        assert_eq!(
+            read(taken),
+            "mine",
+            "{taken}: the file at a metadata file's new name is neither replaced nor written over"
+        );
+    }
+    assert!(
+        read(old_xml).contains("<track_name>One</track_name>"),
+        "the track's metadata stays under its old name: {}",
+        read(old_xml)
+    );
+    assert!(
+        read(old_nfo).starts_with("<album>"),
+        "the album's metadata stays under its old name: {}",
+        read(old_nfo)
+    );
+    let rows = recorded().await;
+    assert!(
+        on_old_names(&rows),
+        "the scan leaves both files' rows on their old names: {rows:?}"
+    );
+}
+
 /// An artist deleted while one of its downloads is in the client.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn deleting_an_artist_removes_its_downloads_from_the_client(pool: PgPool) {

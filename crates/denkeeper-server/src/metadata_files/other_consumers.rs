@@ -19,7 +19,9 @@ use serde_json::{Map, Value};
 
 use super::kodi::without_extension;
 use super::nfo_xml::NfoXml;
-use super::writer::{cover_url, download, hash, move_unless_taken, write_file};
+use super::writer::{
+    Followed, cover_url, download, follow_to_new_name, hash, move_unless_taken, write_file,
+};
 
 /// Upstream's consumer class names, also their files' `consumer`.
 pub const ROKSBOX: &str = "RoksboxMetadata";
@@ -579,7 +581,8 @@ async fn record(pool: &PgPool, series_id: i32, written: Written<'_>) -> Result<(
 }
 
 /// A text file, unless what it would say is what it says; one kept under an
-/// older name is moved first.
+/// older name is moved first, and stays there while another file holds
+/// the new one (D206).
 async fn write_text(
     pool: &PgPool,
     context: &Context,
@@ -595,20 +598,23 @@ async fn write_text(
             written.episode_file_id,
         )
         .cloned();
+    if context.taken_by_other(&written.relative_path) {
+        tracing::debug!(path = %path.display(), "another extra file is there; metadata not written");
+        return Ok(());
+    }
     let mut previous_hash = None;
     if let Some(existing) = &existing {
         previous_hash.clone_from(&existing.hash);
         if existing.relative_path != written.relative_path {
             let from = context.folder.join(&existing.relative_path);
-            if tokio::fs::rename(&from, &path).await.is_err() {
-                previous_hash = None;
+            match follow_to_new_name(&from, &path).await {
+                Followed::Moved => {}
+                Followed::Gone => previous_hash = None,
+                Followed::Stayed => return Ok(()),
             }
             library::move_extra_file(pool, existing.id, &written.relative_path, existing.copy)
                 .await?;
         }
-    } else if context.taken_by_other(&written.relative_path) {
-        tracing::debug!(path = %path.display(), "another extra file is there; metadata not written");
-        return Ok(());
     }
     if previous_hash.as_deref() == Some(hash.as_str())
         && tokio::fs::try_exists(&path).await.unwrap_or(false)
@@ -654,7 +660,7 @@ async fn place_image(
         && existing.relative_path != written.relative_path
     {
         let from = context.folder.join(&existing.relative_path);
-        if tokio::fs::rename(&from, &path).await.is_ok() {
+        if move_unless_taken(&from, &path).await.is_ok() {
             library::move_extra_file(pool, existing.id, &written.relative_path, existing.copy)
                 .await?;
             return Ok(());

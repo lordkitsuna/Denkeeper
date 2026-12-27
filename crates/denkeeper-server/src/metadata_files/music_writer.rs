@@ -20,7 +20,7 @@ use super::music_consumers::{
     ALBUM_IMAGE, ALBUM_METADATA, ARTIST_IMAGE, ARTIST_METADATA, MusicConsumer, NfoAlbum, NfoArtist,
     NfoTrack, TRACK_METADATA, find_music_metadata_file,
 };
-use super::writer::{hash, move_unless_taken, write_file};
+use super::writer::{Followed, follow_to_new_name, hash, move_unless_taken, write_file};
 use crate::folders::Folders;
 use crate::import::extra_files::extension_of;
 use crate::music_import::music_extras::{is_lyric, recycle_music_extras};
@@ -545,8 +545,10 @@ fn row(
 /// Lidarr's `ProcessArtistMetadata` and `ProcessAlbumMetadata`: the
 /// consumer's file written unless it is where it goes and says what it
 /// would say. Lidarr only records the new place of an unchanged file
-/// that should move, leaving the row on a file that isn't there; here it
-/// is written there.
+/// that should move, leaving the row on a file that isn't there, and
+/// writes a changed one there over whatever is there; here the file is
+/// moved there first and written, and while another file holds that name
+/// it stays under its old one, with its row (D206).
 async fn write_metadata(
     pool: &PgPool,
     context: &mut Context,
@@ -566,7 +568,15 @@ async fn write_metadata(
         return Ok(());
     }
     move_other_aside(pool, context, &relative).await?;
-    if !write_file(&context.folder.join(&relative), contents.as_bytes()).await {
+    let full = context.folder.join(&relative);
+    if let Some(found) = &found
+        && found.relative_path != relative
+        && follow_to_new_name(&context.folder.join(&found.relative_path), &full).await
+            == Followed::Stayed
+    {
+        return Ok(());
+    }
+    if !write_file(&full, contents.as_bytes()).await {
         return Ok(());
     }
     if let Some(found) = found.filter(|found| found.relative_path != relative) {
@@ -650,8 +660,10 @@ async fn album_files_of(
 }
 
 /// Lidarr's `ProcessTrackMetadata`: the file's `.xml` moved to its current
-/// name and written unless what it would say is what it says. `fresh`
-/// (an import) compares with nothing: Lidarr passes no existing files.
+/// name and written unless what it would say is what it says; while
+/// another file holds that name it stays under its old one, with its row,
+/// and nothing is written (D206). `fresh` (an import) compares with
+/// nothing: Lidarr passes no existing files.
 async fn track_metadata(
     pool: &PgPool,
     context: &mut Context,
@@ -686,11 +698,10 @@ async fn track_metadata(
     };
     if let Some(found) = &found
         && found.relative_path != relative
+        && follow_to_new_name(&context.folder.join(&found.relative_path), &full).await
+            == Followed::Stayed
     {
-        let from = context.folder.join(&found.relative_path);
-        if let Err(error) = tokio::fs::rename(&from, &full).await {
-            tracing::warn!(path = %from.display(), %error, "metadata file not moved to its new name");
-        }
+        return Ok(());
     }
     let hash = hash(&contents);
     if found.as_ref().is_some_and(|found| {

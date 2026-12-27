@@ -274,6 +274,45 @@ pub(super) async fn move_unless_taken(from: &Path, to: &Path) -> std::io::Result
         .unwrap_or_else(|error| Err(std::io::Error::other(error)))
 }
 
+/// What became of a metadata file kept under an older name when it was
+/// to take its new one before being written again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Followed {
+    /// It holds its new name now.
+    Moved,
+    /// It is gone from its old name and nothing holds the new one: there
+    /// is nothing to keep, so it is written there anew.
+    Gone,
+    /// It stays under its old name, with its row: a file no row knows
+    /// holds the new name, or the move failed. Nothing is written there;
+    /// the next write tries again.
+    Stayed,
+}
+
+/// A metadata file kept under an older name (a rename found its new one
+/// taken) moved there before it is written again, never over a file there
+/// (D206), as upstream's `TransferFile(…, Move)` refuses an existing
+/// destination. Logged when it stays.
+pub(super) async fn follow_to_new_name(from: &Path, to: &Path) -> Followed {
+    let error = match move_unless_taken(from, to).await {
+        Ok(()) => return Followed::Moved,
+        Err(error) => error,
+    };
+    if error.kind() != std::io::ErrorKind::AlreadyExists
+        && !tokio::fs::try_exists(from).await.unwrap_or(true)
+        && !tokio::fs::try_exists(to).await.unwrap_or(true)
+    {
+        return Followed::Gone;
+    }
+    tracing::warn!(
+        from = %from.display(),
+        to = %to.display(),
+        %error,
+        "metadata file not moved to its new name; kept under its old one, nothing written there"
+    );
+    Followed::Stayed
+}
+
 fn is_kodi(extra: &ExtraFile, metadata_type: &str) -> bool {
     extra.kind == "metadata"
         && extra.consumer.as_deref() == Some(CONSUMER)
@@ -521,6 +560,8 @@ async fn series_images(
 
 /// The episode file's `.nfo`: moved to its name first if it was written
 /// under an older one, then written unless unchanged, keeping `watched`.
+/// One whose new name another file holds stays under its old one, with
+/// its row, and nothing is written (D206).
 async fn episode_metadata(
     pool: &PgPool,
     context: &mut Context,
@@ -540,9 +581,15 @@ async fn episode_metadata(
     if let Some(existing) = &existing {
         previous_hash.clone_from(&existing.hash);
         if existing.relative_path != target {
+            // Upstream's order: a release's `.nfo` at the new name is
+            // moved aside first, then the NFO follows, never over a file
+            // no row knows (D206).
+            move_other_aside(pool, context, &target).await?;
             let from = context.folder.join(&existing.relative_path);
-            if tokio::fs::rename(&from, &path).await.is_err() {
-                previous_hash = None;
+            match follow_to_new_name(&from, &path).await {
+                Followed::Moved => {}
+                Followed::Gone => previous_hash = None,
+                Followed::Stayed => return Ok(()),
             }
             library::move_extra_file(pool, existing.id, &target, existing.copy).await?;
         }
@@ -696,7 +743,7 @@ async fn episode_image(
         && existing.relative_path != target
     {
         let from = context.folder.join(&existing.relative_path);
-        if tokio::fs::rename(&from, &path).await.is_ok() {
+        if move_unless_taken(&from, &path).await.is_ok() {
             library::move_extra_file(pool, existing.id, &target, existing.copy).await?;
             return Ok(());
         }
