@@ -2250,10 +2250,6 @@ async fn movie_import_lists_are_radarrs(pool: PgPool) {
 /// through the server's TMDB client, every page read.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn tmdb_lists_are_read_through_tmdb(pool: PgPool) {
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 88000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(
@@ -2413,11 +2409,6 @@ async fn tmdb_lists_are_read_through_tmdb(pool: PgPool) {
 /// cleaned by the sync level (D161).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_lists_sync_add_and_clean(pool: PgPool) {
-    // Movie ids no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 87000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
@@ -5117,11 +5108,6 @@ const MOVIE_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab
 /// (D157).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_collections_are_kept_refreshed_and_edited(pool: PgPool) {
-    // Movie ids no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 85000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
@@ -5350,11 +5336,6 @@ async fn movie_collections_are_kept_refreshed_and_edited(pool: PgPool) {
 /// library lacks, with its own settings (D158).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn monitored_collections_add_their_missing_movies(pool: PgPool) {
-    // Movie ids no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 86000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
@@ -5695,11 +5676,6 @@ async fn movie_exclusions_are_radarrs(pool: PgPool) {
 /// (D155).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn alternative_titles_and_the_certification_country(pool: PgPool) {
-    // Movie ids no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 84000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     let mut details = movie_details();
@@ -6062,11 +6038,6 @@ async fn movie_calendar_feed_and_wanted(pool: PgPool) {
 /// editor changes movies in bulk and deletes them (D153).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn new_movies_are_searched_and_movies_are_edited_in_bulk(pool: PgPool) {
-    // Movie ids no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 83000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
@@ -6294,11 +6265,6 @@ async fn new_movies_are_searched_and_movies_are_edited_in_bulk(pool: PgPool) {
 /// A refresh keeps the movie's cast and crew and its covers (D147).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn credits_and_covers_come_with_a_refresh(pool: PgPool) {
-    // Movie ids no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 80000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     let mut details = movie_details();
@@ -6464,11 +6430,6 @@ async fn credits_and_covers_come_with_a_refresh(pool: PgPool) {
 /// that language, `excludeLocalCovers` the remote cover addresses only.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_movie_list_translates_and_can_leave_local_covers_out(pool: PgPool) {
-    // Movie ids no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 92000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
@@ -6606,11 +6567,6 @@ async fn the_movie_list_translates_and_can_leave_local_covers_out(pool: PgPool) 
 /// The movies' Kodi consumer writes Radarr's NFO and images (D149).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn kodi_files_are_written_for_movies(pool: PgPool) {
-    // Movie ids no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 81000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     let mut details = movie_details();
@@ -6775,10 +6731,6 @@ async fn kodi_files_are_written_for_movies(pool: PgPool) {
 /// consumers'; Emby (Legacy) and WDTV write theirs (D150).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn existing_and_player_metadata_for_movies(pool: PgPool) {
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 82000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
@@ -8917,10 +8869,6 @@ async fn radarrs_shared_settings_routes(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn radarrs_import_parse_folder_and_filters(pool: PgPool) {
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 90000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let spec: &Spec = &SPEC;
     let fake = FakeTmdb::start().await;
     fake.serve(&format!("/movie/{MOVIE}"), movie_details());
@@ -9023,8 +8971,9 @@ async fn radarrs_import_parse_folder_and_filters(pool: PgPool) {
         &folder.body,
     );
     assert_eq!(folder.body["folder"], "Possible Heist (2021)");
-    let missing = send(&app, "GET", "/api/v3/movie/1/folder", None).await;
-    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    // An id no movie has.
+    let missing = send(&app, "GET", "/api/v3/movie/999999/folder", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{}", missing.body);
 
     // Parse: the movie found by title, its languages and formats.
     let parsed = send(
@@ -9105,10 +9054,6 @@ async fn radarrs_import_parse_folder_and_filters(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_auto_tagging_has_radarrs_rules(pool: PgPool) {
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 91000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let spec: &Spec = &SPEC;
     let fake = FakeTmdb::start().await;
     fake.serve(&format!("/movie/{MOVIE}"), movie_details());
@@ -9482,10 +9427,6 @@ async fn movie_health_is_radarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_connections_hear_radarrs_messages(pool: PgPool) {
-    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 89000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let fake = FakeTmdb::start().await;
     fake.serve(&format!("/movie/{MOVIE}"), movie_details());
     let app = app(pool.clone(), Some(tmdb_client(&fake)));

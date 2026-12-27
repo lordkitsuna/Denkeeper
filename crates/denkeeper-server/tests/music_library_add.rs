@@ -117,16 +117,6 @@ fn clients(fake: &FakeMusicBrainz) -> (MusicBrainzClient, CoverArtClient) {
     (musicbrainz, covers)
 }
 
-/// Album ids start at `first_album_id` so tests sharing a covers folder
-/// don't share covers.
-async fn isolate_covers(pool: &PgPool, first_album_id: i32) {
-    sqlx::query("SELECT setval(pg_get_serial_sequence('albums', 'id'), $1, false)")
-        .bind(i64::from(first_album_id))
-        .execute(pool)
-        .await
-        .unwrap();
-}
-
 /// A music root folder at `path` with the first metadata profile as its
 /// default, files renamed by Lidarr's standard formats; its id.
 async fn music_root(pool: &PgPool, path: &Path) -> i32 {
@@ -226,7 +216,6 @@ async fn track_file_paths(pool: &PgPool) -> Vec<String> {
 /// and a thumbnail cache, removed with the folder above it.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_musicbrainz_album_comes_with_its_artist_files_and_cover(pool: PgPool) {
-    isolate_covers(&pool, 1000).await;
     let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
@@ -345,7 +334,6 @@ async fn a_musicbrainz_album_comes_with_its_artist_files_and_cover(pool: PgPool)
 /// names where the tags have none, its length from the files.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_local_album_is_made_from_its_tags_and_names(pool: PgPool) {
-    isolate_covers(&pool, 2000).await;
     let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
@@ -450,7 +438,6 @@ async fn a_local_album_is_made_from_its_tags_and_names(pool: PgPool) {
 /// Cleanup, and so does the folder that holds them.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_better_copy_is_imported_and_the_other_listed(pool: PgPool) {
-    isolate_covers(&pool, 3000).await;
     let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
@@ -593,7 +580,6 @@ async fn listed_leftovers(pool: &PgPool) -> Vec<cleanup::CleanupItem> {
 /// track the library has is.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_track_the_better_copy_lacks_is_not_listed(pool: PgPool) {
-    isolate_covers(&pool, 6000).await;
     let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
@@ -644,7 +630,6 @@ async fn a_track_the_better_copy_lacks_is_not_listed(pool: PgPool) {
 /// copy is there.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_kept_back_file_is_not_called_a_better_copy(pool: PgPool) {
-    isolate_covers(&pool, 7000).await;
     let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
@@ -706,7 +691,6 @@ async fn a_kept_back_file_is_not_called_a_better_copy(pool: PgPool) {
 /// place) is no longer listed, and a removal naming it leaves it.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_leftover_that_became_a_library_file_stays(pool: PgPool) {
-    isolate_covers(&pool, 8000).await;
     let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
@@ -742,7 +726,6 @@ async fn a_leftover_that_became_a_library_file_stays(pool: PgPool) {
 /// the folder holding it.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_removed_leftover_goes_to_the_recycle_bin(pool: PgPool) {
-    isolate_covers(&pool, 9000).await;
     let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
@@ -784,7 +767,6 @@ async fn a_removed_leftover_goes_to_the_recycle_bin(pool: PgPool) {
 /// why.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_failure_marks_only_its_group(pool: PgPool) {
-    isolate_covers(&pool, 4000).await;
     let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
@@ -863,7 +845,6 @@ async fn a_failure_marks_only_its_group(pool: PgPool) {
 /// command, and the next run adds it; then there is nothing to resume.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_interrupted_add_is_picked_up_again(pool: PgPool) {
-    isolate_covers(&pool, 5000).await;
     let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();

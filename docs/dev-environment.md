@@ -70,8 +70,9 @@ makes a `TestFolders` (test-support's `app.rs`; a temporary folder
 removed when it drops), gives them to the registry or function
 (`folders.cloned()`, `&folders`) and to the app
 (`TestApp::with_folders`), so the commands write what the routes serve.
-Folders beside no config file are in the working directory, the
-crate's while tests run:
+Nothing is shared between tests, so no test needs ids of its own to
+keep clear of another's covers. Folders beside no config file are in
+the working directory, the crate's while tests run:
 `no_test_stages_in_the_crate_directory` fails on the next run if a test
 staged a restore there.
 

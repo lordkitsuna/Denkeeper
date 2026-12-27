@@ -1438,11 +1438,6 @@ async fn series_folder_follows_the_series_folder_format(pool: PgPool) {
 /// scan, once (upstream's `SeriesScannedHandler`; D153).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_new_series_is_searched_after_its_first_refresh(pool: PgPool) {
-    // A series id no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 71000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let fake = FakeTmdb::start().await;
     serve_show(&fake);
@@ -1544,11 +1539,6 @@ async fn a_new_series_is_searched_after_its_first_refresh(pool: PgPool) {
 /// D156).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_skipped_series_gets_its_metadata_files_from_the_scheduled_refresh(pool: PgPool) {
-    // A series id no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 73000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let show = library_with_show(&pool).await;
     let app = app_with_folders(pool.clone(), None, &server_folders);
@@ -13540,12 +13530,6 @@ async fn series_on_disk_are_imported_all_or_none(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_covers_are_kept_and_served(pool: PgPool) {
-    // A series id no other test's covers use: the covers folder is shared,
-    // and series 1's covers showed up in other tests' reads.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 70000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     let root = server_folders.covers().to_path_buf();
     let show = library_with_show(&pool).await;
@@ -13841,11 +13825,6 @@ async fn extra_files_come_with_their_episode_and_go_with_it(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn kodi_metadata_is_written_kept_and_follows_renames(pool: PgPool) {
-    // A series id no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 71000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     use denkeeper_server::import::manual_import::run_manual_import;
     use denkeeper_server::metadata_files::{move_after_rename, write_series};
@@ -14974,11 +14953,6 @@ async fn season_and_episode_images_come_when_asked_for(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn roksbox_wdtv_and_plex_files_are_written(pool: PgPool) {
-    // A series id no other test's covers use: the covers folder is shared.
-    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 72000)")
-        .execute(&pool)
-        .await
-        .unwrap();
     let server_folders = TestFolders::new();
     use denkeeper_server::metadata_files::{move_after_rename, write_series};
     let show = library_with_show(&pool).await;
