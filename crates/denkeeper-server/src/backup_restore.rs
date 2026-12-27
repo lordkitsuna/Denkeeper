@@ -602,13 +602,31 @@ pub async fn apply_staged(pool: denkeeper_db::sqlx::PgPool) {
 
 /// Whether a staged restore waits: dry run mode is on, by the schema as
 /// it stands (before the migrations; one without the choice has it off).
+/// Any other failure to read it is logged and the restore waits: dry run
+/// mode may be on.
 pub async fn restore_waits(pool: &denkeeper_db::sqlx::PgPool) -> bool {
-    denkeeper_db::sqlx::query_scalar::<_, bool>("SELECT dry_run FROM host_settings WHERE id = 1")
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(false)
+    let read = denkeeper_db::sqlx::query_scalar::<_, bool>(
+        "SELECT dry_run FROM host_settings WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await;
+    match read {
+        Ok(dry_run) => dry_run.unwrap_or(false),
+        Err(error) => {
+            let code = error.as_database_error().and_then(|db| db.code());
+            if predates_dry_run(code.as_deref()) {
+                return false;
+            }
+            tracing::warn!(%error, "dry run mode unreadable; a staged restore waits");
+            true
+        }
+    }
+}
+
+/// Whether a failed read's SQLSTATE says the schema predates dry run
+/// mode: no `dry_run` column (42703) or no `host_settings` table (42P01).
+fn predates_dry_run(code: Option<&str>) -> bool {
+    matches!(code, Some("42703" | "42P01"))
 }
 
 /// Blocking: whether a dump in `staging` was restored; the reason when it
@@ -1419,5 +1437,23 @@ mod tests {
         assert!(restricts_scripts(&version("fixed13", "13.22")).is_ok());
         assert!(restricts_scripts(&version("new", "18.0")).is_ok());
         assert!(restricts_scripts(&script(folder.path(), "mute", "exit 0")).is_err());
+    }
+
+    #[test]
+    fn only_a_schema_before_dry_run_reads_as_off() {
+        assert!(
+            predates_dry_run(Some("42703")),
+            "no dry_run column: an older schema"
+        );
+        assert!(
+            predates_dry_run(Some("42P01")),
+            "no host_settings table: an older schema"
+        );
+        for code in [Some("57P01"), Some("08006"), Some("42501"), None] {
+            assert!(
+                !predates_dry_run(code),
+                "{code:?} is a failure, not an older schema"
+            );
+        }
     }
 }
