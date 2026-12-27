@@ -179,7 +179,10 @@ async fn queue_and_history_items_map_as_upstream() {
     assert_eq!(items[0].remaining_time, Some(Duration::from_secs(90)));
     assert_eq!(items[2].output_path, "/data/complete/tv/Droned.S01E01");
     assert_eq!(items[3].message.as_deref(), Some("Out of retention"));
-    assert!(items.iter().all(|item| item.can_be_removed));
+    assert!(
+        items.iter().all(|item| item.can_be_removed),
+        "every SABnzbd item can be removed: {items:?}"
+    );
     assert_eq!(setup.calls("history")[0]["limit"], "60");
 }
 
@@ -255,7 +258,10 @@ async fn removal_uses_the_queue_or_the_history() {
 #[tokio::test]
 async fn the_test_reports_key_category_and_sorting() {
     let mut setup = Setup::new().await;
-    assert!(setup.client().test().await.is_empty());
+    assert!(
+        setup.client().test().await.is_empty(),
+        "a healthy SABnzbd passes the test"
+    );
 
     setup.settings.insert("apiKey".to_owned(), json!("wrong"));
     let failures = setup.client().test().await;

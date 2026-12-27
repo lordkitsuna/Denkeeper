@@ -133,10 +133,22 @@ mod tests {
         let qbittorrent = find_implementation("QBittorrent").unwrap();
         let fields = qbittorrent.fields(Library::Movies);
         let names: Vec<&str> = fields.iter().map(|field| field.name).collect();
-        assert!(names.contains(&"movieCategory"));
-        assert!(names.contains(&"movieImportedCategory"));
-        assert!(!names.iter().any(|name| name.starts_with("tv")));
-        assert!(!names.contains(&"addSeriesTags") && !names.contains(&"seedTimeType"));
+        assert!(
+            names.contains(&"movieCategory"),
+            "qBittorrent's movie fields include Radarr's category: {names:?}"
+        );
+        assert!(
+            names.contains(&"movieImportedCategory"),
+            "qBittorrent's movie fields include Radarr's imported category: {names:?}"
+        );
+        assert!(
+            !names.iter().any(|name| name.starts_with("tv")),
+            "no series field shows for movies: {names:?}"
+        );
+        assert!(
+            !names.contains(&"addSeriesTags") && !names.contains(&"seedTimeType"),
+            "Radarr has no series tags or seed time type: {names:?}"
+        );
         let category = fields
             .iter()
             .find(|field| field.name == "movieCategory")
@@ -173,6 +185,9 @@ mod tests {
             .unwrap();
         assert_eq!(url_base.message, "Must be a valid URL path (ie: '/radarr')");
         assert_eq!(series_settings(&settings)["tvCategory"], "/movies");
-        assert!(is_library_setting("movieDirectory") && !is_library_setting("host"));
+        assert!(
+            is_library_setting("movieDirectory") && !is_library_setting("host"),
+            "the movie directory is a library setting, the host is not"
+        );
     }
 }

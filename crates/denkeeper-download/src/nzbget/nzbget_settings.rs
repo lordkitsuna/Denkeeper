@@ -182,7 +182,10 @@ mod tests {
     #[test]
     fn validator_matches_upstream() {
         let ok = json!({"host": "nzbget", "port": 6789, "tvCategory": "tv"});
-        assert!(validate(ok.as_object().unwrap()).is_empty());
+        assert!(
+            validate(ok.as_object().unwrap()).is_empty(),
+            "a host, port and category pass the validator"
+        );
         let half = json!({"host": "nzbget", "port": 6789, "username": "me", "tvCategory": ""});
         let names: Vec<(String, bool)> = validate(half.as_object().unwrap())
             .into_iter()

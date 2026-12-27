@@ -363,7 +363,10 @@ mod tests {
         assert_eq!(items[0].remaining_time, Some(Duration::from_secs(5)));
         assert!(!items[2].can_be_removed, "ratio 1.5 < 2, 30 of 60 minutes");
         let later = UNIX_EPOCH + Duration::from_secs(1_000 + 61 * 60);
-        assert!(client_items(&settings, true, &torrents, later)[2].can_be_removed);
+        assert!(
+            client_items(&settings, true, &torrents, later)[2].can_be_removed,
+            "a torrent seeded past its seed time goal can be removed"
+        );
         assert_eq!(
             seed_goal_text(SeedGoal {
                 ratio: Some(1.5),

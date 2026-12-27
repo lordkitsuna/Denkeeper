@@ -509,6 +509,9 @@ mod tests {
     fn drone_ids_are_32_hex_characters() {
         let id = new_drone_id("a.nzb");
         assert_eq!(id.len(), 32);
-        assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(
+            id.chars().all(|c| c.is_ascii_hexdigit()),
+            "a drone id is hexadecimal: {id}"
+        );
     }
 }

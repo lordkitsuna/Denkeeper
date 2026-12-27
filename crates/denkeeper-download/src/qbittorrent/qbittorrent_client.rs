@@ -782,8 +782,14 @@ mod tests {
             max_ratio_act: 1,
             ..QBittorrentPreferences::default()
         };
-        assert!(removes_completed_downloads(&config));
+        assert!(
+            removes_completed_downloads(&config),
+            "removing at the ratio limit is reported"
+        );
         config.max_ratio_act = 0;
-        assert!(!removes_completed_downloads(&config));
+        assert!(
+            !removes_completed_downloads(&config),
+            "pausing at the ratio limit is not removing"
+        );
     }
 }

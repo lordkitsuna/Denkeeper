@@ -221,13 +221,21 @@ async fn a_magnet_is_loaded_with_label_priority_and_seed_goal() {
     assert_eq!(items[0].download_id, HASH);
     assert_eq!(items[0].status, DownloadItemStatus::Downloading);
     assert_eq!(items[0].output_path, "/downloads/Droned.S01E01");
-    assert!(!items[0].can_be_removed);
+    assert!(
+        !items[0].can_be_removed,
+        "a downloading torrent cannot be removed: {:?}",
+        items[0]
+    );
 
     // Finished past its ratio goal (2.5 of 2): removable.
     setup.fake.lock().unwrap().torrents[0].finished = true;
     let items = client.items().await.unwrap();
     assert_eq!(items[0].status, DownloadItemStatus::Completed);
-    assert!(items[0].can_be_removed);
+    assert!(
+        items[0].can_be_removed,
+        "a finished torrent past its ratio goal can be removed: {:?}",
+        items[0]
+    );
 
     client.mark_imported(HASH).await.unwrap();
     assert_eq!(
@@ -250,11 +258,20 @@ async fn other_labels_are_left_out_and_the_test_reads_the_version() {
         seed: String::new(),
     });
     let client = setup.client(json!({}));
-    assert!(client.items().await.unwrap().is_empty());
-    assert!(client.test().await.is_empty());
+    assert!(
+        client.items().await.unwrap().is_empty(),
+        "torrents with other labels are left out"
+    );
+    assert!(
+        client.test().await.is_empty(),
+        "a reachable rTorrent passes the test"
+    );
     setup.fake.lock().unwrap().credentials = Some("Basic eDp5".to_owned());
     let failures = client.test().await;
     assert_eq!(failures[0].property_name, "Host", "{failures:?}");
     let authorized = setup.client(json!({"username": "x", "password": "y"}));
-    assert!(authorized.test().await.is_empty());
+    assert!(
+        authorized.test().await.is_empty(),
+        "the right credentials pass the test"
+    );
 }

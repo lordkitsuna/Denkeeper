@@ -144,7 +144,10 @@ mod tests {
     #[test]
     fn validators_follow_upstream() {
         let ok = json!({"torrentFolder": "/drop", "watchFolder": "/done"});
-        assert!(torrent_validate(ok.as_object().unwrap()).is_empty());
+        assert!(
+            torrent_validate(ok.as_object().unwrap()).is_empty(),
+            "both folders set pass the validator"
+        );
         let bad = json!({"torrentFolder": "drop", "magnetFileExtension": ""});
         let names: Vec<String> = torrent_validate(bad.as_object().unwrap())
             .into_iter()
@@ -158,7 +161,10 @@ mod tests {
             .collect();
         assert_eq!(names, ["WatchFolder"]);
         let settings = BlackholeSettings::from_stored(&Map::new()).unwrap();
-        assert!(settings.read_only);
+        assert!(
+            settings.read_only,
+            "blackhole folders are read-only by default"
+        );
         assert_eq!(settings.magnet_file_extension, ".magnet");
     }
 }

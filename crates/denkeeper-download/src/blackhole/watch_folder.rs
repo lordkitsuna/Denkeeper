@@ -249,9 +249,18 @@ mod tests {
 
     #[test]
     fn names_follow_upstream_filters() {
-        assert!(excluded_name("._x") && excluded_name("Thumbs.db") && !excluded_name("Show"));
-        assert!(extra_file("Show-trailer.mkv") && !extra_file("Show.S01E01.mkv"));
-        assert!(is_video("a.MKV") && !is_video("a.nfo"));
+        assert!(
+            excluded_name("._x") && excluded_name("Thumbs.db") && !excluded_name("Show"),
+            "macOS resource forks and Thumbs.db are skipped, other names kept"
+        );
+        assert!(
+            extra_file("Show-trailer.mkv") && !extra_file("Show.S01E01.mkv"),
+            "a trailer is an extra file, an episode is not"
+        );
+        assert!(
+            is_video("a.MKV") && !is_video("a.nfo"),
+            "the video check ignores case and refuses other files"
+        );
     }
 
     #[test]
@@ -282,7 +291,8 @@ mod tests {
         assert!(
             later
                 .iter()
-                .all(|item| item.status == DownloadItemStatus::Completed)
+                .all(|item| item.status == DownloadItemStatus::Completed),
+            "items unchanged past the wait are completed: {later:?}"
         );
         let _ = std::fs::remove_dir_all(&folder);
     }

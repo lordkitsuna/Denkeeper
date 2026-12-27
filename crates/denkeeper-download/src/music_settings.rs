@@ -103,10 +103,22 @@ mod tests {
         let qbittorrent = find_implementation("QBittorrent").unwrap();
         let fields = qbittorrent.fields(Library::Music);
         let names: Vec<&str> = fields.iter().map(|field| field.name).collect();
-        assert!(names.contains(&"musicCategory"));
-        assert!(names.contains(&"musicImportedCategory"));
-        assert!(!names.iter().any(|name| name.starts_with("tv")));
-        assert!(!names.contains(&"addSeriesTags") && !names.contains(&"seedTimeType"));
+        assert!(
+            names.contains(&"musicCategory"),
+            "qBittorrent's music fields include Lidarr's category: {names:?}"
+        );
+        assert!(
+            names.contains(&"musicImportedCategory"),
+            "qBittorrent's music fields include Lidarr's imported category: {names:?}"
+        );
+        assert!(
+            !names.iter().any(|name| name.starts_with("tv")),
+            "no series field shows for music: {names:?}"
+        );
+        assert!(
+            !names.contains(&"addSeriesTags") && !names.contains(&"seedTimeType"),
+            "Lidarr has no series tags or seed time type: {names:?}"
+        );
         let default = |implementation: &str| {
             find_implementation(implementation)
                 .unwrap()
@@ -123,7 +135,11 @@ mod tests {
             .iter()
             .find(|field| field.name == "recentMusicPriority")
             .unwrap();
-        assert!(recent.help_text.as_deref().unwrap().contains("14 days"));
+        assert!(
+            recent.help_text.as_deref().unwrap().contains("14 days"),
+            "the recent priority help says what recent means: {:?}",
+            recent.help_text
+        );
     }
 
     #[test]
@@ -147,6 +163,9 @@ mod tests {
             .unwrap();
         assert_eq!(url_base.message, "Must be a valid URL path (ie: '/lidarr')");
         assert_eq!(series_settings(&settings)["tvCategory"], "/music");
-        assert!(is_library_setting("musicDirectory"));
+        assert!(
+            is_library_setting("musicDirectory"),
+            "the music directory is a library setting"
+        );
     }
 }

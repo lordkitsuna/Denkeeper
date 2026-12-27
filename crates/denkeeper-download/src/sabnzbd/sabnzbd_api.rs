@@ -453,16 +453,25 @@ mod tests {
 
     #[test]
     fn errors_are_read_as_upstream() {
-        assert!(check_for_error(r#"{"status": true}"#).is_ok());
-        assert!(matches!(
-            check_for_error(r#"{"status": false, "error": "API Key Incorrect"}"#),
-            Err(DownloadClientError::Authentication(_))
-        ));
-        assert!(matches!(
-            check_for_error("error: Missing argument"),
-            Err(DownloadClientError::Failed(message)) if message.ends_with("Missing argument")
-        ));
-        assert!(check_for_error("ok").is_ok());
+        assert!(
+            check_for_error(r#"{"status": true}"#).is_ok(),
+            "a true status is no error"
+        );
+        assert!(
+            matches!(
+                check_for_error(r#"{"status": false, "error": "API Key Incorrect"}"#),
+                Err(DownloadClientError::Authentication(_))
+            ),
+            "a wrong API key is an authentication error"
+        );
+        assert!(
+            matches!(
+                check_for_error("error: Missing argument"),
+                Err(DownloadClientError::Failed(message)) if message.ends_with("Missing argument")
+            ),
+            "a plain error line fails with its message"
+        );
+        assert!(check_for_error("ok").is_ok(), "a plain ok line is no error");
         assert!(check_for_error("éééé, not JSON").is_ok(), "no panic");
     }
 
@@ -473,7 +482,11 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(misc.date_categories, ["tv"]);
-        assert!(misc.enable_tv_sorting);
-        assert!((misc.history_retention_number - 7.0).abs() < f64::EPSILON);
+        assert!(misc.enable_tv_sorting, "a number reads as a flag");
+        assert!(
+            (misc.history_retention_number - 7.0).abs() < f64::EPSILON,
+            "a string reads as a number: {}",
+            misc.history_retention_number
+        );
     }
 }

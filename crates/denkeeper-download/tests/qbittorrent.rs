@@ -289,7 +289,9 @@ async fn a_completed_torrent_without_its_own_folder_warns() {
         item.message
             .as_deref()
             .unwrap()
-            .starts_with("Unable to Import.")
+            .starts_with("Unable to Import."),
+        "a flat completed torrent warns that it cannot be imported: {:?}",
+        item.message
     );
     // qBittorrent 5's root path wins.
     let mut wrapped = torrent("uploading");
@@ -311,7 +313,10 @@ async fn a_finished_torrent_past_its_ratio_can_be_removed() {
     let mut seeding = done.clone();
     seeding["state"] = json!("uploading");
     setup.with(|fake| fake.torrents = vec![done]);
-    assert!(setup.client().items().await.unwrap()[0].can_be_removed);
+    assert!(
+        setup.client().items().await.unwrap()[0].can_be_removed,
+        "a finished torrent past its ratio limit can be removed"
+    );
     setup.with(|fake| fake.torrents = vec![seeding]);
     assert!(
         !setup.client().items().await.unwrap()[0].can_be_removed,
@@ -326,7 +331,10 @@ async fn a_finished_torrent_past_its_ratio_can_be_removed() {
         fake.preferences["max_seeding_time_enabled"] = json!(true);
         fake.preferences["max_seeding_time"] = json!(60);
     });
-    assert!(setup.client().items().await.unwrap()[0].can_be_removed);
+    assert!(
+        setup.client().items().await.unwrap()[0].can_be_removed,
+        "a finished torrent past its seeding time can be removed"
+    );
 }
 
 #[tokio::test]
@@ -391,7 +399,10 @@ async fn older_apis_get_limits_afterwards_and_paused() {
         "uploaded as a file"
     );
     assert_eq!(added["paused"], "true");
-    assert!(!added.contains_key("ratioLimit"));
+    assert!(
+        !added.contains_key("ratioLimit"),
+        "older APIs get the ratio limit in a later call: {added:?}"
+    );
     let limits = &setup.calls("torrents/setShareLimits")[0];
     assert_eq!(
         (
@@ -444,7 +455,10 @@ async fn logins_are_cookies_renewed_when_refused() {
 async fn the_test_creates_categories_and_flags_settings() {
     let mut setup = Setup::new().await;
     setup.set("tvImportedCategory", json!("tv-done"));
-    assert!(setup.client().test().await.is_empty());
+    assert!(
+        setup.client().test().await.is_empty(),
+        "a qBittorrent with default settings passes the test"
+    );
     let categories: Vec<String> = setup
         .fake
         .lock()
@@ -454,7 +468,8 @@ async fn the_test_creates_categories_and_flags_settings() {
         .cloned()
         .collect();
     assert!(
-        categories.contains(&"tv-sonarr".to_owned()) && categories.contains(&"tv-done".to_owned())
+        categories.contains(&"tv-sonarr".to_owned()) && categories.contains(&"tv-done".to_owned()),
+        "the test creates both categories: {categories:?}"
     );
 
     setup.set("olderTvPriority", json!(1));
@@ -472,7 +487,8 @@ async fn the_test_creates_categories_and_flags_settings() {
     assert!(
         failures[0]
             .message
-            .starts_with("qBittorrent is configured to remove torrents")
+            .starts_with("qBittorrent is configured to remove torrents"),
+        "removing at the ratio limit is flagged: {failures:?}"
     );
 
     setup.set("tvCategory", json!(""));

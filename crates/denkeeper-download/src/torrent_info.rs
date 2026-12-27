@@ -273,7 +273,10 @@ mod tests {
             file_names_from_torrent(multi),
             Ok(vec!["Show/Subs/a.srt".to_owned(), "Show/b.exe".to_owned()])
         );
-        assert!(file_names_from_torrent(b"d3:fooi1ee").is_err());
+        assert!(
+            file_names_from_torrent(b"d3:fooi1ee").is_err(),
+            "a torrent without an info dictionary is refused"
+        );
     }
 
     #[test]

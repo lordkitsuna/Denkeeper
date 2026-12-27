@@ -526,7 +526,10 @@ mod tests {
     fn versions_compare_as_numbers() {
         assert_eq!(parse_api_version("2.11.2"), (2, 11, 2));
         assert_eq!(parse_api_version("2.9"), (2, 9, 0));
-        assert!(parse_api_version("2.11.0") > parse_api_version("2.9.2"));
+        assert!(
+            parse_api_version("2.11.0") > parse_api_version("2.9.2"),
+            "minor versions compare as numbers, not text"
+        );
     }
 
     #[test]

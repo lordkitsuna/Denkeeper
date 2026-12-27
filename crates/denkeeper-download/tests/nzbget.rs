@@ -225,7 +225,10 @@ async fn removal_finds_the_drone_id() {
 #[tokio::test]
 async fn the_test_checks_version_category_and_history() {
     let mut setup = Setup::new().await;
-    assert!(setup.client().test().await.is_empty());
+    assert!(
+        setup.client().test().await.is_empty(),
+        "a healthy NZBGet passes the test"
+    );
     setup.with(|fake| fake.require_auth = true);
     assert_eq!(
         setup.client().test().await[0].message,
