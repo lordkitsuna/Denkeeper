@@ -842,7 +842,8 @@ file updates its line here. Decision numbers (`D186`) point into
     revision, JSON rebuilt from `qualities`, migration 23; older rows
     packed per series and year in `history_archive`, migration 24, read
     together with recent ones; filtered and sorted pages scan both, D203;
-    rewrites lock the series first, migration 136, D206); `src/blocklist/`: blocklist rows
+    rewrites lock the series first, migration 136, D206; open grabs stay,
+    migration 137, D207); `src/blocklist/`: blocklist rows
     (`blocklist_entry.rs`);
     `src/profiles/`: quality definition, profile (with format scores),
     custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45), exclusions (D46) and what

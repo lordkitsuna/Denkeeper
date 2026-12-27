@@ -7244,8 +7244,8 @@ The audit's medium findings (D204):
   (declared ones too, D14), movie, or artist and albums, with the grab's
   time, indexer and version link (D186), as upstream's `TrackDownload`.
   Ambiguity comes from the title only when it names the same series.
-  Grabs already archived aren't restored; the finished state is since
-  D206.
+  Grabs archived before migration 137 aren't restored (open grabs stay
+  out of the archive since D207); the finished state is since D206.
 
 ## D206. Data safety audit, third round (2026-12-27)
 
@@ -7312,3 +7312,40 @@ The audit's last findings (D204, D205):
 - **A restore's config file** is put in place while no settings save
   runs.
 
+
+## D207. The audit's open items (2026-12-27)
+
+What D204-D206 left open:
+- **Movie custom formats' languages**: a Language condition of a movie
+  format is checked against Radarr's languages (D126, with Any) and
+  `/api/v3/customformat/schema` offers them, ordered as Radarr's
+  `LanguageFieldConverter`; the shows' keep Sonarr's, music has none.
+  Matching already compared Radarr ids. Sonarr's ids are a subset of
+  Radarr's, so every stored format still loads (reads re-validate); a
+  condition picked by its Sonarr name now shows the Radarr language it
+  always matched (45 is Telugu, not Macedonian).
+- **One restore at a time**: a process-wide restore lock is taken before
+  the config file's save lock (always that order); a poisoned one
+  refuses restores until a restart. The last restore still wins. Each
+  upload gets its own file in the staging folder
+  (`backup.<pid>-<n>.zip.upload~`, upstream a fixed name), removed after
+  staging; one cut short goes at the next start.
+- **A restore cut short** (D206's staging): before each restore and at
+  start, a set-aside `denkeeper.dump.earlier~` is put back while any
+  partial file of the restore is left (it hadn't finished) and removed
+  otherwise (it had: the last restore wins); `*.partial~` leftovers go.
+  A failing commit puts the earlier dump back before removing its
+  partials. Dry run (D178) leaves the staging folder alone at start.
+- **Open grabs stay out of the archive** (migration 137): the archive
+  move keeps a grab with a download id that no later (by date, id)
+  import, failure or ignore of that id follows, so a client deleted just
+  before ArchiveHistory leaves the rebuild (D205) its grabs. Any outcome
+  closes a show download (a partly imported one is archived with its
+  imports). A tracked download's outcomes stay with its grabs, or once
+  untracked its grab would read as open for good. Rows archived earlier
+  stay archived; a grab nothing followed stays in recent history; a grab
+  older than the cutoff whose outcome is newer is still archived alone.
+  Movie and music history have no archive.
+- **The test folder** `denkeeper-restore` left in the server crate: no
+  test at this point stages outside the test hook (it came from earlier
+  runs); a unit test fails while the folder exists.

@@ -63,6 +63,12 @@ cargo test -p denkeeper-metadata --features db-tests --test refresh --locked
 `/usr/lib/postgresql/19/bin`, since `PATH`'s may be an older major
 version), and is skipped without them.
 
+A test that restores or uploads a backup through the server calls
+`backup_restore::use_staging_folder` first, with one temporary folder
+per test binary (the hook is set once). Without it the restore stages in
+the crate's folder, and `no_test_stages_in_the_crate_directory` fails on
+the next run.
+
 No test calls a real outside service. `tests/support` folders hold fakes:
 TMDB, XEM and MusicBrainz (denkeeper-metadata), Transmission and the
 other download clients (denkeeper-download), Newznab/Torznab

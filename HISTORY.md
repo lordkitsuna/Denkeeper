@@ -3747,3 +3747,11 @@ An audit checked that settings and functions do what they say and are called whe
 - Files: extras and metadata never renamed over another file; script renames recycle the replaced file; folders merged into the recycle bin never overwrite it; empty artist folders removed folder by folder; a file outside its root recycled under its folder's name; a version deleted before its files.
 - Downloads: never removed from the client before it finished; a poll doesn't undo a queue action; "grab now" under the held releases' lock; a version-held grab refused before sending; grab fetch failures put the indexer in back-off; a rebuilt download takes its history's state; a music root folder's tag counts as in use.
 - Written by seven worktree agents without builds, merged and tested once; 1,743 tests. Against the old code the new tests of six binaries fail, and the archive test fails without its migration; the other three binaries' tests need this round's functions.
+
+## 2026-12-27: The data safety audit's open items (D207)
+
+- Movie custom formats' Language conditions take Radarr's languages, checked and offered in the v3 schema; stored formats still load.
+- Restores run one at a time, each upload in its own file; a restore cut short is undone or finished before the next one and at start.
+- The history archive keeps open grabs and a tracked download's outcomes (migration 137), so a lost download can be rebuilt.
+- A unit test fails while a test has left a staging folder in the server crate.
+- Three worktree agents without builds, merged and tested once.

@@ -27,7 +27,9 @@ year into one jsonb array, which PostgreSQL compresses (lz4) once it
 passes about 2 kB, with no per-row indexes. The daily `ArchiveHistory`
 command moves rows (`history_archive_move`); grabs of downloads still
 tracked stay in the table, since the queue, imports and failed-download
-handling look them up. Totals per event type include archived rows;
+handling look them up; since migration 137 (D207) so do their imports,
+failures and ignores, and every open grab (no later outcome for its
+download id), which a lost download is rebuilt from. Totals per event type include archived rows;
 deleting an episode or series deletes its archived events too.
 
 Readers return the same rows as before archiving (a db-test compares
