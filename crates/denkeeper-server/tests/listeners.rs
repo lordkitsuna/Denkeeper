@@ -85,14 +85,18 @@ async fn ping_over_socket_and_tcp_then_clean_shutdown() {
     assert_eq!(status, 200);
     assert!(
         head.to_ascii_lowercase()
-            .contains("content-type: application/json")
+            .contains("content-type: application/json"),
+        "the socket answers the ping as JSON: {head}"
     );
     assert!(body.ends_with(r#"{"status":"OK"}"#), "body was {body:?}");
 
     let RawResponse { status, body, .. } =
         request(TcpStream::connect(tcp).await.unwrap(), "GET", "/ping").await;
     assert_eq!(status, 200);
-    assert!(body.ends_with(r#"{"status":"OK"}"#));
+    assert!(
+        body.ends_with(r#"{"status":"OK"}"#),
+        "the TCP listener answers the ping: {body:?}"
+    );
 
     let RawResponse { status, body, .. } =
         request(TcpStream::connect(tcp).await.unwrap(), "HEAD", "/ping").await;
@@ -138,7 +142,10 @@ async fn socket_only_with_url_base() {
     let RawResponse { status, head, .. } =
         request(UnixStream::connect(&socket).await.unwrap(), "GET", "/ping").await;
     assert_eq!(status, 307);
-    assert!(head.to_ascii_lowercase().contains("location: /sonarr/ping"));
+    assert!(
+        head.to_ascii_lowercase().contains("location: /sonarr/ping"),
+        "a path outside the URL base redirects under it: {head}"
+    );
 
     stop.send(()).unwrap();
     serving.await.unwrap().unwrap();
@@ -153,7 +160,10 @@ async fn failed_bind_leaves_no_socket_behind() {
     let port = taken.local_addr().unwrap().to_string();
     let config = config(Some(&socket), Some(&port), "");
 
-    assert!(Server::bind(&config.server, state()).await.is_err());
+    assert!(
+        Server::bind(&config.server, state()).await.is_err(),
+        "a listener that cannot bind fails the whole bind"
+    );
     assert!(
         !socket.exists(),
         "a failed start must not leave the socket file"

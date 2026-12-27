@@ -337,11 +337,15 @@ async fn the_lowest_layers_refuse_writes(pool: PgPool) {
         denkeeper_server::import::recycle_bin::recycle_file("", &source, "").is_err(),
         "not deleted"
     );
-    assert!(source.is_file());
+    assert!(
+        source.is_file(),
+        "the refused recycle leaves the file in place"
+    );
     // Writable by its permissions, without a probe file.
-    assert!(denkeeper_server::disk::folder_writable(
-        disk.path().to_str().unwrap()
-    ));
+    assert!(
+        denkeeper_server::disk::folder_writable(disk.path().to_str().unwrap()),
+        "a folder writable by its permissions counts as writable in dry run mode"
+    );
     assert_eq!(std::fs::read_dir(disk.path()).unwrap().count(), 1);
     assert!(planned(&pool).await.is_empty(), "nothing above planned it");
 }
@@ -420,11 +424,17 @@ async fn every_page_says_so_and_the_page_lists_the_plans(pool: PgPool) {
 async fn a_staged_restore_waits_for_dry_run_to_end(pool: PgPool) {
     use denkeeper_server::backup_restore::restore_waits;
     denkeeper_db::host_settings::api_key(&pool).await.unwrap();
-    assert!(!restore_waits(&pool).await);
+    assert!(
+        !restore_waits(&pool).await,
+        "a staged restore runs while dry run mode is off"
+    );
     denkeeper_db::host_settings::set_dry_run(&pool, true)
         .await
         .unwrap();
-    assert!(restore_waits(&pool).await);
+    assert!(
+        restore_waits(&pool).await,
+        "a staged restore waits while dry run mode is on"
+    );
     sqlx::query("ALTER TABLE host_settings DROP COLUMN dry_run")
         .execute(&pool)
         .await

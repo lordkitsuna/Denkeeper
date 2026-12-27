@@ -29,8 +29,12 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
     let dry = run_lidarr_import(&pool, None, &path, "sqlite3", true)
         .await
         .unwrap();
-    assert!(dry.log.is_none());
-    assert!(dry.text().ends_with("Dry run: nothing was written."));
+    assert!(dry.log.is_none(), "a dry run writes no import log");
+    assert!(
+        dry.text().ends_with("Dry run: nothing was written."),
+        "a dry run says it wrote nothing: {}",
+        dry.text()
+    );
     assert_eq!(music::music_quality_profiles(&pool).await.unwrap(), before);
 
     let report = run_lidarr_import(&pool, None, &path, "sqlite3", false)
@@ -49,7 +53,10 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
         .find(|profile| profile.name == "Lossless")
         .unwrap();
     assert_eq!(lossless.cutoff, 1000);
-    assert!(lossless.upgrade_allowed);
+    assert!(
+        lossless.upgrade_allowed,
+        "the Lossless profile keeps its upgrades allowed"
+    );
     let formats = denkeeper_db::profiles::formats_in(&pool, Library::Music)
         .await
         .unwrap();
@@ -57,7 +64,14 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
         .iter()
         .find(|format| format.name == "FLAC release")
         .unwrap();
-    assert!(!formats.iter().any(|format| format.name == "Broken"));
+    assert!(
+        !formats.iter().any(|format| format.name == "Broken"),
+        "the Broken format is not imported: {:?}",
+        formats
+            .iter()
+            .map(|format| &format.name)
+            .collect::<Vec<_>>()
+    );
     assert_eq!(
         lossless.format_items,
         [(flac.id, 10)],
@@ -78,7 +92,9 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
     assert!(
         report
             .text()
-            .contains("Music quality profile Lossless: 35 qualities it didn't list added")
+            .contains("Music quality profile Lossless: 35 qualities it didn't list added"),
+        "the report lists the qualities added to Lossless: {}",
+        report.text()
     );
 
     let metadata = music::music_metadata_profiles(&pool).await.unwrap();
@@ -98,7 +114,8 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
     assert!(
         !metadata
             .iter()
-            .any(|profile| profile.name == "Nothing official")
+            .any(|profile| profile.name == "Nothing official"),
+        "the Nothing official metadata profile is not imported"
     );
     assert_eq!(
         metadata
@@ -181,7 +198,10 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
     );
 
     let naming = music::music_naming_config(&pool).await.unwrap();
-    assert!(naming.rename_tracks);
+    assert!(
+        naming.rename_tracks,
+        "the naming settings keep track renaming on"
+    );
     assert_eq!(naming.standard_track_format, "{track:00} {Track Title}");
 
     // Again: everything is there, nothing is added twice.
@@ -306,7 +326,10 @@ async fn lidarrs_artists_come_with_their_albums_and_files(pool: PgPool) {
         "{}",
         without.text()
     );
-    assert!(music::artist_views(&pool, None).await.unwrap().is_empty());
+    assert!(
+        music::artist_views(&pool, None).await.unwrap().is_empty(),
+        "without MusicBrainz no artist is added"
+    );
 
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -658,7 +681,10 @@ async fn lidarrs_providers_come_into_the_music(pool: PgPool) {
         .iter()
         .find(|row| row.definition.implementation == "XbmcMetadata")
         .unwrap();
-    assert!(kodi.definition.enable);
+    assert!(
+        kodi.definition.enable,
+        "the Kodi metadata consumer comes enabled"
+    );
     assert_eq!(kodi.definition.settings["artistMetadata"], true);
     assert_eq!(kodi.definition.settings["albumMetadata"], false);
 
@@ -668,7 +694,10 @@ async fn lidarrs_providers_come_into_the_music(pool: PgPool) {
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].name, "Loud albums");
     assert_eq!(rules[0].tags, [loud]);
-    assert!(rules[0].remove_tags_automatically);
+    assert!(
+        rules[0].remove_tags_automatically,
+        "the Loud albums rule keeps removing its tags automatically"
+    );
     assert_eq!(rules[0].specifications[0]["fields"]["value"], loud);
     assert_eq!(rules[0].specifications[1]["fields"]["value"], albums_only);
 
@@ -730,7 +759,8 @@ async fn the_lidarr_import_command_reports_as_its_message(pool: PgPool) {
         music::music_release_profiles(&pool)
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "a dry run adds no release profile"
     );
     let missing = registry
         .new_command(
@@ -823,7 +853,10 @@ async fn the_lidarr_import_command_leaves_its_artists_to_the_background(pool: Pg
             .contains("1 artists to add from MusicBrainz: they're being added in the background"),
         "{message}"
     );
-    assert!(music::artist_views(&pool, None).await.unwrap().is_empty());
+    assert!(
+        music::artist_views(&pool, None).await.unwrap().is_empty(),
+        "the artists are added in the background, not by the command"
+    );
     let run = denkeeper_db::imports::run_of_command(&pool, import_id)
         .await
         .unwrap()

@@ -265,7 +265,7 @@ async fn radarrs_settings_come_over_and_a_second_run_changes_nothing(pool: PgPoo
     let dry = run_radarr_import(&pool, None, &path, "sqlite3", true)
         .await
         .unwrap();
-    assert!(dry.log.is_none());
+    assert!(dry.log.is_none(), "a dry run writes no import log");
     assert!(
         denkeeper_db::library::movie_root_folders(&pool)
             .await
@@ -594,7 +594,10 @@ async fn providers_come_into_the_movies_library_linked_with_the_shows(pool: PgPo
         .into_iter()
         .find(|row| row.definition.implementation == "XbmcMetadata")
         .unwrap();
-    assert!(kodi.definition.enable);
+    assert!(
+        kodi.definition.enable,
+        "the Kodi metadata consumer comes enabled"
+    );
     assert_eq!(
         (
             kodi.definition.settings["useMovieNfo"].as_bool(),
@@ -735,7 +738,8 @@ async fn a_page_import_stages_movies_then_collections(pool: PgPool) {
         movies::movie_by_tmdb_id(&pool, 910_001)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "the movie is staged for the background, not added by the import"
     );
 
     let clients = LibraryClients {

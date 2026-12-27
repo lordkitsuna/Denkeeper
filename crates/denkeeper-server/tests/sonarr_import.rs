@@ -45,12 +45,16 @@ async fn the_dry_run_finds_series_on_tmdb_and_writes_nothing(pool: PgPool) {
     assert!(
         plan.series
             .iter()
-            .all(|series| series.item.action == Action::Create)
+            .all(|series| series.item.action == Action::Create),
+        "a fresh library creates every series"
     );
     // A fresh Denkeeper has upstream's quality definitions (titles as
     // Sonarr's here: nothing to rename) and default profiles: Sonarr's
     // same-named profile replaces the default.
-    assert!(plan.quality_definitions.is_empty());
+    assert!(
+        plan.quality_definitions.is_empty(),
+        "no quality definition needs renaming"
+    );
     assert_eq!(plan.quality_profiles[0].action, Action::Update);
     let seen = fake.seen();
     assert_eq!(
@@ -337,7 +341,8 @@ async fn series_come_over_with_monitoring_and_files(pool: PgPool) {
     assert!(
         plan.series
             .iter()
-            .all(|series| series.item.action == Action::Skip)
+            .all(|series| series.item.action == Action::Skip),
+        "a second import skips the series already there"
     );
     let ids = apply_settings(&pool, &data, &plan, &mut again)
         .await
@@ -438,7 +443,10 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
         "\"first\" is option 1"
     );
     assert_eq!(transmission.settings["password"], "not-a-real-password");
-    assert!(transmission.remove_completed_downloads && !transmission.remove_failed_downloads);
+    assert!(
+        transmission.remove_completed_downloads && !transmission.remove_failed_downloads,
+        "the client removes completed downloads but not failed ones"
+    );
 
     let indexers = denkeeper_db::indexers::indexers(&pool, denkeeper_profiles::Library::Series)
         .await
@@ -455,7 +463,10 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
         "Sonarr's client 1 is ours"
     );
     assert_eq!(anime.tags, [ids.tags[&1]]);
-    assert!(!anime.enable_automatic_search);
+    assert!(
+        !anime.enable_automatic_search,
+        "the anime indexer keeps automatic search off"
+    );
     assert_eq!(anime.priority, 10);
 
     // Delay profiles: Sonarr's default updates ours, a tagged one is added
@@ -503,7 +514,10 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
         discord.events,
         ["Grab", "Download", "Upgrade", "HealthIssue"]
     );
-    assert!(!discord.include_health_warnings);
+    assert!(
+        !discord.include_health_warnings,
+        "the Discord connection keeps health warnings off"
+    );
     assert_eq!(discord.tags, [ids.tags[&2]]);
     assert_eq!(discord.settings["grabFields"], json!([0, 1, 2]));
     assert_eq!(
@@ -534,15 +548,21 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
     assert_eq!(hd.ignored, ["CAM"]);
     assert_eq!(hd.tags, [ids.tags[&2]]);
     assert_eq!(hd.indexer_ids, [indexers[1].id]);
-    assert!(hd.enabled);
+    assert!(hd.enabled, "the HD only release profile stays enabled");
     let gone = &releases[1];
-    assert!(!gone.enabled && gone.indexer_ids.is_empty());
+    assert!(
+        !gone.enabled && gone.indexer_ids.is_empty(),
+        "the release profile of a gone indexer comes disabled and unlinked"
+    );
 
     // Naming settings (D42): Sonarr's replace ours.
     let naming = denkeeper_db::naming_settings::naming_config(&pool)
         .await
         .unwrap();
-    assert!(naming.rename_episodes);
+    assert!(
+        naming.rename_episodes,
+        "Sonarr's naming settings turn episode renaming on"
+    );
     assert_eq!(
         naming.standard_episode_format,
         "{Series.Title}.S{season:00}E{episode:00}.{Episode.Title}"
@@ -579,7 +599,10 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
         ),
         ("pilot", "anime", "none")
     );
-    assert!(list.enable_automatic_add && !list.search_for_missing_episodes);
+    assert!(
+        list.enable_automatic_add && !list.search_for_missing_episodes,
+        "the list adds automatically and does not search for missing episodes"
+    );
     assert_eq!(list.tags, [ids.tags[&2]]);
 
     // Import list exclusions (D46): by TVDB id, once.
@@ -805,7 +828,8 @@ async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
     assert!(
         denkeeper_db::imports::library_queued(&pool, run_id)
             .await
-            .unwrap()
+            .unwrap(),
+        "the library job is marked queued for the run"
     );
     // A second import waits; a dry run doesn't add, so it may go on.
     let refused = library_job::refuse_while_adding(&pool, "sonarr")
@@ -878,7 +902,8 @@ async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
         run_library(&pool, &clients, run_id)
             .await
             .unwrap()
-            .contains("has finished already")
+            .contains("has finished already"),
+        "running a finished job again says it has finished"
     );
     library_job::refuse_while_adding(&pool, "sonarr")
         .await
@@ -929,7 +954,7 @@ async fn another_programs_database_is_refused(pool: PgPool) {
         .arg("CREATE TABLE Notes (Id INTEGER);")
         .status()
         .unwrap();
-    assert!(made.success());
+    assert!(made.success(), "sqlite3 makes the other database");
     let error = dry_run(&pool, None, &other, "sqlite3").await.unwrap_err();
     assert!(
         error
