@@ -13,7 +13,9 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use denkeeper_api::{EpisodeFileListResource, EpisodeFileRequest, EpisodeFileResource};
+use denkeeper_api::{
+    EpisodeFileListResource, EpisodeFileRequest, EpisodeFileResource, ValidationFailure,
+};
 use denkeeper_db::history::NewHistory;
 use denkeeper_db::library::{self, EpisodeFileEdit, EpisodeFileRow, SeriesView, StoredFile};
 use denkeeper_db::profiles;
@@ -198,6 +200,48 @@ const RELEASE_TYPES: [&str; 5] = [
     "multiSeasonPack",
 ];
 
+/// A sent `QualityModel` (`{quality: {id}, revision}`) as stored: the
+/// known quality's whole model. Anything else (an unknown id, a bare
+/// `Quality`) is refused rather than stored unreadable: upstream's
+/// `Quality.FindById` throws for an unknown id, and a stored quality that
+/// maps to none reads as no file to the judges.
+fn quality_of(sent: &Value) -> Result<Value, ApiError> {
+    match file_quality(sent).filter(|_| sent["quality"].is_object()) {
+        Some(model) => Ok(json!(model)),
+        None => Err(ApiError::Validation(vec![ValidationFailure::rule(
+            "Quality",
+            "PredicateValidator",
+            "'Quality' must be a known quality.".to_owned(),
+            sent.clone(),
+        )])),
+    }
+}
+
+/// Sent languages (`[{id, name}]`) as stored, nulls and upstream's
+/// `Language.Original` left out; an unknown id is refused, as upstream's
+/// `Language.FindById` would.
+fn languages_of(sent: &[Value]) -> Result<Value, ApiError> {
+    let mut languages = Vec::with_capacity(sent.len());
+    for value in sent.iter().filter(|value| !value.is_null()) {
+        let language = value["id"]
+            .as_i64()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(Language::by_id)
+            .ok_or_else(|| {
+                ApiError::Validation(vec![ValidationFailure::rule(
+                    "Languages",
+                    "PredicateValidator",
+                    "'Languages' must be known languages.".to_owned(),
+                    value.clone(),
+                )])
+            })?;
+        if language != Language::ORIGINAL {
+            languages.push(json!(language));
+        }
+    }
+    Ok(Value::Array(languages))
+}
+
 /// Upstream's rules: a scene name only when it is one
 /// (`SceneChecker.IsSceneTitle`); the `Original` language never stored.
 /// `bulk` allows what only the bulk `PUT` changes (languages, flags,
@@ -215,20 +259,17 @@ fn edit_of(request: &EpisodeFileRequest, bulk: bool) -> Result<EpisodeFileEdit, 
     };
     let languages = request
         .languages
-        .as_ref()
+        .as_deref()
         .filter(|_| bulk)
-        .map(|languages| {
-            Value::Array(
-                languages
-                    .iter()
-                    // Upstream's `Language.Original` is id -2.
-                    .filter(|language| !language.is_null() && language["id"] != json!(-2))
-                    .cloned()
-                    .collect(),
-            )
-        });
+        .map(languages_of)
+        .transpose()?;
     Ok(EpisodeFileEdit {
-        quality: request.quality.clone().filter(|quality| !quality.is_null()),
+        quality: request
+            .quality
+            .as_ref()
+            .filter(|quality| !quality.is_null())
+            .map(quality_of)
+            .transpose()?,
         scene_name: request
             .scene_name
             .clone()

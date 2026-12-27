@@ -10796,6 +10796,94 @@ async fn episode_files_are_listed_edited_and_deleted(pool: PgPool) {
     assert_eq!(none_left.status, StatusCode::NO_CONTENT);
 }
 
+/// A file's quality and languages are checked before they are stored: an
+/// unknown quality id, a bare `Quality` or an unknown language is refused
+/// and the file keeps what it had (a stored quality that maps to none
+/// would read as no file to the judges); a valid quality is stored whole.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn episode_file_edits_refuse_unknown_qualities_and_languages(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let path = format!("/api/v5/episodefile/{}", show.file);
+    let before = send(&app, "GET", &path, None).await;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.body);
+
+    for quality in [
+        json!({"quality": {"id": 9999}}),
+        json!({"id": 4, "name": "HDTV-720p", "source": "television", "resolution": 720}),
+    ] {
+        let mut edit = before.body.clone();
+        edit["quality"] = quality.clone();
+        let refused = send(&app, "PUT", &path, Some(edit)).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{quality}: {}",
+            refused.body
+        );
+        assert_eq!(
+            refused.body[0]["propertyName"], "Quality",
+            "{}",
+            refused.body
+        );
+    }
+    let bulk_quality = send(
+        &app,
+        "PUT",
+        "/api/v5/episodefile/bulk",
+        Some(json!([{"id": show.file, "quality": {"quality": {"id": 9999}}}])),
+    )
+    .await;
+    assert_eq!(
+        bulk_quality.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        bulk_quality.body
+    );
+    let bulk_language = send(
+        &app,
+        "PUT",
+        "/api/v5/episodefile/bulk",
+        Some(json!([{"id": show.file, "languages": [{"id": 9999, "name": "Klingon"}]}])),
+    )
+    .await;
+    assert_eq!(
+        bulk_language.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        bulk_language.body
+    );
+    assert_eq!(
+        bulk_language.body[0]["propertyName"], "Languages",
+        "{}",
+        bulk_language.body
+    );
+    let unchanged = send(&app, "GET", &path, None).await;
+    assert_eq!(
+        unchanged.body, before.body,
+        "the refused edits stored nothing"
+    );
+
+    // A valid quality sent with only its id is stored as the whole model.
+    let mut edit = before.body.clone();
+    edit["quality"] = json!({"quality": {"id": 4}, "revision": {"version": 2}});
+    let saved = send(&app, "PUT", &path, Some(edit)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v5/episodefile/{id}", saved.status, &saved.body);
+    let whole = json!({
+        "quality": {"id": 4, "name": "HDTV-720p", "source": "television", "resolution": 720},
+        "revision": {"version": 2, "real": 0, "isRepack": false}
+    });
+    assert_eq!(saved.body["quality"], whole, "{}", saved.body);
+    let stored: Value = sqlx::query_scalar("SELECT quality FROM episode_files WHERE id = $1")
+        .bind(show.file)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, whole, "the stored quality is the whole model");
+}
+
 /// D52: `/api/v5/series/editor` edits and deletes series in bulk.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_are_edited_and_deleted_in_bulk(pool: PgPool) {
