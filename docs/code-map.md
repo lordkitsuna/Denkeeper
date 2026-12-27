@@ -602,7 +602,9 @@ file updates its line here. Decision numbers (`D186`) point into
   - The test binaries build their app with `denkeeper-test-support`'s
     `TestApp` (none writes an `AppState` itself), send API and page
     requests with its `http` and `page` modules (`dry_run.rs` keeps its
-    own: Unix-socket requests to both), and use `denkeeper-fakes`' fakes.
+    own: Unix-socket requests to both), take shared fixtures from its
+    `fixtures` (each keeps the shows, movies and artists it serves), and
+    use `denkeeper-fakes`' fakes.
 - `crates/denkeeper-api/`: API v5 resources and JSON rules.
   - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`);
     `openapi/radarr-v3.json`: Radarr's (D101); `openapi/lidarr-v1.json`:
@@ -838,7 +840,10 @@ file updates its line here. Decision numbers (`D186`) point into
   (`Spec`: a vendored OpenAPI spec prepared once per binary, each
   response's validator compiled once, D208; `Statuses` for Lidarr's
   201/202 fallback to 200; `to_json_schema`). Each API suite keeps its
-  own `static SPEC` with its spec and patches.
+  own `static SPEC` with its spec and patches; `src/fixtures.rs` (the
+  made-up ids `SHOW`, `MOVIE`, `ARTIST`; `tmdb_client` of the fake;
+  `command`, a command as the worker hands it out; `tagged_flac` with
+  `FlacTags`, a minimal tagged FLAC file).
 - `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
     `connect_then` runs a step before the migrations).

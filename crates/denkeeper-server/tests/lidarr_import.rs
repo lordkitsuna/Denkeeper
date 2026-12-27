@@ -13,10 +13,9 @@ use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_profiles::Library;
 use denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import;
 use denkeeper_server::lidarr_import::test_fixture::{LIBRARY_ROWS, PROVIDER_ROWS, lidarr_database};
+use denkeeper_test_support::fixtures::ARTIST;
 use serde_json::json;
 use sqlx::PgPool;
-
-const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
 
 /// Lidarr's settings land in the music library; a second run changes
 /// nothing; a dry run writes nothing.

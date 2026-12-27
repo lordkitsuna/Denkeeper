@@ -20,6 +20,7 @@ use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
+use denkeeper_test_support::fixtures::{self, ARTIST, FlacTags, command};
 use denkeeper_test_support::http::send;
 use denkeeper_test_support::spec::{Spec, Statuses};
 use serde_json::{Value, json};
@@ -1366,9 +1367,6 @@ async fn music_root_folders_carry_lidarrs_settings(pool: PgPool) {
     assert_eq!(removed.status, StatusCode::OK);
 }
 
-/// A made-up artist; nothing here is real MusicBrainz data.
-const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
-
 fn serve_artist(fake: &FakeMusicBrainz) {
     fake.serve(
         &format!("/artist/{ARTIST}?inc=aliases+genres+ratings+url-rels"),
@@ -1401,34 +1399,6 @@ fn serve_artist(fake: &FakeMusicBrainz) {
                         "length": 1000, "recording": {"id": format!("{release}-r2")}}
                    ]}]}]}),
         );
-    }
-}
-
-fn command(name: &str, body: Value) -> denkeeper_db::commands::Command {
-    use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
-    Command {
-        id: 1,
-        name: name.to_owned(),
-        body,
-        priority: Priority::Normal,
-        trigger: Trigger::Manual,
-        status: Status::Started,
-        result: CommandResult::Unknown,
-        message: None,
-        exception: None,
-        requires_disk_access: false,
-        is_exclusive: false,
-        is_long_running: true,
-        send_updates_to_client: true,
-        update_scheduled_task: false,
-        client_user_agent: None,
-        queued_at: chrono::Utc::now(),
-        started_at: None,
-        ended_at: None,
-        state_changed_at: chrono::Utc::now(),
-        attempts: 1,
-        max_attempts: 1,
-        suppress_messages: false,
     }
 }
 
@@ -1971,8 +1941,6 @@ async fn delivered(pool: &PgPool, receiver: &FakeReceiver) -> Vec<Value> {
         .collect()
 }
 
-/// A FLAC file of one second (44.1 kHz, 16 bits, stereo: the marker and
-/// a STREAMINFO block, no frames) with Vorbis comments.
 /// A WAV of three seconds' tone without tags: 16-bit mono, its pitch by
 /// `track`.
 fn untagged_wav(path: &std::path::Path, track: u32) {
@@ -2032,28 +2000,23 @@ async fn fake_acoustid(
     (client, bodies)
 }
 
+/// A FLAC file of one second with Vorbis comments: `artist` as the
+/// album artist too, disc 1, recorded in 2001.
 fn tagged_flac(path: &std::path::Path, artist: &str, album: &str, title: &str, track: u32) {
-    use lofty::config::WriteOptions;
-    use lofty::prelude::{Accessor, ItemKey, TagExt};
-    use lofty::tag::{Tag, TagType};
-    let mut bytes = b"fLaC".to_vec();
-    bytes.extend([0x80, 0, 0, 34]);
-    bytes.extend(4096u16.to_be_bytes());
-    bytes.extend(4096u16.to_be_bytes());
-    bytes.extend([0; 6]);
-    let packed: u64 = (44_100 << 44) | (1 << 41) | (15 << 36) | 44_100;
-    bytes.extend(packed.to_be_bytes());
-    bytes.extend([0; 16]);
-    std::fs::write(path, bytes).unwrap();
-    let mut tag = Tag::new(TagType::VorbisComments);
-    tag.set_title(title.to_owned());
-    tag.set_artist(artist.to_owned());
-    tag.insert_text(ItemKey::AlbumArtist, artist.to_owned());
-    tag.set_album(album.to_owned());
-    tag.set_track(track);
-    tag.set_disk(1);
-    tag.insert_text(ItemKey::RecordingDate, "2001".to_owned());
-    tag.save_to_path(path, WriteOptions::default()).unwrap();
+    fixtures::tagged_flac(
+        path,
+        Duration::from_secs(1),
+        &FlacTags {
+            title: Some(title),
+            artist: Some(artist),
+            album_artist: Some(artist),
+            album: Some(album),
+            track: Some(track),
+            disc: Some(1),
+            date: Some("2001"),
+            release_id: None,
+        },
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

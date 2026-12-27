@@ -5,27 +5,13 @@
 // helper functions.
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
-
-use denkeeper_db::Secret;
 use denkeeper_fakes::tmdb::FakeTmdb;
-use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::sonarr_import::dry_run::dry_run;
 use denkeeper_server::sonarr_import::test_fixture::sonarr_database;
 use denkeeper_server::upstream_import::plan_item::Action;
+use denkeeper_test_support::fixtures::tmdb_client;
 use serde_json::json;
 use sqlx::PgPool;
-
-fn tmdb_client(fake: &FakeTmdb) -> TmdbClient {
-    TmdbClient::with_base_url(
-        Secret::new("test-key".to_owned()),
-        fake.base_url.clone(),
-        Duration::ZERO,
-    )
-    .unwrap()
-    // Covers come from the fake too: no test calls TMDB.
-    .with_image_base(format!("{}/t/p", fake.base_url))
-}
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_dry_run_finds_series_on_tmdb_and_writes_nothing(pool: PgPool) {
@@ -737,8 +723,6 @@ async fn a_stale_tmdb_id_is_found_again_by_tvdb_id(pool: PgPool) {
 /// library, and the next start queues an unfinished one again.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
-    use std::sync::Arc;
-
     use denkeeper_server::import_job::import_progress::ImportProgress;
     use denkeeper_server::import_job::library_job::{
         self, LibraryClients, after_import, run_library,
@@ -750,7 +734,7 @@ async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
     };
     let fake = FakeTmdb::start().await;
     serve_series(&fake);
-    let tmdb = Arc::new(tmdb_client(&fake));
+    let tmdb = tmdb_client(&fake);
     let progress = ImportProgress::start(&pool, "sonarr", false, None, path.to_str().unwrap())
         .await
         .unwrap();

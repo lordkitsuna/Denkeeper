@@ -13,13 +13,13 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{self, Body};
 use axum::http::{Request, StatusCode};
-use denkeeper_db::Secret;
 use denkeeper_db::movies::MovieHistoryEvent;
 use denkeeper_fakes::indexer::FakeIndexer;
 use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
+use denkeeper_test_support::fixtures::{self, MOVIE, tmdb_client};
 use denkeeper_test_support::http::send;
 use denkeeper_test_support::spec::{Spec, Statuses};
 use serde_json::{Value, json};
@@ -292,22 +292,6 @@ fn app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
         .with_tmdb(tmdb)
         .router()
 }
-
-fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
-    Arc::new(
-        TmdbClient::with_base_url(
-            Secret::new("test-key".to_owned()),
-            fake.base_url.clone(),
-            Duration::ZERO,
-        )
-        .unwrap()
-        // Covers come from the fake too: no test calls TMDB.
-        .with_image_base(format!("{}/t/p", fake.base_url)),
-    )
-}
-
-/// A fictional movie; nothing here is real TMDB data.
-const MOVIE: i64 = 910_001;
 
 fn movie_details() -> Value {
     json!({
@@ -9472,30 +9456,12 @@ async fn movie_connections_hear_radarrs_messages(pool: PgPool) {
     assert_eq!(shows, 0, "the shows' copy hears nothing of movies");
 }
 
+/// A command as the worker hands it to a handler, long-running and not
+/// updating a scheduled task.
 fn command(name: &str, body: Value) -> denkeeper_db::commands::Command {
-    use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
-    Command {
-        id: 1,
-        name: name.to_owned(),
-        body,
-        priority: Priority::Normal,
-        trigger: Trigger::Manual,
-        status: Status::Started,
-        result: CommandResult::Unknown,
-        message: None,
-        exception: None,
-        requires_disk_access: false,
-        is_exclusive: false,
-        is_long_running: false,
-        send_updates_to_client: true,
-        update_scheduled_task: true,
-        client_user_agent: None,
-        queued_at: chrono::Utc::now(),
-        started_at: None,
-        ended_at: None,
-        state_changed_at: chrono::Utc::now(),
-        attempts: 1,
-        max_attempts: 1,
-        suppress_messages: false,
+    denkeeper_db::commands::Command {
+        is_long_running: true,
+        update_scheduled_task: false,
+        ..fixtures::command(name, body)
     }
 }

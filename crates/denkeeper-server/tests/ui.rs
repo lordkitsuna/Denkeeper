@@ -27,6 +27,7 @@ use denkeeper_server::credentials::{self, InitialUser};
 use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::ui::ui_state::UiState;
 use denkeeper_test_support::app::TestApp;
+use denkeeper_test_support::fixtures::{self, ARTIST, FlacTags, MOVIE, SHOW, command, tmdb_client};
 use denkeeper_test_support::page::{Call, PASSWORD, REMOTE, Reply, send, sign_in};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -2002,9 +2003,6 @@ async fn the_pages_render(pool: PgPool) {
     assert!(text.contains("beforeunload") && text.contains(".form-actions"));
 }
 
-/// A fictional show; nothing here is real TMDB data.
-const SHOW: i64 = 900_001;
-
 fn serve_show(fake: &FakeTmdb) {
     fake.serve(
         &format!("/tv/{SHOW}"),
@@ -2034,19 +2032,6 @@ fn serve_show(fake: &FakeTmdb) {
         json!({"page": 1, "total_pages": 1, "results": [
             {"id": SHOW, "name": "Possible Agents", "first_air_date": "2002-06-07", "poster_path": "/poster.jpg"}]}),
     );
-}
-
-fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
-    Arc::new(
-        TmdbClient::with_base_url(
-            Secret::new("test-key".to_owned()),
-            fake.base_url.clone(),
-            Duration::ZERO,
-        )
-        .unwrap()
-        // Covers come from the fake too: no test calls TMDB.
-        .with_image_base(format!("{}/t/p", fake.base_url)),
-    )
 }
 
 async fn signed_in(
@@ -7327,9 +7312,6 @@ async fn media_management_options_save_the_movies_and_the_musics_own(pool: PgPoo
     assert_eq!(music["fileDate"], "albumReleaseDate", "refused: kept");
 }
 
-/// A fictional movie; nothing here is real TMDB data.
-const MOVIE: i64 = 910_001;
-
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPool) {
     setup(&pool).await;
@@ -8152,35 +8134,6 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert_eq!(excluded.as_array().unwrap().len(), 1, "{excluded}");
     let gone = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
-}
-
-/// A finished command, as the worker would start it.
-fn movie_command(name: &str, body: Value) -> denkeeper_db::commands::Command {
-    use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
-    Command {
-        id: 1,
-        name: name.to_owned(),
-        body,
-        priority: Priority::Normal,
-        trigger: Trigger::Manual,
-        status: Status::Started,
-        result: CommandResult::Unknown,
-        message: None,
-        exception: None,
-        requires_disk_access: false,
-        is_exclusive: false,
-        is_long_running: false,
-        send_updates_to_client: true,
-        update_scheduled_task: true,
-        client_user_agent: None,
-        queued_at: chrono::Utc::now(),
-        started_at: None,
-        ended_at: None,
-        state_changed_at: chrono::Utc::now(),
-        attempts: 1,
-        max_attempts: 1,
-        suppress_messages: false,
-    }
 }
 
 /// Movies > Discover: TMDB's trending and popular movies filtered and
@@ -9199,7 +9152,7 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     registry
         .get("ManualImport")
         .unwrap()
-        .start(movie_command("ManualImport", body))
+        .start(command("ManualImport", body))
         .await
         .unwrap();
     let details = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
@@ -9922,9 +9875,6 @@ async fn movie_delay_and_release_profiles_have_their_own_forms(pool: PgPool) {
     );
     assert_eq!(api_json(&app, "/api/v3/releaseprofile").await, json!([]));
 }
-
-/// A made-up artist; nothing here is real MusicBrainz data.
-const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) {
@@ -10875,27 +10825,20 @@ async fn music_naming_is_shown_with_examples_and_saved(pool: PgPool) {
 /// A minimal FLAC file with Vorbis comments, as the music suites write
 /// them: one second of silence, tagged for Made Up Band in 2004.
 fn tagged_flac(path: &std::path::Path, album: &str, title: &str, track: u32) {
-    use lofty::config::WriteOptions;
-    use lofty::prelude::{Accessor, ItemKey, TagExt};
-    use lofty::tag::{Tag, TagType};
-    let mut bytes = b"fLaC".to_vec();
-    bytes.extend([0x80, 0, 0, 34]);
-    bytes.extend(4096u16.to_be_bytes());
-    bytes.extend(4096u16.to_be_bytes());
-    bytes.extend([0; 6]);
-    let packed: u64 = (44_100 << 44) | (1 << 41) | (15 << 36) | 44_100;
-    bytes.extend(packed.to_be_bytes());
-    bytes.extend([0; 16]);
-    std::fs::write(path, bytes).unwrap();
-    let mut tag = Tag::new(TagType::VorbisComments);
-    tag.set_title(title.to_owned());
-    tag.set_artist("Made Up Band".to_owned());
-    tag.insert_text(ItemKey::AlbumArtist, "Made Up Band".to_owned());
-    tag.set_album(album.to_owned());
-    tag.set_track(track);
-    tag.set_disk(1);
-    tag.insert_text(ItemKey::RecordingDate, "2004".to_owned());
-    tag.save_to_path(path, WriteOptions::default()).unwrap();
+    fixtures::tagged_flac(
+        path,
+        Duration::from_secs(1),
+        &FlacTags {
+            title: Some(title),
+            artist: Some("Made Up Band"),
+            album_artist: Some("Made Up Band"),
+            album: Some(album),
+            track: Some(track),
+            disc: Some(1),
+            date: Some("2004"),
+            release_id: None,
+        },
+    );
 }
 
 /// System > Recycle Bin (D191): a series' file restored to its folder,

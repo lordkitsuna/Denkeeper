@@ -20,11 +20,9 @@ use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
 use denkeeper_server::downloads::cleanup;
 use denkeeper_server::music_library_import::add_job;
+use denkeeper_test_support::fixtures::{ARTIST, FlacTags, tagged_flac};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-/// A made-up artist; nothing here is real MusicBrainz data.
-const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
 
 /// The smallest JPEG header lofty takes for a picture, and its end.
 const FOLDER_JPEG: &[u8] = &[
@@ -36,52 +34,6 @@ fn archive_jpeg() -> Vec<u8> {
     let mut bytes = FOLDER_JPEG.to_vec();
     bytes.extend(b"archive");
     bytes
-}
-
-/// What a test FLAC file's tags say.
-#[derive(Default)]
-struct Tags<'a> {
-    title: Option<&'a str>,
-    track: Option<u32>,
-    album: Option<&'a str>,
-    artist: Option<&'a str>,
-    album_artist: Option<&'a str>,
-}
-
-/// A minimal FLAC file (the marker and a STREAMINFO block of one second
-/// at 44.1 kHz) with Vorbis comments.
-fn flac(path: &Path, tags: &Tags<'_>) {
-    use lofty::config::WriteOptions;
-    use lofty::prelude::{Accessor, ItemKey, TagExt};
-    use lofty::tag::{Tag, TagType};
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut bytes = b"fLaC".to_vec();
-    bytes.extend([0x80, 0, 0, 34]);
-    bytes.extend(4096u16.to_be_bytes());
-    bytes.extend(4096u16.to_be_bytes());
-    bytes.extend([0; 6]);
-    let packed: u64 = (44_100 << 44) | (1 << 41) | (15 << 36) | 44_100;
-    bytes.extend(packed.to_be_bytes());
-    bytes.extend([0; 16]);
-    std::fs::write(path, bytes).expect("the test file is written");
-    let mut tag = Tag::new(TagType::VorbisComments);
-    if let Some(title) = tags.title {
-        tag.set_title(title.to_owned());
-    }
-    if let Some(track) = tags.track {
-        tag.set_track(track);
-    }
-    if let Some(album) = tags.album {
-        tag.set_album(album.to_owned());
-    }
-    if let Some(artist) = tags.artist {
-        tag.set_artist(artist.to_owned());
-    }
-    if let Some(album_artist) = tags.album_artist {
-        tag.insert_text(ItemKey::AlbumArtist, album_artist.to_owned());
-    }
-    tag.save_to_path(path, WriteOptions::default())
-        .expect("the test file is tagged");
 }
 
 /// The album `First` by Made Up Band as tagged files in `folder`.
@@ -97,14 +49,16 @@ fn album_files(folder: &Path, extension: &str, tracks: &[(u32, &str)]) -> Vec<Pa
         .map(|&(track, title)| {
             let path = folder.join(format!("{track:02}.{extension}"));
             if extension == "flac" {
-                flac(
+                tagged_flac(
                     &path,
-                    &Tags {
+                    Duration::from_secs(1),
+                    &FlacTags {
                         title: Some(title),
                         track: Some(track),
                         album: Some("First"),
                         artist: Some("Made Up Band"),
                         album_artist: Some("Made Up Band"),
+                        ..FlacTags::default()
                     },
                 );
             } else {
@@ -393,17 +347,17 @@ async fn a_local_album_is_made_from_its_tags_and_names(pool: PgPool) {
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let old = root.join("Odd Band - Demos");
-    let tags = Tags {
+    let tags = FlacTags {
         album: Some("Demos"),
         album_artist: Some("Odd Band"),
-        ..Tags::default()
+        ..FlacTags::default()
     };
     let files = vec![
         old.join("01 - Odd Band - Intro.flac"),
         old.join("02. Outro.flac"),
     ];
     for file in &files {
-        flac(file, &tags);
+        tagged_flac(file, Duration::from_secs(1), &tags);
     }
     std::fs::write(old.join("folder.jpg"), FOLDER_JPEG).unwrap();
     let root_id = music_root(&pool, root).await;
@@ -845,11 +799,12 @@ async fn a_failure_marks_only_its_group(pool: PgPool) {
     .await;
     let fine_folder = root.join("Fine");
     let fine_files = vec![fine_folder.join("01 - Song.flac")];
-    flac(
+    tagged_flac(
         &fine_files[0],
-        &Tags {
+        Duration::from_secs(1),
+        &FlacTags {
             album_artist: Some("Odd Band"),
-            ..Tags::default()
+            ..FlacTags::default()
         },
     );
     let fine = insert_group(
@@ -900,11 +855,12 @@ async fn an_interrupted_add_is_picked_up_again(pool: PgPool) {
     let root_id = music_root(&pool, root).await;
     let folder = root.join("Interrupted");
     let files = vec![folder.join("01 - Song.flac")];
-    flac(
+    tagged_flac(
         &files[0],
-        &Tags {
+        Duration::from_secs(1),
+        &FlacTags {
             album_artist: Some("Odd Band"),
-            ..Tags::default()
+            ..FlacTags::default()
         },
     );
     let id = insert_group(

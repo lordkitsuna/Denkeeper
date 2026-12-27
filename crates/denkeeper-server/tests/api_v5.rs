@@ -26,6 +26,7 @@ use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::limited_key;
 use denkeeper_server::lifecycle::Lifecycle;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
+use denkeeper_test_support::fixtures::{SHOW, command, tmdb_client};
 use denkeeper_test_support::http::{Caller, Reply, status_with};
 use denkeeper_test_support::spec::{Spec, Statuses, to_json_schema};
 use serde_json::{Value, json};
@@ -661,21 +662,6 @@ async fn errors_use_upstream_shapes(pool: PgPool) {
     let conflict = send(&app, "DELETE", &format!("/api/v5/command/{id}"), None).await;
     assert_eq!(conflict.status, StatusCode::CONFLICT);
     assert_eq!(conflict.body["message"], "Unable to cancel task");
-}
-
-/// A fictional show; nothing here is real TMDB data.
-const SHOW: i64 = 900_001;
-
-fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
-    Arc::new(
-        TmdbClient::with_base_url(
-            Secret::new("test-key".to_owned()),
-            fake.base_url.clone(),
-            Duration::ZERO,
-        )
-        .unwrap()
-        .with_image_base(format!("{}/t/p", fake.base_url)),
-    )
 }
 
 fn tmdb_episode(id: i64, season: i32, number: i32) -> Value {
@@ -4101,35 +4087,6 @@ async fn quality_profiles_are_validated_and_kept_while_used(pool: PgPool) {
             .status,
         StatusCode::NOT_FOUND
     );
-}
-
-/// A command as the worker hands it to a handler.
-fn command(name: &str, body: Value) -> denkeeper_db::commands::Command {
-    use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
-    Command {
-        id: 1,
-        name: name.to_owned(),
-        body,
-        priority: Priority::Normal,
-        trigger: Trigger::Manual,
-        status: Status::Started,
-        result: CommandResult::Unknown,
-        message: None,
-        exception: None,
-        requires_disk_access: false,
-        is_exclusive: false,
-        is_long_running: false,
-        send_updates_to_client: true,
-        update_scheduled_task: true,
-        client_user_agent: None,
-        queued_at: chrono::Utc::now(),
-        started_at: None,
-        ended_at: None,
-        state_changed_at: chrono::Utc::now(),
-        attempts: 1,
-        max_attempts: 1,
-        suppress_messages: false,
-    }
 }
 
 /// A magnet release (no torrent file to fetch); `n` makes the hash.

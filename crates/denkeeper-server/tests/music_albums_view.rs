@@ -21,8 +21,9 @@ use denkeeper_metadata::{AlbumRefreshOutcome, refresh_album, refresh_artist};
 use denkeeper_server::credentials;
 use denkeeper_server::music_artists::AlbumDeleteNotices;
 use denkeeper_test_support::app::TestApp;
+use denkeeper_test_support::fixtures::command;
 use denkeeper_test_support::page::{Call, PASSWORD, send};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgPool;
 
 /// Made-up MusicBrainz ids; nothing here is MusicBrainz's data.
@@ -513,34 +514,6 @@ async fn refreshes_leave_local_albums_alone(pool: PgPool) {
         synced.is_some(),
         "the scheduled refresh won't pick it again at once"
     );
-}
-
-fn command(name: &str, body: Value) -> denkeeper_db::commands::Command {
-    use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
-    Command {
-        id: 1,
-        name: name.to_owned(),
-        body,
-        priority: Priority::Normal,
-        trigger: Trigger::Manual,
-        status: Status::Started,
-        result: CommandResult::Unknown,
-        message: None,
-        exception: None,
-        requires_disk_access: false,
-        is_exclusive: false,
-        is_long_running: false,
-        send_updates_to_client: true,
-        update_scheduled_task: true,
-        client_user_agent: None,
-        queued_at: chrono::Utc::now(),
-        started_at: None,
-        ended_at: None,
-        state_changed_at: chrono::Utc::now(),
-        attempts: 1,
-        max_attempts: 1,
-        suppress_messages: false,
-    }
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

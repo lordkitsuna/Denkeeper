@@ -5,26 +5,13 @@
 // helper functions.
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
-
-use denkeeper_db::Secret;
 use denkeeper_db::movies;
 use denkeeper_fakes::tmdb::FakeTmdb;
-use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::radarr_import::radarr_run::run_radarr_import;
 use denkeeper_server::radarr_import::test_fixture::radarr_database;
+use denkeeper_test_support::fixtures::tmdb_client;
 use serde_json::json;
 use sqlx::PgPool;
-
-fn tmdb_client(fake: &FakeTmdb) -> TmdbClient {
-    TmdbClient::with_base_url(
-        Secret::new("test-key".to_owned()),
-        fake.base_url.clone(),
-        Duration::ZERO,
-    )
-    .unwrap()
-    .with_image_base(format!("{}/t/p", fake.base_url))
-}
 
 fn movie_details(tmdb_id: i32, imdb_id: &str, title: &str) -> serde_json::Value {
     json!({
@@ -700,8 +687,6 @@ async fn providers_come_into_the_movies_library_linked_with_the_shows(pool: PgPo
 /// the import itself would.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_page_import_stages_movies_then_collections(pool: PgPool) {
-    use std::sync::Arc;
-
     use denkeeper_server::import_job::import_progress::ImportProgress;
     use denkeeper_server::import_job::library_job::{LibraryClients, run_library};
     use denkeeper_server::radarr_import::radarr_run::run_radarr_import_with;
@@ -719,7 +704,7 @@ async fn a_page_import_stages_movies_then_collections(pool: PgPool) {
         json!({"id": 910_100, "name": "Heist Collection", "overview": "Jobs.",
                "parts": [{"id": 910_001, "title": "Possible Heist", "release_date": "2021-03-05"}]}),
     );
-    let tmdb = Arc::new(tmdb_client(&fake));
+    let tmdb = tmdb_client(&fake);
     let progress = ImportProgress::start(&pool, "radarr", false, None, path.to_str().unwrap())
         .await
         .unwrap();

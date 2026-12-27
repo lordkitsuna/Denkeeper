@@ -19,10 +19,10 @@ use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_server::music_library_import::album_identity::candidates_of;
 use denkeeper_server::music_library_import::identify_job;
+use denkeeper_test_support::fixtures::{ARTIST, FlacTags, tagged_flac};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
 const TAGGED_RELEASE: &str = "21111111-2222-3333-4444-555555555555";
 const TAGGED_GROUP: &str = "31111111-2222-3333-4444-555555555555";
 const SECOND_RELEASE: &str = "22222222-2222-3333-4444-555555555555";
@@ -30,59 +30,22 @@ const SECOND_GROUP: &str = "32222222-2222-3333-4444-555555555555";
 const FAR_RELEASE: &str = "23333333-2222-3333-4444-555555555555";
 const FAR_GROUP: &str = "33333333-2222-3333-4444-555555555555";
 
-/// What a test file's Vorbis comments say.
-struct Tagged<'a> {
-    album: &'a str,
-    artist: &'a str,
-    title: &'a str,
-    track: u32,
-    /// The MusicBrainz Album Id, a release's, as Picard writes it.
-    release_id: Option<&'a str>,
-}
-
-/// A minimal FLAC file of 200 seconds (the marker and a STREAMINFO
-/// block) with Vorbis comments.
-fn tagged_flac(path: &Path, tags: &Tagged<'_>) {
-    use lofty::config::WriteOptions;
-    use lofty::prelude::{Accessor, ItemKey, TagExt};
-    use lofty::tag::{Tag, TagType};
-    std::fs::create_dir_all(path.parent().unwrap()).expect("the test folder is made");
-    let mut bytes = b"fLaC".to_vec();
-    bytes.extend([0x80, 0, 0, 34]);
-    bytes.extend(4096u16.to_be_bytes());
-    bytes.extend(4096u16.to_be_bytes());
-    bytes.extend([0; 6]);
-    let samples: u64 = 44_100 * 200;
-    let packed: u64 = (44_100 << 44) | (1 << 41) | (15 << 36) | samples;
-    bytes.extend(packed.to_be_bytes());
-    bytes.extend([0; 16]);
-    std::fs::write(path, bytes).expect("the test file is written");
-    let mut tag = Tag::new(TagType::VorbisComments);
-    tag.set_title(tags.title.to_owned());
-    tag.set_artist(tags.artist.to_owned());
-    tag.insert_text(ItemKey::AlbumArtist, tags.artist.to_owned());
-    tag.set_album(tags.album.to_owned());
-    tag.set_track(tags.track);
-    tag.set_disk(1);
-    if let Some(id) = tags.release_id {
-        tag.insert_text(ItemKey::MusicBrainzReleaseId, id.to_owned());
-    }
-    tag.save_to_path(path, WriteOptions::default())
-        .expect("the test file is tagged");
-}
-
 /// An album's tracks, tagged, in `folder` under the root.
 fn album(root: &Path, folder: &str, album: &str, titles: &[&str], release_id: Option<&str>) {
     for (at, title) in titles.iter().enumerate() {
         let track = u32::try_from(at + 1).unwrap();
         tagged_flac(
             &root.join(folder).join(format!("{track:02} - {title}.flac")),
-            &Tagged {
-                album,
-                artist: "Made Up Band",
-                title,
-                track,
+            Duration::from_secs(200),
+            &FlacTags {
+                album: Some(album),
+                artist: Some("Made Up Band"),
+                album_artist: Some("Made Up Band"),
+                title: Some(title),
+                track: Some(track),
+                disc: Some(1),
                 release_id,
+                ..FlacTags::default()
             },
         );
     }
