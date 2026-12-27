@@ -3775,3 +3775,13 @@ An audit checked that settings and functions do what they say and are called whe
 - The history archive keeps open grabs and a tracked download's outcomes (migration 137), so a lost download can be rebuilt.
 - A unit test fails while a test has left a staging folder in the server crate.
 - Three worktree agents without builds, merged and tested once.
+
+## 2026-12-27: Maintainability, first round (D208)
+
+- Drift between the libraries' copies fixed: TV script imports refuse a missing placed file; TV's version check matches titles; music's revision compare; held-release counts and log levels.
+- One outbound HTTP client builder in denkeeper-http; no deprecated call, no `#[allow]`; rustls dropped from five crates.
+- `blocking::run` logs panics of blocking work; free space read off the runtime; a restore waits when dry run can't be read.
+- Inert lint attributes removed; shared helpers moved to their own modules; four dead functions deleted; repeated numbers named.
+- Tests: the restore lock test takes 1 s, not 30; spec validators cached; a reverse check of the ROUTES lists.
+- DECISIONS.md in number order with an index and "Amended by" lines.
+- Six worktree agents without builds, merged and tested once.

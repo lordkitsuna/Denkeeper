@@ -52,6 +52,8 @@ file updates its line here. Decision numbers (`D186`) point into
     and socket folders, proved by a refused write (`prove`,
     `ProbeFolder`); `src/dry_run_supervisor.rs`: the unsandboxed
     supervisor and its sandboxed child.
+  - `src/blocking.rs`: `run`, blocking work on tokio's blocking pool,
+    awaited, a panic logged with the task's name instead of dropped (D208).
   - `src/client_cache.rs`: download clients and indexers kept per id until
     their settings change (D48).
   - `src/media_settings.rs`: the media management settings over upstream's
@@ -543,7 +545,9 @@ file updates its line here. Decision numbers (`D186`) point into
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
-    spec (`db-tests` feature); its `ROUTES` list must name every served route.
+    spec (`db-tests` feature); its `ROUTES` list must name every served route,
+    which `every_operation_served_is_listed` checks against the API router
+    (`UNLISTED_BUT_ROUTED` names the exceptions; api_v3 and api_v1 the same).
     `tests/api_v3.rs`: the same for Radarr's `/api/v3` (D101);
     `tests/api_v1.rs` for Lidarr's `/api/v1` (D177).
 - `crates/denkeeper-api/`: API v5 resources and JSON rules.
@@ -697,6 +701,8 @@ file updates its line here. Decision numbers (`D186`) point into
   `tests/lists.rs`, `tests/movie_lists.rs` and `tests/music_lists.rs`
   against fake servers.
 - `crates/denkeeper-http/`: outbound HTTP settings every client shares:
+  `src/client_builder.rs` (the ring crypto provider, `USER_AGENT` and
+  `client_builder()`, which every reqwest client starts from; D208);
   `src/outbound_proxy.rs` (the proxy in use, bypass rules; D97);
   `tests/proxied.rs` (fake HTTP and SOCKS5 proxies).
 - `crates/denkeeper-provider/`: provider settings as upstream's field lists,

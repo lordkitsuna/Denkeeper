@@ -17,7 +17,7 @@ Gotchas:
 
 - G1. Don't use `Router::nest` for the URL base (2026-12-06)
 - G2. Cascades are checked step by step, not per statement (2026-12-06)
-- G3. rustls deprecates ring's provider (2026-12-06)
+- G3. rustls deprecates ring's provider (2026-12-06), amended by D208
 - G4. Generic plans can't use an index for optional filters (2026-12-07)
 - G5. A new migration file doesn't rebuild the migrator (2026-12-16)
 - G6. `psql --single-transaction` commits whatever came before EOF (2026-12-26)
@@ -205,7 +205,7 @@ Decisions:
 - D178. Dry run mode (2026-12-22)
 - D179. The code audit's fixes (2026-12-22)
 - D180. The audit's leftovers (2026-12-22), amended by D181
-- D181. The final audit's fixes (2026-12-22), amended by D182
+- D181. The final audit's fixes (2026-12-22), amended by D182, D208
 - D182. The by-library audit's fixes (2026-12-22)
 - D183. A UX pass over the web UI (2026-12-23)
 - D184. The feature program after the UX pass (2026-12-23)
@@ -216,7 +216,7 @@ Decisions:
 - D189. OR in custom filters: groups of rows (2026-12-23)
 - D190. Health issues dismissed or snoozed (2026-12-23)
 - D191. The small wins (2026-12-23), amended by D192
-- D192. The fourth audit's fixes (2026-12-23)
+- D192. The fourth audit's fixes (2026-12-23), amended by D208
 - D193. Contributor documents for a public repository (2026-12-24)
 - D194. Findings from installing on a real server (2026-12-25)
 - D195. A season search grabs the season before its episodes (2026-12-25)
@@ -232,6 +232,7 @@ Decisions:
 - D205. Data safety audit, second round (2026-12-26), amended by D206, D207
 - D206. Data safety audit, third round (2026-12-27), amended by D207
 - D207. The audit's open items (2026-12-27)
+- D208. Maintainability, first round (2026-12-27)
 
 ## Gotchas
 
@@ -253,13 +254,18 @@ file still fails, at commit. Test: `tests/library.rs`,
 
 ### G3. rustls deprecates ring's provider (2026-12-06)
 rustls 0.23.48 marks `rustls::crypto::ring::default_provider` deprecated: ring
-has no post-quantum key exchange; only aws-lc-rs (a C library) does. There is no
-other way to get a ring provider, so `sonarr-metadata` uses it under one
-`#[allow(deprecated)]` with the reason. The cost is classical key exchange for
+has no post-quantum key exchange; only aws-lc-rs (a C library) does. No code names
+it: `denkeeper_http::install_crypto_provider` calls
+`rustls::ClientConfig::builder()`, which installs the one provider compiled
+in, ring, as no crate turns on `aws-lc-rs` or `custom-provider` (D208; at
+first one `#[allow(deprecated)]` per crate). Turning on a second provider
+makes it panic, and denkeeper-http's tests catch that. The cost is classical key exchange for
 TLS to TMDB (public metadata); sqlx's rustls/ring setup makes the same choice
 (D9). Revisit when ring gains post-quantum support or when a C dependency is
 acceptable; switching is a one-line provider change plus reqwest's `rustls`
 feature.
+
+- Amended by D208: no code names the deprecated function; `ClientConfig::builder()` installs ring.
 
 ### G4. Generic plans can't use an index for optional filters (2026-12-07)
 Reads take optional filters as `($1 IS NULL OR column = ANY($1))`. sqlx
@@ -6152,6 +6158,8 @@ by performance, after D179 and D180. What it found and what changed:
 - Amended by D182: a refresh's scans and tag writes take the disk lock
   too.
 
+- Amended by D208: a staged restore waits when the dry run setting can't be read, except on a schema from before dry run mode.
+
 ## D182. The by-library audit's fixes (2026-12-22)
 
 One more read after D181, split by library: the shows, the movies, the
@@ -6894,7 +6902,10 @@ tested once. What changed:
   release it holds with the download it has, so a grab for the main
   version and one for a version could move a tracked download between
   them. A grab now refuses a release another version (or the main) has
-  in a client: by title or info hash before sending, and by the locked
+  in a client: by title or matched title against all the item's tracked
+  downloads, and by info hash (for a series, per client) before sending
+  (one helper, `search::grab::queued_for_another_version`, since D208; TV
+  checked the hash only), and by the locked
   tracked row's owner when recording. A version's search leaves
   releases queued for another version, and every series grab writes its
   link, so a main grab of a gone download clears an old one.
@@ -7010,6 +7021,8 @@ Left as they were: only Transmission reports a hold (the other
 clients' checking states stall as before); version files are not in the
 cleanup's hardlink set (true before D192); `RescanMovie` reads a
 movie's versions per movie.
+
+- Amended by D208: TV checks title and matched title too, through one helper with movies.
 
 ## D193. Contributor documents for a public repository (2026-12-24)
 
@@ -7659,3 +7672,41 @@ What D204-D206 left open:
 - **The test folder** `denkeeper-restore` left in the server crate: no
   test at this point stages outside the test hook (it came from earlier
   runs); a unit test fails while the folder exists.
+
+## D208. Maintainability, first round (2026-12-27)
+
+A maintainability audit (`.agent-tmp` notes; the owner's ranked list)
+found the three libraries' copies drifting, logic in the wrong layer,
+strings for states, and copied helpers. Fixed in four rounds; this one
+takes the bugs and quick wins:
+- **Drift fixed**: a TV import script that reports MoveComplete but
+  leaves no file is refused, "Script output media file doesn't exist", as
+  movies (`script_import::check_placed`; upstream records an unnamed
+  destination unchecked). TV's grab refuses a release another version has
+  by title or matched title too (D192). Music compares revisions only
+  when both rankings do, as movies (518b3a4). A TV release held because
+  its protocol failed no longer counts as failed (upstream's
+  `ProcessDownloadDecisions`); music warns on a client failure as TV and
+  movies (upstream logs Debug in all three).
+- **One HTTP client builder**: `denkeeper_http::client_builder()` (crypto
+  provider, proxy, `denkeeper/<version>`); MusicBrainz, AcoustID and
+  cover art set their contact User-Agent over it. G3 amended.
+- **No silent failures**: blocking work goes through
+  `crate::blocking::run`, which logs a panic; free space is read on the
+  blocking pool everywhere. A staged restore whose dry run setting can't
+  be read waits: only SQLSTATE 42703/42P01 (a schema from before dry run
+  mode) reads as off (D181).
+- **Lint attributes**: the `#[allow]`s for lints that aren't enabled are
+  gone (AGENTS.md: restructure, don't silence).
+- **Helpers in their homes**: `command_queue::queued`, `ui::form`,
+  `api::body::read_body`, `ui::format::format_bytes`, `credentials` (no
+  longer under `ui`, so the API doesn't depend on the UI), and
+  `MAX_FILTER_ROWS` in denkeeper-api. Four dead functions deleted. Named
+  once: `minimum_free_space_bytes`, `RECENT_EPISODE_WINDOW` (14 days),
+  `RELEASE_AFTER_CINEMAS` with `physical_release_date`, `page_frame::PAGE_SIZE`.
+- **Tests**: the restore's lock timeout is `RestoreSetup::lock_timeout`
+  (30 s; the lock test 1 s); the API tests prepare the spec once and
+  cache validators; `every_operation_served_is_listed` checks that the
+  API router serves no operation its `ROUTES` list misses.
+- **Docs**: DECISIONS.md in number order with an index and "Amended by"
+  lines; PROGRESS.md's counts.

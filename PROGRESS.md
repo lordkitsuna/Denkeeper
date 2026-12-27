@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 24 of `PLAN.md` are done (2026-12-25). Decisions D1 to D207,
+Steps 0 to 24 of `PLAN.md` are done (2026-12-25). Decisions D1 to D208,
 gotchas G1 to G7 (`docs/DECISIONS.md`); one `HISTORY.md` entry per finished
 step or fix.
 
