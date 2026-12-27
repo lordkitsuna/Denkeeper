@@ -256,12 +256,15 @@ pub async fn update_episode(
 }
 
 /// 200 with the listed episodes the display orderings number. Unknown ids
-/// are skipped.
+/// are skipped. Of `includeSubresources`, upstream's
+/// `SetEpisodesMonitored` reads only `images`.
 pub async fn update_episodes(
     State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Vec<EpisodeResource>>, ApiError> {
+    let include_images = Query::parse(raw.as_deref())?.includes("images");
     let request: EpisodesMonitoredRequest = read_body(&headers, &body, "episodes")?;
     library::set_episodes_monitored(&api.pool, &request.episode_ids, request.monitored).await?;
     if request.episode_ids.is_empty() {
@@ -272,7 +275,12 @@ pub async fn update_episodes(
         ..EpisodeFilter::default()
     };
     let views = library::episode_views(&api.pool, &filter).await?;
-    Ok(Json(views.iter().map(EpisodeResource::from_view).collect()))
+    let resource = if include_images {
+        EpisodeResource::with_images
+    } else {
+        EpisodeResource::from_view
+    };
+    Ok(Json(views.iter().map(resource).collect()))
 }
 
 /// Records the move as pending and queues `MoveSeries` in the caller's

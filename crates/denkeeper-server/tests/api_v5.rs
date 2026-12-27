@@ -13305,6 +13305,32 @@ async fn season_and_episode_images_come_when_asked_for(pool: PgPool) {
     .await;
     spec.check("get", "/api/v5/episode/{id}", one.status, &one.body);
     assert_eq!(one.body["images"], still, "always on a single episode");
+
+    // Upstream's `SetEpisodesMonitored` reads `includeSubresources=images`.
+    let monitor = json!({"episodeIds": [show.first], "monitored": true});
+    let plain = send(
+        &app,
+        "PUT",
+        "/api/v5/episode/monitor",
+        Some(monitor.clone()),
+    )
+    .await;
+    assert_eq!(plain.status, StatusCode::OK, "{}", plain.body);
+    assert!(
+        plain.body[0].get("images").is_none(),
+        "only when asked: {}",
+        plain.body
+    );
+    let with = send(
+        &app,
+        "PUT",
+        "/api/v5/episode/monitor?includeSubresources=images",
+        Some(monitor),
+    )
+    .await;
+    assert_eq!(with.status, StatusCode::OK, "{}", with.body);
+    spec.check("put", "/api/v5/episode/monitor", with.status, &with.body);
+    assert_eq!(with.body[0]["images"], still, "{}", with.body);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
