@@ -1,19 +1,24 @@
-//! Releases: interactive searches, the RSS feed's decisions and parsed titles.
+//! Releases: searches and their decisions, the grabs and the history,
+//! blocklist and queue they fill, held and pushed releases, and parsed
+//! titles.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
 use axum::http::StatusCode;
 use denkeeper_db::commands::Registry;
 use denkeeper_fakes::indexer::FakeIndexer;
 use denkeeper_fakes::music_brainz::FakeMusicBrainz;
+use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_test_support::app::TestFolders;
 use denkeeper_test_support::fixtures::{ARTIST, command};
-use denkeeper_test_support::http::send;
+use denkeeper_test_support::http::{Reply, send};
 use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tempfile::TempDir;
 
 use crate::{SPEC, app_with_folders, delivered, music_hook, serve_artist};
 
@@ -39,12 +44,33 @@ const MUSIC_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab
 <enclosure url="http://example.invalid/garbage.nzb" length="1000" type="application/x-nzb"/></item>
 </channel></rss>"#;
 
-/// An album's and an artist's interactive searches and the RSS feed's
-/// decisions, as Lidarr's `/api/v1/release` shows them.
-#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
-async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgPool) {
+/// What [`searched_artist`] sets up.
+struct Searched {
+    server_folders: TestFolders,
+    app: Router,
+    hook: FakeReceiver,
+    /// Serves the artist to the app's MusicBrainz client.
+    _musicbrainz: FakeMusicBrainz,
+    /// The root folder.
+    _music: TempDir,
+    artist: i64,
+    /// The artist's albums: First, then Second.
+    albums: Reply,
+    second: i64,
+    indexer: FakeIndexer,
+    /// Where the indexer serves its NZB files.
+    downloads: String,
+    /// Second's interactive search.
+    found: Reply,
+}
+
+/// What the release tests share: the fake MusicBrainz artist added
+/// under a music root folder (asking for a missing search) and
+/// refreshed, the music's Webhook, a Newznab indexer serving
+/// [`MUSIC_FEED`], the free space check off, and Second's interactive
+/// search, whose decisions the release cache keeps for grabs.
+async fn searched_artist(pool: PgPool) -> Searched {
     let server_folders = TestFolders::new();
-    let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -105,13 +131,6 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     )
     .await;
     let second = albums.body[1]["id"].as_i64().unwrap();
-    // Lidarr's ArtistScannedHandler: the add asked for a missing search.
-    let searches: Vec<Value> =
-        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'MissingAlbumSearch'")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert_eq!(searches, [json!({"artistId": artist})]);
 
     let indexer = FakeIndexer::start().await;
     let downloads = format!("{}/download", indexer.base_url());
@@ -166,6 +185,167 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         None,
     )
     .await;
+    Searched {
+        server_folders,
+        app,
+        hook,
+        _musicbrainz: fake,
+        _music: music,
+        artist,
+        albums,
+        second,
+        indexer,
+        downloads,
+        found,
+    }
+}
+
+/// What [`grab_second`] made.
+struct Grab {
+    nzb_folder: TempDir,
+    watch_folder: TempDir,
+    posted: Value,
+    grabbed: Reply,
+}
+
+/// The music's usenet blackhole and the interactive grab of Second's
+/// FLAC release (`best`, from [`searched_artist`]'s search) sent to it.
+async fn grab_second(pool: PgPool, app: Router, best: &Value) -> Grab {
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Music,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Music drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let posted = json!({"guid": "second", "indexerId": best["indexerId"], "title": best["title"]});
+    let grabbed = send(&app, "POST", "/api/v1/release", Some(posted.clone())).await;
+    Grab {
+        nzb_folder,
+        watch_folder,
+        posted,
+        grabbed,
+    }
+}
+
+/// A tracked grab of the artist's discography, Second then First, on
+/// the blackhole [`grab_second`] adds; its tracked download's id.
+async fn track_discography(pool: PgPool, artist: i64, second: i64, first: i64) -> i32 {
+    let client: i32 = sqlx::query_scalar("SELECT id FROM download_clients LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::downloads::record_music_grab(
+        &mut connection,
+        &denkeeper_db::downloads::MusicGrab {
+            download_client_id: client,
+            download_id: "SABnzbd_nzo_1".to_owned(),
+            protocol: denkeeper_profiles::DownloadProtocol::Usenet,
+            title: "Made Up Band - Discography".to_owned(),
+            indexer: "Usenet music".to_owned(),
+            artist_id: i32::try_from(artist).unwrap(),
+            album_ids: vec![
+                i32::try_from(second).unwrap(),
+                i32::try_from(first).unwrap(),
+            ],
+        },
+    )
+    .await
+    .unwrap()
+}
+
+/// The music client's poll, with Second's download and an unknown
+/// artist's in the blackhole's watch folder.
+async fn poll_downloads(pool: PgPool, server_folders: &TestFolders, watch_folder: &TempDir) {
+    for name in [
+        "Made Up Band - Second (2005) [FLAC]",
+        "Nobody Here - Nothing (2010) [FLAC]",
+    ] {
+        let folder = watch_folder.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("01 - One.flac"), b"audio").unwrap();
+    }
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, server_folders)
+        .await
+        .unwrap();
+}
+
+/// What [`music_searches_skip_queued_albums_and_a_failed_grab_searches_again`]
+/// changes, without its checks: Second's and the artist's searches
+/// (First grabbed) and First's grab marked as failed.
+async fn search_and_fail_first(pool: PgPool, app: Router, artist: i64, second: i64) {
+    denkeeper_server::music_search::music_search_commands::album_search(
+        &pool,
+        &command("AlbumSearch", json!({"albumIds": [second]})),
+    )
+    .await
+    .unwrap();
+    denkeeper_server::music_search::music_search_commands::artist_search(
+        &pool,
+        &command("ArtistSearch", json!({"artistId": artist})),
+    )
+    .await
+    .unwrap();
+    let grab_id: i32 = sqlx::query_scalar(
+        "SELECT id FROM music_history
+         WHERE source_title LIKE 'Made Up Band - First%' AND event_type = 'grabbed'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    send(
+        &app,
+        "POST",
+        &format!("/api/v1/history/failed/{grab_id}"),
+        None,
+    )
+    .await;
+}
+
+/// An album's interactive search and the RSS feed's decisions, as
+/// Lidarr's `/api/v1/release` shows them; the album's files on disk
+/// reject its releases.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_albums_releases_and_the_rss_feed_are_decided_as_lidarrs(pool: PgPool) {
+    let Searched {
+        server_folders: _server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist,
+        albums: _,
+        second,
+        indexer,
+        downloads: _,
+        found,
+    } = searched_artist(pool.clone()).await;
+    let spec: &Spec = &SPEC;
+    // Lidarr's ArtistScannedHandler: the add asked for a missing search.
+    let searches: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'MissingAlbumSearch'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(searches, [json!({"artistId": artist})]);
+
     assert_eq!(found.status, StatusCode::OK, "{}", found.body);
     spec.check("get", "/api/v1/release", found.status, &found.body);
     let searches: Vec<String> = indexer
@@ -264,33 +444,50 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         .await
         .unwrap();
 
+    // Without a search: the RSS feed's decisions, unparsable ones left out.
+    let rss = send(&app, "GET", "/api/v1/release", None).await;
+    assert_eq!(rss.status, StatusCode::OK, "{}", rss.body);
+    spec.check("get", "/api/v1/release", rss.status, &rss.body);
+    let last = indexer
+        .requests()
+        .into_iter()
+        .rfind(|query| !query.contains("t=caps"))
+        .unwrap();
+    assert!(last.starts_with("t=music&cat=3000"), "{last}");
+    assert_eq!(rss.body.as_array().unwrap().len(), 3, "{}", rss.body);
+
+    let unknown = send(&app, "GET", "/api/v1/release?albumId=999", None).await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    assert_eq!(unknown.body["message"], "Album with ID 999 does not exist");
+}
+
+/// Lidarr's interactive grab, sent to the music's blackhole, a tracked
+/// grab's albums, the grab in the history and the Webhook.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_music_release_is_grabbed_to_the_blackhole_and_kept_in_the_history(pool: PgPool) {
+    let Searched {
+        server_folders: _server_folders,
+        app,
+        hook,
+        _musicbrainz,
+        _music,
+        artist,
+        albums,
+        second,
+        indexer: _indexer,
+        downloads: _,
+        found,
+    } = searched_artist(pool.clone()).await;
+    let spec: &Spec = &SPEC;
+    let best = &found.body[0];
     // Grabbing: the music's usenet blackhole takes the NZB; a history row
     // per album.
-    let nzb_folder = tempfile::tempdir().unwrap();
-    let watch_folder = tempfile::tempdir().unwrap();
-    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
-                           "watchFolder": watch_folder.path().display().to_string()});
-    denkeeper_db::downloads::insert_download_client(
-        &pool,
-        denkeeper_profiles::Library::Music,
-        &denkeeper_db::downloads::DownloadClientDefinition {
-            name: "Music drop".to_owned(),
-            implementation: "UsenetBlackhole".to_owned(),
-            config_contract: "UsenetBlackholeSettings".to_owned(),
-            settings: blackhole.as_object().unwrap().clone(),
-            enable: true,
-            protocol: "usenet".to_owned(),
-            priority: 1,
-            remove_completed_downloads: true,
-            remove_failed_downloads: true,
-            tags: Vec::new(),
-        },
-        None,
-    )
-    .await
-    .unwrap();
-    let posted = json!({"guid": "second", "indexerId": best["indexerId"], "title": best["title"]});
-    let grabbed = send(&app, "POST", "/api/v1/release", Some(posted.clone())).await;
+    let Grab {
+        nzb_folder,
+        watch_folder: _watch_folder,
+        posted,
+        grabbed,
+    } = grab_second(pool.clone(), app.clone(), best).await;
     assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
     assert_eq!(grabbed.body, posted, "the request, echoed");
     assert!(
@@ -353,29 +550,8 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     assert_eq!(invalid.body[1]["errorCode"], "NotEmptyValidator");
 
     // A tracked grab keeps its albums in order (a blackhole gives none).
-    let client: i32 = sqlx::query_scalar("SELECT id FROM download_clients LIMIT 1")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let mut connection = pool.acquire().await.unwrap();
     let first = albums.body[0]["id"].as_i64().unwrap();
-    let tracked = denkeeper_db::downloads::record_music_grab(
-        &mut connection,
-        &denkeeper_db::downloads::MusicGrab {
-            download_client_id: client,
-            download_id: "SABnzbd_nzo_1".to_owned(),
-            protocol: denkeeper_profiles::DownloadProtocol::Usenet,
-            title: "Made Up Band - Discography".to_owned(),
-            indexer: "Usenet music".to_owned(),
-            artist_id: i32::try_from(artist).unwrap(),
-            album_ids: vec![
-                i32::try_from(second).unwrap(),
-                i32::try_from(first).unwrap(),
-            ],
-        },
-    )
-    .await
-    .unwrap();
+    let tracked = track_discography(pool.clone(), artist, second, first).await;
     let held: Vec<i32> = sqlx::query_scalar(
         "SELECT album_id FROM tracked_download_albums WHERE tracked_download_id = $1 ORDER BY position",
     )
@@ -384,7 +560,6 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     .await
     .unwrap();
     assert_eq!(held, [second, first].map(|id| i32::try_from(id).unwrap()));
-    drop(connection);
 
     // The grab in the history, Lidarr's shape.
     let history = send(
@@ -455,6 +630,34 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     let no_artist = send(&app, "GET", "/api/v1/history/artist?artistId=999", None).await;
     assert_eq!(no_artist.status, StatusCode::NOT_FOUND);
 
+    // The music's Webhook heard the grabs, Lidarr's release with them.
+    let bodies = delivered(&pool, &hook).await;
+    let grab = bodies
+        .iter()
+        .find(|body| body["eventType"] == "Grab")
+        .unwrap_or_else(|| panic!("{bodies:?}"));
+    assert!(grab["release"]["releaseTitle"].is_string(), "{grab}");
+    assert!(!grab["albums"].as_array().unwrap().is_empty(), "{grab}");
+}
+
+/// Lidarr's blocklist: paged with each row's artist, removed one at a
+/// time or in bulk.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_music_blocklist_is_paged_and_emptied(pool: PgPool) {
+    let Searched {
+        server_folders: _server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist,
+        albums: _,
+        second,
+        indexer: _indexer,
+        downloads: _,
+        found: _,
+    } = searched_artist(pool.clone()).await;
+    let spec: &Spec = &SPEC;
     // The blocklist: paged with each row's artist, removed one at a time
     // or in bulk.
     let mut connection = pool.acquire().await.unwrap();
@@ -522,20 +725,39 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
     let emptied = send(&app, "GET", "/api/v1/blocklist", None).await;
     assert_eq!(emptied.body["totalRecords"], 0);
+}
+
+/// The music client's poll and Lidarr's queue, after a grab and a
+/// tracked one.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_downloads_are_polled_into_lidarrs_queue(pool: PgPool) {
+    let Searched {
+        server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist,
+        albums,
+        second,
+        indexer: _indexer,
+        downloads: _,
+        found,
+    } = searched_artist(pool.clone()).await;
+    let spec: &Spec = &SPEC;
+    let best = &found.body[0];
+    let Grab {
+        nzb_folder: _nzb_folder,
+        watch_folder,
+        posted: _,
+        grabbed: _,
+    } = grab_second(pool.clone(), app.clone(), best).await;
+    let first = albums.body[0]["id"].as_i64().unwrap();
+    track_discography(pool.clone(), artist, second, first).await;
 
     // The music client's poll: downloads in the watch folder are matched
     // to the artist and its album by their titles.
-    for name in [
-        "Made Up Band - Second (2005) [FLAC]",
-        "Nobody Here - Nothing (2010) [FLAC]",
-    ] {
-        let folder = watch_folder.path().join(name);
-        std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join("01 - One.flac"), b"audio").unwrap();
-    }
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
-        .await
-        .unwrap();
+    poll_downloads(pool.clone(), &server_folders, &watch_folder).await;
     let tracked: Vec<(String, Option<i32>, String)> = sqlx::query_as(
         "SELECT title, artist_id, state FROM tracked_downloads WHERE artist_id IS NOT NULL
             OR title LIKE 'Nobody%' ORDER BY title",
@@ -670,6 +892,35 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     assert_eq!(details.body[0]["album"]["id"], second, "albums by default");
     let by_album = send(&app, "GET", "/api/v1/queue/details?albumIds=999", None).await;
     assert_eq!(by_album.body, json!([]));
+}
+
+/// The artist's search and Lidarr's search commands against the
+/// polled queue, and a grab marked as failed.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_searches_skip_queued_albums_and_a_failed_grab_searches_again(pool: PgPool) {
+    let Searched {
+        server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist,
+        albums,
+        second,
+        indexer,
+        downloads: _,
+        found,
+    } = searched_artist(pool.clone()).await;
+    let best = &found.body[0];
+    let Grab {
+        nzb_folder: _nzb_folder,
+        watch_folder,
+        posted: _,
+        grabbed: _,
+    } = grab_second(pool.clone(), app.clone(), best).await;
+    let first = albums.body[0]["id"].as_i64().unwrap();
+    track_discography(pool.clone(), artist, second, first).await;
+    poll_downloads(pool.clone(), &server_folders, &watch_folder).await;
 
     // The artist's search: by name alone, both monitored albums wanted;
     // Second's FLAC is already in the queue (Lidarr's QueueSpecification).
@@ -810,6 +1061,38 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     assert_eq!(redownload[0]["albumIds"], json!([first]));
     let gone = send(&app, "POST", "/api/v1/history/failed/999999", None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+/// Queue removal, then releases held by a delay (searched, from the
+/// RSS feed) and the missing search, each from the state the one
+/// before leaves.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_queue_items_are_removed_and_releases_held_until_grabbed(pool: PgPool) {
+    let Searched {
+        server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist,
+        albums,
+        second,
+        indexer: _indexer,
+        downloads: _,
+        found,
+    } = searched_artist(pool.clone()).await;
+    let spec: &Spec = &SPEC;
+    let best = &found.body[0];
+    let Grab {
+        nzb_folder: _nzb_folder,
+        watch_folder,
+        posted: _,
+        grabbed: _,
+    } = grab_second(pool.clone(), app.clone(), best).await;
+    let first = albums.body[0]["id"].as_i64().unwrap();
+    track_discography(pool.clone(), artist, second, first).await;
+    poll_downloads(pool.clone(), &server_folders, &watch_folder).await;
+    search_and_fail_first(pool.clone(), app.clone(), artist, second).await;
 
     // Queue removal: ignoring Second's download (not from the client),
     // removing the unknown one from the client; unknown ids are a 404
@@ -1076,21 +1359,98 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         .await
         .unwrap();
 
-    // Without a search: the RSS feed's decisions, unparsable ones left out.
-    let rss = send(&app, "GET", "/api/v1/release", None).await;
-    assert_eq!(rss.status, StatusCode::OK, "{}", rss.body);
-    spec.check("get", "/api/v1/release", rss.status, &rss.body);
-    let last = indexer
-        .requests()
-        .into_iter()
-        .rfind(|query| !query.contains("t=caps"))
+    // Lidarr's MissingAlbumSearch: with the queue cleared, every missing
+    // album of the artist is searched, least recently searched first;
+    // what it grabs is queued, so a second run searches none.
+    sqlx::query("DELETE FROM tracked_downloads")
+        .execute(&pool)
+        .await
         .unwrap();
-    assert!(last.starts_with("t=music&cat=3000"), "{last}");
-    assert_eq!(rss.body.as_array().unwrap().len(), 3, "{}", rss.body);
+    let wanted: Vec<i32> = sqlx::query_scalar(
+        "SELECT al.id FROM albums al WHERE al.monitored AND al.release_date <= current_date ORDER BY al.id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let before = chrono::Utc::now();
+    let searched = denkeeper_server::music_search::music_search_commands::missing_album_search(
+        &pool,
+        &command("MissingAlbumSearch", json!({"artistId": artist})),
+    )
+    .await
+    .unwrap();
+    let message = searched.unwrap();
+    assert!(
+        message.starts_with(&format!("Completed search for {} albums. ", wanted.len())),
+        "{message}"
+    );
+    let stale: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM albums WHERE id = ANY($1) AND last_search_time < $2",
+    )
+    .bind(&wanted)
+    .bind(before)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stale, 0);
+    assert_eq!(
+        message,
+        format!(
+            "Completed search for {n} albums. {n} reports downloaded.",
+            n = wanted.len()
+        )
+    );
+    // The blackhole's grabs reach the queue once its watch folder is
+    // polled; queued albums aren't searched again.
+    for name in [
+        "Made Up Band - First (2001) [MP3 320]",
+        "Made Up Band - Second (2005) [FLAC]",
+    ] {
+        let folder = watch_folder.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("01 - One.flac"), b"audio").unwrap();
+    }
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+        .await
+        .unwrap();
+    let again = denkeeper_server::music_search::music_search_commands::missing_album_search(
+        &pool,
+        &command("MissingAlbumSearch", json!({})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        again.as_deref(),
+        Some("Completed search for 0 albums. 0 reports downloaded.")
+    );
+}
 
-    let unknown = send(&app, "GET", "/api/v1/release?albumId=999", None).await;
-    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
-    assert_eq!(unknown.body["message"], "Album with ID 999 does not exist");
+/// Lidarr's pushed releases: judged as RSS, held by the delay, and
+/// waiting while their indexer backs off.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn pushed_music_releases_are_judged_as_rss(pool: PgPool) {
+    let Searched {
+        server_folders: _server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist: _,
+        albums,
+        second: _,
+        indexer: _indexer,
+        downloads,
+        found,
+    } = searched_artist(pool.clone()).await;
+    let spec: &Spec = &SPEC;
+    let best = &found.body[0];
+    let Grab {
+        nzb_folder: _nzb_folder,
+        watch_folder: _watch_folder,
+        posted: _,
+        grabbed: _,
+    } = grab_second(pool.clone(), app.clone(), best).await;
+    let first = albums.body[0]["id"].as_i64().unwrap();
 
     // Pushed releases (Lidarr's ReleasePushController): judged as RSS,
     // held by the delay; a title that doesn't parse is a 400.
@@ -1196,80 +1556,6 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         .execute(&pool)
         .await
         .unwrap();
-
-    // Lidarr's MissingAlbumSearch: with the queue cleared, every missing
-    // album of the artist is searched, least recently searched first;
-    // what it grabs is queued, so a second run searches none.
-    sqlx::query("DELETE FROM tracked_downloads")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let wanted: Vec<i32> = sqlx::query_scalar(
-        "SELECT al.id FROM albums al WHERE al.monitored AND al.release_date <= current_date ORDER BY al.id",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    let before = chrono::Utc::now();
-    let searched = denkeeper_server::music_search::music_search_commands::missing_album_search(
-        &pool,
-        &command("MissingAlbumSearch", json!({"artistId": artist})),
-    )
-    .await
-    .unwrap();
-    let message = searched.unwrap();
-    assert!(
-        message.starts_with(&format!("Completed search for {} albums. ", wanted.len())),
-        "{message}"
-    );
-    let stale: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM albums WHERE id = ANY($1) AND last_search_time < $2",
-    )
-    .bind(&wanted)
-    .bind(before)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(stale, 0);
-    assert_eq!(
-        message,
-        format!(
-            "Completed search for {n} albums. {n} reports downloaded.",
-            n = wanted.len()
-        )
-    );
-    // The blackhole's grabs reach the queue once its watch folder is
-    // polled; queued albums aren't searched again.
-    for name in [
-        "Made Up Band - First (2001) [MP3 320]",
-        "Made Up Band - Second (2005) [FLAC]",
-    ] {
-        let folder = watch_folder.path().join(name);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("01 - One.flac"), b"audio").unwrap();
-    }
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
-        .await
-        .unwrap();
-    let again = denkeeper_server::music_search::music_search_commands::missing_album_search(
-        &pool,
-        &command("MissingAlbumSearch", json!({})),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        again.as_deref(),
-        Some("Completed search for 0 albums. 0 reports downloaded.")
-    );
-
-    // The music's Webhook heard the grabs, Lidarr's release with them.
-    let bodies = delivered(&pool, &hook).await;
-    let grab = bodies
-        .iter()
-        .find(|body| body["eventType"] == "Grab")
-        .unwrap_or_else(|| panic!("{bodies:?}"));
-    assert!(grab["release"]["releaseTitle"].is_string(), "{grab}");
-    assert!(!grab["albums"].as_array().unwrap().is_empty(), "{grab}");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

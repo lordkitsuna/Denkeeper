@@ -1,27 +1,54 @@
-//! Finished downloads imported: replacing albums, cue sheet images and leftover folders.
+//! Finished downloads imported, and the library they fill scanned,
+//! wanted, renamed, rescanned and imported into by hand; replacing
+//! albums, cue sheet images and leftover folders.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
 use axum::http::StatusCode;
 use denkeeper_db::commands::Registry;
 use denkeeper_fakes::music_brainz::FakeMusicBrainz;
+use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
+use denkeeper_server::folders::Folders;
 use denkeeper_test_support::app::TestFolders;
 use denkeeper_test_support::fixtures::{ARTIST, command};
 use denkeeper_test_support::http::send;
 use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tempfile::TempDir;
 
 use crate::{
     SPEC, app, app_with_folders, delivered, music_hook, rescan_library, serve_artist, tagged_flac,
 };
 
-#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
-async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
+/// What [`imported_artist`] sets up.
+struct Imported {
+    server_folders: TestFolders,
+    app: Router,
+    hook: FakeReceiver,
+    /// Serves the artist to the app's MusicBrainz client.
+    _musicbrainz: FakeMusicBrainz,
+    /// The root folder.
+    _music: TempDir,
+    artist: i64,
+    artist_path: PathBuf,
+    _nzb_folder: TempDir,
+    _watch_folder: TempDir,
+    /// The blackhole's.
+    client_id: i32,
+    downloads: Downloads,
+}
+
+/// What the finished download tests share: the fake MusicBrainz
+/// artist added under a music root folder and refreshed, the music's
+/// Webhook, tracks renamed on import, and a usenet blackhole keeping
+/// what it downloads.
+async fn imported_artist(pool: PgPool) -> Imported {
     let server_folders = TestFolders::new();
-    use denkeeper_server::music_import::music_import_download::process_music_imports;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -101,59 +128,317 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     )
     .await
     .unwrap();
-    // A download in the watch folder with its files, tracked by the poll,
-    // then finished.
+    let downloads = Downloads {
+        pool,
+        server_folders: server_folders.cloned(),
+        watch_folder: watch_folder.path().to_owned(),
+    };
+    Imported {
+        server_folders,
+        app,
+        hook,
+        _musicbrainz: fake,
+        _music: music,
+        artist,
+        artist_path,
+        _nzb_folder: nzb_folder,
+        _watch_folder: watch_folder,
+        client_id,
+        downloads,
+    }
+}
+
+/// Downloads finishing in the blackhole's watch folder, with what
+/// became of them.
+#[derive(Clone)]
+struct Downloads {
+    pool: PgPool,
+    server_folders: Folders,
+    watch_folder: PathBuf,
+}
+
+impl Downloads {
+    /// A download in the watch folder with its files, tracked by the
+    /// poll, then finished: its tracked download's id and its folder.
+    async fn finish(
+        self,
+        title: &'static str,
+        files: &'static [(&'static str, &'static str, u32)],
+    ) -> (i32, PathBuf) {
+        let Self {
+            pool,
+            server_folders,
+            watch_folder,
+        } = self;
+        let folder = watch_folder.join(title);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("info.txt"), b"notes").unwrap();
+        for (album, title, number) in files {
+            let path = folder.join(format!("0{number} {title}.flac"));
+            tagged_flac(&path, "Made Up Band", album, title, *number);
+        }
+        denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+            .await
+            .unwrap();
+        let tracked_id: i32 = sqlx::query_scalar(
+            "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1
+             RETURNING id",
+        )
+        .bind(title)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        (tracked_id, folder)
+    }
+
+    /// A tracked download's state, status and status messages.
+    async fn outcome(self, tracked_id: i32) -> (String, String, Value) {
+        let pool = self.pool;
+        sqlx::query_as::<_, (String, String, Value)>(
+            "SELECT state, status, status_messages FROM tracked_downloads WHERE id = $1",
+        )
+        .bind(tracked_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    }
+
+    /// The music history's events and their tracks, oldest first.
+    async fn events(self) -> Vec<(String, Option<i32>)> {
+        let pool = self.pool;
+        sqlx::query_as::<_, (String, Option<i32>)>(
+            "SELECT event_type::text, track_id FROM music_history ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    }
+}
+
+/// What [`finished_music_downloads_are_imported_failed_or_left_pending`]
+/// changes, without its checks: First imported, half of Second failed
+/// and a download with no audio left pending.
+async fn finish_three_downloads(
+    pool: &PgPool,
+    server_folders: &TestFolders,
+    client_id: i32,
+    downloads: &Downloads,
+) {
+    use denkeeper_server::music_import::music_import_download::process_music_imports;
+    downloads
+        .clone()
+        .finish(
+            "Made Up Band - First (2001) [FLAC]",
+            &[("First", "One", 1), ("First", "Two", 2)],
+        )
+        .await;
+    process_music_imports(pool, server_folders, client_id)
+        .await
+        .unwrap();
+    downloads
+        .clone()
+        .finish(
+            "Made Up Band - Second (2005) [FLAC]",
+            &[("Second", "One", 1)],
+        )
+        .await;
+    process_music_imports(pool, server_folders, client_id)
+        .await
+        .unwrap();
+    downloads
+        .clone()
+        .finish("Made Up Band - First (2001) [MP3]", &[])
+        .await;
+    process_music_imports(pool, server_folders, client_id)
+        .await
+        .unwrap();
+}
+
+/// What [`a_downloaded_albums_scan_imports_a_folder_with_its_extras`]
+/// changes, without its checks: extras and Kodi's and WDTV's files
+/// turned on, Second's folder scanned in, and the scans that fail.
+async fn scan_second(app: &Router, pool: &PgPool, server_folders: &TestFolders) {
+    use denkeeper_server::music_import::downloaded_albums_scan::run_downloaded_albums_scan;
+    let outside = tempfile::tempdir().unwrap();
+    let scanned = outside.path().join("Made Up Band - Second (2005) [FLAC]");
+    std::fs::create_dir_all(&scanned).unwrap();
+    std::fs::write(scanned.join("info.txt"), b"notes").unwrap();
+    let mut settings = send(app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    settings["importExtraFiles"] = json!(true);
+    settings["extraFileExtensions"] = json!("lrc, .srt");
+    send(
+        app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    for index in [0, 2] {
+        let mut consumer = send(app, "GET", "/api/v1/metadata", None).await.body[index].clone();
+        consumer["enable"] = json!(true);
+        let id = consumer["id"].clone();
+        send(
+            app,
+            "PUT",
+            &format!("/api/v1/metadata/{id}"),
+            Some(consumer),
+        )
+        .await;
+    }
+    std::fs::write(scanned.join("01 One.lrc"), b"[00:01.00]la").unwrap();
+    std::fs::write(scanned.join("02 Two.srt"), b"1").unwrap();
+    for (title, number) in [("One", 1), ("Two", 2)] {
+        tagged_flac(
+            &scanned.join(format!("0{number} {title}.flac")),
+            "Made Up Band",
+            "Second",
+            title,
+            number,
+        );
+    }
+    let scan = move |body: Value| async move {
+        run_downloaded_albums_scan(pool, server_folders, &command("DownloadedAlbumsScan", body))
+            .await
+    };
+    scan(json!({"path": scanned.display().to_string()}))
+        .await
+        .unwrap();
+    let nobody = outside.path().join("Nobody Here - Nothing (2010) [FLAC]");
+    std::fs::create_dir_all(&nobody).unwrap();
+    tagged_flac(
+        &nobody.join("01 One.flac"),
+        "Nobody Here",
+        "Nothing",
+        "One",
+        1,
+    );
+    scan(json!({"Path": nobody.display().to_string(), "importMode": "Copy"}))
+        .await
+        .unwrap_err();
+    scan(json!({"path": "/nowhere/at/all"})).await.unwrap_err();
+    scan(json!({})).await.unwrap_err();
+}
+
+/// What [`wanted_albums_and_renamed_files_follow_the_music_library`]
+/// changes, without its checks: First's second file deleted, the
+/// artist on the Lossless profile with Second's first file below its
+/// cutoff, the cutoff unmet search run with Second's failed download
+/// and without, and the artist's files renamed to a new track format.
+async fn lose_a_file_and_rename(
+    app: &Router,
+    pool: &PgPool,
+    server_folders: &TestFolders,
+    artist: i64,
+) {
+    let files = send(
+        app,
+        "GET",
+        &format!("/api/v1/trackfile?artistId={artist}"),
+        None,
+    )
+    .await;
+    let lost = files
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| {
+            file["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("First - 02 - Two.flac")
+        })
+        .unwrap()["id"]
+        .clone();
+    send(app, "DELETE", &format!("/api/v1/trackfile/{lost}"), None).await;
+    let lossless: i32 =
+        sqlx::query_scalar("SELECT id FROM music_quality_profiles WHERE name = 'Lossless'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE artists SET quality_profile_id = $1")
+        .bind(lossless)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE track_files SET quality_id = 4 WHERE path LIKE '%Second - 01 - One.flac'")
+        .execute(pool)
+        .await
+        .unwrap();
+    denkeeper_server::music_search::music_search_commands::cutoff_unmet_album_search(
+        pool,
+        &command("CutoffUnmetAlbumSearch", json!({})),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "DELETE FROM tracked_downloads WHERE title = 'Made Up Band - Second (2005) [FLAC]'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    denkeeper_server::music_search::music_search_commands::cutoff_unmet_album_search(
+        pool,
+        &command("CutoffUnmetAlbumSearch", json!({})),
+    )
+    .await
+    .unwrap();
+    let mut naming = send(app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["standardTrackFormat"] =
+        json!("{Album Title} ({Release Year})/{track:00} {Track Title}");
+    send(app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+    let previews = send(
+        app,
+        "GET",
+        &format!("/api/v1/rename?artistId={artist}"),
+        None,
+    )
+    .await;
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
+    let one = previews.body[2]["trackFileId"].clone();
+    registry
+        .get("RenameFiles")
+        .unwrap()
+        .start(command(
+            "RenameFiles",
+            json!({"artistId": artist, "files": [one]}),
+        ))
+        .await
+        .unwrap();
+    registry
+        .get("RenameArtist")
+        .unwrap()
+        .start(command("RenameArtist", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+}
+
+/// Finished downloads: a whole album imported, half of one failed
+/// with the albums' history saying so, one with no audio left pending.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn finished_music_downloads_are_imported_failed_or_left_pending(pool: PgPool) {
+    let Imported {
+        server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist: _,
+        artist_path,
+        _nzb_folder,
+        _watch_folder,
+        client_id,
+        downloads,
+    } = imported_artist(pool.clone()).await;
+    use denkeeper_server::music_import::music_import_download::process_music_imports;
     let finish = |title: &'static str, files: &'static [(&'static str, &'static str, u32)]| {
-        let pool = pool.clone();
-        let server_folders = server_folders.cloned();
-        let folder = watch_folder.path().join(title);
-        async move {
-            std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join("info.txt"), b"notes").unwrap();
-            for (album, title, number) in files {
-                let path = folder.join(format!("0{number} {title}.flac"));
-                tagged_flac(&path, "Made Up Band", album, title, *number);
-            }
-            denkeeper_server::downloads::monitor::refresh_monitored_downloads(
-                &pool,
-                &server_folders,
-            )
-            .await
-            .unwrap();
-            let tracked_id: i32 = sqlx::query_scalar(
-                "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1
-                 RETURNING id",
-            )
-            .bind(title)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            (tracked_id, folder)
-        }
+        downloads.clone().finish(title, files)
     };
-    let outcome = |tracked_id: i32| {
-        let pool = pool.clone();
-        async move {
-            sqlx::query_as::<_, (String, String, Value)>(
-                "SELECT state, status, status_messages FROM tracked_downloads WHERE id = $1",
-            )
-            .bind(tracked_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap()
-        }
-    };
-    let events = || {
-        let pool = pool.clone();
-        async move {
-            sqlx::query_as::<_, (String, Option<i32>)>(
-                "SELECT event_type::text, track_id FROM music_history ORDER BY id",
-            )
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-        }
-    };
+    let outcome = |tracked_id: i32| downloads.clone().outcome(tracked_id);
+    let events = || downloads.clone().events();
 
     // The whole album: imported, its files moved under their names.
     let (whole, folder) = finish(
@@ -281,6 +566,25 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
             folder.display()
         )])
     );
+}
+
+/// Lidarr's `DownloadedAlbumsScan`, after the finished downloads.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_downloaded_albums_scan_imports_a_folder_with_its_extras(pool: PgPool) {
+    let Imported {
+        server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist: _,
+        artist_path,
+        _nzb_folder,
+        _watch_folder,
+        client_id,
+        downloads,
+    } = imported_artist(pool.clone()).await;
+    finish_three_downloads(&pool, &server_folders, client_id, &downloads).await;
 
     // `DownloadedAlbumsScan`: a folder of the artist's imported, the folder
     // gone once only other files are left; an unknown artist's and a
@@ -436,6 +740,39 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         scan(json!({})).await.unwrap_err().message,
         "A path must be provided"
     );
+}
+
+/// Lidarr's Wanted lists and renames, after the finished downloads and
+/// the scan, and the Webhook's events.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn wanted_albums_and_renamed_files_follow_the_music_library(pool: PgPool) {
+    let Imported {
+        server_folders,
+        app,
+        hook,
+        _musicbrainz,
+        _music,
+        artist,
+        artist_path,
+        _nzb_folder,
+        _watch_folder,
+        client_id,
+        downloads,
+    } = imported_artist(pool.clone()).await;
+    finish_three_downloads(&pool, &server_folders, client_id, &downloads).await;
+    scan_second(&app, &pool, &server_folders).await;
+    let extras = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, bool)>(
+                "SELECT kind, relative_path, track_file_id IS NOT NULL FROM music_extra_files
+                 WHERE kind <> 'metadata' ORDER BY relative_path",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
 
     // Lidarr's Wanted lists: an album that lost a track file is missing;
     // one with a file below its artist's profile's cutoff is cutoff
@@ -706,6 +1043,101 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         paths.iter().all(|path| !path.contains("Made Up Band - ")),
         "{paths:?}"
     );
+
+    // The music's Webhook heard Lidarr's events: the add, each finished
+    // download's albums imported, the incomplete one, the renames.
+    let bodies = delivered(&pool, &hook).await;
+    let mut events: Vec<&str> = bodies
+        .iter()
+        .map(|body| body["eventType"].as_str().unwrap())
+        .collect();
+    events.dedup();
+    for event in ["ArtistAdd", "Download", "ImportFailure", "Rename"] {
+        assert!(events.contains(&event), "{event} in {events:?}");
+    }
+    let import = bodies
+        .iter()
+        .find(|body| body["eventType"] == "Download")
+        .unwrap();
+    assert_eq!(import["artist"]["id"], artist);
+    assert_eq!(import["album"]["title"], "First");
+    assert_eq!(import["isUpgrade"], false);
+    assert_eq!(import["downloadClient"], "Music drop");
+    assert_eq!(import["downloadClientType"], "UsenetBlackhole");
+    assert!(!import["trackFiles"].as_array().unwrap().is_empty());
+    assert_eq!(
+        import["tracks"].as_array().unwrap().len(),
+        import["trackFiles"].as_array().unwrap().len()
+    );
+    let failure = bodies
+        .iter()
+        .find(|body| body["eventType"] == "ImportFailure")
+        .unwrap();
+    assert_eq!(failure.get("artist"), None, "{failure}");
+    let rename = bodies
+        .iter()
+        .find(|body| body["eventType"] == "Rename")
+        .unwrap();
+    assert!(
+        rename["renamedTrackFiles"][0]["previousPath"].is_string(),
+        "{rename}"
+    );
+}
+
+/// Rescans, an album edited and manual imports, after the finished
+/// downloads, the scan, the lost file and the renames.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn rescans_and_manual_imports_match_the_music_library_again(pool: PgPool) {
+    let Imported {
+        server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist,
+        artist_path,
+        _nzb_folder,
+        _watch_folder,
+        client_id,
+        downloads,
+    } = imported_artist(pool.clone()).await;
+    finish_three_downloads(&pool, &server_folders, client_id, &downloads).await;
+    scan_second(&app, &pool, &server_folders).await;
+    lose_a_file_and_rename(&app, &pool, &server_folders, artist).await;
+    let finish = |title: &'static str, files: &'static [(&'static str, &'static str, u32)]| {
+        downloads.clone().finish(title, files)
+    };
+    let outcome = |tracked_id: i32| downloads.clone().outcome(tracked_id);
+    let spec: &Spec = &SPEC;
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
+    let extras = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, bool)>(
+                "SELECT kind, relative_path, track_file_id IS NOT NULL FROM music_extra_files
+                 WHERE kind <> 'metadata' ORDER BY relative_path",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    // Images come from covers kept under the shared `MediaCover` folder,
+    // which other tests in this binary write for the same ids: left out.
+    let metadata = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String)>(
+                "SELECT metadata_type, relative_path FROM music_extra_files
+                 WHERE kind = 'metadata' AND metadata_type NOT LIKE '%Image'
+                 ORDER BY relative_path",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
 
     // `RescanFolders`: a file put in the artist's folder is imported where
     // it is, one gone from disk forgets its record (with history), one no
@@ -1093,44 +1525,27 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     assert_eq!(brought.as_deref(), Some("Imported 2 track file(s)"));
     assert_eq!(outcome(by_hand).await.0, "imported");
     assert!(!by_hand_folder.exists(), "only the notes were left");
-    // The music's Webhook heard Lidarr's events: the add, each finished
-    // download's albums imported, the incomplete one, the renames.
-    let bodies = delivered(&pool, &hook).await;
-    let mut events: Vec<&str> = bodies
-        .iter()
-        .map(|body| body["eventType"].as_str().unwrap())
-        .collect();
-    events.dedup();
-    for event in ["ArtistAdd", "Download", "ImportFailure", "Rename"] {
-        assert!(events.contains(&event), "{event} in {events:?}");
-    }
-    let import = bodies
-        .iter()
-        .find(|body| body["eventType"] == "Download")
-        .unwrap();
-    assert_eq!(import["artist"]["id"], artist);
-    assert_eq!(import["album"]["title"], "First");
-    assert_eq!(import["isUpgrade"], false);
-    assert_eq!(import["downloadClient"], "Music drop");
-    assert_eq!(import["downloadClientType"], "UsenetBlackhole");
-    assert!(!import["trackFiles"].as_array().unwrap().is_empty());
-    assert_eq!(
-        import["tracks"].as_array().unwrap().len(),
-        import["trackFiles"].as_array().unwrap().len()
-    );
-    let failure = bodies
-        .iter()
-        .find(|body| body["eventType"] == "ImportFailure")
-        .unwrap();
-    assert_eq!(failure.get("artist"), None, "{failure}");
-    let rename = bodies
-        .iter()
-        .find(|body| body["eventType"] == "Rename")
-        .unwrap();
-    assert!(
-        rename["renamedTrackFiles"][0]["previousPath"].is_string(),
-        "{rename}"
-    );
+}
+
+/// An artist deleted while one of its downloads is in the client.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn deleting_an_artist_removes_its_downloads_from_the_client(pool: PgPool) {
+    let Imported {
+        server_folders: _server_folders,
+        app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist,
+        artist_path: _,
+        _nzb_folder,
+        _watch_folder,
+        client_id: _,
+        downloads,
+    } = imported_artist(pool.clone()).await;
+    let finish = |title: &'static str, files: &'static [(&'static str, &'static str, u32)]| {
+        downloads.clone().finish(title, files)
+    };
 
     // Deleting the artist removes its downloads from the client (D188):
     // the command commits with the delete, so it finds the artist gone
