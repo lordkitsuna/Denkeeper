@@ -1,0 +1,1017 @@
+//! Settings: general (sign-in, the account, the limited API key), media
+//! management, naming, metadata and the options pages.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use denkeeper_db::sqlx::PgPool;
+use denkeeper_test_support::page::{Call, PASSWORD, send, sign_in};
+use serde_json::json;
+use tower::ServiceExt;
+
+use crate::{LOCAL, api_json, app, setup, signed_in};
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn media_management_adds_and_removes_root_folders(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings", &cookie, None).await;
+    assert!(
+        page.body.contains(r#"href="/settings/mediamanagement""#),
+        "{}",
+        page.body
+    );
+
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/rootfolder",
+        &cookie,
+        Some("path=%2Fno%2Fsuch%2Ffolder"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(refused.body.contains("alert danger"), "{}", refused.body);
+    assert!(
+        refused.body.contains(r#"value="/no/such/folder""#),
+        "the path stays in the box"
+    );
+
+    let disk = tempfile::tempdir().unwrap();
+    std::fs::create_dir(disk.path().join("Unmapped Show")).unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    let added = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/rootfolder",
+        &cookie,
+        Some(&format!("path={}", root.replace('/', "%2F"))),
+    )
+    .await;
+    assert_eq!(
+        added.location.as_deref(),
+        Some("/settings/mediamanagement?notice=added")
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement?notice=added",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("Root folder added.") && page.body.contains(&root),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body.contains(r#"<td class="numeric">1</td>"#),
+        "one unmapped folder: {}",
+        page.body
+    );
+    let id = api_json(&app, "/api/v5/rootfolder").await[0]["id"].clone();
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/mediamanagement/rootfolder/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/mediamanagement?notice=deleted")
+    );
+    assert_eq!(api_json(&app, "/api/v5/rootfolder").await, json!([]));
+}
+
+/// The status the API gives `key` for `GET uri`.
+async fn api_status_with(app: &Router, key: &str, uri: &str) -> StatusCode {
+    let request = Request::get(uri)
+        .header("X-Api-Key", key)
+        .body(Body::empty())
+        .unwrap();
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_limited_api_key_is_made_replaced_and_removed_at_once(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
+    assert!(
+        page.body.contains("Make Key"),
+        "no limited key yet: {}",
+        page.body
+    );
+
+    let made = signed_in(
+        &app,
+        "POST",
+        "/settings/general/limitedkey",
+        &cookie,
+        Some("action=new"),
+    )
+    .await;
+    assert_eq!(
+        made.location.as_deref(),
+        Some("/settings/general?notice=limitedKey")
+    );
+    let first = denkeeper_db::host_settings::limited_api_key(&pool)
+        .await
+        .unwrap()
+        .expect("a limited key was stored");
+    let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
+    assert!(
+        page.body.contains(first.expose()),
+        "the limited key is shown"
+    );
+    assert_eq!(
+        api_status_with(&app, first.expose(), "/api/v5/series").await,
+        StatusCode::OK,
+        "it reads at once"
+    );
+    assert_eq!(
+        api_status_with(&app, first.expose(), "/api/v5/settings/general").await,
+        StatusCode::FORBIDDEN,
+        "it can't read settings"
+    );
+
+    signed_in(
+        &app,
+        "POST",
+        "/settings/general/limitedkey",
+        &cookie,
+        Some("action=new"),
+    )
+    .await;
+    let second = denkeeper_db::host_settings::limited_api_key(&pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(first, second, "a new key replaces the old");
+    assert_eq!(
+        api_status_with(&app, first.expose(), "/api/v5/series").await,
+        StatusCode::UNAUTHORIZED,
+        "the old key stops"
+    );
+    assert_eq!(
+        api_status_with(&app, second.expose(), "/api/v5/series").await,
+        StatusCode::OK,
+        "the new key works"
+    );
+
+    let removed = signed_in(
+        &app,
+        "POST",
+        "/settings/general/limitedkey",
+        &cookie,
+        Some("action=remove"),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/general?notice=limitedKeyRemoved")
+    );
+    assert_eq!(
+        denkeeper_db::host_settings::limited_api_key(&pool)
+            .await
+            .unwrap(),
+        None,
+        "removed"
+    );
+    assert_eq!(
+        api_status_with(&app, second.expose(), "/api/v5/series").await,
+        StatusCode::UNAUTHORIZED,
+        "the removed key stops"
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn general_settings_change_sign_in_and_the_account(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let other_browser = sign_in(&app, true).await;
+    let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
+    assert!(page.body.contains(&"k".repeat(32)), "the API key is shown");
+    assert!(
+        page.body.contains("configuration file"),
+        "this app's key isn't the stored one: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains(r#"<option value="forms" selected>"#),
+        "{}",
+        page.body
+    );
+
+    // Security.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/general/security",
+        &cookie,
+        Some("method=forms&required=disabledForLocalAddresses"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/general?notice=security")
+    );
+    let mut call = Call::get("/series");
+    call.peer = LOCAL;
+    call.host = "192.168.1.5:8989";
+    assert_eq!(
+        send(&app, call).await.status,
+        StatusCode::OK,
+        "local addresses skip sign-in now"
+    );
+    let bad = signed_in(
+        &app,
+        "POST",
+        "/settings/general/security",
+        &cookie,
+        Some("method=none&required=enabled"),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        denkeeper_db::auth::auth_settings(&pool)
+            .await
+            .unwrap()
+            .method,
+        "forms",
+        "unchanged"
+    );
+
+    // Account: the current password is needed, then the change signs out
+    // the other browser but not this one.
+    let wrong = signed_in(&app, "POST", "/settings/general/account", &cookie,
+        Some("username=owner&currentPassword=nope&newPassword=new-secret-1&confirmPassword=new-secret-1")).await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    assert!(wrong.body.contains("The current password is wrong."));
+    let mismatch = signed_in(
+        &app,
+        "POST",
+        "/settings/general/account",
+        &cookie,
+        Some(&format!(
+            "username=owner&currentPassword={}&newPassword=a&confirmPassword=b",
+            PASSWORD.replace(' ', "+")
+        )),
+    )
+    .await;
+    assert!(mismatch.body.contains("The new passwords don&#39;t match."));
+    let changed = signed_in(&app, "POST", "/settings/general/account", &cookie,
+        Some(&format!("username=owner&currentPassword={}&newPassword=new-secret-1&confirmPassword=new-secret-1", PASSWORD.replace(' ', "+")))).await;
+    assert_eq!(
+        changed.location.as_deref(),
+        Some("/settings/general?notice=account"),
+        "{}",
+        changed.body
+    );
+    assert_eq!(
+        signed_in(&app, "GET", "/series", &cookie, None)
+            .await
+            .status,
+        StatusCode::OK,
+        "this browser stays in"
+    );
+    assert_eq!(
+        signed_in(&app, "GET", "/series", &other_browser, None)
+            .await
+            .status,
+        StatusCode::SEE_OTHER,
+        "others are out"
+    );
+    let old = send(
+        &app,
+        Call::post(
+            "/login",
+            &format!("username=owner&password={}", PASSWORD.replace(' ', "+")),
+        ),
+    )
+    .await;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED);
+    let new = send(
+        &app,
+        Call::post("/login", "username=owner&password=new-secret-1"),
+    )
+    .await;
+    assert_eq!(new.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn naming_settings_are_shown_with_examples_and_saved(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
+    assert!(
+        page.body.contains("Episode Naming") && page.body.contains("Season 1</code>"),
+        "{}",
+        page.body
+    );
+    let fields = "colonReplacementFormat=4&multiEpisodeStyle=5&dailyEpisodeFormat=%7BAir-Date%7D&animeEpisodeFormat=%7BSeries+Title%7D+-+S%7Bseason%3A00%7DE%7Bepisode%3A00%7D&seriesFolderFormat=%7BSeries+Title%7D&seasonFolderFormat=Season+%7Bseason%7D&specialsFolderFormat=Specials";
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/naming",
+        &cookie,
+        Some(&format!(
+            "renameEpisodes=on&standardEpisodeFormat=%7BSeries+Title%7D&{fields}"
+        )),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused
+            .body
+            .contains("Must contain season and episode numbers OR Original Title"),
+        "{}",
+        refused.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/naming",
+        &cookie,
+        Some(&format!(
+            "renameEpisodes=on&replaceIllegalCharacters=on&standardEpisodeFormat=%7BSeries.Title%7D.S%7Bseason%3A00%7DE%7Bepisode%3A00%7D&{fields}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/mediamanagement?notice=naming"),
+        "{}",
+        saved.body
+    );
+    let (rename, format): (bool, String) =
+        sqlx::query_as("SELECT rename_episodes, standard_episode_format FROM naming_config")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(rename);
+    assert_eq!(format, "{Series.Title}.S{season:00}E{episode:00}");
+    let page = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
+    assert!(
+        page.body.contains("The.Series.Title&#39;s!.S01E01")
+            || page.body.contains("The.Series.Title's!.S01E01"),
+        "{}",
+        page.body
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/settings/metadata", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("Kodi (XBMC) / Emby") && page.body.contains("Disabled"),
+        "{}",
+        page.body
+    );
+    assert!(
+        !page.body.contains("Add Metadata") && !page.body.contains("/delete"),
+        "one per implementation: nothing to add or remove"
+    );
+    assert!(
+        page.body.contains(r#"href="/settings/metadata""#),
+        "in the sidebar"
+    );
+
+    let id = api_json(&app, "/api/v5/metadata").await[0]["id"]
+        .as_i64()
+        .unwrap();
+    let form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/metadata/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        form.body.contains("Series Metadata") && form.body.contains("Episode Images"),
+        "{}",
+        form.body
+    );
+
+    let posted = format!(
+        "id={id}&implementation=XbmcMetadata&intent=save&name=Kodi+%28XBMC%29+%2F+Emby\
+         &enable=on&field.seriesMetadata=on&field.episodeMetadata=on"
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/metadata/save",
+        &cookie,
+        Some(&posted),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/metadata?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let kodi = &api_json(&app, "/api/v5/metadata").await[0];
+    assert_eq!(kodi["enable"], true);
+    let value = |name: &str| {
+        kodi["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == name)
+            .map(|field| field["value"].clone())
+    };
+    assert_eq!(value("seriesMetadata"), Some(json!(true)));
+    assert_eq!(value("seriesImages"), Some(json!(false)), "unchecked");
+
+    // The movies' consumers are listed too, each edited on its own (D148).
+    assert!(page.body.contains("Emby (Legacy)"), "{}", page.body);
+    let movie_kodi = api_json(&app, "/api/v3/metadata")
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|consumer| consumer["implementation"] == "XbmcMetadata")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/metadata/{movie_kodi}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        form.body.contains("Use movie.nfo") && form.body.contains("Movie Metadata Language"),
+        "{}",
+        form.body
+    );
+    let posted = format!(
+        "id={movie_kodi}&implementation=XbmcMetadata&intent=save&name=Kodi+%28XBMC%29+%2F+Emby\
+         &enable=on&field.movieMetadata=on&field.movieMetadataLanguage=2&field.movieImages=on"
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/metadata/save",
+        &cookie,
+        Some(&posted),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/metadata?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let movies = api_json(&app, "/api/v3/metadata").await;
+    let kodi = movies
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|consumer| consumer["id"] == movie_kodi)
+        .unwrap();
+    assert_eq!(kodi["enable"], true);
+    assert_eq!(kodi["fields"][1]["value"], false, "useMovieNfo unchecked");
+    assert_eq!(kodi["fields"][2]["value"], 2, "French");
+    assert_eq!(
+        api_json(&app, "/api/v5/metadata").await[0]["fields"][0]["name"],
+        "seriesMetadata",
+        "the shows' Kodi is apart"
+    );
+
+    // And the music's, Lidarr's three (D177).
+    let music_wdtv = api_json(&app, "/api/v1/metadata").await[2]["id"]
+        .as_i64()
+        .unwrap();
+    let form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/metadata/{music_wdtv}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(form.body.contains("Track Metadata"), "{}", form.body);
+    let posted =
+        format!("id={music_wdtv}&implementation=WdtvMetadata&intent=save&name=WDTV&enable=on");
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/metadata/save",
+        &cookie,
+        Some(&posted),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/metadata?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let wdtv = &api_json(&app, "/api/v1/metadata").await[2];
+    assert_eq!(wdtv["enable"], true);
+    assert_eq!(wdtv["fields"][0]["value"], false, "trackMetadata unchecked");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn options_pages_save_through_the_settings_api(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let indexers = signed_in(&app, "GET", "/settings/indexers", &cookie, None).await;
+    assert!(
+        indexers
+            .body
+            .contains(r#"href="/settings/indexers/options">Options</a>"#),
+        "{}",
+        indexers.body
+    );
+    let page = signed_in(&app, "GET", "/settings/indexers/options", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("Minimum Age")
+            && page.body.contains(r#"name="rssSyncInterval" value="15""#),
+        "{}",
+        page.body
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/indexers/options",
+        &cookie,
+        Some("minimumAge=0&retention=30&maximumSize=0&rssSyncInterval=5"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.body.contains("danger-text"),
+        "the error by its field: {}",
+        refused.body
+    );
+    assert!(
+        refused.body.contains(r#"name="retention" value="30""#),
+        "what was posted stays"
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/indexers/options",
+        &cookie,
+        Some(
+            "minimumAge=0&retention=30&maximumSize=0&rssSyncInterval=60\
+             &availabilityDelay=3&whitelistedHardcodedSubs=eng&allowHardcodedSubs=on",
+        ),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/indexers/options?notice=saved")
+    );
+    let stored = api_json(&app, "/api/v5/settings/indexer").await;
+    assert_eq!(
+        (
+            stored["retention"].clone(),
+            stored["rssSyncInterval"].clone()
+        ),
+        (json!(30), json!(60))
+    );
+    let movies = api_json(&app, "/api/v3/config/indexer").await;
+    assert_eq!(
+        (
+            movies["availabilityDelay"].clone(),
+            movies["whitelistedHardcodedSubs"].clone(),
+            movies["allowHardcodedSubs"].clone(),
+            movies["preferIndexerFlags"].clone(),
+        ),
+        (json!(3), json!("eng"), json!(true), json!(false)),
+        "the movies' options are on the same page"
+    );
+
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/downloadclients/options",
+        &cookie,
+        Some(
+            "downloadClientWorkingFolders=_UNPACK_&autoRedownloadFailed=on&stalledDownloadMinutes=90",
+        ),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/downloadclients/options?notice=saved")
+    );
+    let stored = api_json(&app, "/api/v5/settings/downloadclient").await;
+    assert_eq!(stored["enableCompletedDownloadHandling"], false, "unticked");
+    assert_eq!(stored["downloadClientWorkingFolders"], "_UNPACK_");
+    assert!(
+        stored.get("stalledDownloadMinutes").is_none(),
+        "Denkeeper's own setting stays out of Sonarr's resource"
+    );
+    assert_eq!(
+        denkeeper_db::downloads::stalled_download_minutes(&pool)
+            .await
+            .unwrap(),
+        90
+    );
+    assert!(
+        !denkeeper_db::downloads::remove_deleted_downloads(&pool)
+            .await
+            .unwrap(),
+        "unticked: deleted items' downloads are kept"
+    );
+    let shown = signed_in(
+        &app,
+        "GET",
+        "/settings/downloadclients/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        shown.body.contains("Fail Stalled Downloads After") && shown.body.contains("value=\"90\""),
+        "{}",
+        shown.body
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/downloadclients/options",
+        &cookie,
+        Some("downloadClientWorkingFolders=_UNPACK_&stalledDownloadMinutes=99999"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(refused.body.contains("from 0 to 10080"), "{}", refused.body);
+    assert_eq!(
+        denkeeper_db::downloads::stalled_download_minutes(&pool)
+            .await
+            .unwrap(),
+        90,
+        "unchanged"
+    );
+
+    let media = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        media.body.contains("Rescan Series Folder after Refresh"),
+        "{}",
+        media.body
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some(
+            "recycleBin=%2Fnowhere%2Fbin&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100",
+        ),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(
+        !denkeeper_server::media_settings::hardlinks_only(&pool)
+            .await
+            .unwrap(),
+        "refused: nothing saved, and off by default"
+    );
+    // A mask upstream's `FolderChmodValidator` refuses is shown by its field.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some("chmodFolder=75x&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(
+        refused
+            .body
+            .contains("Must contain a valid Unix permissions octal"),
+        "{}",
+        refused.body
+    );
+    let stored = api_json(&app, "/api/v5/settings/mediamanagement").await;
+    assert_eq!(stored["chmodFolder"], "755", "refused: the default kept");
+    // Hardlinks Only (D191), kept beside upstream's options.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some("copyUsingHardlinks=on&hardlinksOnly=on&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100"),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert!(
+        denkeeper_server::media_settings::hardlinks_only(&pool)
+            .await
+            .unwrap()
+    );
+    let stored = api_json(&app, "/api/v5/settings/mediamanagement").await;
+    assert!(
+        stored.get("hardlinksOnly").is_none(),
+        "not in Sonarr's resource"
+    );
+    assert_eq!(stored["copyUsingHardlinks"], true);
+    let shown = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(shown.body.contains("Hardlinks Only"), "{}", shown.body);
+
+    let ui = signed_in(&app, "GET", "/settings/ui", &cookie, None).await;
+    assert_eq!(ui.status, StatusCode::OK);
+    assert!(
+        ui.body.contains(r#"<html lang="en" data-theme="auto">"#),
+        "upstream's defaults: Auto, full colour (D125): {}",
+        ui.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/ui",
+        &cookie,
+        Some("firstDayOfWeek=1&shortDateFormat=YYYY-MM-DD&longDateFormat=dddd%2C+D+MMMM+YYYY&timeFormat=HH%3Amm&theme=dark&headerColor=gradient&enableColorImpairedMode=on&calendarWeekColumnHeader=ddd+D%2FM"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/ui?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let stored = api_json(&app, "/api/v5/settings/ui").await;
+    assert_eq!(stored["firstDayOfWeek"], 1);
+    assert_eq!(stored["shortDateFormat"], "YYYY-MM-DD");
+    let styled =
+        r#"<html lang="en" data-theme="dark" data-header-color="gradient" data-color-impaired>"#;
+    let series = signed_in(&app, "GET", "/series", &cookie, None).await;
+    assert!(series.body.contains(styled), "{}", series.body);
+    let login = send(&app, Call::get("/login")).await;
+    assert!(login.body.contains(styled), "{}", login.body);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn media_management_options_save_the_movies_and_the_musics_own(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    // Options only the APIs set (stored only, D171, D177): a save from the
+    // page keeps them.
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"movieFileDate": "cinemas", "autoRenameFolders": true,
+                "watchLibraryForChanges": false}),
+    )
+    .await
+    .unwrap();
+
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for shown in [
+        "Create Empty Movie Folders",
+        "Unmonitor Deleted Movies",
+        "Create Empty Artist Folders",
+        "Allow Fingerprinting",
+        r#"name="movies.createEmptyMovieFolders""#,
+        r#"name="music.fileDate""#,
+    ] {
+        assert!(page.body.contains(shown), "{shown} shown: {}", page.body);
+    }
+
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some(
+            "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&fileDate=utcAirDate\
+             &movies.createEmptyMovieFolders=on\
+             &music.createEmptyArtistFolders=on&music.autoUnmonitorPreviouslyDownloadedTracks=on\
+             &music.allowFingerprinting=never&music.fileDate=albumReleaseDate",
+        ),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/mediamanagement/options?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let shows = api_json(&app, "/api/v5/settings/mediamanagement").await;
+    assert_eq!(
+        shows["fileDate"], "utcAirDate",
+        "the shows' file date, not undone by the movies' and the music's saves after it"
+    );
+    let movies = api_json(&app, "/api/v3/config/mediamanagement").await;
+    assert_eq!(
+        (
+            movies["createEmptyMovieFolders"].clone(),
+            movies["autoUnmonitorPreviouslyDownloadedMovies"].clone(),
+            movies["fileDate"].clone(),
+            movies["autoRenameFolders"].clone(),
+        ),
+        (json!(true), json!(false), json!("cinemas"), json!(true)),
+        "the movies' own options saved, the stored-only ones kept: {movies}"
+    );
+    let music = api_json(&app, "/api/v1/config/mediamanagement").await;
+    assert_eq!(
+        (
+            music["createEmptyArtistFolders"].clone(),
+            music["autoUnmonitorPreviouslyDownloadedTracks"].clone(),
+            music["allowFingerprinting"].clone(),
+            music["fileDate"].clone(),
+            music["watchLibraryForChanges"].clone(),
+        ),
+        (
+            json!(true),
+            json!(true),
+            json!("never"),
+            json!("albumReleaseDate"),
+            json!(false),
+        ),
+        "the music's own options saved, the stored-only one kept: {music}"
+    );
+    assert_eq!(
+        denkeeper_server::media_settings::movie_media_management(&pool)
+            .await
+            .unwrap(),
+        denkeeper_server::media_settings::MovieMediaSettings {
+            auto_unmonitor_previously_downloaded_movies: false,
+            create_empty_movie_folders: true,
+        },
+        "as the movies read them"
+    );
+    let read = denkeeper_server::media_settings::music_media_management(&pool)
+        .await
+        .unwrap();
+    assert!(
+        read.create_empty_artist_folders && read.album_release_date,
+        "as the music reads them: {read:?}"
+    );
+
+    let shown = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        shown
+            .body
+            .contains(r#"name="movies.createEmptyMovieFolders" value="on" checked"#)
+            && shown
+                .body
+                .contains(r#"<option value="albumReleaseDate" selected>"#),
+        "the saved values shown: {}",
+        shown.body
+    );
+
+    // Unticked, a movie option is off again; the music's choice changes.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some(
+            "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&fileDate=utcAirDate\
+             &music.allowFingerprinting=allFiles&music.fileDate=albumReleaseDate",
+        ),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    let movies = api_json(&app, "/api/v3/config/mediamanagement").await;
+    assert_eq!(movies["createEmptyMovieFolders"], false, "unticked");
+    let music = api_json(&app, "/api/v1/config/mediamanagement").await;
+    assert_eq!(music["allowFingerprinting"], "allFiles", "{music}");
+
+    // Lidarr's resource refuses a file date of its own; the page says so.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some(
+            "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&fileDate=utcAirDate\
+             &music.allowFingerprinting=allFiles&music.fileDate=localAirDate",
+        ),
+    )
+    .await;
+    assert!(
+        refused.location.is_none() && refused.body.contains("Invalid fileDate"),
+        "{}",
+        refused.body
+    );
+    let music = api_json(&app, "/api/v1/config/mediamanagement").await;
+    assert_eq!(music["fileDate"], "albumReleaseDate", "refused: kept");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_naming_is_shown_with_examples_and_saved(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
+    assert!(
+        settings.body.contains(r#"href="/settings/music/naming""#),
+        "{}",
+        settings.body
+    );
+    let naming = signed_in(&app, "GET", "/settings/music/naming", &cookie, None).await;
+    assert_eq!(naming.status, StatusCode::OK, "{}", naming.body);
+    assert!(naming.body.contains("Rename Tracks"), "{}", naming.body);
+    assert!(
+        naming.body.contains(r#"value="4" selected"#),
+        "Lidarr's smart replace: {}",
+        naming.body
+    );
+    assert!(
+        naming.body.contains("Example: <code>The Artist Name"),
+        "{}",
+        naming.body
+    );
+    let empty = signed_in(
+        &app,
+        "POST",
+        "/settings/music/naming",
+        &cookie,
+        Some("renameTracks=on&colonReplacementFormat=1&standardTrackFormat=&multiDiscTrackFormat=%7Btrack%3A00%7D+%7BTrack+Title%7D&artistFolderFormat=%7BArtist+Name%7D"),
+    )
+    .await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert!(empty.body.contains("StandardTrackFormat"), "{}", empty.body);
+    assert!(empty.body.contains("No valid example"), "{}", empty.body);
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/music/naming",
+        &cookie,
+        Some("renameTracks=on&replaceIllegalCharacters=on&colonReplacementFormat=1&standardTrackFormat=%7BAlbum+Title%7D%2F%7Btrack%3A00%7D+-+%7BTrack+Title%7D&multiDiscTrackFormat=%7BAlbum+Title%7D%2F%7Bmedium%3A0%7D-%7Btrack%3A00%7D+-+%7BTrack+Title%7D&artistFolderFormat=%7BArtist+Name%7D"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music/naming?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let stored = api_json(&app, "/api/v1/config/naming").await;
+    assert_eq!(stored["renameTracks"], true);
+    assert_eq!(stored["colonReplacementFormat"], 1);
+    assert_eq!(
+        stored["standardTrackFormat"],
+        "{Album Title}/{track:00} - {Track Title}"
+    );
+    let shown = signed_in(
+        &app,
+        "GET",
+        "/settings/music/naming?notice=saved",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(shown.body.contains("Naming saved."), "{}", shown.body);
+    assert!(
+        shown.body.contains(r#"value="1" selected"#),
+        "{}",
+        shown.body
+    );
+}

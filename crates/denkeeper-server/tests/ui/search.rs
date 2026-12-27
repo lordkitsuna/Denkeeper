@@ -1,0 +1,556 @@
+//! Searching: interactive search's releases and grabs, and the wanted
+//! pages.
+
+use axum::http::StatusCode;
+use denkeeper_db::sqlx::PgPool;
+use denkeeper_fakes::indexer::FakeIndexer;
+use denkeeper_fakes::tmdb::FakeTmdb;
+use denkeeper_fakes::transmission::FakeTransmission;
+use denkeeper_test_support::fixtures::{SHOW, tmdb_client};
+use denkeeper_test_support::page::{Call, send, sign_in};
+use serde_json::json;
+
+use crate::{api_json, api_post, app_with_tmdb, serve_show, setup, signed_in};
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
+    const TORRENT: &[u8] = b"d8:announce5:dummy4:infod6:lengthi1e4:name5:a.mkv12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    denkeeper_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    let added = signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let series = api_json(&app, "/api/v5/series").await[0].clone();
+    let id = i32::try_from(series["id"].as_i64().unwrap()).unwrap();
+    denkeeper_metadata::refresh_series(&pool, &tmdb, id)
+        .await
+        .unwrap();
+    let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={id}")).await;
+    let first = episodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["episodeNumber"] == 1)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let transmission = FakeTransmission::start().await;
+    denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings: transmission.settings(),
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let unsearched = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        unsearched.body.contains("No indexers to search")
+            && unsearched.body.contains(r#"href="/settings/indexers""#),
+        "says where to add one: {}",
+        unsearched.body
+    );
+    // D192: the search runs the indexers, so another site can't open it;
+    // a link from Denkeeper's own pages can.
+    let search_uri = format!("/series/possible-agents/search?episode={first}");
+    for (headers, expected) in [
+        (
+            &[("sec-fetch-site", "cross-site")][..],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            &[("referer", "https://evil.example/")][..],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            &[
+                ("sec-fetch-site", "same-origin"),
+                ("referer", "http://sonarr.test/series/possible-agents"),
+            ][..],
+            StatusCode::OK,
+        ),
+    ] {
+        let mut call = Call::get(&search_uri);
+        call.cookie = Some(&cookie);
+        call.headers = headers;
+        let reply = send(&app, call).await;
+        assert_eq!(reply.status, expected, "{headers:?}: {}", reply.body);
+    }
+    for uri in [
+        "/movies/some-film/search".to_owned(),
+        "/series/possible-agents/versions/1/search?season=1".to_owned(),
+        "/music/album/00000000-0000-0000-0000-000000000000/search".to_owned(),
+    ] {
+        let mut call = Call::get(&uri);
+        call.cookie = Some(&cookie);
+        call.headers = &[("sec-fetch-site", "cross-site")];
+        assert_eq!(
+            send(&app, call).await.status,
+            StatusCode::FORBIDDEN,
+            "{uri}"
+        );
+    }
+    let indexer = FakeIndexer::start().await;
+    let item = |guid: &str, title: &str| {
+        format!(
+            r#"<item><title>{title}</title><guid>{guid}</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="{}/download/{guid}.torrent" length="1073741824" type="application/x-bittorrent"/>
+<torznab:attr name="seeders" value="9"/><torznab:attr name="peers" value="11"/></item>"#,
+            indexer.base_url()
+        )
+    };
+    indexer.with(|state| {
+        state.feed = format!(
+            r#"<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>{}{}</channel></rss>"#,
+            item("good", "Possible.Agents.S01E01.720p.HDTV.x264-GRP"),
+            item("uhd", "Possible.Agents.S01E01.2160p.WEB-DL-GRP")
+        );
+        state.files = vec![("good.torrent".to_owned(), TORRENT.to_vec())];
+    });
+    let (status, created) = api_post(
+        &app,
+        "/api/v5/indexer?skipTesting=true",
+        &json!({
+            "name": "Fake tracker", "implementation": "Torznab", "configContract": "TorznabSettings",
+            "enableRss": true, "enableAutomaticSearch": true, "enableInteractiveSearch": true,
+            "priority": 25, "tags": [],
+            "fields": [{"name": "baseUrl", "value": indexer.base_url()}, {"name": "apiPath", "value": "/api"},
+                       {"name": "apiKey", "value": "key"}, {"name": "categories", "value": [5000]}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+
+    let details = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
+    assert!(details.body.contains(&format!(
+        r#"href="/series/possible-agents/search?episode={first}""#
+    )));
+    assert!(
+        details
+            .body
+            .contains(r#"href="/series/possible-agents/search?season=1""#)
+    );
+
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for text in [
+        "1x01 - Mission 1",
+        "Possible.Agents.S01E01.720p.HDTV.x264-GRP",
+        "Possible.Agents.S01E01.2160p.WEB-DL-GRP",
+        "Fake tracker",
+        "1 GiB",
+        "9 / 2",
+        "HDTV-720p",
+        "not wanted in profile",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    let season = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents/search?season=1",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        season.body.contains("Season 1") && season.body.contains("x264-GRP"),
+        "{}",
+        season.body
+    );
+    let nothing = signed_in(&app, "GET", "/series/possible-agents/search", &cookie, None).await;
+    assert_eq!(nothing.status, StatusCode::NOT_FOUND);
+
+    let indexer_id = created["id"].as_i64().unwrap();
+    // Blocklisted straight from the results (D191).
+    assert!(
+        page.body
+            .contains("/series/possible-agents/search/blocklist")
+    );
+    let blocked = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/search/blocklist",
+        &cookie,
+        Some(&format!("guid=uhd&indexerId={indexer_id}")),
+    )
+    .await;
+    assert_eq!(
+        blocked.location.as_deref(),
+        Some("/series/possible-agents?notice=blocklisted"),
+        "{}",
+        blocked.body
+    );
+    let blocklist = api_json(&app, "/api/v5/blocklist?page=1&pageSize=10").await;
+    assert_eq!(
+        blocklist["records"][0]["sourceTitle"], "Possible.Agents.S01E01.2160p.WEB-DL-GRP",
+        "{blocklist}"
+    );
+    assert_eq!(blocklist["records"][0]["episodeIds"], json!([first]));
+    assert_eq!(
+        blocklist["records"][0]["message"],
+        "Blocklisted from search results"
+    );
+    let again = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        again.body.contains("Release is blocklisted"),
+        "{}",
+        again.body
+    );
+    // The user's own words (D191): one text search, its results judged
+    // for the episode and grabbable from the cache.
+    assert!(again.body.contains(r#"name="q""#), "{}", again.body);
+    // The next episode, one step away (D191).
+    let next_id = episodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["seasonNumber"] == 1 && e["episodeNumber"] == 2)
+        .expect("the show has a second episode")["id"]
+        .clone();
+    assert!(
+        again.body.contains(&format!(
+            r#"href="/series/possible-agents/search?episode={next_id}" rel="next""#
+        )) && !again.body.contains(r#"rel="prev""#),
+        "{}",
+        again.body
+    );
+    let worded = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}&q=Agents+Possibles"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(worded.status, StatusCode::OK, "{}", worded.body);
+    assert!(
+        worded
+            .body
+            .contains("Possible.Agents.S01E01.720p.HDTV.x264-GRP")
+            && worded.body.contains(r#"value="Agents Possibles""#)
+            && worded.body.contains("Back to the usual search"),
+        "{}",
+        worded.body
+    );
+    assert!(
+        indexer
+            .requests()
+            .iter()
+            .any(|query| query.contains("t=search") && query.contains("q=Agents+Possibles")),
+        "{:?}",
+        indexer.requests()
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/search/grab",
+        &cookie,
+        Some(&format!("guid=good&indexerId={indexer_id}&episode={first}")),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series/possible-agents?notice=grabbed")
+    );
+    let back = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents?notice=grabbed",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(back.body.contains("Release sent to the download client."));
+    let history = api_json(&app, "/api/v5/history?page=1&pageSize=10").await;
+    assert_eq!(history["records"][0]["eventType"], "grabbed", "{history}");
+    assert_eq!(history["records"][0]["episodeId"], first);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_wanted_pages_list_and_search(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    denkeeper_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    let id = i32::try_from(
+        api_json(&app, "/api/v5/series").await[0]["id"]
+            .as_i64()
+            .unwrap(),
+    )
+    .unwrap();
+    denkeeper_metadata::refresh_series(&pool, &tmdb, id)
+        .await
+        .unwrap();
+
+    let page = signed_in(&app, "GET", "/wanted/missing", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for text in [
+        "Mission 1",
+        "Mission 2",
+        "1x01",
+        r#"href="/series/possible-agents""#,
+        "Search All",
+        // TMDB gives no air time, so the date itself shows.
+        "Jun 11 2002",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    assert!(
+        page.body.find("Mission 2").unwrap() < page.body.find("Mission 1").unwrap(),
+        "newest first, upstream's default"
+    );
+    assert!(
+        page.body.contains("Search for all 2 missing episodes?"),
+        "confirmed first"
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/missing?sort=episodes.airDateUtc&dir=asc",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.find("Mission 1").unwrap() < page.body.find("Mission 2").unwrap());
+    assert!(
+        page.body.contains("sort=episodes.airDateUtc&#38;dir=desc"),
+        "the active column flips"
+    );
+    let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={id}")).await;
+    let first = episodes[0]["id"].clone();
+    let page = signed_in(&app, "GET", "/wanted/missing?select=1", &cookie, None).await;
+    assert!(
+        page.body.contains(r#"id="wanted-select""#) && page.body.contains("Unmonitor Selected")
+    );
+    let back = "%2Fwanted%2Fmissing%3Fmonitored%3Dtrue%26sort%3Depisodes.airDateUtc%26dir%3Ddesc";
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/selected",
+        &cookie,
+        Some(&format!("back={back}&action=search&ids={first}")),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some(
+            "/wanted/missing?monitored=true&sort=episodes.airDateUtc&dir=desc&notice=searchSelected"
+        )
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    let search = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "EpisodeSearch")
+        .expect("queued");
+    assert_eq!(search["body"]["episodeIds"], json!([first]));
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/selected",
+        &cookie,
+        Some(&format!("back={back}&action=unmonitor&ids={first}")),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/missing?monitored=true&sort=episodes.airDateUtc&dir=desc&notice=unmonitored")
+    );
+    assert_eq!(
+        api_json(&app, &format!("/api/v5/episode/{first}")).await["monitored"],
+        false
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/missing?monitored=false&select=1",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("Monitor Selected") && page.body.contains("Mission 1"),
+        "the unmonitored episode, to monitor again: {}",
+        page.body
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/selected",
+        &cookie,
+        Some(&format!(
+            "back=https%3A%2F%2Fexample.com&action=monitor&ids={first}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/missing?notice=monitored"),
+        "only the Wanted lists are places to go back to"
+    );
+    assert_eq!(
+        api_json(&app, &format!("/api/v5/episode/{first}")).await["monitored"],
+        true
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/search",
+        &cookie,
+        Some(&format!(
+            "episodeId={first}&from=%2Fwanted%2Fmissing&monitored=true"
+        )),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/missing?monitored=true&notice=EpisodeSearch")
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/search",
+        &cookie,
+        Some("from=%2Fwanted%2Fmissing&monitored=true"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/missing?monitored=true&notice=MissingEpisodeSearch"),
+        "{}",
+        reply.body
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    let all = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "MissingEpisodeSearch")
+        .unwrap();
+    assert_eq!(all["body"]["monitored"], true);
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/missing?notice=MissingEpisodeSearch",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body
+            .contains("Search for all missing episodes queued.")
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/missing?monitored=false",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.contains("No missing episodes"), "{}", page.body);
+    let page = signed_in(&app, "GET", "/wanted/cutoffunmet", &cookie, None).await;
+    assert!(
+        page.body.contains("No episodes below their cutoff"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("Search All"), "nothing to search");
+
+    // "Search All" on the cutoff list queues upstream's command.
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/search",
+        &cookie,
+        Some("from=%2Fwanted%2Fcutoffunmet&monitored=true"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/cutoffunmet?monitored=true&notice=CutoffUnmetEpisodeSearch"),
+        "{}",
+        reply.body
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    let all = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "CutoffUnmetEpisodeSearch")
+        .unwrap();
+    assert_eq!(all["body"]["monitored"], true);
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/cutoffunmet?notice=CutoffUnmetEpisodeSearch",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body
+            .contains("Search for all episodes below their cutoff queued.")
+    );
+}

@@ -582,10 +582,21 @@ file updates its line here. Decision numbers (`D186`) point into
     `calendar_feed::feed_window`, D182), `log_routes.rs` (the
     database log, D124; log files, archived days included; D33).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
-  - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
-    lockout, access rules, pages; series added, viewed, edited and
-    deleted through the pages with the fake TMDB; wanted and settings
-    pages.
+  - `tests/ui/`: the UI against PostgreSQL (`db-tests`), one binary
+    (`--test ui`): `main.rs` builds the app and holds the shared helpers
+    (`setup`, `signed_in`, `api_json`, `add_series`, `serve_show`);
+    one module per area: `sign_in.rs` (sign-in, lockout, sessions,
+    access rules, the pages' frame), `series.rs`, `movies.rs`,
+    `music.rs` (pages added, viewed, edited and deleted with the fake
+    TMDB and MusicBrainz), `activity.rs` (queue, history, manual
+    import), `search.rs` (interactive search, wanted), `tags.rs`,
+    `import_lists.rs`, `profiles.rs` (quality, delay and release
+    profiles, custom formats), `providers.rs` (connections, indexers,
+    remote path mappings), `settings.rs` (general, media management,
+    naming, metadata, options), `system.rs` (events, dry run, status,
+    calendar, logs, backups, recycle bin, the events stream),
+    `upstream_import.rs` (the Sonarr, Radarr and Lidarr imports' page),
+    `cleanup.rs`.
   - `tests/sonarr_import.rs`: the Sonarr import against PostgreSQL and
     the fake TMDB (`db-tests`; needs `sqlite3`); `tests/radarr_import.rs`
     the same for the Radarr import (D176), `tests/lidarr_import.rs` for
