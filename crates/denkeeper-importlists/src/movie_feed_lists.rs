@@ -355,8 +355,14 @@ mod tests {
         let items = parse_custom(r#"[{"id": 603, "title": "The Matrix"}, {"id": 0}]"#).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].tmdb_id, 603);
-        assert!(parse_custom(r#"{"errors": ["bad list"]}"#).is_err());
-        assert!(parse_custom("null").unwrap().is_empty());
+        assert!(
+            parse_custom(r#"{"errors": ["bad list"]}"#).is_err(),
+            "a list's error object is a failure"
+        );
+        assert!(
+            parse_custom("null").unwrap().is_empty(),
+            "a null list is an empty one"
+        );
     }
 
     #[test]

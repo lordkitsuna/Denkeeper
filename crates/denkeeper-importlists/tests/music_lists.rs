@@ -93,7 +93,10 @@ async fn a_lidarr_list_gives_monitored_albums_of_monitored_artists() {
         list.fetch().await.unwrap(),
         [item(Some("Kept"), Some("a1"), Some("One"), Some("r1"))]
     );
-    assert!(list.test().await.is_empty());
+    assert!(
+        list.test().await.is_empty(),
+        "a reachable Lidarr list passes the test"
+    );
     assert_eq!(
         list.action("getProfiles").await,
         json!({"options": [{"value": 1, "name": "A"}, {"value": 2, "name": "b"}]})
@@ -171,7 +174,10 @@ async fn custom_and_headphones_lists_give_artists() {
         headphones.fetch().await.unwrap(),
         [item(Some("Band"), Some("a3"), None, None)]
     );
-    assert!(headphones.test().await.is_empty());
+    assert!(
+        headphones.test().await.is_empty(),
+        "a reachable Headphones list passes the test"
+    );
     let refused = MusicImportList::new(
         "HeadphonesImport",
         &settings(json!({"baseUrl": format!("{url}/hp/"), "apiKey": "wrong"})),
@@ -250,5 +256,8 @@ fn musicbrainz_series_is_read_by_the_server() {
         list.musicbrainz_series(),
         Some("4b5f2897-9b05-4799-b895-6620e27143e7")
     );
-    assert!(MusicImportList::new("SpotifyPlaylist", &Map::new()).is_err());
+    assert!(
+        MusicImportList::new("SpotifyPlaylist", &Map::new()).is_err(),
+        "a list kind Denkeeper lacks is refused"
+    );
 }

@@ -66,7 +66,10 @@ async fn a_radarr_list_filters_its_movies() {
         (items[0].title.as_str(), items[0].tmdb_id, items[0].year),
         ("Kept", 11, 1977)
     );
-    assert!(list.test().await.is_empty());
+    assert!(
+        list.test().await.is_empty(),
+        "a reachable Radarr list passes the test"
+    );
     assert_eq!(
         list.action("getTags").await,
         json!({"options": [{"value": 5, "name": "a"}, {"value": 6, "name": "b"}]})
@@ -151,13 +154,22 @@ async fn url_lists_read_json_and_feeds() {
         stevenlu.fetch().await.unwrap()[0].imdb_id.as_deref(),
         Some("tt0113277")
     );
-    assert!(stevenlu.test().await.is_empty());
+    assert!(
+        stevenlu.test().await.is_empty(),
+        "a reachable StevenLu list passes the test"
+    );
     let rss = list("RSSImport", "link", "/rss").fetch().await.unwrap();
     assert_eq!((rss[0].title.as_str(), rss[0].year), ("Heat", 1995));
 
     let empty = list("RSSImport", "link", "/empty").test().await;
-    assert!(empty[0].is_warning);
-    assert!(empty[0].message.starts_with("No results were returned"));
+    assert!(
+        empty[0].is_warning,
+        "an empty feed is only a warning: {empty:?}"
+    );
+    assert!(
+        empty[0].message.starts_with("No results were returned"),
+        "an empty feed says it returned nothing: {empty:?}"
+    );
     let html = list("PlexRssImport", "url", "/html").test().await;
     assert!(
         html[0].message.contains("List responded with html content"),
@@ -168,5 +180,8 @@ async fn url_lists_read_json_and_feeds() {
         gone[0].message.contains("unexpected StatusCode [404]"),
         "{gone:?}"
     );
-    assert!(MovieImportList::new("TraktListImport", &Map::new()).is_err());
+    assert!(
+        MovieImportList::new("TraktListImport", &Map::new()).is_err(),
+        "a list kind Denkeeper lacks is refused"
+    );
 }

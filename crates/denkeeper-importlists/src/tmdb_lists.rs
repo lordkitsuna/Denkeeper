@@ -702,7 +702,8 @@ mod tests {
     #[test]
     fn the_validators_are_radarrs() {
         assert!(
-            validate_popular(&settings(json!({"filterCriteria.minVoteAverage": "7.5"}))).is_empty()
+            validate_popular(&settings(json!({"filterCriteria.minVoteAverage": "7.5"}))).is_empty(),
+            "a decimal vote average passes Radarr's validator"
         );
         let failures = validate_popular(&settings(json!({
             "filterCriteria.minVoteAverage": "7.55",
@@ -720,16 +721,22 @@ mod tests {
                 "FilterCriteria.IncludeGenreIds"
             ]
         );
-        assert!(certification("pg-13"));
-        assert!(certification("NR"));
-        assert!(!certification("PG13"));
+        assert!(certification("pg-13"), "a certification ignores case");
+        assert!(certification("NR"), "NR is a certification");
+        assert!(!certification("PG13"), "a certification needs its dash");
         assert_eq!(validate_list(&settings(json!({"listId": ""}))).len(), 2);
-        assert!(validate_list(&settings(json!({"listId": "8136"}))).is_empty());
+        assert!(
+            validate_list(&settings(json!({"listId": "8136"}))).is_empty(),
+            "a numeric list id passes the validator"
+        );
         assert_eq!(
             validate_company(&settings(json!({"companyId": "0"}))).len(),
             1
         );
-        assert!(validate_keyword(&settings(json!({"keywordId": null}))).is_empty());
+        assert!(
+            validate_keyword(&settings(json!({"keywordId": null}))).is_empty(),
+            "a keyword list without a keyword passes, as Radarr's does"
+        );
         assert_eq!(
             validate_person(&settings(json!({"personId": "287"}))).len(),
             5
@@ -738,7 +745,8 @@ mod tests {
             validate_person(&settings(
                 json!({"personId": "287", "personCastWriting": true})
             ))
-            .is_empty()
+            .is_empty(),
+            "a person list with one credit kind passes the validator"
         );
     }
 

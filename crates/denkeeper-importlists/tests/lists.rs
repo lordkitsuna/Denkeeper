@@ -66,7 +66,10 @@ async fn a_sonarr_list_filters_and_syncs_seasons() {
     assert_eq!(items.len(), 1, "{items:?}");
     assert_eq!((items[0].title.as_str(), items[0].tvdb_id), ("Kept", 1));
     assert_eq!(items[0].seasons.len(), 2);
-    assert!(list.test().await.is_empty());
+    assert!(
+        list.test().await.is_empty(),
+        "a reachable Sonarr list passes the test"
+    );
     assert_eq!(
         list.action("getProfiles").await,
         json!({"options": [{"value": 1, "name": "A"}, {"value": 2, "name": "b"}]})
