@@ -267,7 +267,7 @@ const ROUTES: &[(&str, &str)] = &[
 /// API router answers, each with that route; checked by
 /// `every_operation_served_is_listed`.
 const UNLISTED_BUT_ROUTED: &[(&str, &str, &str)] = &[
-    // One route answers `/api` for the three APIs; api_v5.rs lists it.
+    // One route answers `/api` for the three APIs; api_v5's ROUTES lists it.
     ("get", "/api", "/api"),
     // Upstream's update logs aren't kept here: `update` is taken as the
     // name of a log file.

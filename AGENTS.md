@@ -197,9 +197,9 @@ Project notes:
   `crates/denkeeper-parser/corpus/` (Radarr's in `corpus/radarr/`,
   Lidarr's in `corpus/lidarr/`; `corpus/convert.py` re-converts them).
   `corpus/DIFFERENCES.md` lists every case that doesn't run and why.
-- `crates/denkeeper-server/tests/api_v5.rs` checks responses against the
-  spec. Its `ROUTES` list must name every served route. `api_v3.rs` and
-  `api_v1.rs` do the same for Radarr's and Lidarr's APIs.
+- `crates/denkeeper-server/tests/api_v5/` checks responses against the
+  spec. The `ROUTES` list in its `main.rs` must name every served route.
+  `api_v3/` and `api_v1/` do the same for Radarr's and Lidarr's APIs.
 - Libraries share providers. Indexers, download clients and connections
   are stored once per library and linked (D129 to D131): a change to one
   library's copy must say what happens to the others.

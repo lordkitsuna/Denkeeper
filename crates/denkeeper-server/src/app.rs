@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body, "", "unknown API paths get a bare 404");
         // Other paths are the UI's (its 404 page needs a signed-in viewer and
-        // the database; tests/api_v5.rs covers it). Static files need neither.
+        // the database; tests/api_v5/ covers it). Static files need neither.
         let Sent { status, .. } = send(app(""), "GET", "/static/nope.css").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
