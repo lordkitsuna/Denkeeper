@@ -4327,6 +4327,90 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     );
 }
 
+/// A movie file linked from a disk that went offline: Radarr's `GetFiles`
+/// lists a broken link without reading it, so the scan keeps its record
+/// rather than deleting it as missing from disk.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = i32::try_from(added.body["id"].as_i64().unwrap()).unwrap();
+    let movie_folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    std::fs::create_dir_all(&movie_folder).unwrap();
+    let other_disk = tempfile::tempdir().unwrap();
+    let name = "Possible.Heist.2021.1080p.WEB-DL.DD5.1.H.264-GRP.mkv";
+    let target = other_disk.path().join(name);
+    std::fs::write(&target, vec![7_u8; 1024]).unwrap();
+    std::os::unix::fs::symlink(&target, movie_folder.join(name)).unwrap();
+    let scanned = denkeeper_server::import::movie_disk_scan::scan_movie(&pool, movie_id)
+        .await
+        .unwrap();
+    assert_eq!(scanned.added, 1, "the linked file is the movie's");
+
+    // The other disk goes offline.
+    std::fs::remove_file(&target).unwrap();
+    let scanned = denkeeper_server::import::movie_disk_scan::scan_movie(&pool, movie_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        (scanned.added, scanned.removed),
+        (0, 0),
+        "nothing forgotten"
+    );
+    let files: Vec<(String, i64)> =
+        sqlx::query_as("SELECT relative_path, size FROM movie_files WHERE movie_id = $1")
+            .bind(movie_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        files,
+        [(name.to_owned(), 1024)],
+        "the record behind the broken link is kept at its size"
+    );
+
+    // The movie's folder itself a link pointing nowhere: not gone either.
+    std::fs::remove_dir_all(&movie_folder).unwrap();
+    std::os::unix::fs::symlink(other_disk.path().join("gone"), &movie_folder).unwrap();
+    let scanned = denkeeper_server::import::movie_disk_scan::scan_movie(&pool, movie_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        scanned.removed, 0,
+        "a broken folder link isn't a gone folder"
+    );
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM movie_files WHERE movie_id = $1")
+        .bind(movie_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1, "the record is still there");
+}
+
 /// Radarr's `MediaFileDeletionService` on an upgrade's `MovieFileDeletedEvent`
 /// (D93): with "Delete Empty Folders" on, the folder the replaced file
 /// leaves empty goes as the import finishes, not at the next scan.

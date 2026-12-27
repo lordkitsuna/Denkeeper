@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::import::file_attributes;
+use crate::import::media_files::{self, LibraryListing};
 use crate::import::transfer::Mode;
 use crate::metadata_files::music_writer;
 use crate::music_import::identification::IdentificationConfig;
@@ -105,13 +106,15 @@ pub(crate) fn changed_files(
 }
 
 /// The audio files under `folder` with their size and date (Lidarr's
-/// excluded folders and files left out). Blocking.
-fn audio_files(folder: &Path) -> Vec<(PathBuf, i64, DateTime<Utc>)> {
-    crate::import::media_files::list_audio_files(folder)
-        .unwrap_or_default()
+/// excluded folders and files left out), and the listing's links that
+/// couldn't be read (its files taken out). Blocking.
+fn audio_files(folder: &Path) -> (Vec<(PathBuf, i64, DateTime<Utc>)>, LibraryListing) {
+    let mut listing = media_files::list_library_audio_files(folder).unwrap_or_default();
+    let files = std::mem::take(&mut listing.files)
         .into_iter()
         .map(|file| (file.path, file.size, file.modified.unwrap_or_default()))
-        .collect()
+        .collect();
+    (files, listing)
 }
 
 /// The longest music root folder holding `folder` (Lidarr's
@@ -126,19 +129,21 @@ fn best_root<'a>(roots: &'a [music::MusicRootFolder], folder: &Path) -> Option<&
 
 /// The records under `folder` whose file isn't in `on_disk` go, with
 /// `trackFileDeleted` history (reason `MissingFromDisk`), each in its own
-/// transaction (Lidarr's `MediaFileTableCleanupService.Clean`).
+/// transaction (Lidarr's `MediaFileTableCleanupService.Clean`). A file
+/// behind one of `unreadable`'s links is kept: Lidarr's `GetFiles` lists
+/// a broken link without reading it.
 async fn clean(
     pool: &PgPool,
     folder: &Path,
     on_disk: &HashSet<PathBuf>,
+    unreadable: &LibraryListing,
 ) -> Result<usize, sqlx::Error> {
     let known = music::track_files(pool, &TrackFileSelection::UnderPath(base_path(folder))).await?;
     let mut removed = 0;
     let mut bin = None;
-    for file in known
-        .iter()
-        .filter(|file| !on_disk.contains(Path::new(&file.path)))
-    {
+    for file in known.iter().filter(|file| {
+        !on_disk.contains(Path::new(&file.path)) && !unreadable.hides(Path::new(&file.path))
+    }) {
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
         let extras = record_deleted(&mut transaction, file, "MissingFromDisk").await?;
@@ -207,7 +212,7 @@ pub async fn scan(
             tracing::error!(folder = %folder.display(), "not scanning, it's not a subdirectory of a defined root folder");
             return Ok(outcome);
         };
-        let (folder_exists, root_state) = {
+        let (folder_exists, folder_unreadable, root_state) = {
             let (folder, root) = (folder.clone(), root.to_path_buf());
             tokio::task::spawn_blocking(move || {
                 let state = if !root.is_dir() {
@@ -218,21 +223,31 @@ pub async fn scan(
                 } else {
                     None
                 };
-                (folder.is_dir(), state)
+                (
+                    folder.is_dir(),
+                    media_files::is_unreadable_link(&folder),
+                    state,
+                )
             })
             .await
-            .unwrap_or((false, Some("couldn't be read")))
+            .unwrap_or((false, false, Some("couldn't be read")))
         };
         if !folder_exists {
             if let Some(state) = root_state {
                 tracing::warn!(root = %root.display(), "artists' root folder {state}; not scanning");
                 return Ok(outcome);
             }
-            outcome.removed += clean(pool, folder, &HashSet::new()).await?;
+            // A linked folder out of reach (a mount offline?) isn't gone.
+            if folder_unreadable {
+                tracing::warn!(folder = %folder.display(), "folder is a link that can't be read; not scanned");
+                continue;
+            }
+            outcome.removed +=
+                clean(pool, folder, &HashSet::new(), &LibraryListing::default()).await?;
             continue;
         }
         tracing::info!(folder = %folder.display(), "scanning");
-        let files = {
+        let (files, unreadable) = {
             let folder = folder.clone();
             tokio::task::spawn_blocking(move || audio_files(&folder))
                 .await
@@ -243,7 +258,7 @@ pub async fn scan(
             continue;
         }
         let paths: HashSet<PathBuf> = files.iter().map(|(path, _, _)| path.clone()).collect();
-        outcome.removed += clean(pool, folder, &paths).await?;
+        outcome.removed += clean(pool, folder, &paths, &unreadable).await?;
         on_disk.extend(files);
     }
 

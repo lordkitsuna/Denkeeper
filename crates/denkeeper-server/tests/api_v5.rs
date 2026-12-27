@@ -14286,6 +14286,88 @@ async fn extras_of_a_vanished_episode_file_go_to_the_recycle_bin(pool: PgPool) {
     assert_eq!(count().await, 0);
 }
 
+/// A library made of links whose disk is offline: upstream's `GetFiles`
+/// lists a broken link without reading it, so the scan keeps the file's
+/// record, writes no `episodeFileDeleted` history and leaves its episode
+/// monitored; a broken link without a record isn't taken in.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_disk_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    sqlx::query("UPDATE episodes SET monitored = true WHERE series_id = $1")
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"autoUnmonitorPreviouslyDownloadedEpisodes": true}),
+    )
+    .await
+    .unwrap();
+    let other_disk = tempfile::tempdir().unwrap();
+    let target = other_disk
+        .path()
+        .join("Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv");
+    write_file(&target, 1024);
+    let season = folders.series.join("Season 1");
+    std::fs::create_dir_all(&season).unwrap();
+    std::os::unix::fs::symlink(
+        &target,
+        season.join("Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv"),
+    )
+    .unwrap();
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(scanned.added, 1, "the linked file is the episode's");
+
+    // The other disk goes offline.
+    std::fs::remove_file(&target).unwrap();
+    let second_season = folders.series.join("Season 2");
+    std::fs::create_dir_all(&second_season).unwrap();
+    std::os::unix::fs::symlink(
+        "/missing/s02e01.mkv",
+        second_season.join("Possible.Agents.S02E01.720p.HDTV.x264-OLD.mkv"),
+    )
+    .unwrap();
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(
+        (scanned.added, scanned.removed),
+        (0, 0),
+        "nothing taken in, nothing forgotten"
+    );
+    let files: Vec<String> = sqlx::query_scalar(
+        "SELECT relative_path FROM episode_files WHERE series_id = $1 ORDER BY relative_path",
+    )
+    .bind(show.series)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        files,
+        ["Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv"],
+        "the record behind the broken link is kept"
+    );
+    let deleted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM history WHERE event_type = 'episodeFileDeleted'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(deleted, 0, "no deletion in the history");
+    let monitored: bool = sqlx::query_scalar(
+        "SELECT monitored FROM episodes WHERE series_id = $1
+         AND display_season_number = 1 AND display_episode_number = 3",
+    )
+    .bind(show.series)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(monitored, "the episode stays monitored");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_scanned_folder_goes_once_only_samples_are_left(pool: PgPool) {
     use denkeeper_server::import::manual_import::run_downloaded_episodes_scan;

@@ -18,7 +18,7 @@ use denkeeper_api::MediaManagementSettingsResource;
 use denkeeper_db::library::EpisodeFilter;
 
 use crate::import::file_attributes;
-use crate::import::media_files::list_video_files;
+use crate::import::media_files::{self, LibraryListing};
 use crate::notifications::notice_builder;
 use crate::search::languages::{file_languages, original_language};
 use denkeeper_notifications::Event;
@@ -55,7 +55,12 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         let settings = media.clone();
         tokio::task::spawn_blocking(move || {
             if folder.is_dir() {
-                list_video_files(&folder).map(Some)
+                media_files::list_library_video_files(&folder).map(Some)
+            } else if media_files::is_unreadable_link(&folder) {
+                // A linked series folder out of reach (a mount offline?)
+                // isn't gone: change nothing.
+                tracing::warn!(folder = %folder.display(), "series folder is a link that can't be read; not scanned");
+                Ok(None)
             } else if let Some(root) = folder.parent().filter(|root| root.is_dir()) {
                 if file_attributes::is_empty(root) {
                     // Upstream: an empty root folder is likely an unmounted
@@ -80,7 +85,7 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
                     }
                 }
                 // Upstream: the series folder is gone, so are its files.
-                Ok(Some(Vec::new()))
+                Ok(Some(LibraryListing::default()))
             } else {
                 // The root folder itself is missing (an unmounted disk?):
                 // change nothing.
@@ -90,8 +95,8 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         .await
         .unwrap_or_else(|error| Err(std::io::Error::other(error)))
     };
-    let found = match listed {
-        Ok(Some(found)) => found,
+    let listing = match listed {
+        Ok(Some(listing)) => listing,
         Ok(None) => {
             tracing::warn!(%path, "root folder missing; series not scanned");
             return Ok(result);
@@ -114,6 +119,20 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
     }
 
     let stored = library::series_files(pool, series_id).await?;
+    let versions = library::series_versions(pool, Some(&[series_id])).await?;
+    let mut version_files = library::episode_version_files(pool, series_id, None).await?;
+    // A recorded file behind a link that can't be read is kept as found.
+    let found = listing.into_files_keeping(
+        &folder,
+        stored
+            .iter()
+            .map(|file| (file.relative_path.as_str(), file.size))
+            .chain(
+                version_files
+                    .iter()
+                    .map(|file| (file.relative_path.as_str(), file.size)),
+            ),
+    );
     let gone: Vec<i32> = stored
         .iter()
         .filter(|file| {
@@ -179,8 +198,6 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
 
     // Extra versions' files (D186): one gone from disk is forgotten; the
     // others, and files named for a version, aren't the main version's.
-    let versions = library::series_versions(pool, Some(&[series_id])).await?;
-    let mut version_files = library::episode_version_files(pool, series_id, None).await?;
     for file in version_files.iter().filter(|file| {
         !found
             .iter()

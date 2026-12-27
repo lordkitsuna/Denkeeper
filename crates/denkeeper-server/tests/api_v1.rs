@@ -9306,6 +9306,64 @@ async fn a_rescan_of_artists_alone_reads_only_their_folders(pool: PgPool) {
     );
 }
 
+/// A track file linked from a disk that went offline: Lidarr's `GetFiles`
+/// lists a broken link without reading it, so the scan keeps its record
+/// rather than deleting it as missing from disk.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_rescan_keeps_a_track_file_behind_a_broken_link(pool: PgPool) {
+    let (_music, _artist, artist_path) = rescan_library(&pool).await;
+    let other_disk = tempfile::tempdir().unwrap();
+    let target = other_disk.path().join("01 One.flac");
+    tagged_flac(&target, "Made Up Band", "First", "One", 1);
+    let album = artist_path.join("First (2001)");
+    std::fs::create_dir_all(&album).unwrap();
+    let linked = album.join("01 One.flac");
+    std::os::unix::fs::symlink(&target, &linked).unwrap();
+    let plain = album.join("02 Two.flac");
+    tagged_flac(&plain, "Made Up Band", "First", "Two", 2);
+    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let rescan = || async {
+        registry
+            .get("RescanFolders")
+            .unwrap()
+            .start(command(
+                "RescanFolders",
+                json!({"folders": [artist_path.display().to_string()]}),
+            ))
+            .await
+            .unwrap()
+    };
+    let recorded = || async {
+        sqlx::query_scalar::<_, String>("SELECT path FROM track_files ORDER BY path")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let scanned = rescan().await;
+    let both = [linked.display().to_string(), plain.display().to_string()];
+    assert_eq!(recorded().await, both, "both files recorded: {scanned:?}");
+
+    // The other disk goes offline.
+    std::fs::remove_file(&target).unwrap();
+    let scanned = rescan().await;
+    assert_eq!(
+        scanned.as_deref(),
+        Some("0 track files imported, 0 unmapped, 0 updated, 0 removed")
+    );
+    assert_eq!(
+        recorded().await,
+        both,
+        "the record behind the broken link is kept"
+    );
+    let deleted: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM music_history WHERE event_type = 'trackFileDeleted'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(deleted, 0, "no deletion in the history");
+}
+
 /// An import replacing an album's files keeps them until the new ones
 /// are in (as D181's shows and movies): a download that can't be placed
 /// leaves the album's files and records, with no recycle bin; one that is

@@ -52,6 +52,69 @@ pub struct FoundFile {
     pub modified: Option<DateTime<Utc>>,
 }
 
+/// A library folder's listing: its files, and the symbolic links whose
+/// target couldn't be read.
+#[derive(Debug, Default)]
+pub struct LibraryListing {
+    pub files: Vec<FoundFile>,
+    /// Links, to files or to folders, pointing nowhere or at something
+    /// that can't be read (a mount offline?). What lies behind one isn't
+    /// gone, only out of reach.
+    pub unreadable_links: Vec<PathBuf>,
+}
+
+impl LibraryListing {
+    /// Whether `path` is one of the unreadable links or lies under one.
+    #[must_use]
+    pub fn hides(&self, path: &Path) -> bool {
+        self.unreadable_links
+            .iter()
+            .any(|link| path.starts_with(link))
+    }
+
+    /// The files found, with each recorded file (`known`: its path
+    /// relative to `root`, and its size) that an unreadable link hides
+    /// added at its recorded size and with no date. Upstream's `GetFiles`
+    /// lists a broken link without reading it, so its
+    /// `MediaFileTableCleanupService` keeps the record rather than
+    /// deleting it as missing from disk; an unrecorded file behind a
+    /// broken link is left out, never imported.
+    #[must_use]
+    pub fn into_files_keeping<'a>(
+        mut self,
+        root: &Path,
+        known: impl IntoIterator<Item = (&'a str, i64)>,
+    ) -> Vec<FoundFile> {
+        for (relative_path, size) in known {
+            let path = root.join(relative_path);
+            if self.hides(&path)
+                && !self
+                    .files
+                    .iter()
+                    .any(|file| file.relative_path == relative_path)
+            {
+                self.files.push(FoundFile {
+                    path,
+                    relative_path: relative_path.to_owned(),
+                    size,
+                    modified: None,
+                });
+            }
+        }
+        self.files
+            .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        self.files
+    }
+}
+
+/// Whether `path` is a symbolic link whose target can't be read: a
+/// library folder that is one isn't gone, so its files' records stay.
+#[must_use]
+pub fn is_unreadable_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        && fs::metadata(path).is_err()
+}
+
 #[must_use]
 pub fn is_video(path: &Path) -> bool {
     path.extension()
@@ -97,6 +160,15 @@ fn found(path: PathBuf, relative_path: String, metadata: &fs::Metadata) -> Found
 /// # Errors
 /// `root` can't be read.
 pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
+    list_library_video_files(root).map(|listing| listing.files)
+}
+
+/// [`list_video_files`] with the links it couldn't read, for the disk
+/// scans that forget files gone from disk.
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_library_video_files(root: &Path) -> io::Result<LibraryListing> {
     list_files_where(root, is_video, &EXCLUDED_FOLDERS, Links::Follow)
 }
 
@@ -108,7 +180,7 @@ pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
 /// # Errors
 /// `root` can't be read.
 pub fn list_downloaded_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
-    list_files_where(root, is_video, &EXCLUDED_FOLDERS, Links::Skip)
+    list_files_where(root, is_video, &EXCLUDED_FOLDERS, Links::Skip).map(|listing| listing.files)
 }
 
 /// [`list_audio_files`] in a download client's folder, links left out as
@@ -118,6 +190,7 @@ pub fn list_downloaded_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
 /// `root` can't be read.
 pub fn list_downloaded_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
     list_files_where(root, is_audio, &MUSIC_EXCLUDED_FOLDERS, Links::Skip)
+        .map(|listing| listing.files)
 }
 
 /// The cue sheets (`.cue`) under `root`, as [`list_downloaded_audio_files`]
@@ -132,6 +205,7 @@ pub fn list_cue_sheets(root: &Path) -> io::Result<Vec<PathBuf>> {
     };
     Ok(
         list_files_where(root, is_cue, &MUSIC_EXCLUDED_FOLDERS, Links::Skip)?
+            .files
             .into_iter()
             .map(|file| file.path)
             .collect(),
@@ -152,6 +226,15 @@ enum Links {
 /// # Errors
 /// `root` can't be read.
 pub fn list_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
+    list_library_audio_files(root).map(|listing| listing.files)
+}
+
+/// [`list_audio_files`] with the links it couldn't read, as
+/// [`list_library_video_files`].
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_library_audio_files(root: &Path) -> io::Result<LibraryListing> {
     list_files_where(root, is_audio, &MUSIC_EXCLUDED_FOLDERS, Links::Follow)
 }
 
@@ -170,16 +253,21 @@ fn list_files_where(
     keep: fn(&Path) -> bool,
     excluded: &[&str],
     links: Links,
-) -> io::Result<Vec<FoundFile>> {
+) -> io::Result<LibraryListing> {
     let metadata = fs::metadata(root)?;
     if metadata.is_file() {
-        return Ok(if keep(root) {
+        let files = if keep(root) {
             vec![found(root.to_path_buf(), String::new(), &metadata)]
         } else {
             Vec::new()
+        };
+        return Ok(LibraryListing {
+            files,
+            unreadable_links: Vec::new(),
         });
     }
     let mut files = Vec::new();
+    let mut unreadable_links = Vec::new();
     // Folders walked, by device and inode: a link back up the tree is
     // walked once.
     let mut walked = HashSet::from([(metadata.dev(), metadata.ino())]);
@@ -199,10 +287,13 @@ fn list_files_where(
             }
             let is_folder = if kind.is_symlink() {
                 // Read as what it points at; a link pointing nowhere is
-                // passed over rather than failing the listing.
+                // passed over rather than failing the listing, and noted.
                 match fs::metadata(entry.path()) {
                     Ok(target) => target.is_dir(),
-                    Err(_) => continue,
+                    Err(_) => {
+                        unreadable_links.push(entry.path());
+                        continue;
+                    }
                 }
             } else {
                 kind.is_dir()
@@ -227,7 +318,10 @@ fn list_files_where(
         }
     }
     files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    Ok(files)
+    Ok(LibraryListing {
+        files,
+        unreadable_links,
+    })
 }
 
 /// The files under the series folder that aren't videos, `/`-separated
@@ -363,6 +457,73 @@ mod tests {
         assert!(
             list_downloaded_audio_files(root.path()).unwrap().is_empty(),
             "a download's linked folder isn't walked"
+        );
+    }
+
+    #[test]
+    fn a_library_listing_keeps_the_records_behind_broken_links() {
+        // A library of links whose disk is offline: a file link and a
+        // season folder link pointing nowhere.
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("Show.S01E03.mkv"), b"video").unwrap();
+        std::os::unix::fs::symlink("/missing/e01.mkv", root.path().join("Show.S01E01.mkv"))
+            .unwrap();
+        std::os::unix::fs::symlink("/missing/Season 2", root.path().join("Season 2")).unwrap();
+        let listing = list_library_video_files(root.path()).unwrap();
+        let mut links = listing.unreadable_links.clone();
+        links.sort();
+        assert_eq!(
+            links,
+            [
+                root.path().join("Season 2"),
+                root.path().join("Show.S01E01.mkv")
+            ],
+            "both broken links noted"
+        );
+        assert!(
+            listing.hides(&root.path().join("Season 2/Show.S02E01.mkv")),
+            "a file under a broken folder link is hidden"
+        );
+        assert!(
+            !listing.hides(&root.path().join("Show.S01E03.mkv")),
+            "a readable file isn't"
+        );
+        let files = listing.into_files_keeping(
+            root.path(),
+            [
+                ("Show.S01E01.mkv", 700),
+                ("Season 2/Show.S02E01.mkv", 800),
+                ("Show.S01E02.mkv", 900),
+                ("Show.S01E03.mkv", 5),
+            ],
+        );
+        let found: Vec<(&str, i64)> = files
+            .iter()
+            .map(|file| (file.relative_path.as_str(), file.size))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Season 2/Show.S02E01.mkv", 800),
+                ("Show.S01E01.mkv", 700),
+                ("Show.S01E03.mkv", 5),
+            ],
+            "the hidden records kept at their size; the one truly gone isn't, nothing doubled"
+        );
+        assert!(
+            list_video_files(root.path())
+                .unwrap()
+                .iter()
+                .all(|file| file.relative_path == "Show.S01E03.mkv"),
+            "the plain listing still passes broken links over"
+        );
+        assert!(
+            is_unreadable_link(&root.path().join("Season 2")),
+            "a broken folder link"
+        );
+        assert!(
+            !is_unreadable_link(root.path()),
+            "a folder that is there isn't one"
         );
     }
 

@@ -10,7 +10,7 @@ use denkeeper_db::sqlx::{self, Connection, PgPool};
 
 use crate::import::file_attributes;
 use crate::import::import_decision::Outcome;
-use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::media_files::{self, FoundFile, LibraryListing};
 use crate::import::movie_extras;
 use crate::import::movie_import_decision::{
     MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
@@ -67,7 +67,15 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
         let settings = media.clone();
         tokio::task::spawn_blocking(move || {
             if folder.is_dir() {
-                return list_video_files(&folder).map(Ok);
+                return media_files::list_library_video_files(&folder).map(Ok);
+            }
+            if media_files::is_unreadable_link(&folder) {
+                // A linked movie folder out of reach (a mount offline?)
+                // isn't gone.
+                return Ok(Err(format!(
+                    "Movie's folder ({}) is a link that can't be read.",
+                    folder.display()
+                )));
             }
             if let Some(problem) = root_problem(&folder) {
                 return Ok(Err(problem));
@@ -89,13 +97,13 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
                 }
             }
             // The folder is gone, so is its file.
-            Ok(Ok(Vec::new()))
+            Ok(Ok(LibraryListing::default()))
         })
         .await
         .unwrap_or_else(|error| Err(std::io::Error::other(error)))
     };
-    let found = match listed {
-        Ok(Ok(found)) => found,
+    let listing = match listed {
+        Ok(Ok(listing)) => listing,
         Ok(Err(problem)) => {
             tracing::warn!(movie_id, "{problem}");
             return Ok(result);
@@ -124,6 +132,24 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
     // Radarr's `MediaFileTableCleanupService`: a record whose file is gone
     // goes, reason `MissingFromDisk`.
     let stored = movies::movie_files(pool, Some(&[movie_id]), None).await?;
+    // A version's file (D186), recorded or named so, is never the main
+    // one: it is left out of what the main file may be chosen from.
+    let versions = movies::movie_versions(pool, Some(&[movie_id])).await?;
+    // A movie without versions has no version files (D192: one query
+    // less per movie of a rescan of every movie).
+    let version_files = if versions.is_empty() {
+        Vec::new()
+    } else {
+        movies::movie_version_files(pool, &[movie_id]).await?
+    };
+    // A recorded file behind a link that can't be read is kept as found.
+    let found = listing.into_files_keeping(
+        &folder,
+        stored
+            .iter()
+            .chain(version_files.iter().map(|known| &known.file))
+            .map(|file| (file.relative_path.as_str(), file.size)),
+    );
     for file in &stored {
         match found
             .iter()
@@ -164,16 +190,6 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
         }
     }
 
-    // A version's file (D186), recorded or named so, is never the main
-    // one: it is left out of what the main file may be chosen from.
-    let versions = movies::movie_versions(pool, Some(&[movie_id])).await?;
-    // A movie without versions has no version files (D192: one query
-    // less per movie of a rescan of every movie).
-    let version_files = if versions.is_empty() {
-        Vec::new()
-    } else {
-        movies::movie_version_files(pool, &[movie_id]).await?
-    };
     let all_found = found.clone();
     // A version's file gone from disk loses its record, as the main's.
     for known in &version_files {
