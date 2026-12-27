@@ -134,6 +134,12 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
     if let DownloadSource::TorrentFile(data) = &source {
         check_torrent_files(pool, request, data, &hash).await?;
     }
+    // Checked before anything is sent: a client holding the torrent for
+    // another version would hand that download back (D192).
+    let clients = clients_free_for(pool, clients, &hash, request.version_id).await?;
+    if clients.is_empty() {
+        return Err(GrabError::Release(ANOTHER_VERSION.to_owned()));
+    }
     let series_tag_labels = denkeeper_db::library::tags(pool)
         .await?
         .into_iter()
@@ -658,9 +664,7 @@ async fn record(
         let recorded =
             library::recorded_series_download(&mut transaction, client.id, download_id).await?;
         if held_for_another_version(recorded, request.version_id) {
-            return Err(GrabError::Client(
-                "The download client already holds this release for another version".to_owned(),
-            ));
+            return Err(GrabError::Release(ANOTHER_VERSION.to_owned()));
         }
         let tracked_id = downloads::record_grab(
             &mut transaction,
@@ -707,6 +711,40 @@ async fn record(
     notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;
     Ok(())
+}
+
+/// Why a grab is refused when every client holds the torrent for another
+/// version (D192). Not a client failure: that would hold the release as
+/// `downloadClientUnavailable` and send it again at every pass.
+const ANOTHER_VERSION: &str = "The download client already holds this release for another version";
+
+/// `clients` without those holding the torrent `hash` for another version
+/// than `version_id`: a torrent client answers a second add of a torrent
+/// it has with the download already there (its id is the hash, upper
+/// case, in every torrent client), which would then be refused once
+/// recorded, after being sent. An NZB (no hash) gets a new job, so no
+/// client is left out for it. The check after the send stays, for a
+/// download tracked meanwhile.
+async fn clients_free_for(
+    pool: &PgPool,
+    clients: Vec<DownloadClientRow>,
+    hash: &str,
+    version_id: Option<i32>,
+) -> Result<Vec<DownloadClientRow>, GrabError> {
+    if hash.is_empty() {
+        return Ok(clients);
+    }
+    let download_id = hash.to_uppercase();
+    let mut connection = pool.acquire().await?;
+    let mut free = Vec::with_capacity(clients.len());
+    for client in clients {
+        let recorded =
+            library::recorded_series_download(&mut connection, client.id, &download_id).await?;
+        if !held_for_another_version(recorded, version_id) {
+            free.push(client);
+        }
+    }
+    Ok(free)
 }
 
 /// The client's download a grab got back is still there and another

@@ -132,6 +132,16 @@ pub async fn grab_movie(pool: &PgPool, request: &MovieGrabRequest) -> Result<Str
         .await);
     }
     let (source, hash, file_name) = release_source(release, &clients, Library::Movies).await?;
+    // Again with the fetched torrent's hash, which the indexer may not
+    // have given: still before anything is sent.
+    if queued_for_another_version(
+        &release.title,
+        Some(hash.as_str()),
+        request.version_id,
+        &tracked,
+    ) {
+        return Err(GrabError::Release(ANOTHER_VERSIONS.to_owned()));
+    }
     ensure_hash_not_blocklisted(
         pool,
         release,

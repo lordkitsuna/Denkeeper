@@ -15796,12 +15796,19 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         },
     )
     .await;
+    // Refused before it is sent, and not as a client failure (which would
+    // hold it as downloadClientUnavailable and send it again each pass).
     assert!(
         matches!(
             again,
-            Err(denkeeper_server::search::grab::GrabError::Client(_))
+            Err(denkeeper_server::search::grab::GrabError::Release(_))
         ),
         "{again:?}"
+    );
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "not sent to the client again"
     );
     let still_linked: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM tracked_download_series_versions WHERE version_id = $1",
