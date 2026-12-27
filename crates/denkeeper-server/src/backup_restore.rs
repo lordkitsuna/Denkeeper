@@ -60,6 +60,8 @@ pub enum RestoreError {
     NotBackup(String),
     #[error("The backup holds a database dump, but it can't be restored: {0}")]
     Programs(String),
+    #[error("The backup's database dump can't be read: {0}")]
+    UnreadableDump(String),
     #[error("Unable to restore {0}: {1}")]
     Io(String, io::Error),
 }
@@ -76,7 +78,8 @@ pub struct Staged {
 /// Blocking: puts back `zip`'s config file over `config_target` (when
 /// there is one) and stages its dump in `staging`. Nothing changes when
 /// the zip can't be read or a dump can't be restored here; the programs
-/// are checked first so that shows now, not at the restart.
+/// are checked, and the dump read with `pg_restore --list`, first so that
+/// shows now, not at the restart.
 ///
 /// # Errors
 /// See [`RestoreError`].
@@ -136,11 +139,20 @@ pub fn stage(
         let mut out = backup::private_file(&partial).map_err(io_error(&partial))?;
         io::copy(&mut entry, &mut out)
             .and_then(|_| out.sync_all())
-            .and_then(|()| fs::rename(&partial, &target))
             .map_err(|error| {
                 let _ = fs::remove_file(&partial);
                 RestoreError::Io(target.display().to_string(), error)
             })?;
+        drop(out);
+        // An earlier staged dump stays when this one can't be read.
+        if let Err(problem) = readable_dump(&setup.pg_restore_command, &partial) {
+            let _ = fs::remove_file(&partial);
+            return Err(RestoreError::UnreadableDump(problem));
+        }
+        fs::rename(&partial, &target).map_err(|error| {
+            let _ = fs::remove_file(&partial);
+            RestoreError::Io(target.display().to_string(), error)
+        })?;
         database = true;
     }
     let mut config = false;
@@ -197,6 +209,30 @@ fn program_runs(command: &str) -> Result<(), String> {
         Ok(status) => Err(format!("{command} --version failed ({status})")),
         Err(error) => Err(format!("{command} can't run: {error}")),
     }
+}
+
+/// Checks that `pg_restore --list` reads `dump` and lists something. It
+/// reads only the archive's header and table of contents, so a dump cut
+/// short in its data still passes; [`restore_dump`] then fails without a
+/// change.
+fn readable_dump(command: &str, dump: &Path) -> Result<(), String> {
+    let output = Process::new(command)
+        .arg("--list")
+        .arg(dump)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("{command} can't run: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{command} --list failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    if output.stdout.iter().all(u8::is_ascii_whitespace) {
+        return Err(format!("{command} --list found nothing in it"));
+    }
+    Ok(())
 }
 
 /// Checks that `pg_restore` has the CVE-2025-8714 fix: its scripts
@@ -333,9 +369,16 @@ pub fn apply_from(staging: &Path, setup: &RestoreSetup) -> Result<bool, String> 
 }
 
 /// Drops and refills the public schema and the database log's (D124) in
-/// one transaction: `pg_restore`'s script piped into `psql
-/// --single-transaction`. A dump from before the log has no `logs`
-/// schema; its migration then makes it again.
+/// one transaction: psql gets `BEGIN`, the drops, `pg_restore`'s script,
+/// and `COMMIT` only once `pg_restore` has exited successfully. When it
+/// fails, psql's input ends without `COMMIT`: psql stops there, and the
+/// server rolls back the transaction it leaves open, so a dump that can't
+/// be read in full changes nothing. (`psql --single-transaction` would
+/// commit whatever came before the end of its input.) `pg_restore`'s
+/// script has no transaction commands of its own: it writes them only
+/// with `--single-transaction` or around large objects, which the schema
+/// has none of. A dump from before the log has no `logs` schema; its
+/// migration then makes it again.
 fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
     let url = setup
         .database_url
@@ -356,7 +399,6 @@ fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
     psql.args([
         "--no-psqlrc",
         "--quiet",
-        "--single-transaction",
         "--set=ON_ERROR_STOP=1",
         "--file=-",
         "--dbname",
@@ -379,21 +421,33 @@ fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
     // Both stderr pipes are drained while the script streams across.
     let script_errors = drain(script.stderr.take());
     let psql_errors = drain(psql.stderr.take());
+    let mut input = psql.stdin.take();
     let piped = (|| -> io::Result<()> {
-        let mut input = psql
-            .stdin
-            .take()
+        let input = input
+            .as_mut()
             .ok_or_else(|| io::Error::other("no psql input"))?;
         input.write_all(
-            b"DROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\n",
+            b"BEGIN;\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\n",
         )?;
         if let Some(mut output) = script.stdout.take() {
-            io::copy(&mut output, &mut input)?;
+            io::copy(&mut output, input)?;
         }
         Ok(())
     })();
-    let script_status = script.wait().map_err(|error| error.to_string())?;
+    // Closed first, so pg_restore can't block on a pipe nobody reads.
+    drop(script.stdout.take());
+    let script_status = script.wait();
+    let complete = piped.is_ok() && matches!(&script_status, Ok(status) if status.success());
+    let mut committed = Ok(());
+    if complete && let Some(input) = input.as_mut() {
+        committed = input.write_all(b"COMMIT;\n");
+    }
+    // The end of psql's input: without `COMMIT` before it, the
+    // transaction is rolled back.
+    drop(input);
     let psql_status = psql.wait().map_err(|error| error.to_string())?;
+    let script_status =
+        script_status.map_err(|error| format!("{} failed: {error}", setup.pg_restore_command))?;
     let script_errors = script_errors.join().unwrap_or_default();
     let psql_errors = psql_errors.join().unwrap_or_default();
     if !script_status.success() {
@@ -410,7 +464,9 @@ fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
             psql_errors.trim()
         ));
     }
-    piped.map_err(|error| format!("feeding the dump to {}: {error}", setup.psql_command))
+    piped
+        .and(committed)
+        .map_err(|error| format!("feeding the dump to {}: {error}", setup.psql_command))
 }
 
 fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
@@ -460,7 +516,9 @@ mod tests {
         let ok = script(
             folder.path(),
             "ok",
-            "[ \"$1\" = --version ] && echo 'pg_restore (PostgreSQL) 19.0'\nexit 0",
+            "[ \"$1\" = --version ] && echo 'pg_restore (PostgreSQL) 19.0'\n\
+             [ \"$1\" = --list ] && echo '; Archive created at 2026-12-14 11:00:00 UTC'\n\
+             exit 0",
         );
         let setup = RestoreSetup {
             pg_restore_command: ok.clone(),
@@ -558,12 +616,14 @@ mod tests {
         assert_eq!(apply_from(&staging, &setup), Ok(true));
         assert_eq!(
             fs::read_to_string(&received).unwrap(),
-            "DROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\n"
+            "BEGIN;\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\nCOMMIT;\n"
         );
         let args = fs::read_to_string(format!("{}.args", received.display())).unwrap();
+        assert!(args.contains("--set=ON_ERROR_STOP=1"), "{args}");
+        // psql's own transaction would commit at the end of its input.
         assert!(
-            args.contains("--single-transaction --set=ON_ERROR_STOP=1"),
-            "{args}"
+            !args.contains("--single-transaction"),
+            "the transaction is ours: {args}"
         );
         assert!(
             args.contains("postgres://u@db/sonarr"),
@@ -585,6 +645,102 @@ mod tests {
         assert!(failure.contains("ERROR: boom"), "{failure}");
         assert!(!staging.join(DUMP_NAME).exists());
         assert!(staging.join(format!("{DUMP_NAME}.failed")).exists());
+    }
+
+    #[test]
+    fn a_failing_pg_restore_never_sends_commit() {
+        let folder = tempfile::tempdir().unwrap();
+        let received = folder.path().join("received.sql");
+        let setup = RestoreSetup {
+            pg_restore_command: script(
+                folder.path(),
+                "pg_restore",
+                "[ \"$1\" = --version ] && { echo 'pg_restore (PostgreSQL) 19.0'; exit 0; }\n\
+                 echo 'CREATE TABLE t ();'\n\
+                 echo 'pg_restore: error: could not read from input file: end of file' >&2\n\
+                 exit 1",
+            ),
+            psql_command: script(
+                folder.path(),
+                "psql",
+                &format!("cat > '{}'", received.display()),
+            ),
+            database_url: Some(Secret::new("postgres://u@db/sonarr".to_owned())),
+        };
+        let staging = folder.path().join(STAGING_FOLDER);
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(DUMP_NAME), b"PGDMP").unwrap();
+        let failure = apply_from(&staging, &setup).unwrap_err();
+        assert!(
+            failure.contains("could not read from input file"),
+            "pg_restore's failure is named: {failure}"
+        );
+        assert_eq!(
+            fs::read_to_string(&received).unwrap(),
+            "BEGIN;\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\n",
+            "psql's input ends without COMMIT"
+        );
+        assert!(
+            staging.join(format!("{DUMP_NAME}.failed")).exists(),
+            "the dump is set aside"
+        );
+    }
+
+    #[test]
+    fn staging_refuses_a_dump_pg_restore_cant_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().join("denkeeper.toml");
+        fs::write(&config, "old").unwrap();
+        let zip = backup_zip(
+            folder.path(),
+            &[("denkeeper.toml", b"new"), (DUMP_NAME, b"PGDMP")],
+        );
+        let staging = folder.path().join(STAGING_FOLDER);
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(DUMP_NAME), b"earlier").unwrap();
+        let listing = |name: &str, list: &str| {
+            let command = script(
+                folder.path(),
+                name,
+                &format!(
+                    "[ \"$1\" = --version ] && {{ echo 'pg_restore (PostgreSQL) 19.0'; exit 0; }}\n{list}"
+                ),
+            );
+            RestoreSetup {
+                pg_restore_command: command.clone(),
+                psql_command: command,
+                database_url: None,
+            }
+        };
+        let unreadable = listing(
+            "unreadable",
+            "echo 'pg_restore: error: input file does not appear to be a valid archive' >&2\nexit 1",
+        );
+        let empty = listing("empty", "exit 0");
+        for (setup, reason) in [
+            (&unreadable, "does not appear to be a valid archive"),
+            (&empty, "found nothing"),
+        ] {
+            let refused = stage(&zip, &staging, Some(&config), setup).unwrap_err();
+            assert!(
+                matches!(&refused, RestoreError::UnreadableDump(detail) if detail.contains(reason)),
+                "refused for {reason:?}: {refused}"
+            );
+            assert_eq!(
+                fs::read_to_string(&config).unwrap(),
+                "old",
+                "the config file is kept"
+            );
+            assert_eq!(
+                fs::read(staging.join(DUMP_NAME)).unwrap(),
+                b"earlier",
+                "the dump staged before is kept"
+            );
+            assert!(
+                !staging.join(format!("{DUMP_NAME}.partial~")).exists(),
+                "no partial dump is left"
+            );
+        }
     }
 
     #[test]

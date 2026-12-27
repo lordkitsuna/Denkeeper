@@ -11884,6 +11884,92 @@ async fn restoring_a_backup_reloads_the_database(pool: PgPool) {
     fresh.close().await;
 }
 
+/// With psql at hand: a `pg_restore` that fails part way through its
+/// script leaves the database as it was. The drops and the part it wrote
+/// ran in a transaction that is never committed (D61).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_failing_pg_restore_leaves_the_database_as_it_was(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    use denkeeper_server::backup::DUMP_NAME;
+    use denkeeper_server::backup_restore::{self, RestoreSetup};
+    let bin = std::env::var("PG_BIN").unwrap_or_else(|_| "/usr/lib/postgresql/19/bin".to_owned());
+    let psql = format!("{bin}/psql");
+    if std::process::Command::new(&psql)
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no psql in {bin} (set PG_BIN); skipped");
+        return;
+    }
+    sqlx::query("CREATE TABLE restore_canary (note text NOT NULL)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO restore_canary VALUES ('kept')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    // Writes complete statements, which psql would run, then fails as a
+    // dump cut short does.
+    let pg_restore = folder.path().join("pg_restore");
+    std::fs::write(
+        &pg_restore,
+        "#!/bin/sh\n\
+         [ \"$1\" = --version ] && { echo 'pg_restore (PostgreSQL) 19.0'; exit 0; }\n\
+         echo 'CREATE TABLE half_restored (id integer);'\n\
+         echo 'INSERT INTO half_restored VALUES (1);'\n\
+         echo 'pg_restore: error: could not read from input file: end of file' >&2\n\
+         exit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&pg_restore, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let staging = folder.path().join("staging");
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join(DUMP_NAME), b"PGDMP").unwrap();
+    let url = test_database_url(&pool);
+    let setup = RestoreSetup {
+        pg_restore_command: pg_restore.display().to_string(),
+        psql_command: psql,
+        database_url: Some(Secret::new(url.clone())),
+    };
+    let applied = tokio::task::spawn_blocking({
+        let staging = staging.clone();
+        move || backup_restore::apply_from(&staging, &setup)
+    })
+    .await
+    .unwrap();
+    let failure = applied.unwrap_err();
+    assert!(
+        failure.contains("could not read from input file"),
+        "pg_restore's failure is named: {failure}"
+    );
+    assert!(
+        staging.join(format!("{DUMP_NAME}.failed")).exists(),
+        "the dump is set aside"
+    );
+
+    let fresh = PgPool::connect(&url).await.unwrap();
+    let notes: Vec<String> = sqlx::query_scalar("SELECT note FROM restore_canary")
+        .fetch_all(&fresh)
+        .await
+        .unwrap();
+    assert_eq!(notes, ["kept"], "the table and its row are still there");
+    let half: bool = sqlx::query_scalar("SELECT to_regclass('public.half_restored') IS NOT NULL")
+        .fetch_one(&fresh)
+        .await
+        .unwrap();
+    assert!(!half, "nothing of the partial script was committed");
+    let series: bool = sqlx::query_scalar("SELECT to_regclass('public.series') IS NOT NULL")
+        .fetch_one(&fresh)
+        .await
+        .unwrap();
+    assert!(series, "the migrated schema is still there");
+    fresh.close().await;
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn restore_requests_follow_upstream(pool: PgPool) {
     let spec = Spec::load();
