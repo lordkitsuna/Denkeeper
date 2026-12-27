@@ -201,6 +201,9 @@ pub struct HealthInput {
     /// A probe file couldn't be written in the recycle bin; false when no
     /// bin is set.
     pub recycle_bin_unwritable: bool,
+    /// Finished downloads are imported on their own (upstream's
+    /// `EnableCompletedDownloadHandling`, one setting for every library).
+    pub completed_download_handling: bool,
 }
 
 /// Every failing check, in upstream's order.
@@ -209,6 +212,7 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
     [
         api_key_check(input),
         download_client_check(input),
+        import_mechanism_check(input),
         indexer_rss_check(input),
         indexer_search_check(input),
         indexer_status_check(input),
@@ -267,6 +271,22 @@ fn download_client_check(input: &HealthInput) -> Option<HealthIssue> {
                 "#unable-to-communicate-with-download-client",
             )
         })
+    })
+}
+
+/// Upstream's `ImportMechanismCheck`: completed download handling off.
+/// Sonarr's migration helper for a setting never saved isn't ported: the
+/// setting here always has a value (on unless turned off), as in Radarr
+/// and Lidarr, which have only this warning.
+fn import_mechanism_check(input: &HealthInput) -> Option<HealthIssue> {
+    (!input.completed_download_handling).then(|| {
+        HealthIssue::new(
+            "ImportMechanismCheck",
+            IssueKind::Warning,
+            "importMechanismHandlingDisabled",
+            "Enable Completed Download Handling".to_owned(),
+            "#completed-download-handling-is-disabled",
+        )
     })
 }
 
@@ -816,6 +836,7 @@ pub async fn health_report(
             }
         })
         .collect();
+    let client_settings = denkeeper_db::client_settings::download_client_settings(pool).await?;
     let mut issues = run_checks(&HealthInput {
         library,
         now: Utc::now(),
@@ -832,6 +853,7 @@ pub async fn health_report(
         tasks_paused: denkeeper_db::commands::paused(pool).await?,
         recycle_bin,
         recycle_bin_unwritable,
+        completed_download_handling: client_settings.enable_completed_download_handling,
     });
     let wiki_app = match library {
         Library::Series => "sonarr",
@@ -1043,6 +1065,7 @@ mod tests {
             tasks_paused: false,
             recycle_bin: String::new(),
             recycle_bin_unwritable: false,
+            completed_download_handling: true,
         }
     }
 
@@ -1134,6 +1157,32 @@ mod tests {
             run_checks(&input).is_empty(),
             "no bin set: nothing to check, as upstream"
         );
+    }
+
+    #[test]
+    fn completed_download_handling_off_warns_in_every_library() {
+        for library in [Library::Series, Library::Movies, Library::Music] {
+            let mut input = healthy();
+            input.library = library;
+            input.completed_download_handling = false;
+            let issues = run_checks(&input);
+            assert_eq!(issues.len(), 1, "{library:?}: {issues:?}");
+            assert_eq!(issues[0].source, "ImportMechanismCheck", "{library:?}");
+            assert_eq!(issues[0].kind, IssueKind::Warning, "{library:?}");
+            assert_eq!(
+                issues[0].reason, "importMechanismHandlingDisabled",
+                "{library:?}"
+            );
+            assert_eq!(
+                issues[0].message, "Enable Completed Download Handling",
+                "{library:?}: upstream's message"
+            );
+            assert_eq!(
+                issues[0].resource().wiki_url,
+                "https://wiki.servarr.com/sonarr/system#completed-download-handling-is-disabled",
+                "{library:?}: upstream's wiki link"
+            );
+        }
     }
 
     #[test]

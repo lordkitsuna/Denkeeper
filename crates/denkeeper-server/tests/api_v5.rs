@@ -7363,6 +7363,60 @@ async fn health_checks_the_recycle_bin(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn health_warns_while_completed_download_handling_is_off(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let health = send(&app, "GET", "/api/v5/health", None).await;
+    assert!(
+        health_issue(&health.body, "ImportMechanismCheck").is_none(),
+        "on by default: {}",
+        health.body
+    );
+    let mut settings = send(&app, "GET", "/api/v5/settings/downloadclient", None)
+        .await
+        .body;
+    settings["enableCompletedDownloadHandling"] = json!(false);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/downloadclient/1",
+        Some(settings),
+    )
+    .await;
+    assert!(saved.status.is_success(), "{}", saved.body);
+    let health = send(&app, "GET", "/api/v5/health", None).await;
+    spec.check("get", "/api/v5/health", health.status, &health.body);
+    let issue = health_issue(&health.body, "ImportMechanismCheck")
+        .unwrap_or_else(|| panic!("turned off: {}", health.body));
+    assert_eq!(issue["type"], "warning", "{issue}");
+    assert_eq!(
+        issue["reason"], "importMechanismHandlingDisabled",
+        "upstream's reason: {issue}"
+    );
+    assert_eq!(
+        issue["message"], "Enable Completed Download Handling",
+        "upstream's message"
+    );
+    assert_eq!(
+        issue["wikiUrl"],
+        "https://wiki.servarr.com/sonarr/system#completed-download-handling-is-disabled",
+        "upstream's wiki link"
+    );
+    for (path, wiki) in [("/api/v3/health", "radarr"), ("/api/v1/health", "lidarr")] {
+        let other = send(&app, "GET", path, None).await;
+        let issue = health_issue(&other.body, "ImportMechanismCheck")
+            .unwrap_or_else(|| panic!("{path}: {}", other.body));
+        assert_eq!(
+            issue["wikiUrl"],
+            format!(
+                "https://wiki.servarr.com/{wiki}/system#completed-download-handling-is-disabled"
+            ),
+            "{path}: one setting for every library, each its own wiki"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn system_and_calendar_reads_match_the_spec(pool: PgPool) {
     let spec = Spec::load();
     let show = library_with_show(&pool).await;
