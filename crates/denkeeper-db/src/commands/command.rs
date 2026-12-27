@@ -162,6 +162,10 @@ pub struct NewCommand {
     pub suppress_messages: bool,
 }
 
+/// The keys an `ImportListSync` names one list by: the shows', and the
+/// movies' and the music's, which share the command's name (D161, D177).
+const LIST_DEFINITION_KEYS: [&str; 3] = ["definitionId", "movieDefinitionId", "musicDefinitionId"];
+
 impl NewCommand {
     /// Whether finishing it should update its scheduled task: not when
     /// it was asked for a few items only, so refreshing one series
@@ -182,7 +186,7 @@ impl NewCommand {
             "RefreshArtist" => !names(&["artistIds", "artistId"]),
             "RefreshAlbum" => !names(&["albumId", "albumIds"]),
             "RefreshCollections" => !names(&["collectionIds"]),
-            "ImportListSync" => !names(&["definitionId"]),
+            "ImportListSync" => !names(&LIST_DEFINITION_KEYS),
             "Backup" => self.trigger == Trigger::Scheduled,
             _ => true,
         }
@@ -313,6 +317,40 @@ mod tests {
         let mut off = new("RssSync", serde_json::json!({}), manual);
         off.update_scheduled_task = false;
         assert!(!off.updates_scheduled_task());
+    }
+
+    #[test]
+    fn one_movie_or_music_list_sync_leaves_the_scheduled_task() {
+        let sync = |body: Value| NewCommand {
+            name: "ImportListSync".to_owned(),
+            body,
+            priority: Priority::Normal,
+            trigger: Trigger::Unspecified,
+            flags: CommandFlags::default(),
+            send_updates_to_client: false,
+            update_scheduled_task: true,
+            client_user_agent: None,
+            max_attempts: 3,
+            suppress_messages: false,
+        };
+        for key in [
+            "movieDefinitionId",
+            "musicDefinitionId",
+            "MovieDefinitionId",
+        ] {
+            assert!(
+                !sync(serde_json::json!({ key: 4 })).updates_scheduled_task(),
+                "one list named by {key} isn't the scheduled run"
+            );
+        }
+        assert!(
+            sync(serde_json::json!({"movieDefinitionId": null})).updates_scheduled_task(),
+            "a null id names no list"
+        );
+        assert!(
+            sync(serde_json::json!({})).updates_scheduled_task(),
+            "every list is the scheduled run"
+        );
     }
 
     #[test]
