@@ -114,7 +114,6 @@ fn not_blank(value: Option<&str>) -> Option<&str> {
 /// Upstream's `HasCommonEntry`: values close (by Levenshtein coefficient
 /// over `fuzz`) to the most common count with it; false when more than
 /// one value is left and either too many differ or too few agree.
-#[allow(clippy::cast_precision_loss)]
 fn has_common_entry(values: &[Option<&str>], threshold: f64, fuzz: f64) -> bool {
     let groups = counted(values);
     let Some(&(most_common, first_count)) = groups.first() else {

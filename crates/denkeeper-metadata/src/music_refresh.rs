@@ -99,10 +99,7 @@ pub fn metadata_input(artist: &MusicArtist) -> ArtistMetadataInput {
     }
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "a 0 to 5 average fits a real"
-)]
+/// A 0 to 5 average, which a `real` holds closely enough.
 fn average_as_real(average: f64) -> f32 {
     average as f32
 }

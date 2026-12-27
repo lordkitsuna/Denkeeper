@@ -57,9 +57,7 @@ pub fn root_folder_is_series_folder(root_folder_name: &str, series_folder: &str)
         return true;
     }
     let length = series_folder.chars().count();
-    #[allow(clippy::cast_precision_loss, reason = "folder names are short")]
     let threshold = (length as f64 * 0.2).max(1.0);
-    #[allow(clippy::cast_precision_loss, reason = "folder names are short")]
     let distance = levenshtein(series_folder, root_folder_name) as f64;
     distance < threshold
 }

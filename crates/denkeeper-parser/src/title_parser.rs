@@ -312,10 +312,6 @@ fn parse_match_collection(
 fn whole(value: f64) -> Result<i32, Rejected> {
     if value.fract() == 0.0 && value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX) {
         // In range and whole, so the conversion is exact.
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "checked whole and in range"
-        )]
         Ok(value as i32)
     } else {
         Err(Rejected::Unparsable)

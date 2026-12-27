@@ -171,7 +171,6 @@ pub fn movie_metadata(
             .filter(|code| !code.is_empty()),
         images: Value::Array(images),
         ratings: tmdb_rating(details.vote_count, details.vote_average),
-        #[allow(clippy::cast_possible_truncation, reason = "a popularity score")]
         popularity: details.popularity.unwrap_or_default() as f32,
         collection_tmdb_id: details
             .belongs_to_collection
@@ -520,7 +519,6 @@ pub(crate) fn search_metadata(result: &MovieSearchResult, now: DateTime<Utc>) ->
             .filter(|code| !code.is_empty()),
         images: Value::Array(images),
         ratings: tmdb_rating(result.vote_count, result.vote_average),
-        #[allow(clippy::cast_possible_truncation, reason = "a popularity score")]
         popularity: result.popularity.unwrap_or_default() as f32,
         title,
         ..MovieMetadata::default()

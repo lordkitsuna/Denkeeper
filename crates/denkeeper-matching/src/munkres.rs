@@ -131,8 +131,8 @@ impl Solver {
         }
     }
 
-    /// A zero with no starred zero in its row or column is starred.
-    #[allow(clippy::float_cmp)] // Upstream's exact zeros.
+    /// A zero with no starred zero in its row or column is starred. Zeros
+    /// are exact, as upstream's: subtracting a minimum leaves exactly 0.
     fn step_two(&mut self) {
         for r in 0..self.n {
             for c in 0..self.n {
@@ -162,8 +162,8 @@ impl Solver {
         }
     }
 
-    /// The first uncovered zero, by row then column.
-    #[allow(clippy::float_cmp)] // Upstream's exact zeros.
+    /// The first uncovered zero, by row then column (an exact zero, as
+    /// upstream's).
     fn find_a_zero(&self) -> Option<(usize, usize)> {
         (0..self.n).find_map(|r| {
             (0..self.n)

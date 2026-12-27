@@ -160,7 +160,6 @@ fn percent(with_file: i64, countable: i64) -> f64 {
         return 0.0;
     }
     // Counts are far below 2^52, so the conversion is exact.
-    #[allow(clippy::cast_precision_loss, reason = "episode counts are small")]
     let ratio = with_file as f64 / countable as f64;
     ratio * 100.0
 }

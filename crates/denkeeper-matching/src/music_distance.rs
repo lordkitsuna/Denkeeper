@@ -118,7 +118,6 @@ impl Distance {
         Self::max_of(self.penalties.iter())
     }
 
-    #[allow(clippy::cast_precision_loss)] // Counts of penalties.
     fn max_of<'a>(penalties: impl Iterator<Item = &'a (Penalty, Vec<f64>)>) -> f64 {
         penalties
             .map(|(penalty, values)| values.len() as f64 * penalty.weight())
@@ -214,7 +213,6 @@ impl Distance {
 
     /// The value's place among `options` in steps of `1 / options`; 1 when
     /// it isn't one.
-    #[allow(clippy::cast_precision_loss)] // Short lists.
     pub fn add_priority<T: PartialEq>(&mut self, penalty: Penalty, value: &T, options: &[T]) {
         let unit = 1.0 / options.len().max(1) as f64;
         let distance = options
@@ -226,7 +224,6 @@ impl Distance {
 
     /// The first option any of `values` is, in steps of `1 / options`; 1
     /// when none is.
-    #[allow(clippy::cast_precision_loss)] // Short lists.
     pub fn add_priority_any<T: PartialEq>(
         &mut self,
         penalty: Penalty,
@@ -367,7 +364,6 @@ pub fn total_track_number(track: &CandidateTrack, all: &[CandidateTrack]) -> i32
 /// asked (not for "Various Artists" and the like), the number (on its
 /// medium or across them), the recording id and AcoustID's.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // Seconds.
 pub fn track_distance(
     local: &LocalTrack,
     track: &CandidateTrack,
@@ -456,7 +452,6 @@ fn blank(text: Option<&str>) -> bool {
 /// as many as there are files). `current_year` stands for upstream's
 /// `DateTime.Now.Year`.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // Years.
 pub fn album_release_distance(
     files: &[LocalTrack],
     release: &CandidateRelease,
@@ -498,18 +493,19 @@ pub fn album_release_distance(
     if local_year > 0 && (release.album_release_date.is_some() || release.release_date.is_some()) {
         let album_year = release.album_release_date.map_or(0, |date| date.year());
         let release_year = release.release_date.map_or(0, |date| date.year());
-        let local_year = i64::from(local_year);
-        if local_year == i64::from(album_year) || local_year == i64::from(release_year) {
+        let local = i64::from(local_year);
+        if local == i64::from(album_year) || local == i64::from(release_year) {
             distance.add(Penalty::Year, 0.0);
         } else {
-            let remote_year = if album_year > 0 {
+            let remote_year = f64::from(if album_year > 0 {
                 album_year
             } else {
                 release_year
-            };
-            let difference = (local_year - i64::from(remote_year)).abs();
-            let most = (i64::from(current_year) - i64::from(remote_year)).abs();
-            distance.add_ratio(Penalty::Year, difference as f64, most as f64);
+            });
+            // Whole years far below 2^53, so the differences are exact.
+            let difference = (f64::from(local_year) - remote_year).abs();
+            let most = (f64::from(current_year) - remote_year).abs();
+            distance.add_ratio(Penalty::Year, difference, most);
         }
     }
     let country = most_common(infos().map(|info| info.country.clone())).flatten();

@@ -150,7 +150,6 @@ pub fn parse_movie_quality(name: &str) -> MovieQualityModel {
 
 /// Quality from the name alone (upstream's `ParseQualityName`).
 #[must_use]
-#[allow(clippy::too_many_lines)] // Upstream's one long chain of checks.
 pub fn parse_movie_quality_name(name: &str) -> MovieQualityModel {
     use MovieQuality as Q;
     let normalized = name.replace('_', " ");

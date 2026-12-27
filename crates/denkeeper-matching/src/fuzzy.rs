@@ -67,7 +67,6 @@ pub fn levenshtein_coefficient(a: &str, b: &str) -> f64 {
     coefficient(&utf16(a), &utf16(b))
 }
 
-#[allow(clippy::cast_precision_loss)] // Lengths of titles.
 fn coefficient(a: &[u16], b: &[u16]) -> f64 {
     1.0 - weighted_distance(a, b, 1, 1, 1) as f64 / a.len().max(b.len()) as f64
 }
@@ -77,7 +76,6 @@ fn coefficient(a: &[u16], b: &[u16]) -> f64 {
 /// weighed down by how far they moved) and the whole strings'
 /// coefficient; otherwise the coefficient.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // Word counts.
 pub fn fuzzy_match(a: &str, b: &str) -> f64 {
     if a.trim().is_empty() || b.trim().is_empty() {
         return 0.0;
@@ -95,7 +93,6 @@ pub fn fuzzy_match(a: &str, b: &str) -> f64 {
 }
 
 /// Upstream's `FuzzyMatchComponents`.
-#[allow(clippy::cast_precision_loss)] // Word counts.
 fn match_components(a: &[Vec<u16>], b: &[Vec<u16>]) -> f64 {
     let weight_denominator = a.len().max(b.len()) as f64;
     let mut sum = 0.0;
@@ -193,7 +190,6 @@ fn bitap(text: &[u16], pattern: &[u16], threshold: f64) -> (i64, f64) {
     (best_location, score_threshold)
 }
 
-#[allow(clippy::cast_precision_loss)] // Pattern lengths.
 fn bitap_score(errors: usize, pattern_length: usize) -> f64 {
     1.0 - errors as f64 / pattern_length as f64
 }

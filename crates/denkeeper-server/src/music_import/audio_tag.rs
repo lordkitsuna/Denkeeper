@@ -294,7 +294,6 @@ fn parse_date(text: &str) -> Option<NaiveDate> {
 
 /// Upstream's `EstimateBitrate`: the file's size over its duration, in
 /// kbps (1024 bits); 0 when either is unknown.
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // Bitrates.
 fn estimate_bitrate(path: &Path, duration: f64) -> i32 {
     let Ok(metadata) = std::fs::metadata(path) else {
         return 0;
