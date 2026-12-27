@@ -18,6 +18,7 @@ use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::MovieCandidate;
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
 use denkeeper_parser::language::{IsoLanguage, Language};
+use denkeeper_parser::movie_language::MovieLanguage;
 use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
@@ -306,9 +307,59 @@ fn is_available(
     from.is_some_and(|from| now >= from)
 }
 
+/// How `GET /api/v3/movie` shows its movies (Radarr's `AllMovie`
+/// options); everywhere else shows them as the default.
+#[derive(Debug, Clone, Copy, Default)]
+struct Shown {
+    /// Radarr's `excludeLocalCovers`: no local cover addresses.
+    exclude_local_covers: bool,
+    /// Radarr's `languageId`: the title and overview from the movie's
+    /// translation into it, when it has one.
+    language: Option<MovieLanguage>,
+}
+
 pub(crate) async fn resources(
     api: &ApiState,
     rows: &[MovieRow],
+) -> Result<Vec<MovieResource>, ApiError> {
+    resources_shown(api, rows, Shown::default()).await
+}
+
+/// Radarr's `MovieResourceMapper.ToResource` with a translation: its
+/// title (and the sort title from it) and its overview, else the movie's.
+/// The first translation into the language is taken, as Radarr's
+/// `GetTranslationFromDict`; without one the movie keeps its own.
+async fn translate(
+    api: &ApiState,
+    shown: &mut [MovieResource],
+    language: MovieLanguage,
+) -> Result<(), ApiError> {
+    let ids: Vec<i32> = shown.iter().map(|movie| movie.id).collect();
+    let mut by_movie: std::collections::HashMap<i32, movies::MovieTranslation> =
+        std::collections::HashMap::new();
+    for (movie_id, translation) in movies::translations(&api.pool, &ids).await? {
+        if translation.language_id == language.id {
+            by_movie.entry(movie_id).or_insert(translation);
+        }
+    }
+    for movie in shown {
+        let Some(translation) = by_movie.remove(&movie.id) else {
+            continue;
+        };
+        movie.sort_title =
+            denkeeper_metadata::movie_sort_title(&translation.title, i64::from(movie.tmdb_id));
+        movie.title = translation.title;
+        if translation.overview.is_some() {
+            movie.overview = translation.overview;
+        }
+    }
+    Ok(())
+}
+
+async fn resources_shown(
+    api: &ApiState,
+    rows: &[MovieRow],
+    options: Shown,
 ) -> Result<Vec<MovieResource>, ApiError> {
     let ids: Vec<i32> = rows.iter().map(|row| row.id).collect();
     // Grouped once: `resource` reads only its movie's.
@@ -347,6 +398,12 @@ pub(crate) async fn resources(
             resource(row, own, &roots, by_movie.get(&row.id), now)
         })
         .collect();
+    if let Some(language) = options.language {
+        translate(api, &mut shown, language).await?;
+    }
+    if options.exclude_local_covers {
+        return Ok(shown);
+    }
     // Radarr's `ConvertToLocalUrls`: the covers kept on disk (D147).
     let url_base = api.url_base.clone();
     shown = tokio::task::spawn_blocking(move || {
@@ -372,20 +429,35 @@ pub(crate) async fn movie_resource(api: &ApiState, id: i32) -> Result<MovieResou
         .ok_or(ApiError::NotFound)
 }
 
-/// Every movie, or the one with `tmdbId`.
+/// Every movie, or the one with `tmdbId`. Radarr's `languageId` (above
+/// 0) shows each movie's translation into that language where it has
+/// one; `excludeLocalCovers` leaves the local cover addresses out, but
+/// only of the whole list, as Radarr.
 pub async fn list(
     State(api): State<ApiState>,
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Vec<MovieResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let rows = match query.int("tmdbId")? {
+    let language = match query.int("languageId")? {
+        Some(id) if id > 0 => Some(
+            MovieLanguage::by_id(id)
+                .ok_or_else(|| ApiError::BadRequest(format!("Invalid languageId: {id}")))?,
+        ),
+        _ => None,
+    };
+    let tmdb_id = query.int("tmdbId")?;
+    let options = Shown {
+        exclude_local_covers: tmdb_id.is_none() && query.bool("excludeLocalCovers", false)?,
+        language,
+    };
+    let rows = match tmdb_id {
         Some(tmdb_id) => movies::movie_by_tmdb_id(&api.pool, tmdb_id)
             .await?
             .into_iter()
             .collect(),
         None => movies::movies(&api.pool).await?,
     };
-    Ok(Json(resources(&api, &rows).await?))
+    Ok(Json(resources_shown(&api, &rows, options).await?))
 }
 
 pub async fn get(

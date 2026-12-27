@@ -5898,6 +5898,150 @@ async fn credits_and_covers_come_with_a_refresh(pool: PgPool) {
     assert_eq!(credits.body, json!([]));
 }
 
+/// Radarr's `AllMovie`: `languageId` shows the movie's translation into
+/// that language, `excludeLocalCovers` the remote cover addresses only.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_movie_list_translates_and_can_leave_local_covers_out(pool: PgPool) {
+    // Movie ids no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 92000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = i32::try_from(added.body["id"].as_i64().unwrap()).unwrap();
+    // Radarr's ids: French 2, German 4.
+    sqlx::query(
+        "INSERT INTO movie_translations (movie_id, title, clean_title, overview, language_id)
+         VALUES ($1, 'Le Dernier Coup', 'lederniercoup', 'Une équipe prépare un dernier coup.', 2),
+                ($1, 'Der letzte Coup', 'derletztecoup', NULL, 4)",
+    )
+    .bind(movie_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let folder =
+        denkeeper_server::media_cover::movie_root(&denkeeper_server::media_cover::root_folder())
+            .join(movie_id.to_string());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("poster.jpg"), b"poster").unwrap();
+    let spec = Spec::load();
+
+    let plain = send(&app, "GET", "/api/v3/movie", None).await;
+    assert_eq!(plain.status, StatusCode::OK, "{}", plain.body);
+    assert_eq!(plain.body[0]["title"], "Possible Heist", "{}", plain.body);
+    let poster = plain.body[0]["images"][0]["url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        poster.starts_with(&format!(
+            "/MediaCover/Movies/{movie_id}/poster.jpg?lastWrite="
+        )),
+        "the local cover by default: {poster}"
+    );
+
+    let french = send(&app, "GET", "/api/v3/movie?languageId=2", None).await;
+    assert_eq!(french.status, StatusCode::OK, "{}", french.body);
+    spec.check("get", "/api/v3/movie", french.status, &french.body);
+    assert_eq!(
+        french.body[0]["title"], "Le Dernier Coup",
+        "{}",
+        french.body
+    );
+    assert_eq!(
+        french.body[0]["sortTitle"], "le dernier coup",
+        "{}",
+        french.body
+    );
+    assert_eq!(
+        french.body[0]["overview"], "Une équipe prépare un dernier coup.",
+        "{}",
+        french.body
+    );
+    assert_eq!(
+        french.body[0]["originalTitle"], "Possible Heist",
+        "the original title stays"
+    );
+    let german = send(&app, "GET", "/api/v3/movie?languageId=4", None).await;
+    assert_eq!(
+        german.body[0]["title"], "Der letzte Coup",
+        "{}",
+        german.body
+    );
+    assert_eq!(
+        german.body[0]["overview"], "A crew plans one last job.",
+        "no translated overview: the movie's"
+    );
+    let spanish = send(&app, "GET", "/api/v3/movie?languageId=3", None).await;
+    assert_eq!(
+        spanish.body[0]["title"], "Possible Heist",
+        "no translation: the movie's own title"
+    );
+    let by_tmdb = send(
+        &app,
+        "GET",
+        &format!("/api/v3/movie?tmdbId={MOVIE}&languageId=2"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        by_tmdb.body[0]["title"], "Le Dernier Coup",
+        "translated by TMDB id too: {}",
+        by_tmdb.body
+    );
+    let unknown = send(&app, "GET", "/api/v3/movie?languageId=9999", None).await;
+    assert_eq!(
+        unknown.status,
+        StatusCode::BAD_REQUEST,
+        "not a Radarr language: {}",
+        unknown.body
+    );
+
+    let remote = send(&app, "GET", "/api/v3/movie?excludeLocalCovers=true", None).await;
+    assert_eq!(remote.status, StatusCode::OK, "{}", remote.body);
+    spec.check("get", "/api/v3/movie", remote.status, &remote.body);
+    assert_eq!(
+        remote.body[0]["images"][0]["url"], remote.body[0]["images"][0]["remoteUrl"],
+        "the remote address only: {}",
+        remote.body
+    );
+    let one = send(
+        &app,
+        "GET",
+        &format!("/api/v3/movie?tmdbId={MOVIE}&excludeLocalCovers=true"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        one.body[0]["images"][0]["url"], poster,
+        "Radarr ignores it for a TMDB id"
+    );
+}
+
 /// The movies' Kodi consumer writes Radarr's NFO and images (D149).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn kodi_files_are_written_for_movies(pool: PgPool) {
