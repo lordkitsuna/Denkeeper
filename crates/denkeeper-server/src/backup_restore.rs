@@ -50,10 +50,22 @@ pub fn record(config: &BackupConfig, database_url: Option<Secret>) {
     });
 }
 
+/// Set once to stage restores elsewhere (tests use a temporary folder, so
+/// nothing is written into the working directory).
+static STAGING_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Stages restores in `folder` from now on; only the first call counts.
+pub fn use_staging_folder(folder: PathBuf) {
+    let _ = STAGING_ROOT.set(folder);
+}
+
 /// Where a dump waits for the next start: beside the config file, or in
 /// the working directory without one.
 #[must_use]
 pub fn staging_folder() -> PathBuf {
+    if let Some(folder) = STAGING_ROOT.get() {
+        return folder.clone();
+    }
     config_file::path()
         .and_then(|path| path.parent().map(Path::to_path_buf))
         .filter(|parent| !parent.as_os_str().is_empty())

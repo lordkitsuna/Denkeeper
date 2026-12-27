@@ -12394,6 +12394,14 @@ async fn a_restore_blocked_by_a_lock_gives_up_and_changes_nothing(pool: PgPool) 
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn restore_requests_follow_upstream(pool: PgPool) {
+    // Uploads land in the staging folder: a temporary one, as without a
+    // config file it would be the working directory (the crate's).
+    denkeeper_server::backup_restore::use_staging_folder(tempfile::tempdir().unwrap().keep());
+    let staging = denkeeper_server::backup_restore::staging_folder();
+    assert!(
+        staging.starts_with(std::env::temp_dir()),
+        "staged in a temporary folder: {staging:?}"
+    );
     let spec = Spec::load();
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
@@ -12515,6 +12523,15 @@ async fn restore_requests_follow_upstream(pool: PgPool) {
             .as_str()
             .unwrap()
             .starts_with("Not a Denkeeper backup")
+    );
+    assert!(
+        staging.is_dir(),
+        "the upload went to the staging folder: {staging:?}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&staging).unwrap().count(),
+        0,
+        "the refused upload is removed"
     );
 }
 

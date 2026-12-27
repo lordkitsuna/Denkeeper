@@ -6472,6 +6472,7 @@ async fn backups_are_listed_downloaded_and_deleted(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn backups_are_restored_after_asking(pool: PgPool) {
     use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
     setup(&pool).await;
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
@@ -6559,6 +6560,83 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
         !nothing.body.contains("Denkeeper is restarting"),
         "{}",
         nothing.body
+    );
+
+    // A backup with a dump is staged for the next start, in a temporary
+    // staging folder (never the working directory), with stand-ins for
+    // PostgreSQL's programs.
+    let kept = tempfile::tempdir().unwrap().keep();
+    let programs = kept.join("programs");
+    std::fs::create_dir_all(&programs).unwrap();
+    let ok = programs.join("ok");
+    std::fs::write(
+        &ok,
+        "#!/bin/sh\n\
+         [ \"$1\" = --version ] && echo 'pg_restore (PostgreSQL) 19.0'\n\
+         [ \"$1\" = --list ] && echo '; Archive created at 2026-12-14 11:00:00 UTC'\n\
+         exit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&ok, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let ok = ok.display().to_string();
+    denkeeper_server::backup_restore::record(
+        &denkeeper_server::config::BackupConfig {
+            pg_restore_command: ok.clone(),
+            psql_command: ok,
+            ..denkeeper_server::config::BackupConfig::default()
+        },
+        None,
+    );
+    denkeeper_server::backup_restore::use_staging_folder(kept.join("staging"));
+    let with_dump = "sonarr_backup_v5.0.0.0_2026.12.15_02.30.00.zip";
+    let mut zip =
+        zip::ZipWriter::new(std::fs::File::create(format!("{root}/manual/{with_dump}")).unwrap());
+    zip.start_file(
+        denkeeper_server::backup::DUMP_NAME,
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(b"PGDMP").unwrap();
+    zip.finish().unwrap();
+    let listed = api_json(&app, "/api/v5/system/backup").await;
+    let id = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|backup| backup["name"] == with_dump)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let restored = signed_in(
+        &app,
+        "POST",
+        &format!("/system/backup/{id}/restore"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert!(
+        restored.body.contains("Denkeeper is restarting"),
+        "{}",
+        restored.body
+    );
+    assert!(
+        restored
+            .body
+            .contains("the database is loaded from it as Denkeeper starts again"),
+        "{}",
+        restored.body
+    );
+    let staging = denkeeper_server::backup_restore::staging_folder();
+    assert!(
+        staging.starts_with(std::env::temp_dir()),
+        "staged in a temporary folder: {staging:?}"
+    );
+    assert_eq!(
+        std::fs::read(staging.join(denkeeper_server::backup::DUMP_NAME)).unwrap(),
+        b"PGDMP",
+        "the dump waits for the next start"
     );
 }
 
