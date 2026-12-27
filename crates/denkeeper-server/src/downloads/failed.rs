@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use denkeeper_db::blocklist::NewBlocklist;
 use denkeeper_db::commands;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::history::{HistoryEntry, NewHistory};
 use denkeeper_db::library::{self, EpisodeFilter};
@@ -149,7 +150,10 @@ pub fn redownload_commands(
     season_sizes: &BTreeMap<i32, usize>,
 ) -> Vec<(&'static str, Value)> {
     if let [(episode_id, _)] = failed {
-        return vec![("EpisodeSearch", json!({ "episodeIds": [episode_id] }))];
+        return vec![(
+            command_names::EPISODE_SEARCH,
+            json!({ "episodeIds": [episode_id] }),
+        )];
     }
     let mut by_season: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
     for (episode_id, season) in failed {
@@ -160,7 +164,7 @@ pub fn redownload_commands(
     for (season, mut ids) in by_season {
         if season_sizes.get(&season) == Some(&ids.len()) {
             commands.push((
-                "SeasonSearch",
+                command_names::SEASON_SEARCH,
                 json!({ "seriesId": series_id, "seasonNumber": season }),
             ));
         } else {
@@ -169,7 +173,10 @@ pub fn redownload_commands(
     }
     if !remaining.is_empty() {
         remaining.sort_unstable();
-        commands.push(("EpisodeSearch", json!({ "episodeIds": remaining })));
+        commands.push((
+            command_names::EPISODE_SEARCH,
+            json!({ "episodeIds": remaining }),
+        ));
     }
     commands
 }
@@ -245,7 +252,7 @@ pub async fn mark_failed(pool: &PgPool, failed: &FailedDownload<'_>) -> Result<(
         let commands = match version {
             None => redownload_commands(first.series_id, &with_seasons, &season_sizes),
             Some(version) => vec![(
-                "SeriesVersionsSearch",
+                command_names::SERIES_VERSIONS_SEARCH,
                 json!({ "versionIds": [version], "episodeIds": episode_ids }),
             )],
         };

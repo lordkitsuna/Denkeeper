@@ -4,6 +4,7 @@
 //! D177).
 
 use denkeeper_db::SaveProviderError;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::music::{self, MusicImportListDefinition};
 use denkeeper_db::sqlx::PgPool;
@@ -343,7 +344,7 @@ impl ProviderKind for MusicImportLists {
         let mut command = api
             .registry
             .new_command(
-                "ImportListSync",
+                command_names::IMPORT_LIST_SYNC,
                 json!({"musicDefinitionId": id}),
                 Priority::Normal,
                 Trigger::Unspecified,

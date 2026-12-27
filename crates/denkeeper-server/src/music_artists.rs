@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use chrono::{Days, NaiveDate, Utc};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, NewCommand, Registry};
 use denkeeper_db::library;
 use denkeeper_db::music::{self, ArtistView, NewArtist, StoredAlbum};
@@ -768,7 +769,7 @@ async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sql
         commands::push(
             pool,
             &crate::command_queue::queued(
-                "MissingAlbumSearch",
+                command_names::MISSING_ALBUM_SEARCH,
                 serde_json::json!({"artistId": artist.id}),
             ),
         )
@@ -1046,7 +1047,7 @@ async fn search_after_refresh(
     );
     commands::push(
         pool,
-        &crate::command_queue::queued("AlbumSearch", json!({"albumIds": ids})),
+        &crate::command_queue::queued(command_names::ALBUM_SEARCH, json!({"albumIds": ids})),
     )
     .await?;
     Ok(())
@@ -1158,14 +1159,14 @@ pub fn register(
         ..commands::CommandFlags::default()
     };
     let (album_pool, album_client, album_covers) = (pool.clone(), client.clone(), covers.clone());
-    registry.register("RefreshArtist", flags, move |command| {
+    registry.register(command_names::REFRESH_ARTIST, flags, move |command| {
         let pool = pool.clone();
         let client = client.clone();
         let covers = covers.clone();
         async move { refresh_artists(&pool, client.as_deref(), covers.as_deref(), &command).await }
     });
     registry.register(
-        "RefreshAlbum",
+        command_names::REFRESH_ALBUM,
         commands::CommandFlags::default(),
         move |command| {
             let pool = album_pool.clone();

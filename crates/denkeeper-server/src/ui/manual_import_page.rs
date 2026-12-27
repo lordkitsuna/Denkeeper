@@ -11,6 +11,7 @@ use axum::extract::{Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
+use denkeeper_db::commands::command_names;
 use denkeeper_parser::language::Language;
 use denkeeper_profiles::quality_definition::default_definitions;
 use serde::Deserialize;
@@ -450,7 +451,8 @@ pub async fn submit(
                 })
             })
             .collect();
-        let body = json!({"name": "ManualImport", "files": files, "importMode": mode});
+        let body =
+            json!({"name": command_names::MANUAL_IMPORT, "files": files, "importMode": mode});
         return match ui
             .api()
             .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))

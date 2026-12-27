@@ -26,6 +26,7 @@ use denkeeper_db::music;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{ClientFolders, DownloadClientItem, RemoveData};
 
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 
 use crate::import::recycle_bin;
@@ -469,7 +470,7 @@ pub(crate) async fn queue_deleted_downloads(
         })
         .collect();
     let command = crate::command_queue::queued(
-        "RemoveDeletedDownloads",
+        command_names::REMOVE_DELETED_DOWNLOADS,
         serde_json::json!({ "downloads": listed, "files": files }),
     );
     denkeeper_db::commands::push_in(connection, &command).await?;

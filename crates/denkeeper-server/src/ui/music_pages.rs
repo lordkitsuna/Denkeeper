@@ -10,6 +10,7 @@ use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::music;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -539,10 +540,10 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
     match key? {
         "added" => Some("Artist added; its albums arrive with the refresh."),
         "saved" => Some("Artist saved."),
-        "RefreshArtist" => Some("Refresh queued."),
-        "ArtistSearch" => Some("Search queued."),
-        "RenameFiles" => Some("Rename queued."),
-        "RetagFiles" => Some("Retag queued."),
+        command_names::REFRESH_ARTIST => Some("Refresh queued."),
+        command_names::ARTIST_SEARCH => Some("Search queued."),
+        command_names::RENAME_FILES => Some("Rename queued."),
+        command_names::RETAG_FILES => Some("Retag queued."),
         "monitor" => Some("Monitoring changed."),
         _ => None,
     }
@@ -830,12 +831,12 @@ pub async fn refresh(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
     };
-    let body = json!({"name": "RefreshArtist", "artistId": artist.id});
+    let body = json!({"name": command_names::REFRESH_ARTIST, "artistId": artist.id});
     let sent = ui
         .api()
         .send(Method::POST, "/api/v1/command", Some(&body), Some(&client))
         .await;
-    back(&ui, &mbid, sent, "RefreshArtist")
+    back(&ui, &mbid, sent, command_names::REFRESH_ARTIST)
 }
 
 /// `POST /music/{mbid}/search`: Lidarr's Search Monitored, an
@@ -850,12 +851,12 @@ pub async fn search(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
     };
-    let body = json!({"name": "ArtistSearch", "artistId": artist.id});
+    let body = json!({"name": command_names::ARTIST_SEARCH, "artistId": artist.id});
     let sent = ui
         .api()
         .send(Method::POST, "/api/v1/command", Some(&body), Some(&client))
         .await;
-    back(&ui, &mbid, sent, "ArtistSearch")
+    back(&ui, &mbid, sent, command_names::ARTIST_SEARCH)
 }
 
 // ---- An album ----
@@ -1022,7 +1023,7 @@ fn album_notice(key: Option<&str>) -> Option<&'static str> {
         "monitor" => Some("Monitoring changed."),
         "release" => Some("Release saved."),
         "added" => Some("Album added."),
-        "AlbumSearch" => Some("Search queued."),
+        command_names::ALBUM_SEARCH => Some("Search queued."),
         "grabbed" => Some("Release grabbed; it shows in the queue."),
         "fileDeleted" => Some("Track file deleted."),
         _ => None,
@@ -1205,12 +1206,12 @@ pub async fn search_album(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
     };
-    let body = json!({"name": "AlbumSearch", "albumIds": [album["id"]]});
+    let body = json!({"name": command_names::ALBUM_SEARCH, "albumIds": [album["id"]]});
     let sent = ui
         .api()
         .send(Method::POST, "/api/v1/command", Some(&body), Some(&client))
         .await;
-    back_to_album(&ui, &mbid, sent, "AlbumSearch")
+    back_to_album(&ui, &mbid, sent, command_names::ALBUM_SEARCH)
 }
 
 /// `POST /music/album/{mbid}/file/{file_id}/delete`: deletes one of the

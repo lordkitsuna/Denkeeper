@@ -10,6 +10,7 @@ use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -605,13 +606,13 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
     match key? {
         "added" => Some("Movie added."),
         "saved" => Some("Movie saved."),
-        "RefreshMovie" => Some("Refresh queued."),
+        command_names::REFRESH_MOVIE => Some("Refresh queued."),
         "monitor" => Some("Monitoring changed."),
         "grabbed" => Some("Release sent to the download client."),
         "blocklisted" => Some("Release blocklisted: it won't be grabbed."),
-        "RescanMovie" => Some("Rescan queued."),
-        "MoviesSearch" => Some("Search queued."),
-        "RenameMovie" => Some("Rename queued."),
+        command_names::RESCAN_MOVIE => Some("Rescan queued."),
+        command_names::MOVIES_SEARCH => Some("Search queued."),
+        command_names::RENAME_MOVIE => Some("Rename queued."),
         "fileDeleted" => Some("Movie file deleted."),
         "versionAdded" => Some("Version added."),
         "versionSaved" => Some("Version saved."),
@@ -759,10 +760,14 @@ pub async fn command(
         Err(error) => return page_frame::server_error(&error),
     };
     let body = match form.name.as_str() {
-        "RefreshMovie" | "MoviesSearch" | "RenameMovie" => {
+        command_names::REFRESH_MOVIE
+        | command_names::MOVIES_SEARCH
+        | command_names::RENAME_MOVIE => {
             json!({"name": form.name, "movieIds": [movie.id]})
         }
-        "RescanMovie" => json!({"name": "RescanMovie", "movieId": movie.id}),
+        command_names::RESCAN_MOVIE => {
+            json!({"name": command_names::RESCAN_MOVIE, "movieId": movie.id})
+        }
         _ => return (StatusCode::BAD_REQUEST, "Unknown command").into_response(),
     };
     let sent = ui

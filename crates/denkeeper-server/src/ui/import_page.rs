@@ -15,6 +15,7 @@ use axum::extract::{Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Utc};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::imports::{self, ImportRun, ItemCounts};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -64,7 +65,7 @@ const SOURCES: &[Source] = &[
     Source {
         value: "sonarr",
         app: "Sonarr",
-        command: "ImportSonarr",
+        command: command_names::IMPORT_SONARR,
         file: "sonarr.db",
         placeholder: "/var/lib/sonarr/sonarr.db",
         brings: "series (with their monitoring and files), quality profiles, custom formats, tags, root folders, indexers and download clients",
@@ -74,7 +75,7 @@ const SOURCES: &[Source] = &[
     Source {
         value: "radarr",
         app: "Radarr",
-        command: "ImportRadarr",
+        command: command_names::IMPORT_RADARR,
         file: "radarr.db",
         placeholder: "/var/lib/radarr/radarr.db",
         brings: "movies (with their files and dates), collections, quality profiles, custom formats, naming, tags, root folders, indexers, download clients, connections, import lists, metadata and auto tagging, into the movies' library",
@@ -84,7 +85,7 @@ const SOURCES: &[Source] = &[
     Source {
         value: "lidarr",
         app: "Lidarr",
-        command: "ImportLidarr",
+        command: command_names::IMPORT_LIDARR,
         file: "lidarr.db",
         placeholder: "/var/lib/lidarr/lidarr.db",
         brings: "artists (with their albums' monitoring and track files), quality and metadata profiles, custom formats, naming, tags, root folders, indexers, download clients, connections, import lists, metadata and auto tagging, into the music library",

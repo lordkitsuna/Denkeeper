@@ -3,6 +3,7 @@
 //! and monitored collections adding their missing movies (D158).
 
 use chrono::{DateTime, TimeDelta, Utc};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, CollectionSettings, MovieCollectionRow, MovieRow};
@@ -80,7 +81,10 @@ pub async fn ensure_movie_collection(
         if settings.monitored {
             commands::push(
                 pool,
-                &queued("RefreshCollections", json!({"collectionIds": [id]})),
+                &queued(
+                    command_names::REFRESH_COLLECTIONS,
+                    json!({"collectionIds": [id]}),
+                ),
             )
             .await?;
         }
@@ -125,7 +129,7 @@ pub async fn sync_collection_movies(
             && matches!(part.part.status.as_str(), "inCinemas" | "released")
     }) {
         let tmdb_id = part.part.tmdb_id;
-        let refresh = queued("RefreshMovie", Value::Null);
+        let refresh = queued(command_names::REFRESH_MOVIE, Value::Null);
         match movie_adding::add_movie(pool, tmdb, tmdb_id, &choices, refresh).await {
             Ok((movie_id, _)) => {
                 added += 1;

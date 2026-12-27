@@ -10,6 +10,7 @@
 //! disabled ([`watched_since_last_poll`]).
 
 use chrono::{DateTime, TimeDelta, Utc};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::downloads::{self, DownloadClientRow};
 use denkeeper_db::sqlx::{self, PgPool};
 
@@ -60,7 +61,7 @@ pub async fn unwatched_gap(pool: &PgPool) -> Result<TimeDelta, sqlx::Error> {
     let interval = denkeeper_db::commands::scheduled_tasks(pool)
         .await?
         .into_iter()
-        .find(|task| task.name == "RefreshMonitoredDownloads")
+        .find(|task| task.name == command_names::REFRESH_MONITORED_DOWNLOADS)
         .map_or(1, |task| task.interval_minutes);
     Ok(gap_for_interval(interval))
 }

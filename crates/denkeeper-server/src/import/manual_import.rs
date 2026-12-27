@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::history;
@@ -1109,7 +1110,7 @@ pub async fn run_downloaded_episodes_scan(pool: &PgPool, command: &Command) -> H
         pool,
         command,
         denkeeper_profiles::Library::Series,
-        "DownloadedEpisodesScan",
+        command_names::DOWNLOADED_EPISODES_SCAN,
     )
     .await?;
     let mut manual = ManualImport::load(pool).await.map_err(database_error)?;

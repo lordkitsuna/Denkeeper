@@ -6,6 +6,7 @@
 //! crash or restart loses nothing.
 
 mod command;
+pub mod command_names;
 mod queue;
 mod registry;
 mod scheduled_task;

@@ -14,6 +14,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::SecondsFormat;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::music::{self, AlbumSelection, AlbumView, ArtistEdit, ArtistView};
@@ -339,7 +340,7 @@ pub(crate) async fn queue_artist_move(
     let command = api
         .registry
         .new_command(
-            "MoveArtist",
+            command_names::MOVE_ARTIST,
             json!({"artistId": id, "sourcePath": source, "destinationPath": destination}),
             Priority::Normal,
             Trigger::Manual,
@@ -710,7 +711,7 @@ pub async fn create(
     let refresh = api
         .registry
         .new_command(
-            "RefreshArtist",
+            command_names::REFRESH_ARTIST,
             Value::Null,
             Priority::Normal,
             Trigger::Unspecified,

@@ -10,6 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Local, Utc};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -438,7 +439,7 @@ pub async fn refresh_queue(
     body: Bytes,
 ) -> Response {
     let posted = posted(&body);
-    let command = json!({"name": "RefreshMonitoredDownloads"});
+    let command = json!({"name": command_names::REFRESH_MONITORED_DOWNLOADS});
     match ui
         .api()
         .send(
@@ -1107,7 +1108,7 @@ pub async fn clear_blocklist(
     State(ui): State<UiState>,
     Extension(client): Extension<ClientInfo>,
 ) -> Response {
-    let body = json!({"name": "ClearBlocklist"});
+    let body = json!({"name": command_names::CLEAR_BLOCKLIST});
     match ui
         .api()
         .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))

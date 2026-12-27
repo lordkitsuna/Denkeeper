@@ -6,6 +6,7 @@
 
 use chrono::{DateTime, Utc};
 use denkeeper_db::commands;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload};
 use denkeeper_db::movies::{self, MovieHistoryRow, NewMovieBlocklist, NewMovieHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
@@ -163,10 +164,13 @@ pub async fn mark_movie_failed(
     if redownload {
         let (name, body) = match version {
             None => (
-                "MoviesSearch",
+                command_names::MOVIES_SEARCH,
                 json!({ "movieIds": [failed.event.movie_id] }),
             ),
-            Some(version) => ("MovieVersionsSearch", json!({ "versionIds": [version] })),
+            Some(version) => (
+                command_names::MOVIE_VERSIONS_SEARCH,
+                json!({ "versionIds": [version] }),
+            ),
         };
         commands::push_in(&mut transaction, &search_command(name, body)).await?;
     }

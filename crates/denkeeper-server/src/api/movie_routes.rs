@@ -11,6 +11,7 @@ use denkeeper_api::{
     AlternativeTitleResource, MovieCollectionResource, MovieRequest, MovieResource,
     MovieStatisticsResource, parse_minimum_availability,
 };
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieFileRow, MovieRow};
@@ -760,7 +761,7 @@ async fn add_prepared(api: &ApiState, prepared: &PreparedMovie) -> Result<i32, A
     let refresh = api
         .registry
         .new_command(
-            "RefreshMovie",
+            command_names::REFRESH_MOVIE,
             Value::Null,
             Priority::Normal,
             Trigger::Unspecified,
@@ -855,7 +856,7 @@ pub async fn update(
         let command = api
             .registry
             .new_command(
-                "MoveMovie",
+                command_names::MOVE_MOVIE,
                 json!({"movieId": id, "sourcePath": stored_path, "destinationPath": path}),
                 Priority::Normal,
                 Trigger::Manual,

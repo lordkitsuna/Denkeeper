@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Duration, Utc};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
 use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::library::{
@@ -66,7 +67,8 @@ struct EpisodeSearchArguments {
 }
 
 pub async fn episode_search(pool: &PgPool, command: &Command) -> HandlerResult {
-    let arguments: EpisodeSearchArguments = arguments(&command.body, "EpisodeSearch")?;
+    let arguments: EpisodeSearchArguments =
+        arguments(&command.body, command_names::EPISODE_SEARCH)?;
     let run = RunContext::load(pool, command).await?;
     let episodes = library::episode_views(
         pool,
@@ -96,7 +98,7 @@ struct SeasonSearchArguments {
 }
 
 pub async fn season_search(pool: &PgPool, command: &Command) -> HandlerResult {
-    let arguments: SeasonSearchArguments = arguments(&command.body, "SeasonSearch")?;
+    let arguments: SeasonSearchArguments = arguments(&command.body, command_names::SEASON_SEARCH)?;
     let run = RunContext::load(pool, command).await?;
     let processed = search_season(
         pool,
@@ -119,7 +121,7 @@ struct SeriesSearchArguments {
 }
 
 pub async fn series_search(pool: &PgPool, command: &Command) -> HandlerResult {
-    let arguments: SeriesSearchArguments = arguments(&command.body, "SeriesSearch")?;
+    let arguments: SeriesSearchArguments = arguments(&command.body, command_names::SERIES_SEARCH)?;
     let run = RunContext::load(pool, command).await?;
     let series_id = arguments.series_id;
     let Some(judge) = SeriesJudge::load(pool, series_id, &run.queue)
@@ -191,7 +193,8 @@ impl Default for MissingSearchArguments {
 }
 
 pub async fn missing_episode_search(pool: &PgPool, command: &Command) -> HandlerResult {
-    let arguments: MissingSearchArguments = arguments(&command.body, "MissingEpisodeSearch")?;
+    let arguments: MissingSearchArguments =
+        arguments(&command.body, command_names::MISSING_EPISODE_SEARCH)?;
     let run = RunContext::load(pool, command).await?;
     let mut series_ids = arguments.series_ids.clone();
     series_ids.extend(arguments.series_id);
@@ -282,7 +285,8 @@ impl Default for CutoffSearchArguments {
 }
 
 pub async fn cutoff_unmet_episode_search(pool: &PgPool, command: &Command) -> HandlerResult {
-    let arguments: CutoffSearchArguments = arguments(&command.body, "CutoffUnmetEpisodeSearch")?;
+    let arguments: CutoffSearchArguments =
+        arguments(&command.body, command_names::CUTOFF_UNMET_EPISODE_SEARCH)?;
     let run = RunContext::load(pool, command).await?;
     let mut series_ids = arguments.series_ids;
     series_ids.extend(arguments.series_id);

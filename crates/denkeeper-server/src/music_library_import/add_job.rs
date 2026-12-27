@@ -18,6 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, NewCommand, Registry};
 use denkeeper_db::music::{self, MusicFolderAlbum, MusicRootFolder, NewMusicLeftover};
 use denkeeper_db::sqlx::{self, PgPool};
@@ -455,7 +456,7 @@ async fn musicbrainz_album(
                     "searchForMissingAlbums": false,
                 })),
             };
-            let refresh = crate::command_queue::queued("RefreshArtist", Value::Null);
+            let refresh = crate::command_queue::queued(command_names::REFRESH_ARTIST, Value::Null);
             match music_artists::add_artist(pool, client, &artist_foreign, &choices, refresh).await
             {
                 Ok(id) => id,

@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -170,11 +171,11 @@ pub struct DetailsQuery {
 /// link can't put text on the page.
 fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
-        "RefreshSeries" => "Refresh and scan queued.",
-        "SeriesSearch" => "Search for monitored episodes queued.",
-        "SeasonSearch" => "Season search queued.",
-        "EpisodeSearch" => "Episode search queued.",
-        "RenameFiles" => "Renaming queued.",
+        command_names::REFRESH_SERIES => "Refresh and scan queued.",
+        command_names::SERIES_SEARCH => "Search for monitored episodes queued.",
+        command_names::SEASON_SEARCH => "Season search queued.",
+        command_names::EPISODE_SEARCH => "Episode search queued.",
+        command_names::RENAME_FILES => "Renaming queued.",
         "saved" => "Changes saved.",
         "grabbed" => "Release sent to the download client.",
         "blocklisted" => "Release blocklisted: it won't be grabbed.",
@@ -517,21 +518,25 @@ pub async fn run_command(
         Err(error) => return page_frame::server_error(&error),
     };
     let (body, notice) = match (form.name.as_str(), form.season_number, form.episode_id) {
-        ("RefreshSeries", _, _) => (
-            json!({"name": "RefreshSeries", "seriesIds": [series.id]}),
-            "RefreshSeries",
+        (command_names::REFRESH_SERIES, _, _) => (
+            json!({"name": command_names::REFRESH_SERIES, "seriesIds": [series.id]}),
+            command_names::REFRESH_SERIES,
         ),
-        ("SeriesSearch", _, _) => (
-            json!({"name": "SeriesSearch", "seriesId": series.id}),
-            "SeriesSearch",
+        (command_names::SERIES_SEARCH, _, _) => (
+            json!({"name": command_names::SERIES_SEARCH, "seriesId": series.id}),
+            command_names::SERIES_SEARCH,
         ),
-        ("SeasonSearch", Some(season), _) => (
-            json!({"name": "SeasonSearch", "seriesId": series.id, "seasonNumber": season}),
-            "SeasonSearch",
+        (command_names::SEASON_SEARCH, Some(season), _) => (
+            json!({
+                "name": command_names::SEASON_SEARCH,
+                "seriesId": series.id,
+                "seasonNumber": season
+            }),
+            command_names::SEASON_SEARCH,
         ),
-        ("EpisodeSearch", _, Some(episode)) => (
-            json!({"name": "EpisodeSearch", "episodeIds": [episode]}),
-            "EpisodeSearch",
+        (command_names::EPISODE_SEARCH, _, Some(episode)) => (
+            json!({"name": command_names::EPISODE_SEARCH, "episodeIds": [episode]}),
+            command_names::EPISODE_SEARCH,
         ),
         _ => return (StatusCode::BAD_REQUEST, "Unknown command").into_response(),
     };

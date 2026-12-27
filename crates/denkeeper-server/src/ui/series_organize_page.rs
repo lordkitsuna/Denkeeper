@@ -8,6 +8,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::commands::command_names;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
@@ -117,7 +118,8 @@ pub async fn rename(
         .filter(|(key, _)| key == "files")
         .filter_map(|(_, value)| value.parse().ok())
         .collect();
-    let command = json!({"name": "RenameFiles", "seriesId": series.id, "files": files});
+    let command =
+        json!({"name": command_names::RENAME_FILES, "seriesId": series.id, "files": files});
     match api
         .send(
             Method::POST,

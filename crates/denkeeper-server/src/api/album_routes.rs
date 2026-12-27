@@ -31,6 +31,7 @@ use crate::music_artists::ArtistAddError;
 use crate::music_artists::{AlbumAddChoices, AlbumAddError, add_album};
 use crate::music_import::track_file_deletion::recycle_album_files;
 use denkeeper_api::ValidationFailure;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Priority, Trigger};
 
 /// Null fields left out, as Lidarr writes them.
@@ -492,8 +493,8 @@ pub async fn create(
         musicbrainz(&api)?,
         &foreign,
         &choices,
-        command("RefreshArtist")?,
-        command("RefreshAlbum")?,
+        command(command_names::REFRESH_ARTIST)?,
+        command(command_names::REFRESH_ALBUM)?,
     )
     .await
     {

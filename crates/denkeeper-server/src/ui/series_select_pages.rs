@@ -14,6 +14,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::commands::command_names;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
@@ -414,7 +415,7 @@ pub async fn apply(
         Action::Rename => (
             Method::POST,
             "/api/v5/command",
-            json!({"name": "RenameSeries", "seriesIds": ids}),
+            json!({"name": command_names::RENAME_SERIES, "seriesIds": ids}),
             "renaming",
         ),
         Action::Delete => (

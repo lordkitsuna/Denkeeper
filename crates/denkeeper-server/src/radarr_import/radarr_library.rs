@@ -14,6 +14,7 @@
 //! ([`add_staged`], D194).
 
 use denkeeper_db::commands;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::movies::{self, CollectionSettings, NewMovieFile};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::tmdb::TmdbClient;
@@ -396,7 +397,10 @@ async fn add_movie(
 
 /// Queues an imported movie's first refresh.
 async fn queue_refresh(pool: &PgPool, movie_id: i32) -> Result<(), String> {
-    let refresh = movie_adding::new_movie_refresh(queued("RefreshMovie", Value::Null), movie_id);
+    let refresh = movie_adding::new_movie_refresh(
+        queued(command_names::REFRESH_MOVIE, Value::Null),
+        movie_id,
+    );
     match commands::push(pool, &refresh).await {
         Ok(_) => Ok(()),
         Err(error) => Err(format!(

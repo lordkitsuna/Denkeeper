@@ -5,6 +5,7 @@
 use std::future::Future;
 use std::time::Duration;
 
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Registry, Trigger};
 use denkeeper_db::sqlx::PgPool;
 use serde_json::json;
@@ -17,57 +18,61 @@ const TICK: Duration = Duration::from_secs(30);
 const TASKS: &[(&str, i32, Priority)] = &[
     // Radarr's `CheckForFinishedDownloadInterval` (default 1) sets it;
     // a set interval is kept (D170).
-    ("RefreshMonitoredDownloads", 1, Priority::High),
-    ("MessagingCleanup", 5, Priority::Low),
-    ("RssSync", 15, Priority::Low),
+    (
+        command_names::REFRESH_MONITORED_DOWNLOADS,
+        1,
+        Priority::High,
+    ),
+    (command_names::MESSAGING_CLEANUP, 5, Priority::Low),
+    (command_names::RSS_SYNC, 15, Priority::Low),
     // Delayed and held releases judged again when due, not only at an
     // RSS sync, whose interval may be a day (D192).
-    ("ProcessPendingReleases", 15, Priority::Low),
+    (command_names::PROCESS_PENDING_RELEASES, 15, Priority::Low),
     // D33: hourly is plenty; it only acts once a day passes the retention.
-    ("ArchiveLogFiles", 60, Priority::Low),
+    (command_names::ARCHIVE_LOG_FILES, 60, Priority::Low),
     // D34: daily; moves history past `history.archive_after_days`.
-    ("ArchiveHistory", 1440, Priority::Low),
+    (command_names::ARCHIVE_HISTORY, 1440, Priority::Low),
     // Upstream: daily (D54).
-    ("CleanUpRecycleBin", 1440, Priority::Low),
+    (command_names::CLEAN_UP_RECYCLE_BIN, 1440, Priority::Low),
     // Upstream checks on events and every six hours; with checks this
     // cheap, every five minutes catches changes for notifications (D37).
-    ("CheckHealth", 5, Priority::Low),
+    (command_names::CHECK_HEALTH, 5, Priority::Low),
     // Sonarr's every 12 hours and Radarr's daily; each fetches only what
     // upstream's should-refresh rules pick (D156).
-    ("RefreshSeries", 720, Priority::Low),
-    ("RefreshMovie", 1440, Priority::Low),
+    (command_names::REFRESH_SERIES, 720, Priority::Low),
+    (command_names::REFRESH_MOVIE, 1440, Priority::Low),
     // Lidarr's daily `RefreshArtistCommand`, by `ShouldRefreshArtist`
     // (D177).
-    ("RefreshArtist", 1440, Priority::Low),
+    (command_names::REFRESH_ARTIST, 1440, Priority::Low),
     // Lidarr's daily `RescanFoldersCommand`: changed files in every music
     // root folder (D177).
-    ("RescanFolders", 1440, Priority::Low),
+    (command_names::RESCAN_FOLDERS, 1440, Priority::Low),
     // Radarr's daily `RefreshCollectionsCommand` (D157).
-    ("RefreshCollections", 1440, Priority::Low),
+    (command_names::REFRESH_COLLECTIONS, 1440, Priority::Low),
     // Upstream's `ImportListSyncCommand` every 5 minutes; each list is
     // only fetched once its own minimum refresh interval passed (D47).
-    ("ImportListSync", 5, Priority::Low),
+    (command_names::IMPORT_LIST_SYNC, 5, Priority::Low),
     // The general settings' interval in days (D60); this is upstream's
     // default, 7 days.
-    ("Backup", 10_080, Priority::Low),
+    (command_names::BACKUP, 10_080, Priority::Low),
 ];
 
 /// Registers the tasks, then pushes each when due until `stopped` resolves.
 /// A database error is logged and the next tick tries again.
 pub async fn run(pool: PgPool, registry: &Registry, stopped: impl Future<Output = ()>) {
     for (name, interval, _) in TASKS {
-        let registered = if *name == "RssSync" {
+        let registered = if *name == command_names::RSS_SYNC {
             // The indexer settings' interval (D53), 0 for off.
             match denkeeper_db::client_settings::indexer_settings(&pool).await {
                 Ok(settings) => apply_rss_interval(&pool, settings.rss_sync_interval).await,
                 Err(error) => Err(error),
             }
-        } else if *name == "Backup" {
+        } else if *name == command_names::BACKUP {
             match crate::backup::settings(&pool).await {
                 Ok(settings) => apply_backup_interval(&pool, settings.backup_interval).await,
                 Err(error) => Err(error),
             }
-        } else if *name == "RefreshMonitoredDownloads" {
+        } else if *name == command_names::REFRESH_MONITORED_DOWNLOADS {
             commands::register_scheduled_task(&pool, name, *interval).await
         } else {
             commands::ensure_scheduled_task(&pool, name, *interval).await
@@ -96,9 +101,9 @@ pub async fn apply_rss_interval(
     minutes: i32,
 ) -> Result<(), denkeeper_db::sqlx::Error> {
     if minutes > 0 {
-        commands::ensure_scheduled_task(pool, "RssSync", minutes).await
+        commands::ensure_scheduled_task(pool, command_names::RSS_SYNC, minutes).await
     } else {
-        commands::remove_scheduled_task(pool, "RssSync").await
+        commands::remove_scheduled_task(pool, command_names::RSS_SYNC).await
     }
 }
 
@@ -111,7 +116,7 @@ pub async fn apply_backup_interval(
     pool: &PgPool,
     days: i32,
 ) -> Result<(), denkeeper_db::sqlx::Error> {
-    commands::ensure_scheduled_task(pool, "Backup", days.clamp(1, 7) * 1440).await
+    commands::ensure_scheduled_task(pool, command_names::BACKUP, days.clamp(1, 7) * 1440).await
 }
 
 async fn push_due(pool: &PgPool, registry: &Registry) {

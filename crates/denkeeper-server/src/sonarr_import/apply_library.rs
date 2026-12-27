@@ -16,6 +16,7 @@ use denkeeper_db::library::{
 };
 use std::collections::HashMap;
 
+use denkeeper_db::commands::command_names;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::lookup_series;
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
@@ -431,7 +432,7 @@ async fn add_series(
     // do; queued once its episodes and files are in, so the worker's
     // refresh and scan can't race the matching above.
     let refresh = crate::command_queue::queued(
-        "RefreshSeries",
+        command_names::REFRESH_SERIES,
         serde_json::json!({"seriesIds": [series_id], "isNewSeries": true}),
     );
     denkeeper_db::commands::push(pool, &refresh)

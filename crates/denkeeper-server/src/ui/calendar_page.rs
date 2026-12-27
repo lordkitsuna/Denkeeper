@@ -15,6 +15,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Datelike, Local, Months, NaiveDate, TimeDelta, Utc};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -782,19 +783,19 @@ pub async fn search_missing(
     if !loaded.missing.is_empty() {
         commands.push((
             "/api/v5/command",
-            json!({"name": "EpisodeSearch", "episodeIds": loaded.missing}),
+            json!({"name": command_names::EPISODE_SEARCH, "episodeIds": loaded.missing}),
         ));
     }
     if !loaded.missing_movies.is_empty() {
         commands.push((
             "/api/v3/command",
-            json!({"name": "MoviesSearch", "movieIds": loaded.missing_movies}),
+            json!({"name": command_names::MOVIES_SEARCH, "movieIds": loaded.missing_movies}),
         ));
     }
     if !loaded.missing_albums.is_empty() {
         commands.push((
             "/api/v1/command",
-            json!({"name": "AlbumSearch", "albumIds": loaded.missing_albums}),
+            json!({"name": command_names::ALBUM_SEARCH, "albumIds": loaded.missing_albums}),
         ));
     }
     for (path, command) in commands {

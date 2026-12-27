@@ -6,6 +6,7 @@
 //! choices and pending add, and queues its refresh; the refresh applies the
 //! choices once the episodes exist (`library::apply_pending_add`).
 
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, CommandFlags, NewCommand, Priority, Trigger};
 use denkeeper_db::library::{
     self, ExternalProvider, MetadataProvider, NewSeries, PendingAdd, SeriesChoices, SeriesType,
@@ -222,7 +223,7 @@ pub(crate) async fn add_series(
     // Upstream's SeriesAddedHandler: refresh the new series. Long running,
     // as `RefreshSeries` is registered.
     let refresh = NewCommand {
-        name: "RefreshSeries".to_owned(),
+        name: command_names::REFRESH_SERIES.to_owned(),
         body: json!({"seriesIds": [series_id], "isNewSeries": true}),
         priority: Priority::Normal,
         trigger: choices.trigger,

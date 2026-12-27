@@ -4,6 +4,7 @@
 
 use denkeeper_api::parse_minimum_availability;
 use denkeeper_db::SaveProviderError;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieImportListDefinition};
@@ -339,7 +340,7 @@ impl ProviderKind for MovieImportLists {
         let mut command = api
             .registry
             .new_command(
-                "ImportListSync",
+                command_names::IMPORT_LIST_SYNC,
                 json!({"movieDefinitionId": id}),
                 Priority::Normal,
                 Trigger::Unspecified,

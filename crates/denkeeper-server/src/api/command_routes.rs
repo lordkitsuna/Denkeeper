@@ -9,6 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use denkeeper_api::{CommandRequest, CommandRequestError, CommandResource, ValidationFailure};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, CancelError, Trigger};
 use serde_json::Value;
 
@@ -109,7 +110,7 @@ pub async fn create_in(
 /// argument naming theirs; the shows' need none.
 fn with_library(name: &str, mut arguments: Value, library: Option<&str>) -> Value {
     if let Some(library) = library
-        && name.eq_ignore_ascii_case("ClearBlocklist")
+        && name.eq_ignore_ascii_case(command_names::CLEAR_BLOCKLIST)
         && let Some(object) = arguments.as_object_mut()
     {
         object.insert("library".to_owned(), Value::from(library));

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 use chrono::{Duration, Utc};
 use denkeeper_db::commands::CommandError;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::movies::{self, MovieImportListRow, MovieListItemRow};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_importlists::{
@@ -373,7 +374,7 @@ async fn add_found(
                 "addMethod": "list",
             })),
         };
-        let refresh = queued("RefreshMovie", Value::Null);
+        let refresh = queued(command_names::REFRESH_MOVIE, Value::Null);
         match movie_adding::add_movie(pool, tmdb, movie.tmdb_id, &choices, refresh).await {
             Ok((movie_id, title)) => {
                 added += 1;

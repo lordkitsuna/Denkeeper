@@ -7,6 +7,7 @@
 //! Lidarr (GPLv3, Copyright Team Lidarr).
 
 use chrono::{DateTime, Utc};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, NewCommand};
 use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload};
 use denkeeper_db::music::{self, MusicHistoryRow, NewMusicBlocklist, NewMusicHistory};
@@ -176,13 +177,22 @@ async fn redownload_command(
     let artist_id = failed.event.artist_id;
     let (name, body) = match failed.album_ids.as_slice() {
         [] => return Ok(None),
-        [album_id] => ("AlbumSearch", json!({ "albumIds": [album_id] })),
+        [album_id] => (
+            command_names::ALBUM_SEARCH,
+            json!({ "albumIds": [album_id] }),
+        ),
         album_ids => {
             let of_artist = music::artist_album_matches(pool, artist_id).await?.len();
             if album_ids.len() == of_artist {
-                ("ArtistSearch", json!({ "artistId": artist_id }))
+                (
+                    command_names::ARTIST_SEARCH,
+                    json!({ "artistId": artist_id }),
+                )
             } else {
-                ("AlbumSearch", json!({ "albumIds": album_ids }))
+                (
+                    command_names::ALBUM_SEARCH,
+                    json!({ "albumIds": album_ids }),
+                )
             }
         }
     };

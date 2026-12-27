@@ -9,6 +9,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -168,7 +169,7 @@ pub async fn refresh(
         .send(
             Method::POST,
             "/api/v3/command",
-            Some(&json!({"name": "RefreshCollections"})),
+            Some(&json!({"name": command_names::REFRESH_COLLECTIONS})),
             Some(&client),
         )
         .await;

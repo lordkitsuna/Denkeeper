@@ -8,6 +8,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::movies::{
     self, MovieVersionDeletion, MovieVersionFile, MovieVersionRow, SaveMovieVersionError,
 };
@@ -289,13 +290,14 @@ pub async fn search(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
     }
-    let body = serde_json::json!({"name": "MovieVersionsSearch", "versionIds": [version]});
+    let body =
+        serde_json::json!({"name": command_names::MOVIE_VERSIONS_SEARCH, "versionIds": [version]});
     match ui
         .api()
         .send(Method::POST, "/api/v3/command", Some(&body), Some(&client))
         .await
     {
-        Ok(_) => back(&ui, &slug, "MoviesSearch"),
+        Ok(_) => back(&ui, &slug, command_names::MOVIES_SEARCH),
         Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
     }
 }

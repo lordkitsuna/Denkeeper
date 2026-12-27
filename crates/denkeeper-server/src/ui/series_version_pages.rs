@@ -8,6 +8,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::library::{
     self, EpisodeVersionFile, SaveSeriesVersionError, SeriesVersionDeletion, SeriesVersionRow,
 };
@@ -285,7 +286,7 @@ pub async fn search(
     let posted = posted(&body);
     let season: Option<i32> = field(&posted, "season").and_then(|season| season.parse().ok());
     let body = serde_json::json!({
-        "name": "SeriesVersionsSearch",
+        "name": command_names::SERIES_VERSIONS_SEARCH,
         "versionIds": [version],
         "seasonNumber": season,
     });
@@ -294,7 +295,7 @@ pub async fn search(
         .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))
         .await
     {
-        Ok(_) => back(&ui, &slug, "SeasonSearch"),
+        Ok(_) => back(&ui, &slug, command_names::SEASON_SEARCH),
         Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
     }
 }

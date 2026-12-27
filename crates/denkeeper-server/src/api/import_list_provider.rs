@@ -4,6 +4,7 @@
 
 use denkeeper_api::{parse_monitor, parse_new_item_monitor, parse_series_type};
 use denkeeper_db::SaveProviderError;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::import_lists::{self, ImportListDefinition};
 use denkeeper_db::library;
@@ -404,7 +405,7 @@ impl ProviderKind for ImportLists {
         let mut command = api
             .registry
             .new_command(
-                "ImportListSync",
+                command_names::IMPORT_LIST_SYNC,
                 json!({"definitionId": id}),
                 Priority::Normal,
                 Trigger::Unspecified,

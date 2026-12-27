@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use axum::http::Method;
 use denkeeper_db::Secret;
+use denkeeper_db::commands::command_names;
 use tokio::sync::RwLock;
 
 /// The routes, as the router names them, a limited key may `GET` (and
@@ -80,12 +81,12 @@ const COMMAND_ROUTES: &[&str] = &["/api/v5/command", "/api/v3/command", "/api/v1
 /// The commands a limited key may queue, in any letter case as the
 /// registry matches them.
 const SEARCHES: &[&str] = &[
-    "EpisodeSearch",
-    "SeasonSearch",
-    "SeriesSearch",
-    "MoviesSearch",
-    "AlbumSearch",
-    "ArtistSearch",
+    command_names::EPISODE_SEARCH,
+    command_names::SEASON_SEARCH,
+    command_names::SERIES_SEARCH,
+    command_names::MOVIES_SEARCH,
+    command_names::ALBUM_SEARCH,
+    command_names::ARTIST_SEARCH,
 ];
 
 /// What a limited key's request needs before it may go on.

@@ -12,6 +12,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -35,13 +36,13 @@ pub(crate) static MUSIC: WantedKind = WantedKind {
     import_path: "/music/import",
     unmonitored_note: "Showing albums that are unmonitored.",
     notices: &[
-        ("AlbumSearch", "Album search queued."),
+        (command_names::ALBUM_SEARCH, "Album search queued."),
         (
-            "MissingAlbumSearch",
+            command_names::MISSING_ALBUM_SEARCH,
             "Search for all missing albums queued.",
         ),
         (
-            "CutoffUnmetAlbumSearch",
+            command_names::CUTOFF_UNMET_ALBUM_SEARCH,
             "Search for all albums below their cutoff queued.",
         ),
         ("searchSelected", "Search for the selected albums queued."),
@@ -55,9 +56,9 @@ pub(crate) static MUSIC: WantedKind = WantedKind {
     monitor_api: "/api/v1/album/monitor",
     id_field: "albumId",
     ids_key: "albumIds",
-    search_items: "AlbumSearch",
-    search_missing: "MissingAlbumSearch",
-    search_cutoff: "CutoffUnmetAlbumSearch",
+    search_items: command_names::ALBUM_SEARCH,
+    search_missing: command_names::MISSING_ALBUM_SEARCH,
+    search_cutoff: command_names::CUTOFF_UNMET_ALBUM_SEARCH,
     search_all: SearchAll::MonitoredOnly,
 };
 

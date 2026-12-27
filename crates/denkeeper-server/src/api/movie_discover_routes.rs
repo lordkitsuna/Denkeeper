@@ -10,6 +10,7 @@ use axum::extract::{RawQuery, State};
 use axum::http::HeaderMap;
 use chrono::Utc;
 use denkeeper_api::{ImportListMoviesResource, MovieRequest, MovieResource};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Priority, Trigger};
 use denkeeper_db::movies;
 use denkeeper_metadata::{DiscoverSource, MovieCandidate};
@@ -176,7 +177,7 @@ pub async fn add(
         let refresh = api
             .registry
             .new_command(
-                "RefreshMovie",
+                command_names::REFRESH_MOVIE,
                 Value::Null,
                 Priority::Normal,
                 Trigger::Unspecified,

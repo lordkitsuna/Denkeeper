@@ -4,6 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::commands::command_names;
+
 /// Sonarr's `CommandStatus`, spelled as API v5 spells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "camelCase")]
@@ -181,13 +183,13 @@ impl NewCommand {
         }
         let names = |keys: &[&str]| keys.iter().any(|key| names_items(&self.body, key));
         match self.name.as_str() {
-            "RefreshSeries" => !names(&["seriesIds", "seriesId"]),
-            "RefreshMovie" => !names(&["movieIds", "movieId"]),
-            "RefreshArtist" => !names(&["artistIds", "artistId"]),
-            "RefreshAlbum" => !names(&["albumId", "albumIds"]),
-            "RefreshCollections" => !names(&["collectionIds"]),
-            "ImportListSync" => !names(&LIST_DEFINITION_KEYS),
-            "Backup" => self.trigger == Trigger::Scheduled,
+            command_names::REFRESH_SERIES => !names(&["seriesIds", "seriesId"]),
+            command_names::REFRESH_MOVIE => !names(&["movieIds", "movieId"]),
+            command_names::REFRESH_ARTIST => !names(&["artistIds", "artistId"]),
+            command_names::REFRESH_ALBUM => !names(&["albumId", "albumIds"]),
+            command_names::REFRESH_COLLECTIONS => !names(&["collectionIds"]),
+            command_names::IMPORT_LIST_SYNC => !names(&LIST_DEFINITION_KEYS),
+            command_names::BACKUP => self.trigger == Trigger::Scheduled,
             _ => true,
         }
     }

@@ -8,6 +8,7 @@ use axum::extract::{Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Local, Utc};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -164,7 +165,7 @@ pub async fn clear(
     State(ui): State<UiState>,
     Extension(client): Extension<ClientInfo>,
 ) -> Response {
-    let body = json!({"name": "ClearLog"});
+    let body = json!({"name": command_names::CLEAR_LOG});
     match ui
         .api()
         .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))

@@ -7,6 +7,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::Method;
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::commands::command_names;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
@@ -99,7 +100,7 @@ pub async fn run_list_sync(
     State(ui): State<UiState>,
     Extension(client): Extension<ClientInfo>,
 ) -> Response {
-    let body = json!({"name": "ImportListSync"});
+    let body = json!({"name": command_names::IMPORT_LIST_SYNC});
     match ui
         .api()
         .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))

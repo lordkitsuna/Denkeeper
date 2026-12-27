@@ -7,6 +7,7 @@
 use axum::body::Bytes;
 use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::RemoveData;
@@ -33,7 +34,7 @@ impl RssSchedule {
         let task = denkeeper_db::commands::scheduled_tasks(pool)
             .await?
             .into_iter()
-            .find(|task| task.name == "RssSync");
+            .find(|task| task.name == command_names::RSS_SYNC);
         let interval = chrono::Duration::minutes(i64::from(
             task.as_ref().map_or(15, |task| task.interval_minutes),
         ));

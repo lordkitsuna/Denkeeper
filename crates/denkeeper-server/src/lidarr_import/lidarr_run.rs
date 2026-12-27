@@ -19,6 +19,7 @@ use denkeeper_db::sqlx::PgPool;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::music_profiles::{add_missing_qualities, validate_music_profile};
 
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, Registry};
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 
@@ -205,7 +206,7 @@ pub fn register(
         is_long_running: true,
         ..commands::CommandFlags::default()
     };
-    registry.register("ImportLidarr", flags, move |command| {
+    registry.register(command_names::IMPORT_LIDARR, flags, move |command| {
         let pool = pool.clone();
         let musicbrainz = musicbrainz.clone();
         async move { import_lidarr(&pool, musicbrainz.as_deref(), &command).await }

@@ -835,6 +835,8 @@ file updates its line here. Decision numbers (`D186`) point into
     (`import_runs`, `import_items`, migration 129; D194): claimed with
     `SKIP LOCKED`, counts and outcomes for the page.
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
+  - `src/commands/command_names.rs`: one `const` per command name (the wire
+    names every crate registers, queues and matches).
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim;
     pausing and cancelling all, D191).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

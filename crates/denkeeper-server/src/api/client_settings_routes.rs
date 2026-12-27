@@ -18,6 +18,7 @@ use denkeeper_api::{
 use denkeeper_db::client_settings::{
     self, DownloadClientSettings, IndexerSettings, MovieIndexerSettings,
 };
+use denkeeper_db::commands::command_names;
 use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
@@ -204,7 +205,7 @@ async fn poll_interval(api: &ApiState) -> Result<i32, ApiError> {
     Ok(denkeeper_db::commands::scheduled_tasks(&api.pool)
         .await?
         .into_iter()
-        .find(|task| task.name == "RefreshMonitoredDownloads")
+        .find(|task| task.name == command_names::REFRESH_MONITORED_DOWNLOADS)
         .map_or(1, |task| task.interval_minutes))
 }
 
@@ -258,7 +259,7 @@ pub async fn update_movie_download_client(
         let minutes = i32::try_from(minutes.max(1)).unwrap_or(i32::MAX);
         denkeeper_db::commands::ensure_scheduled_task(
             &api.pool,
-            "RefreshMonitoredDownloads",
+            command_names::REFRESH_MONITORED_DOWNLOADS,
             minutes,
         )
         .await?;

@@ -11,6 +11,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Local, Utc};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -35,13 +36,13 @@ pub(crate) static MOVIES: WantedKind = WantedKind {
     import_path: "/movies/import",
     unmonitored_note: "Showing movies that are unmonitored.",
     notices: &[
-        ("MoviesSearch", "Movie search queued."),
+        (command_names::MOVIES_SEARCH, "Movie search queued."),
         (
-            "MissingMoviesSearch",
+            command_names::MISSING_MOVIES_SEARCH,
             "Search for all missing movies queued.",
         ),
         (
-            "CutoffUnmetMoviesSearch",
+            command_names::CUTOFF_UNMET_MOVIES_SEARCH,
             "Search for all movies below their cutoff queued.",
         ),
         ("searchSelected", "Search for the selected movies queued."),
@@ -55,9 +56,9 @@ pub(crate) static MOVIES: WantedKind = WantedKind {
     monitor_api: "/api/v3/movie/editor",
     id_field: "movieId",
     ids_key: "movieIds",
-    search_items: "MoviesSearch",
-    search_missing: "MissingMoviesSearch",
-    search_cutoff: "CutoffUnmetMoviesSearch",
+    search_items: command_names::MOVIES_SEARCH,
+    search_missing: command_names::MISSING_MOVIES_SEARCH,
+    search_cutoff: command_names::CUTOFF_UNMET_MOVIES_SEARCH,
     search_all: SearchAll::WithMonitoredFilter,
 };
 

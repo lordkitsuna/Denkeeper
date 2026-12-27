@@ -12,6 +12,7 @@ use axum::extract::{Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Local};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -191,15 +192,15 @@ pub async fn restore(
     let (path, body) = match item.library {
         ItemLibrary::Series => (
             "/api/v5/command",
-            json!({"name": "RescanSeries", "seriesId": item.id}),
+            json!({"name": command_names::RESCAN_SERIES, "seriesId": item.id}),
         ),
         ItemLibrary::Movies => (
             "/api/v3/command",
-            json!({"name": "RescanMovie", "movieId": item.id}),
+            json!({"name": command_names::RESCAN_MOVIE, "movieId": item.id}),
         ),
         ItemLibrary::Music => (
             "/api/v1/command",
-            json!({"name": "RescanFolders", "artistIds": [item.id]}),
+            json!({"name": command_names::RESCAN_FOLDERS, "artistIds": [item.id]}),
         ),
     };
     if let Err(error) = ui

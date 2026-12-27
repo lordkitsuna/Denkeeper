@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use chrono::{Duration, Utc};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, CommandError};
 use denkeeper_db::import_lists::ListStatus;
 use denkeeper_db::music::{self, AlbumSelection, AlbumView, MusicImportListRow};
@@ -292,9 +293,12 @@ impl Sync<'_> {
         let entire = list.should_monitor == "entireArtist";
         let mut search = (!artist.monitored || !album.monitored).then(|| {
             if entire {
-                queued("MissingAlbumSearch", json!({"artistId": artist.id}))
+                queued(
+                    command_names::MISSING_ALBUM_SEARCH,
+                    json!({"artistId": artist.id}),
+                )
             } else {
-                queued("AlbumSearch", json!({"albumIds": [album.id]}))
+                queued(command_names::ALBUM_SEARCH, json!({"albumIds": [album.id]}))
             }
         });
         if !album.monitored {
@@ -322,7 +326,10 @@ impl Sync<'_> {
             if albums.iter().any(|album| !album.monitored) {
                 let ids: Vec<i32> = albums.iter().map(|album| album.id).collect();
                 music::set_albums_monitored(self.pool, &ids, true).await?;
-                search = Some(queued("MissingAlbumSearch", json!({"artistId": artist.id})));
+                search = Some(queued(
+                    command_names::MISSING_ALBUM_SEARCH,
+                    json!({"artistId": artist.id}),
+                ));
             }
         }
         if let Some(search) = search.filter(|_| list.should_search) {
@@ -388,7 +395,10 @@ impl Sync<'_> {
         if list.should_search {
             commands::push(
                 self.pool,
-                &queued("MissingAlbumSearch", json!({"artistId": artist.id})),
+                &queued(
+                    command_names::MISSING_ALBUM_SEARCH,
+                    json!({"artistId": artist.id}),
+                ),
             )
             .await?;
         }
@@ -417,7 +427,7 @@ impl Sync<'_> {
                     "searchForMissingAlbums": list.should_search,
                 })),
             };
-            let refresh = queued("RefreshArtist", Value::Null);
+            let refresh = queued(command_names::REFRESH_ARTIST, Value::Null);
             match music_artists::add_artist(
                 self.pool,
                 self.client,
@@ -502,7 +512,7 @@ impl Sync<'_> {
             commands::push(
                 self.pool,
                 &queued(
-                    "RefreshArtist",
+                    command_names::REFRESH_ARTIST,
                     json!({"artistIds": refresh, "isNewArtist": true}),
                 ),
             )

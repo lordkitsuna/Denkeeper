@@ -10,6 +10,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::commands::command_names;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
@@ -37,8 +38,8 @@ impl Preview {
 
     fn command(self) -> &'static str {
         match self {
-            Self::Rename => "RenameFiles",
-            Self::Retag => "RetagFiles",
+            Self::Rename => command_names::RENAME_FILES,
+            Self::Retag => command_names::RETAG_FILES,
         }
     }
 }

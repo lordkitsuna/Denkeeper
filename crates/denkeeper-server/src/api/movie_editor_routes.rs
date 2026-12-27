@@ -6,6 +6,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use denkeeper_api::{MovieResource, ValidationFailure, parse_minimum_availability};
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::movies::{self, MovieSettings};
 use denkeeper_organizer::movie_file_name_builder::movie_folder;
@@ -172,7 +173,7 @@ pub async fn update(
             let command = api
                 .registry
                 .new_command(
-                    "MoveMovie",
+                    command_names::MOVE_MOVIE,
                     json!({"movieId": row.id, "sourcePath": stored_path, "destinationPath": destination}),
                     Priority::Normal,
                     Trigger::Manual,

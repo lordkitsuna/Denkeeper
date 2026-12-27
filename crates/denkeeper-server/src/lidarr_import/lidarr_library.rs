@@ -17,6 +17,7 @@
 //! ([`add_staged`], D194).
 
 use denkeeper_db::commands;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::music::{self, AlbumEdit, NewTrackFile};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
@@ -266,8 +267,10 @@ async fn add_artist(
 
 /// Queues an imported artist's first refresh.
 async fn queue_refresh(pool: &PgPool, artist_id: i32) -> Result<(), String> {
-    let refresh =
-        music_artists::new_artist_refresh(queued("RefreshArtist", Value::Null), artist_id);
+    let refresh = music_artists::new_artist_refresh(
+        queued(command_names::REFRESH_ARTIST, Value::Null),
+        artist_id,
+    );
     match commands::push(pool, &refresh).await {
         Ok(_) => Ok(()),
         Err(error) => Err(format!(

@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::movies::{self, MovieFileRow, MovieHistoryRow, NewMovieFile};
@@ -1176,7 +1177,7 @@ pub async fn run_downloaded_movies_scan(pool: &PgPool, command: &Command) -> Han
         pool,
         command,
         denkeeper_profiles::Library::Movies,
-        "DownloadedMoviesScan",
+        command_names::DOWNLOADED_MOVIES_SCAN,
     )
     .await?;
     let mut manual = MovieManualImport::load(pool)

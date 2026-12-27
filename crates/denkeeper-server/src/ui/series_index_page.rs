@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use chrono::{DateTime, Local, Utc};
 use denkeeper_api::SeriesResource;
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -134,8 +135,8 @@ pub struct IndexQuery {
 /// Messages a redirect back may ask for; anything else shows nothing.
 fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
-        "RefreshSeries" => "Update of every series queued.",
-        "RssSync" => "RSS sync queued.",
+        command_names::REFRESH_SERIES => "Update of every series queued.",
+        command_names::RSS_SYNC => "RSS sync queued.",
         "noneSelected" => "Check at least one series first.",
         "edited" => "Selected series updated.",
         "tagged" => "Tags updated.",
@@ -390,8 +391,14 @@ pub async fn run_command(
     Form(form): Form<IndexCommandForm>,
 ) -> Response {
     let (body, notice) = match form.name.as_str() {
-        "RefreshSeries" => (json!({"name": "RefreshSeries"}), "RefreshSeries"),
-        "RssSync" => (json!({"name": "RssSync"}), "RssSync"),
+        command_names::REFRESH_SERIES => (
+            json!({"name": command_names::REFRESH_SERIES}),
+            command_names::REFRESH_SERIES,
+        ),
+        command_names::RSS_SYNC => (
+            json!({"name": command_names::RSS_SYNC}),
+            command_names::RSS_SYNC,
+        ),
         _ => return (StatusCode::BAD_REQUEST, "Unknown command").into_response(),
     };
     match ui

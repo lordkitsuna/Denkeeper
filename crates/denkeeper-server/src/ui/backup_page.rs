@@ -8,6 +8,7 @@ use axum::extract::{Multipart, Path, State};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Local, Utc};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::AsyncReadExt;
@@ -80,7 +81,7 @@ pub async fn page(State(ui): State<UiState>, Extension(viewer): Extension<Viewer
 
 /// `POST /system/backup/run`: queues a manual `Backup`.
 pub async fn run(State(ui): State<UiState>, Extension(client): Extension<ClientInfo>) -> Response {
-    let body = json!({"name": "Backup"});
+    let body = json!({"name": command_names::BACKUP});
     match ui
         .api()
         .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))

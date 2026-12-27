@@ -10,6 +10,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Local, NaiveDate, Utc};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -35,13 +36,13 @@ pub(crate) static EPISODES: WantedKind = WantedKind {
     import_path: "/wanted/import",
     unmonitored_note: "Showing episodes that are unmonitored, or whose series is.",
     notices: &[
-        ("EpisodeSearch", "Episode search queued."),
+        (command_names::EPISODE_SEARCH, "Episode search queued."),
         (
-            "MissingEpisodeSearch",
+            command_names::MISSING_EPISODE_SEARCH,
             "Search for all missing episodes queued.",
         ),
         (
-            "CutoffUnmetEpisodeSearch",
+            command_names::CUTOFF_UNMET_EPISODE_SEARCH,
             "Search for all episodes below their cutoff queued.",
         ),
         ("searchSelected", "Search for the selected episodes queued."),
@@ -55,9 +56,9 @@ pub(crate) static EPISODES: WantedKind = WantedKind {
     monitor_api: "/api/v5/episode/monitor",
     id_field: "episodeId",
     ids_key: "episodeIds",
-    search_items: "EpisodeSearch",
-    search_missing: "MissingEpisodeSearch",
-    search_cutoff: "CutoffUnmetEpisodeSearch",
+    search_items: command_names::EPISODE_SEARCH,
+    search_missing: command_names::MISSING_EPISODE_SEARCH,
+    search_cutoff: command_names::CUTOFF_UNMET_EPISODE_SEARCH,
     search_all: SearchAll::WithMonitoredFilter,
 };
 

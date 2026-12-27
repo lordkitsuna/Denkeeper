@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use denkeeper_api::{
     CollectionMovieResource, CollectionResource, ValidationFailure, parse_minimum_availability,
 };
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::movies::{self, CollectionPart, CollectionSettings, MovieCollectionRow};
 use denkeeper_organizer::movie_file_name_builder::{MovieNamingConfig, NamingMovie, movie_folder};
@@ -348,7 +349,7 @@ pub async fn update_many(
     let refresh = api
         .registry
         .new_command(
-            "RefreshCollections",
+            command_names::REFRESH_COLLECTIONS,
             Value::Object(serde_json::Map::new()),
             Priority::Normal,
             Trigger::Unspecified,

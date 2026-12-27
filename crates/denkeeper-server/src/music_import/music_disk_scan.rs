@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use denkeeper_db::commands::Command;
+use denkeeper_db::commands::command_names;
 use denkeeper_db::music::{
     self, AlbumSelection, NewTrackFile, ScannedTrackFile, TrackFileRow, TrackFileSelection,
 };
@@ -523,7 +524,7 @@ pub async fn queue_rescan(
         "addNewArtists": add_new_artists,
         "artistIds": artist_ids,
     });
-    let mut command = crate::command_queue::queued("RescanFolders", body);
+    let mut command = crate::command_queue::queued(command_names::RESCAN_FOLDERS, body);
     command.flags.requires_disk_access = true;
     denkeeper_db::commands::push_in(connection, &command).await?;
     Ok(())

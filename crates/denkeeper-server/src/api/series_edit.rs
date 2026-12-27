@@ -11,6 +11,7 @@ use denkeeper_api::{
     EpisodeResource, EpisodesMonitoredRequest, MonitoredRequest, SeasonRequest, SeasonResource,
     SeriesRequest, parse_new_item_monitor, parse_series_type,
 };
+use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library::{self, EpisodeFilter, SeasonEdit, SeriesEdit};
 use denkeeper_db::profiles;
@@ -283,7 +284,7 @@ pub(crate) async fn queue_move_series(
     let command = api
         .registry
         .new_command(
-            "MoveSeries",
+            command_names::MOVE_SERIES,
             json!({"seriesId": id, "sourcePath": source, "destinationPath": destination}),
             Priority::Normal,
             Trigger::Manual,

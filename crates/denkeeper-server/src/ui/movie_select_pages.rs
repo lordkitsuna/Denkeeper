@@ -12,6 +12,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -190,7 +191,7 @@ pub async fn choose(
         return back_to_index(&ui, "noneSelected");
     }
     if action == Action::Search {
-        let request = json!({"name": "MoviesSearch", "movieIds": ids});
+        let request = json!({"name": command_names::MOVIES_SEARCH, "movieIds": ids});
         return match ui
             .api()
             .send(
@@ -262,7 +263,7 @@ pub async fn apply(
         Action::Rename => (
             Method::POST,
             "/api/v3/command",
-            json!({"name": "RenameMovie", "movieIds": ids}),
+            json!({"name": command_names::RENAME_MOVIE, "movieIds": ids}),
             "renaming",
         ),
         Action::Tags => {
