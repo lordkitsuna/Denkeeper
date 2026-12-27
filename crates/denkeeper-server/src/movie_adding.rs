@@ -68,11 +68,14 @@ pub async fn add_movie(
     choices: &MovieAddChoices,
     refresh: NewCommand,
 ) -> Result<(i32, String), MovieAddError> {
-    add(pool, tmdb, tmdb_id, choices, refresh, true).await
+    add(pool, tmdb, tmdb_id, choices, Some(refresh), true).await
 }
 
 /// [`add_movie`] for a movie an import brings over (D176): no
-/// `MovieAddedEvent`, as the movie was added long ago, elsewhere.
+/// `MovieAddedEvent`, as the movie was added long ago, elsewhere, and
+/// no refresh queued: the import queues it ([`new_movie_refresh`]) once
+/// Radarr's file is in, so that the refresh's scan can't record the
+/// file first without Radarr's quality, languages and dates.
 ///
 /// # Errors
 /// As [`add_movie`].
@@ -81,9 +84,16 @@ pub async fn add_imported_movie(
     tmdb: &TmdbClient,
     tmdb_id: i32,
     choices: &MovieAddChoices,
-    refresh: NewCommand,
 ) -> Result<(i32, String), MovieAddError> {
-    add(pool, tmdb, tmdb_id, choices, refresh, false).await
+    add(pool, tmdb, tmdb_id, choices, None, false).await
+}
+
+/// `refresh` as a new movie's first `RefreshMovie`: the movie's id, and
+/// its folder scanned.
+#[must_use]
+pub fn new_movie_refresh(mut refresh: NewCommand, movie_id: i32) -> NewCommand {
+    refresh.body = json!({"movieIds": [movie_id], "isNewMovie": true});
+    refresh
 }
 
 async fn add(
@@ -91,7 +101,7 @@ async fn add(
     tmdb: &TmdbClient,
     tmdb_id: i32,
     choices: &MovieAddChoices,
-    mut refresh: NewCommand,
+    refresh: Option<NewCommand>,
     announce: bool,
 ) -> Result<(i32, String), MovieAddError> {
     if movies::movie_by_tmdb_id(pool, tmdb_id).await?.is_some() {
@@ -173,8 +183,9 @@ async fn add(
         );
         crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
     }
-    refresh.body = json!({"movieIds": [id], "isNewMovie": true});
-    commands::push_in(&mut transaction, &refresh).await?;
+    if let Some(refresh) = refresh {
+        commands::push_in(&mut transaction, &new_movie_refresh(refresh, id)).await?;
+    }
     transaction.commit().await?;
     tracing::info!(movie_id = id, title = %new.metadata.title, "movie added");
     // Radarr's `UpdateTags` in `AddMovie` (D173); the movie is added

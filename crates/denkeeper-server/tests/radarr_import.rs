@@ -40,6 +40,28 @@ fn movie_details(tmdb_id: i32, imdb_id: &str, title: &str) -> serde_json::Value 
     })
 }
 
+/// Has every `RefreshMovie` queued from here on noted in `refresh_seen`
+/// with its body and how many files its movie had then.
+async fn note_movie_files_at_refresh(pool: &PgPool) {
+    sqlx::raw_sql(
+        "CREATE TABLE refresh_seen (seen integer GENERATED ALWAYS AS IDENTITY, body jsonb, movie_files bigint);
+         CREATE FUNCTION note_refresh() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF NEW.name = 'RefreshMovie' THEN
+                 INSERT INTO refresh_seen (body, movie_files)
+                 SELECT NEW.body, count(*) FROM movie_files
+                 WHERE movie_id = (NEW.body -> 'movieIds' ->> 0)::integer;
+             END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER note_refresh AFTER INSERT ON commands
+             FOR EACH ROW EXECUTE FUNCTION note_refresh();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// Movies come from TMDB with Radarr's settings, dates and files; a
 /// stale TMDB id is found again by IMDb id; the collection is kept with
 /// Radarr's settings; exclusions come; no "movie added" notice is queued.
@@ -85,6 +107,7 @@ async fn movies_come_over_with_their_files_collections_and_exclusions(pool: PgPo
     ] {
         assert!(without.text().contains(line), "{line}\n{}", without.text());
     }
+    note_movie_files_at_refresh(&pool).await;
     let report = run_radarr_import(&pool, Some(&tmdb), &path, "sqlite3", false)
         .await
         .unwrap();
@@ -207,6 +230,19 @@ async fn movies_come_over_with_their_files_collections_and_exclusions(pool: PgPo
         (refreshes, notices),
         (2, 0),
         "each movie's refresh queued, nothing announced"
+    );
+    let seen: Vec<(serde_json::Value, i64)> =
+        sqlx::query_as("SELECT body, movie_files FROM refresh_seen ORDER BY seen")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        seen,
+        [
+            (json!({"movieIds": [possible.id], "isNewMovie": true}), 1),
+            (json!({"movieIds": [probable.id], "isNewMovie": true}), 0),
+        ],
+        "each refresh queued once the movie's file, if any, was in"
     );
 
     let again = run_radarr_import(&pool, Some(&tmdb), &path, "sqlite3", false)

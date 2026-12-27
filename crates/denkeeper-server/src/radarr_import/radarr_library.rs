@@ -6,11 +6,14 @@
 //! Radarr's TMDB id can be stale (TMDB merges duplicates); when TMDB no
 //! longer has it, the movie is found again by its IMDb id. A movie is one
 //! unit: if adding it fails, the log says so and the next goes on. Its
-//! refresh is queued, as for any added movie (D153): the worker runs it,
-//! at the next start after a command-line import. An import from the
-//! page stages its movies and collections ([`stage_movie_library`]) and
-//! the background job adds them ([`add_staged`], D194).
+//! refresh is queued, as for any added movie (D153), but only once its
+//! file is in, so that the refresh's scan can't record the file first:
+//! the worker runs it, at the next start after a command-line import.
+//! An import from the page stages its movies and collections
+//! ([`stage_movie_library`]) and the background job adds them
+//! ([`add_staged`], D194).
 
+use denkeeper_db::commands;
 use denkeeper_db::movies::{self, CollectionSettings, NewMovieFile};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::tmdb::TmdbClient;
@@ -341,37 +344,75 @@ async fn add_movie(
     file: Option<&RadarrMovieFile>,
     log: &mut ImportLog,
 ) -> Result<String, String> {
-    let refresh = || queued("RefreshMovie", Value::Null);
-    let added =
-        match movie_adding::add_imported_movie(pool, tmdb, movie.tmdb_id, choices, refresh()).await
-        {
-            Err(MovieAddError::NotFound(_)) => {
-                let found = find_again(pool, tmdb, movie).await.ok_or_else(|| {
-                    format!(
-                        "TMDB has no movie {}, and none with its IMDb id",
-                        movie.tmdb_id
-                    )
-                })?;
-                // A run before brought it under the id TMDB has now.
-                if movies::movie_by_tmdb_id(pool, found)
-                    .await
-                    .map_err(|error| error.to_string())?
-                    .is_some()
-                {
-                    return Ok(format!("already in Denkeeper as TMDB {found}"));
-                }
-                log.done(format!(
-                    "{}: TMDB no longer has {}; using {found}, found by its IMDb id",
-                    movie.title, movie.tmdb_id
-                ));
-                movie_adding::add_imported_movie(pool, tmdb, found, choices, refresh()).await
+    let added = match movie_adding::add_imported_movie(pool, tmdb, movie.tmdb_id, choices).await {
+        Err(MovieAddError::NotFound(_)) => {
+            let found = find_again(pool, tmdb, movie).await.ok_or_else(|| {
+                format!(
+                    "TMDB has no movie {}, and none with its IMDb id",
+                    movie.tmdb_id
+                )
+            })?;
+            // A run before brought it under the id TMDB has now; its
+            // refresh is queued, as below for one already in.
+            if let Some(existing) = movies::movie_by_tmdb_id(pool, found)
+                .await
+                .map_err(|error| error.to_string())?
+            {
+                queue_refresh(pool, existing.id).await?;
+                return Ok(format!("already in Denkeeper as TMDB {found}"));
             }
-            other => other,
-        };
-    let (movie_id, _) = added.map_err(|error| match error {
-        MovieAddError::Exists => "already in Denkeeper".to_owned(),
-        other => other.to_string(),
-    })?;
+            log.done(format!(
+                "{}: TMDB no longer has {}; using {found}, found by its IMDb id",
+                movie.title, movie.tmdb_id
+            ));
+            movie_adding::add_imported_movie(pool, tmdb, found, choices).await
+        }
+        other => other,
+    };
+    let movie_id = match added {
+        Ok((id, _)) => id,
+        Err(MovieAddError::Exists) => {
+            // An earlier try that stopped before its refresh was queued
+            // (or an add meanwhile): queued now, so the movie isn't left
+            // without its first refresh and scan.
+            if let Some(existing) = movies::movie_by_tmdb_id(pool, movie.tmdb_id)
+                .await
+                .map_err(|error| error.to_string())?
+            {
+                queue_refresh(pool, existing.id).await?;
+            }
+            return Err("already in Denkeeper".to_owned());
+        }
+        Err(other) => return Err(other.to_string()),
+    };
+    let outcome = add_movie_file(pool, movie, movie_id, file).await;
+    // The added movie's first refresh (collection, covers, the folder
+    // scan), as for any added movie (D153); queued only once Radarr's
+    // file is in, so that its scan can't record the file first without
+    // Radarr's quality, languages and dates.
+    queue_refresh(pool, movie_id).await?;
+    outcome
+}
+
+/// Queues an imported movie's first refresh.
+async fn queue_refresh(pool: &PgPool, movie_id: i32) -> Result<(), String> {
+    let refresh = movie_adding::new_movie_refresh(queued("RefreshMovie", Value::Null), movie_id);
+    match commands::push(pool, &refresh).await {
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!(
+            "added, but its refresh couldn't be queued ({error}); refresh it to finish"
+        )),
+    }
+}
+
+/// An added movie's added date and file as Radarr has them. The log
+/// line.
+async fn add_movie_file(
+    pool: &PgPool,
+    movie: &RadarrMovie,
+    movie_id: i32,
+    file: Option<&RadarrMovieFile>,
+) -> Result<String, String> {
     let database = |error: denkeeper_db::sqlx::Error| {
         format!("added, but its file or date couldn't be stored: {error}")
     };
