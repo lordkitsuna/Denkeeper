@@ -126,8 +126,9 @@ pub async fn restore(
     Ok(restore_file(backup::file(&root, &backup)).await)
 }
 
-/// Saves the form's first file, a `.zip`, in the staging folder; the
-/// caller removes it. The reason when there is none to save.
+/// Saves the form's first file, a `.zip`, in the staging folder under a
+/// name of its own (two uploads at once don't share one); the caller
+/// removes it. The reason when there is none to save.
 pub(crate) async fn receive_upload(form: &mut Multipart) -> Result<PathBuf, String> {
     if crate::dry_run::active() {
         return Err(crate::dry_run::NOT_DONE.to_owned());
@@ -145,7 +146,7 @@ pub(crate) async fn receive_upload(form: &mut Multipart) -> Result<PathBuf, Stri
         return Err("Invalid extension, must be one of: .zip".to_owned());
     }
     let staging = backup_restore::staging_folder();
-    let upload = staging.join("sonarr_backup_restore.zip");
+    let upload = backup_restore::upload_file(&staging);
     let written = async {
         tokio::fs::create_dir_all(&staging).await?;
         // A whole database and config: private, as backups are.

@@ -9,6 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use denkeeper_db::Secret;
@@ -19,6 +20,8 @@ use crate::config_file;
 
 /// The staging folder's name, beside the config file.
 const STAGING_FOLDER: &str = "denkeeper-restore";
+/// The end of an uploaded backup's name in the staging folder.
+const UPLOAD_SUFFIX: &str = ".upload~";
 
 /// What psql gets before `pg_restore`'s script (see [`restore_dump`]).
 /// `DROP SCHEMA` needs every object's lock, and another session holding
@@ -93,6 +96,38 @@ pub enum RestoreError {
     Io(String, io::Error),
 }
 
+/// Numbers this process's uploads.
+static UPLOADS: AtomicU64 = AtomicU64::new(0);
+
+/// Where an uploaded backup waits in `staging` until it is restored: a
+/// name of its own (the process and a count, as the config file's saves
+/// have), so two uploads at once never write one file. The caller removes
+/// it.
+#[must_use]
+pub(crate) fn upload_file(staging: &Path) -> PathBuf {
+    staging.join(format!(
+        "backup.{}-{}.zip{UPLOAD_SUFFIX}",
+        std::process::id(),
+        UPLOADS.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// One restore at a time (the API's and the UI's, or two clients'): each
+/// writes the same partial files and sets aside the dump staged before, so
+/// two at once could stage parts of both or lose one's files midway. The
+/// last to take it wins. Taken before `config_file::exclusive`'s lock,
+/// never while holding it.
+static RESTORING: Mutex<()> = Mutex::new(());
+
+/// A restore refused because an earlier one panicked holding [`RESTORING`]
+/// (it isn't reached into; STYLE.md).
+fn interrupted(staging: &Path) -> RestoreError {
+    RestoreError::Io(
+        staging.display().to_string(),
+        io::Error::other("an earlier restore failed midway; restart Denkeeper"),
+    )
+}
+
 /// What [`stage`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Staged {
@@ -110,11 +145,25 @@ pub struct Staged {
 /// are checked, and the dump read with `pg_restore --list`, first so a
 /// dump that can't be restored here shows now, not at the restart. A
 /// backup with nothing that can be restored here (only a config file,
-/// without one in use) is refused.
+/// without one in use) is refused. One restore at a time (`RESTORING`):
+/// one that comes while another stages waits, then replaces it.
 ///
 /// # Errors
 /// See [`RestoreError`].
 pub fn stage(
+    zip: &Path,
+    staging: &Path,
+    config_target: Option<&Path>,
+    setup: &RestoreSetup,
+) -> Result<Staged, RestoreError> {
+    let Ok(_restoring) = RESTORING.lock() else {
+        return Err(interrupted(staging));
+    };
+    stage_alone(zip, staging, config_target, setup)
+}
+
+/// [`stage`], [`RESTORING`] held.
+fn stage_alone(
     zip: &Path,
     staging: &Path,
     config_target: Option<&Path>,
@@ -297,7 +346,8 @@ fn write_partials(
     Ok(())
 }
 
-/// The running server's [`stage`].
+/// The running server's [`stage`]: `RESTORING`, then the config file's
+/// save lock, are held while it runs.
 ///
 /// # Errors
 /// See [`RestoreError`].
@@ -308,16 +358,20 @@ pub fn stage_running(zip: &Path) -> Result<Staged, RestoreError> {
         database_url: None,
     });
     let config = config_file::path().filter(|path| path.is_file());
-    let staged =
-        config_file::exclusive(|| stage(zip, &staging_folder(), config.as_deref(), &setup))
-            .unwrap_or_else(|| {
-                Err(RestoreError::Io(
-                    config
-                        .as_deref()
-                        .map_or_else(String::new, |path| path.display().to_string()),
-                    io::Error::other("an earlier settings save failed midway; restart Denkeeper"),
-                ))
-            })?;
+    let staging = staging_folder();
+    let Ok(_restoring) = RESTORING.lock() else {
+        return Err(interrupted(&staging));
+    };
+    let save_failed = || {
+        Err(RestoreError::Io(
+            config
+                .as_deref()
+                .map_or_else(String::new, |path| path.display().to_string()),
+            io::Error::other("an earlier settings save failed midway; restart Denkeeper"),
+        ))
+    };
+    let staged = config_file::exclusive(|| stage_alone(zip, &staging, config.as_deref(), &setup))
+        .unwrap_or_else(save_failed)?;
     tracing::info!(
         config = staged.config,
         database = staged.database,
@@ -844,6 +898,85 @@ mod tests {
         assert!(
             !staging.join(format!("{DUMP_NAME}.earlier~")).exists(),
             "nothing is left set aside"
+        );
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn restores_at_once_stage_one_whole_backup() {
+        let folder = tempfile::tempdir().unwrap();
+        let setup = listing_setup(folder.path());
+        let staging = folder.path().join(STAGING_FOLDER);
+        let config = folder.path().join("denkeeper.toml");
+        fs::write(&config, "old").unwrap();
+        let backup = |name: &str| {
+            let own = folder.path().join(name);
+            fs::create_dir_all(&own).unwrap();
+            backup_zip(
+                &own,
+                &[
+                    ("denkeeper.toml", name.as_bytes()),
+                    (DUMP_NAME, name.as_bytes()),
+                ],
+            )
+        };
+        let first = backup("first");
+        let second = backup("second");
+        for round in 0..10 {
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                let one = scope.spawn(|| {
+                    start.wait();
+                    stage(&first, &staging, Some(&config), &setup)
+                });
+                let other = scope.spawn(|| {
+                    start.wait();
+                    stage(&second, &staging, Some(&config), &setup)
+                });
+                one.join().expect("no panic").expect("the first staged");
+                other.join().expect("no panic").expect("the second staged");
+            });
+            let restored = fs::read_to_string(&config).unwrap();
+            assert!(
+                restored == "first" || restored == "second",
+                "round {round}: one backup's config: {restored:?}"
+            );
+            assert_eq!(
+                fs::read_to_string(staging.join(DUMP_NAME)).unwrap(),
+                restored,
+                "round {round}: the dump comes from the same backup as the config"
+            );
+            assert_eq!(
+                names(&staging),
+                [DUMP_NAME],
+                "round {round}: no partial or set-aside file is left"
+            );
+            assert!(
+                !folder.path().join("denkeeper.toml.partial~").exists(),
+                "round {round}: no partial config is left"
+            );
+        }
+    }
+
+    #[test]
+    fn uploads_get_names_of_their_own() {
+        let staging = Path::new("staging");
+        let one = upload_file(staging);
+        let other = upload_file(staging);
+        assert_ne!(one, other, "two uploads, two files");
+        assert!(
+            one.starts_with(staging)
+                && one.to_string_lossy().ends_with(UPLOAD_SUFFIX)
+                && !one.to_string_lossy().ends_with(".partial~"),
+            "in the staging folder, never taken for a partial file: {one:?}"
         );
     }
 
