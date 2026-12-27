@@ -11,6 +11,7 @@ use denkeeper_profiles::QualityProfile;
 use denkeeper_profiles::custom_format::{CustomFormat, FormatInput};
 use serde_json::{Value, json};
 
+use crate::search::profile_specs::file_quality;
 use crate::search::series_judge::formats_of;
 
 /// Loaded once per request.
@@ -31,7 +32,35 @@ impl FormatScores {
         series_ids: &[i32],
     ) -> Result<Self, denkeeper_db::sqlx::Error> {
         let formats = profiles::custom_formats(pool).await?;
-        if formats.is_empty() || series_ids.is_empty() {
+        if formats.is_empty() {
+            return Ok(Self {
+                formats,
+                profiles: HashMap::new(),
+                series_profiles: HashMap::new(),
+            });
+        }
+        Self::with_profiles(pool, series_ids, formats).await
+    }
+
+    /// As [`Self::load`], with the series' profiles even when there are
+    /// no custom formats, for [`Self::quality_cutoff_not_met`].
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn load_with_profiles(
+        pool: &PgPool,
+        series_ids: &[i32],
+    ) -> Result<Self, denkeeper_db::sqlx::Error> {
+        let formats = profiles::custom_formats(pool).await?;
+        Self::with_profiles(pool, series_ids, formats).await
+    }
+
+    async fn with_profiles(
+        pool: &PgPool,
+        series_ids: &[i32],
+        formats: Vec<CustomFormat>,
+    ) -> Result<Self, denkeeper_db::sqlx::Error> {
+        if series_ids.is_empty() {
             return Ok(Self {
                 formats,
                 profiles: HashMap::new(),
@@ -52,6 +81,22 @@ impl FormatScores {
             profiles,
             series_profiles,
         })
+    }
+
+    /// Upstream's `QualityCutoffNotMet` for a recorded quality (API v5's
+    /// `QualityModel`) in the series' profile: the quality alone, custom
+    /// formats aside. False for a series or profile not loaded, or a
+    /// quality that doesn't read.
+    #[must_use]
+    pub fn quality_cutoff_not_met(&self, series_id: i32, quality: &Value) -> bool {
+        let Some(profile) = self
+            .series_profiles
+            .get(&series_id)
+            .and_then(|profile| self.profiles.get(profile))
+        else {
+            return false;
+        };
+        file_quality(quality).is_some_and(|quality| profile.quality_cutoff_not_met(&quality, None))
     }
 
     /// `customFormats` (id and name) and `customFormatScore` for a title of

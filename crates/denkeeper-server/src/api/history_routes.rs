@@ -19,6 +19,7 @@ use denkeeper_profiles::QualityProfile;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::format_scores::FormatScores;
 use crate::api::query::{self, Query, SortDirection};
 use crate::api::series_routes::series_resources;
 
@@ -300,7 +301,7 @@ async fn resources(
     let mut series_ids: Vec<i32> = rows.iter().map(|row| row.series_id).collect();
     series_ids.sort_unstable();
     series_ids.dedup();
-    let scores = crate::api::format_scores::FormatScores::load(&api.pool, &series_ids).await?;
+    let scores = FormatScores::load_with_profiles(&api.pool, &series_ids).await?;
     let mut resources = Vec::with_capacity(rows.len());
     for row in rows {
         let text = |key: &str| row.data.get(key).and_then(serde_json::Value::as_str);
@@ -311,6 +312,9 @@ async fn resources(
             text("size").and_then(|size| size.parse().ok()).unwrap_or(0),
             text("indexer"),
         );
+        // Upstream's `MapToResource`: the series' profile judges the
+        // recorded quality.
+        let quality_cutoff_not_met = scores.quality_cutoff_not_met(row.series_id, &row.quality);
         resources.push(HistoryResource {
             id: row.id,
             episode_id: row.episode_id,
@@ -320,7 +324,7 @@ async fn resources(
             quality: row.quality,
             custom_formats,
             custom_format_score,
-            quality_cutoff_not_met: false,
+            quality_cutoff_not_met,
             date: row.date,
             download_id: row.download_id,
             event_type: row.event_type,

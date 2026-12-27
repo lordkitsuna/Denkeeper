@@ -7973,6 +7973,68 @@ async fn paged_history_filters_by_language_and_quality_and_sorts(pool: PgPool) {
     assert_eq!(body["sortKey"], "date");
 }
 
+/// Upstream's `MapToResource`: `qualityCutoffNotMet` is the series'
+/// profile's `QualityCutoffNotMet` for the recorded quality.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn history_says_whether_a_quality_is_below_the_cutoff(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    history_of_two_series(&pool, &show).await;
+    let app = app(pool.clone());
+    let below = |body: &Value| -> Vec<(String, bool)> {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|record| {
+                (
+                    record["sourceTitle"].as_str().unwrap().to_owned(),
+                    record["qualityCutoffNotMet"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+
+    // "Any" doesn't upgrade: its first allowed quality, SDTV, is the
+    // cutoff, which every row meets.
+    let (_, body) = history_titles(&app, &spec, "").await;
+    assert_eq!(
+        below(&body["records"]),
+        [
+            ("C".to_owned(), false),
+            ("B".to_owned(), false),
+            ("A".to_owned(), false)
+        ]
+    );
+
+    sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 4 WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, body) = history_titles(&app, &spec, "").await;
+    assert_eq!(
+        below(&body["records"]),
+        [
+            ("C".to_owned(), false),
+            ("B".to_owned(), false),
+            ("A".to_owned(), true)
+        ],
+        "only SDTV is below HDTV-720p"
+    );
+    let series = send(
+        &app,
+        "GET",
+        &format!("/api/v5/history/series?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/history/series", series.status, &series.body);
+    assert_eq!(
+        below(&series.body),
+        [("B".to_owned(), false), ("A".to_owned(), true)],
+        "the series' history too"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_poll_stores_client_folders_for_the_health_checks(pool: PgPool) {
     library_with_show(&pool).await;
