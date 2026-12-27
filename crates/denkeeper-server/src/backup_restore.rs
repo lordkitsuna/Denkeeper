@@ -308,7 +308,16 @@ pub fn stage_running(zip: &Path) -> Result<Staged, RestoreError> {
         database_url: None,
     });
     let config = config_file::path().filter(|path| path.is_file());
-    let staged = stage(zip, &staging_folder(), config.as_deref(), &setup)?;
+    let staged =
+        config_file::exclusive(|| stage(zip, &staging_folder(), config.as_deref(), &setup))
+            .unwrap_or_else(|| {
+                Err(RestoreError::Io(
+                    config
+                        .as_deref()
+                        .map_or_else(String::new, |path| path.display().to_string()),
+                    io::Error::other("an earlier settings save failed midway; restart Denkeeper"),
+                ))
+            })?;
     tracing::info!(
         config = staged.config,
         database = staged.database,

@@ -193,6 +193,15 @@ pub fn save(change: &GeneralChange) -> Result<(), SaveError> {
 /// one in its place, so two at once (the UI and a client) could lose one.
 static SAVING: Mutex<()> = Mutex::new(());
 
+/// Runs `write` while no [`save`] runs: a backup's restore puts a whole
+/// config file in place, and a save reading the file before it and
+/// renaming after would put the old one back. `None` when an earlier save
+/// panicked holding the lock (it isn't reached into; STYLE.md).
+pub(crate) fn exclusive<T>(write: impl FnOnce() -> T) -> Option<T> {
+    let _saving = SAVING.lock().ok()?;
+    Some(write())
+}
+
 /// Numbers this process's temporary files.
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
