@@ -933,3 +933,172 @@ async fn the_stall_clock_counts_only_what_could_move(pool: PgPool) {
         "only the movies' copy"
     );
 }
+
+/// A grab of a download already tracked starts it over, gone or still in
+/// the client: what an earlier grab's import settled (D8), the client's
+/// imported mark (D201) and the blocked notice no longer hold, so its
+/// files are imported again.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_grab_again_starts_the_download_over(pool: PgPool) {
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let (series_id, episodes) = series_with_episodes(&pool).await;
+    let grab = downloads::Grab {
+        download_client_id: client,
+        download_id: "AAA".to_owned(),
+        protocol: "torrent".to_owned(),
+        title: "Droned.S01E01".to_owned(),
+        indexer: "Shows".to_owned(),
+        series_id,
+        episode_ids: vec![episodes[0]],
+        ambiguous: false,
+    };
+    let record = |grab: downloads::Grab| {
+        let pool = pool.clone();
+        async move {
+            let mut transaction = pool.begin().await.unwrap();
+            let id = downloads::record_grab(&mut transaction, &grab)
+                .await
+                .unwrap();
+            transaction.commit().await.unwrap();
+            id
+        }
+    };
+    // Imported and done with: marked in the client, announced, its file
+    // settled, its clock long stopped.
+    let finish = |id: i32, gone: bool| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                r#"UPDATE tracked_downloads
+                   SET state = 'imported', status = 'warning',
+                       status_messages = '[{"title": "Droned.S01E01", "messages": ["late"]}]',
+                       client_marked_imported = true, manual_interaction_notified = true,
+                       progress_at = now() - interval '2 hours',
+                       gone_at = CASE WHEN $2 THEN now() END
+                   WHERE id = $1"#,
+            )
+            .bind(id)
+            .bind(gone)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO download_files (tracked_download_id, relative_path, size, state)
+                 VALUES ($1, 'Droned.S01E01.mkv', 10, 'imported')",
+            )
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    let row = |id: i32| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, String, bool, bool, bool, bool)>(
+                "SELECT state, status, status_messages::text, client_marked_imported,
+                        manual_interaction_notified, progress_at > now() - interval '1 minute',
+                        gone_at IS NULL
+                 FROM tracked_downloads WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let fresh = (
+        "downloading".to_owned(),
+        "ok".to_owned(),
+        "[]".to_owned(),
+        false,
+        false,
+        true,
+        true,
+    );
+
+    let id = record(grab.clone()).await;
+    assert_eq!(row(id).await, fresh, "a new grab");
+    for gone in [false, true] {
+        finish(id, gone).await;
+        let again = downloads::Grab {
+            episode_ids: vec![episodes[1]],
+            ..grab.clone()
+        };
+        assert_eq!(record(again).await, id, "the same download's row");
+        assert_eq!(
+            row(id).await,
+            fresh,
+            "grabbed again (gone from the client: {gone}): started over"
+        );
+        let files = downloads::download_files(&pool, id).await.unwrap();
+        assert!(
+            files.is_empty(),
+            "an earlier import's outcomes no longer count (gone: {gone}): {files:?}"
+        );
+        let tracked = downloads::tracked_download(&pool, id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tracked.episode_ids,
+            [episodes[1]],
+            "the new grab's episodes (gone: {gone})"
+        );
+    }
+
+    // A movie grab of a download it had starts over the same way.
+    let movie_id: i32 = sqlx::query_scalar(
+        "INSERT INTO movies (tmdb_id, title, sort_title, clean_title, title_slug, path,
+                             quality_profile_id)
+         VALUES (603, 'The Movie', 'movie', 'movie', 'the-movie-603', '/movies/The Movie', 1)
+         RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let movie_client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &definition("Transmission Movies"),
+        None,
+    )
+    .await
+    .unwrap();
+    let movie_grab = downloads::MovieGrab {
+        download_client_id: movie_client,
+        download_id: "MOVIEHASH".to_owned(),
+        protocol: "torrent".to_owned(),
+        title: "The.Movie.2020.1080p.BluRay.x264-GRP".to_owned(),
+        indexer: "Films".to_owned(),
+        movie_id,
+    };
+    let record_movie = || {
+        let pool = pool.clone();
+        let movie_grab = movie_grab.clone();
+        async move {
+            let mut transaction = pool.begin().await.unwrap();
+            let id = downloads::record_movie_grab(&mut transaction, &movie_grab)
+                .await
+                .unwrap();
+            transaction.commit().await.unwrap();
+            id
+        }
+    };
+    let movie_row = record_movie().await;
+    finish(movie_row, false).await;
+    assert_eq!(record_movie().await, movie_row, "the same download's row");
+    assert_eq!(row(movie_row).await, fresh, "the movie's grab started over");
+    let files = downloads::download_files(&pool, movie_row).await.unwrap();
+    assert!(
+        files.is_empty(),
+        "the movie's earlier outcomes no longer count: {files:?}"
+    );
+}

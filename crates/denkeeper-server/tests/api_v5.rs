@@ -6149,6 +6149,123 @@ async fn an_imported_download_moves_to_the_post_import_category_once(pool: PgPoo
     assert_eq!(marks().len(), 1, "marked once: {:?}", marks());
 }
 
+/// A download grabbed again after its library file was deleted is a new
+/// grab of it (upstream's latest history event is the grab): imported
+/// again and marked in the client again, not left settled by the first
+/// import (D8) while the episode stays missing.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_download_grabbed_again_is_imported_again(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let clients = send(&app, "GET", "/api/v5/downloadclient", None).await;
+    let mut client = clients.body[0].clone();
+    for field in client["fields"].as_array_mut().unwrap() {
+        if field["name"] == "tvImportedCategory" {
+            field["value"] = json!("tv-imported");
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/downloadclient/{}?skipTesting=true", client["id"]),
+        Some(client),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let folders = import_folders(&pool, show.series).await;
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 5)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    write_file(
+        &folders.downloads.join(name).join(format!("{name}.mkv")),
+        2048,
+    );
+    let hash = format!("{:040x}", 5);
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(&hash, name, &folders.downloads)];
+    });
+    let marks = || {
+        transmission
+            .calls("torrent-set")
+            .into_iter()
+            .filter(|arguments| arguments.get("labels").is_some())
+            .collect::<Vec<Value>>()
+    };
+    let state = || async {
+        sqlx::query_scalar::<_, String>("SELECT state FROM tracked_downloads")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let destination = folders.series.join("Season 1").join(format!("{name}.mkv"));
+    assert!(destination.exists(), "imported: {}", destination.display());
+    assert_eq!(state().await, "imported", "the first import");
+    assert_eq!(marks().len(), 1, "marked once: {:?}", marks());
+
+    // The library's file is deleted; the torrent keeps seeding its own.
+    std::fs::remove_file(&destination).unwrap();
+    sqlx::query("DELETE FROM episode_files WHERE series_id = $1")
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    assert!(
+        !destination.exists(),
+        "a poll alone leaves the download settled"
+    );
+
+    // Grabbed again: the client answers with the download it holds.
+    let indexer = send(&app, "GET", "/api/v5/indexer", None).await.body[0]["id"].clone();
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let search = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    let grabbed = send(
+        &app,
+        "POST",
+        "/api/v5/release",
+        Some(json!({"guid": "web", "indexerId": indexer})),
+    )
+    .await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    assert_eq!(
+        state().await,
+        "downloading",
+        "the grab starts the download over"
+    );
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    assert!(
+        destination.exists(),
+        "imported again: {}",
+        destination.display()
+    );
+    assert!(
+        episode_has_file(&app, show.series, 1, 3).await,
+        "the episode has its file again"
+    );
+    assert_eq!(state().await, "imported", "the second import");
+    assert_eq!(
+        marks().len(),
+        2,
+        "marked again after the new import: {:?}",
+        marks()
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn imports_are_named_by_the_naming_settings(pool: PgPool) {
     let (show, app, transmission, fake) = automatic_setup(&pool).await;

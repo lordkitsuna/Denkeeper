@@ -723,9 +723,15 @@ pub struct Grab {
 }
 
 /// Records a grab in the caller's transaction. A row the monitor already
-/// made for the same download takes the grab's match; a gone one comes
-/// back, downloading, its stall clock restarted (the
-/// `tracked_download_progress` trigger, D192). Returns the row id.
+/// made for the same download takes the grab's match. Any row of the same
+/// download, gone or still in the client (its duplicate of a release it
+/// holds), starts over as this grab, as upstream, whose
+/// `TrackedDownloadAlreadyImported` reads the latest history event and
+/// finds the grab: downloading, no messages, not marked imported in the
+/// client nor announced as blocked, its stall clock restarted (D192), and
+/// no file outcomes (D8), so files an earlier grab imported are imported
+/// again rather than counting as done while the library lacks them. The
+/// earlier grab's history stays. Returns the row id.
 pub async fn record_grab(
     connection: &mut sqlx::PgConnection,
     grab: &Grab,
@@ -740,9 +746,9 @@ pub async fn record_grab(
             series_id = excluded.series_id, matched_title = excluded.matched_title,
             match_ambiguous = excluded.match_ambiguous, added = excluded.added,
             indexer = excluded.indexer,
-            state = CASE WHEN tracked_downloads.gone_at IS NULL THEN tracked_downloads.state
-                         ELSE 'downloading' END,
-            gone_at = NULL
+            state = 'downloading', status = 'ok', status_messages = '[]'::jsonb,
+            client_marked_imported = false, manual_interaction_notified = false,
+            progress_at = now(), gone_at = NULL
         RETURNING id
         "#,
         grab.download_client_id,
@@ -755,6 +761,7 @@ pub async fn record_grab(
     )
     .fetch_one(&mut *connection)
     .await?;
+    start_over(connection, id).await?;
     sqlx::query!(
         "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
         id
@@ -776,6 +783,19 @@ pub async fn record_grab(
     Ok(id)
 }
 
+/// Clears what an earlier grab's import made of the download's files
+/// (D8): a grab starts the row over (see [`record_grab`]), and the grab's
+/// upsert resets the rest of it.
+async fn start_over(connection: &mut sqlx::PgConnection, id: i32) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "DELETE FROM download_files WHERE tracked_download_id = $1",
+        id
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
 /// A movie grab (D135): the movie a download on a movie client is for.
 #[derive(Debug, Clone)]
 pub struct MovieGrab {
@@ -788,7 +808,8 @@ pub struct MovieGrab {
 }
 
 /// [`record_grab`] for a movie: the row takes the movie, and no series or
-/// episodes. Returns the row id.
+/// episodes; a row of the same download starts over as that does. Returns
+/// the row id.
 pub async fn record_movie_grab(
     connection: &mut sqlx::PgConnection,
     grab: &MovieGrab,
@@ -803,9 +824,9 @@ pub async fn record_movie_grab(
             movie_id = excluded.movie_id, series_id = NULL,
             matched_title = excluded.matched_title, match_ambiguous = false,
             added = excluded.added, indexer = excluded.indexer,
-            state = CASE WHEN tracked_downloads.gone_at IS NULL THEN tracked_downloads.state
-                         ELSE 'downloading' END,
-            gone_at = NULL
+            state = 'downloading', status = 'ok', status_messages = '[]'::jsonb,
+            client_marked_imported = false, manual_interaction_notified = false,
+            progress_at = now(), gone_at = NULL
         RETURNING id
         "#,
         grab.download_client_id,
@@ -817,6 +838,7 @@ pub async fn record_movie_grab(
     )
     .fetch_one(&mut *connection)
     .await?;
+    start_over(connection, id).await?;
     sqlx::query!(
         "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
         id
@@ -840,7 +862,8 @@ pub struct MusicGrab {
 }
 
 /// [`record_grab`] for music: the row takes the artist and its albums,
-/// and no series, episodes or movie. Returns the row id.
+/// and no series, episodes or movie; a row of the same download starts
+/// over as that does. Returns the row id.
 pub async fn record_music_grab(
     connection: &mut sqlx::PgConnection,
     grab: &MusicGrab,
@@ -855,9 +878,9 @@ pub async fn record_music_grab(
             artist_id = excluded.artist_id, series_id = NULL, movie_id = NULL,
             matched_title = excluded.matched_title, match_ambiguous = false,
             added = excluded.added, indexer = excluded.indexer,
-            state = CASE WHEN tracked_downloads.gone_at IS NULL THEN tracked_downloads.state
-                         ELSE 'downloading' END,
-            gone_at = NULL
+            state = 'downloading', status = 'ok', status_messages = '[]'::jsonb,
+            client_marked_imported = false, manual_interaction_notified = false,
+            progress_at = now(), gone_at = NULL
         RETURNING id
         "#,
         grab.download_client_id,
@@ -869,6 +892,7 @@ pub async fn record_music_grab(
     )
     .fetch_one(&mut *connection)
     .await?;
+    start_over(connection, id).await?;
     sqlx::query!(
         "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
         id
