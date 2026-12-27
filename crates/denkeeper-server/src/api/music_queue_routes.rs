@@ -17,7 +17,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use denkeeper_api::PagingResource;
-use denkeeper_db::downloads::{self, StatusMessage, TrackedDownload};
+use denkeeper_db::downloads::{self, StatusMessage, TrackedDownload, TrackedState};
 use denkeeper_db::music::{self, AlbumSelection, AlbumView, MusicPendingRelease};
 use denkeeper_db::profiles::DelayProfile;
 use denkeeper_db::sqlx::Connection;
@@ -65,7 +65,7 @@ struct Entry {
     status: String,
     /// `None` for a pending release, as the next three.
     tracked_status: Option<String>,
-    tracked_state: Option<String>,
+    tracked_state: Option<TrackedState>,
     messages: Option<Vec<StatusMessage>>,
     error_message: Option<String>,
     download_id: Option<String>,
@@ -185,7 +185,7 @@ async fn music_queue(api: &ApiState) -> Result<MusicQueue, ApiError> {
                 added: row.added,
                 status: view.client_status.clone(),
                 tracked_status: Some(row.status.clone()),
-                tracked_state: Some(row.state.clone()),
+                tracked_state: Some(row.state),
                 messages: Some(row.status_messages.clone()),
                 error_message: view.client_message.clone(),
                 download_id: Some(view.download_id.clone()),
@@ -317,11 +317,11 @@ async fn pending_entries(
 
 /// Lidarr's `TrackedDownloadState` names: the shows' `failedPending` and
 /// `failed` are its `downloadFailedPending` and `downloadFailed`.
-fn lidarr_state(state: &str) -> &str {
+fn lidarr_state(state: TrackedState) -> &'static str {
     match state {
-        "failedPending" => "downloadFailedPending",
-        "failed" => "downloadFailed",
-        other => other,
+        TrackedState::FailedPending => "downloadFailedPending",
+        TrackedState::Failed => "downloadFailed",
+        other => other.as_str(),
     }
 }
 
@@ -404,7 +404,7 @@ fn resources(
             "added": entry.added,
             "status": entry.status,
             "trackedDownloadStatus": entry.tracked_status,
-            "trackedDownloadState": entry.tracked_state.as_deref().map(lidarr_state),
+            "trackedDownloadState": entry.tracked_state.map(lidarr_state),
             "statusMessages": entry.messages.as_ref().map(|messages| {
                 messages
                     .iter()
@@ -792,7 +792,7 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
         .insert(&mut transaction)
         .await?;
     }
-    downloads::set_tracked_state(&mut *transaction, row.id, "ignored").await?;
+    downloads::set_tracked_state(&mut *transaction, row.id, TrackedState::Ignored).await?;
     transaction.commit().await?;
     Ok(())
 }

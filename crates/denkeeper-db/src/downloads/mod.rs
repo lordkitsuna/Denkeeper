@@ -9,6 +9,7 @@ mod pending_release;
 mod remote_path_mapping;
 mod stalled;
 mod tracked_download;
+mod tracked_state;
 
 pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
 pub use deleted_downloads::{
@@ -42,3 +43,4 @@ pub use tracked_download::{
     tracked_download_by_download_id, tracked_downloads_for_poll, tracked_downloads_in_state,
     tracked_downloads_of_client,
 };
+pub use tracked_state::TrackedState;

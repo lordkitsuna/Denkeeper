@@ -7,7 +7,7 @@
 use chrono::{DateTime, Utc};
 use denkeeper_db::commands;
 use denkeeper_db::commands::command_names;
-use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload};
+use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload, TrackedState};
 use denkeeper_db::movies::{self, MovieHistoryRow, NewMovieBlocklist, NewMovieHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_parser::movie_title_parser::parse_movie_title;
@@ -159,7 +159,7 @@ pub async fn mark_movie_failed(
         movies::link_history_version(&mut *transaction, history_id, version).await?;
     }
     if let Some(id) = failed.failed_row {
-        downloads::set_tracked_state(&mut *transaction, id, "failed").await?;
+        downloads::set_tracked_state(&mut *transaction, id, TrackedState::Failed).await?;
     }
     if redownload {
         let (name, body) = match version {
@@ -197,7 +197,9 @@ pub async fn remove_from(client: &DownloadClientRow, download_id: &str) -> Resul
 /// A database error.
 pub async fn process_failed_movies(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
     let mut failed = 0;
-    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "failedPending").await? {
+    for tracked in
+        downloads::tracked_downloads_in_state(pool, client_id, TrackedState::FailedPending).await?
+    {
         let Some(grab) = movies::movie_grab_of_download(pool, &tracked.view.download_id).await?
         else {
             continue;

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use denkeeper_api::MediaManagementSettingsResource;
-use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload};
+use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload, TrackedState};
 use denkeeper_db::history::{self, NewHistory};
 use denkeeper_db::library::{self, Coverage, ImportedFile, StoredFile};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
@@ -41,7 +41,9 @@ pub async fn process_imports(pool: &PgPool, client_id: i32) -> Result<usize, sql
     // Not beside a move, rename or manual import of the same files (D181).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let mut imported = 0;
-    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "importPending").await? {
+    for tracked in
+        downloads::tracked_downloads_in_state(pool, client_id, TrackedState::ImportPending).await?
+    {
         match import_download(pool, &tracked).await {
             Ok(true) => imported += 1,
             Ok(false) => {}
@@ -69,7 +71,7 @@ pub(crate) async fn import_failed(
     downloads::set_import_outcome(
         pool,
         tracked.id,
-        "importPending",
+        TrackedState::ImportPending,
         "warning",
         &[StatusMessage {
             title: tracked.view.title.clone(),
@@ -110,7 +112,14 @@ pub(crate) async fn block(
     tracked: &TrackedDownload,
     messages: Vec<StatusMessage>,
 ) -> Result<bool, sqlx::Error> {
-    downloads::set_import_outcome(pool, tracked.id, "importBlocked", "warning", &messages).await?;
+    downloads::set_import_outcome(
+        pool,
+        tracked.id,
+        TrackedState::ImportBlocked,
+        "warning",
+        &messages,
+    )
+    .await?;
     Ok(false)
 }
 
@@ -176,8 +185,14 @@ pub(crate) async fn handle_rejected_files_of(
     }];
     if fail_downloads.is_some_and(|fail| rejected_files::fails(found.kind, &fail)) {
         tracing::info!(title = %tracked.view.title, reason = %found.message, "download holds a rejected file, failing it");
-        downloads::set_import_outcome(pool, tracked.id, "failedPending", "warning", &messages)
-            .await?;
+        downloads::set_import_outcome(
+            pool,
+            tracked.id,
+            TrackedState::FailedPending,
+            "warning",
+            &messages,
+        )
+        .await?;
         return Ok(true);
     }
     block(pool, tracked, messages).await?;
@@ -456,7 +471,14 @@ pub async fn import_download(
             .map(|client| client.definition.implementation);
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
-        downloads::set_import_outcome(&mut *transaction, tracked.id, "imported", "ok", &[]).await?;
+        downloads::set_import_outcome(
+            &mut *transaction,
+            tracked.id,
+            TrackedState::Imported,
+            "ok",
+            &[],
+        )
+        .await?;
         if !files.is_empty() {
             let notice = import_complete_notice(
                 &mut transaction,

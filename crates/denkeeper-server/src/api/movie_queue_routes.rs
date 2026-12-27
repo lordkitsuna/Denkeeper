@@ -12,7 +12,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use denkeeper_api::{MovieQueueResource, MovieResource, PagingResource, StatusMessageResource};
-use denkeeper_db::downloads::{self, StatusMessage, TrackedDownload};
+use denkeeper_db::downloads::{self, StatusMessage, TrackedDownload, TrackedState};
 use denkeeper_db::movies::{self, MovieHistoryRow, MoviePendingRelease};
 use denkeeper_db::profiles::DelayProfile;
 use denkeeper_db::sqlx::Connection;
@@ -68,7 +68,7 @@ struct Entry {
     /// `QueueStatus`.
     status: String,
     tracked_status: String,
-    tracked_state: String,
+    tracked_state: TrackedState,
     /// `None` for a pending release.
     messages: Option<Vec<StatusMessage>>,
     error_message: Option<String>,
@@ -248,7 +248,7 @@ async fn pending_entries(
             added: Some(release.added),
             status: release.reason,
             tracked_status: "ok".to_owned(),
-            tracked_state: "downloading".to_owned(),
+            tracked_state: TrackedState::Downloading,
             messages: None,
             error_message: None,
             download_id: None,
@@ -326,7 +326,7 @@ fn resources(
             added: entry.added,
             status: entry.status.clone(),
             tracked_download_status: entry.tracked_status.clone(),
-            tracked_download_state: entry.tracked_state.clone(),
+            tracked_download_state: entry.tracked_state.as_str().to_owned(),
             status_messages: entry.messages.as_ref().map(|messages| {
                 messages
                     .iter()
@@ -753,7 +753,7 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
     let mut connection = api.pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     history.insert(&mut transaction).await?;
-    downloads::set_tracked_state(&mut *transaction, row.id, "ignored").await?;
+    downloads::set_tracked_state(&mut *transaction, row.id, TrackedState::Ignored).await?;
     transaction.commit().await?;
     Ok(())
 }

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload};
+use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload, TrackedState};
 use denkeeper_db::movies::{self, MovieFileRow, MovieRow, NewMovieFile, NewMovieHistory};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_organizer::NamingFormat;
@@ -46,7 +46,9 @@ pub async fn process_movie_imports(pool: &PgPool, client_id: i32) -> Result<usiz
     // Not beside a move, rename or manual import of the same files (D181).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let mut imported = 0;
-    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "importPending").await? {
+    for tracked in
+        downloads::tracked_downloads_in_state(pool, client_id, TrackedState::ImportPending).await?
+    {
         match import_movie_download(pool, &tracked).await {
             Ok(true) => imported += 1,
             Ok(false) => {}
@@ -316,7 +318,7 @@ pub async fn import_movie_download(
         }
     }
     if imported_one || messages.is_empty() {
-        downloads::set_import_outcome(pool, tracked.id, "imported", "ok", &[]).await?;
+        downloads::set_import_outcome(pool, tracked.id, TrackedState::Imported, "ok", &[]).await?;
         tracing::info!(title = %tracked.view.title, "movie download imported");
         return Ok(true);
     }

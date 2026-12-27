@@ -848,7 +848,8 @@ file updates its line here. Decision numbers (`D186`) point into
     D130), stalled downloads and their setting (`stalled.rs`, D187), a deleted
     item's downloads (`deleted_downloads.rs`, D188), and tracked downloads (one poll per
     transaction, the queue read, state changes, grabs), remote path
-    mappings (D41); by file: `tracked_download.rs`, `download_file.rs` (a
+    mappings (D41); by file: `tracked_download.rs`, `tracked_state.rs`
+    (`TrackedState`, the stored and API state), `download_file.rs` (a
     download's files and what became of each; D8, D28),
     `pending_release.rs` (D38), `remote_path_mapping.rs`.
   - `src/indexers/`: indexer rows, one copy per library, linked (D129),

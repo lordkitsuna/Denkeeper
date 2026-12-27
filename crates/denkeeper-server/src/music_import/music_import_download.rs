@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use chrono::Datelike;
-use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload};
+use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload, TrackedState};
 use denkeeper_db::music::{self, MusicHistoryRow, NewMusicHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_parser::music_title_parser::{ParsedAlbumInfo, parse_album_title};
@@ -40,7 +40,9 @@ pub async fn process_music_imports(pool: &PgPool, client_id: i32) -> Result<usiz
     // Not beside a move, rename or manual import of the same files (D181).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let mut imported = 0;
-    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "importPending").await? {
+    for tracked in
+        downloads::tracked_downloads_in_state(pool, client_id, TrackedState::ImportPending).await?
+    {
         match import_music_download(pool, &tracked).await {
             Ok(true) => imported += 1,
             Ok(false) => {}
@@ -229,7 +231,7 @@ pub async fn import_music_download(
         downloads::set_import_outcome(
             pool,
             tracked.id,
-            "importPending",
+            TrackedState::ImportPending,
             "warning",
             &message(tracked, text),
         )
@@ -259,7 +261,7 @@ pub async fn import_music_download(
     downloads::set_import_outcome(
         &mut *transaction,
         tracked.id,
-        "importFailed",
+        TrackedState::ImportFailed,
         "warning",
         &messages,
     )
@@ -447,7 +449,14 @@ pub(crate) async fn mark_imported(
 ) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
-    downloads::set_import_outcome(&mut *transaction, tracked.id, "imported", "ok", &[]).await?;
+    downloads::set_import_outcome(
+        &mut *transaction,
+        tracked.id,
+        TrackedState::Imported,
+        "ok",
+        &[],
+    )
+    .await?;
     for history in download_history(pool, tracked, "downloadImported", None).await? {
         history.insert(&mut transaction).await?;
     }

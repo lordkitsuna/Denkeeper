@@ -533,7 +533,7 @@ fn queued_movie(
     Some(QueuedMovie {
         quality: as_quality_model(&parsed.quality),
         format_score,
-        failed_pending: row.state == "failedPending",
+        failed_pending: row.state == denkeeper_db::downloads::TrackedState::FailedPending,
     })
 }
 

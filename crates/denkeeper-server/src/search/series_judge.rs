@@ -7,6 +7,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use denkeeper_db::blocklist::BlocklistEntry;
 use denkeeper_db::downloads::TrackedDownload;
+use denkeeper_db::downloads::TrackedState;
 use denkeeper_db::history;
 use denkeeper_db::history::LatestEvent as HistoryEvent;
 use denkeeper_db::library::FileQuality;
@@ -242,7 +243,7 @@ impl SeriesJudge {
                     episode_ids: tracked.episode_ids.clone(),
                     quality: parsed.quality,
                     format_score,
-                    failed_pending: tracked.state == "failedPending",
+                    failed_pending: tracked.state == TrackedState::FailedPending,
                 })
             })
             .collect();

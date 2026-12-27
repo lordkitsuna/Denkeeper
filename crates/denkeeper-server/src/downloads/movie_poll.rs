@@ -5,7 +5,8 @@
 //! ones imported (D142).
 
 use denkeeper_db::downloads::{
-    self, ClientView, DownloadClientRow, GrabbedFrom, GrabbedVersion, MatchUpdate, TrackedUpdate,
+    self, ClientView, DownloadClientRow, GrabbedFrom, GrabbedVersion, MatchUpdate, TrackedState,
+    TrackedUpdate,
 };
 use denkeeper_db::movies;
 use denkeeper_db::sqlx::PgPool;
@@ -86,8 +87,8 @@ pub(crate) async fn poll_movie_client(
         // finished download whose state the checks decide. Not every item
         // against the library every minute (D181).
         let decides = matches!(
-            known.map_or("downloading", |row| row.state.as_str()),
-            "downloading" | "importBlocked"
+            known.map_or(TrackedState::Downloading, |row| row.state),
+            TrackedState::Downloading | TrackedState::ImportBlocked
         ) && item.status == denkeeper_download::DownloadItemStatus::Completed;
         let by_title = if rematch || decides {
             if identities.is_none() {
@@ -111,7 +112,7 @@ pub(crate) async fn poll_movie_client(
         };
         // Only a row starting over takes the history's state.
         let finished = match grab.as_ref().filter(|_| from_grab) {
-            Some(grab) if known.is_none_or(|row| row.state == "downloading") => {
+            Some(grab) if known.is_none_or(|row| row.state == TrackedState::Downloading) => {
                 let outcomes = all_outcomes.remove(&item.download_id).unwrap_or_default();
                 let events: Vec<HistoryEvent<'_>> = outcomes.iter().map(movie_event).collect();
                 history_state(Library::Movies, &movie_event(grab), &[], &events)
@@ -137,30 +138,30 @@ pub(crate) async fn poll_movie_client(
         // The same match again writes nothing.
         let matched = matched.filter(|update| !known.is_some_and(|row| update.same_as(row)));
         let state = Known {
-            state: known.map_or("downloading", |row| row.state.as_str()),
+            state: known.map_or(TrackedState::Downloading, |row| row.state),
             grabbed: known.is_some_and(|row| row.added.is_some()) || grab.is_some(),
         };
         let view: ClientView = client_view(item);
         let update = match finished.or_else(|| evaluate_movie(state, item, track)) {
             Some(evaluation) => TrackedUpdate {
                 view,
-                state: evaluation.state.to_owned(),
+                state: evaluation.state,
                 status: evaluation.status.to_owned(),
                 status_messages: evaluation.messages,
                 matched,
                 on_hold: item.on_hold,
-                read_state: known.map(|row| row.state.clone()),
+                read_state: known.map(|row| row.state),
             },
             None => {
                 let row = known.expect("evaluate keeps the state only of stored rows");
                 TrackedUpdate {
                     view,
-                    state: row.state.clone(),
+                    state: row.state,
                     status: row.status.clone(),
                     status_messages: row.status_messages.clone(),
                     matched,
                     on_hold: item.on_hold,
-                    read_state: Some(row.state.clone()),
+                    read_state: Some(row.state),
                 }
             }
         };

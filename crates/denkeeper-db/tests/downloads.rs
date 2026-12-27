@@ -11,7 +11,8 @@ use std::time::Duration;
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::commands::{self, CommandFlags, NewCommand, Outcome, Priority, Trigger};
 use denkeeper_db::downloads::{
-    self, ClientView, DownloadClientDefinition, MatchUpdate, StatusMessage, TrackedUpdate,
+    self, ClientView, DownloadClientDefinition, MatchUpdate, StatusMessage, TrackedState,
+    TrackedUpdate,
 };
 use denkeeper_db::library::{self, MetadataProvider, NewEpisode, NewSeries, SeriesType};
 use serde_json::Map;
@@ -57,7 +58,7 @@ fn view(download_id: &str, title: &str) -> ClientView {
 fn update(download_id: &str, title: &str, matched: Option<MatchUpdate>) -> TrackedUpdate {
     TrackedUpdate {
         view: view(download_id, title),
-        state: "downloading".to_owned(),
+        state: TrackedState::Downloading,
         status: "ok".to_owned(),
         status_messages: Vec::new(),
         matched,
@@ -259,8 +260,8 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
     let mut next = update("AAA", "Droned.S01E01E02", None);
     next.view.remaining_size = 0;
     next.view.client_status = "completed".to_owned();
-    next.read_state = Some("downloading".to_owned());
-    next.state = "importBlocked".to_owned();
+    next.read_state = Some(TrackedState::Downloading);
+    next.state = TrackedState::ImportBlocked;
     next.status = "warning".to_owned();
     next.status_messages = vec![StatusMessage {
         title: "Droned.S01E01E02".to_owned(),
@@ -272,7 +273,7 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
     let queue = downloads::queue_downloads(&pool).await.unwrap();
     assert_eq!(queue.len(), 1, "B left the queue: {queue:?}");
     assert_eq!(queue[0].view, next.view, "client view replaced");
-    assert_eq!(queue[0].state, "importBlocked", "state written");
+    assert_eq!(queue[0].state, TrackedState::ImportBlocked, "state written");
     assert_eq!(
         queue[0].status_messages, next.status_messages,
         "messages written"
@@ -306,7 +307,7 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
     };
     assert_eq!(polled(&["AAA"]).await, ["AAA"]);
     assert_eq!(polled(&["AAA", "BBB"]).await, ["AAA", "BBB"]);
-    let blocked = downloads::tracked_downloads_in_state(&pool, client, "importBlocked")
+    let blocked = downloads::tracked_downloads_in_state(&pool, client, TrackedState::ImportBlocked)
         .await
         .unwrap();
     assert_eq!(blocked.len(), 1);
@@ -337,7 +338,7 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
         .unwrap()
         .id;
     assert!(
-        downloads::set_tracked_state(&pool, a, "ignored")
+        downloads::set_tracked_state(&pool, a, TrackedState::Ignored)
             .await
             .unwrap(),
         "ignored"
@@ -407,12 +408,12 @@ async fn a_poll_doesnt_undo_a_state_changed_since_its_read(pool: PgPool) {
     // The poll read it downloading and found it finished; the user ignored
     // it meanwhile.
     let mut finished = update("AAA", "A", None);
-    finished.read_state = Some("downloading".to_owned());
+    finished.read_state = Some(TrackedState::Downloading);
     finished.view.remaining_size = 0;
     finished.view.client_status = "completed".to_owned();
-    finished.state = "importPending".to_owned();
+    finished.state = TrackedState::ImportPending;
     assert!(
-        downloads::set_tracked_state(&pool, id, "ignored")
+        downloads::set_tracked_state(&pool, id, TrackedState::Ignored)
             .await
             .unwrap(),
         "ignored by the user"
@@ -424,15 +425,15 @@ async fn a_poll_doesnt_undo_a_state_changed_since_its_read(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(row.state, "ignored", "the user's action stands");
+    assert_eq!(row.state, TrackedState::Ignored, "the user's action stands");
     assert_eq!(
         row.view.client_status, "completed",
         "the client's view is written"
     );
 
     // Read in the state it is in, the poll's state is written.
-    finished.read_state = Some("ignored".to_owned());
-    finished.state = "ignored".to_owned();
+    finished.read_state = Some(TrackedState::Ignored);
+    finished.state = TrackedState::Ignored;
     finished.status = "warning".to_owned();
     downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&finished))
         .await
@@ -454,7 +455,7 @@ async fn a_poll_doesnt_undo_a_state_changed_since_its_read(pool: PgPool) {
         .await
         .unwrap();
     let mut unknown = update("AAA", "A", None);
-    unknown.state = "importBlocked".to_owned();
+    unknown.state = TrackedState::ImportBlocked;
     downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&unknown))
         .await
         .unwrap();
@@ -462,7 +463,11 @@ async fn a_poll_doesnt_undo_a_state_changed_since_its_read(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(row.state, "downloading", "not read, not overwritten");
+    assert_eq!(
+        row.state,
+        TrackedState::Downloading,
+        "not read, not overwritten"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

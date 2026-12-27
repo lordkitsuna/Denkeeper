@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use denkeeper_db::client_settings::{self, IndexerSettings};
-use denkeeper_db::downloads::{self, TrackedDownload};
+use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
 use denkeeper_db::indexers::IndexerRow;
 use denkeeper_db::music::{
     self, AlbumMatchRow, ArtistJudgeRow, MusicHistoryRow, MusicQualityDefinitionRow,
@@ -268,7 +268,7 @@ pub async fn load_artist_in(
             album_ids: download.album_ids.clone(),
             quality: music_quality_model(&release.quality),
             format_score,
-            failed_pending: download.state == "failedPending",
+            failed_pending: download.state == TrackedState::FailedPending,
         });
     }
     let album_facts: Vec<MusicAlbumFacts> = albums

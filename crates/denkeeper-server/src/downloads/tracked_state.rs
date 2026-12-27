@@ -8,6 +8,7 @@
 use chrono::DateTime;
 use chrono::Utc;
 use denkeeper_db::downloads::StatusMessage;
+use denkeeper_db::downloads::TrackedState;
 use denkeeper_download::DownloadClientItem;
 use denkeeper_download::DownloadItemStatus;
 use denkeeper_profiles::Library;
@@ -19,16 +20,16 @@ use crate::downloads::release_match::SeriesFound;
 /// What a poll decided for one download.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Evaluation {
-    pub state: &'static str,
+    pub state: TrackedState,
     pub status: &'static str,
     pub messages: Vec<StatusMessage>,
 }
 
 /// What is already known about the download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Known<'a> {
+pub struct Known {
     /// The stored state; `downloading` for a new row.
-    pub state: &'a str,
+    pub state: TrackedState,
     /// Denkeeper grabbed it (it has a grab time).
     pub grabbed: bool,
 }
@@ -37,11 +38,14 @@ pub struct Known<'a> {
 /// `None` keeps the stored state and messages: the download is past the
 /// checks (`importPending`, `importing`, finished or ignored).
 pub fn evaluate(
-    known: Known<'_>,
+    known: Known,
     item: &DownloadClientItem,
     matched: &ReleaseMatch,
 ) -> Option<Evaluation> {
-    if !matches!(known.state, "downloading" | "importBlocked") {
+    if !matches!(
+        known.state,
+        TrackedState::Downloading | TrackedState::ImportBlocked
+    ) {
         return None;
     }
     let mut warnings = Vec::new();
@@ -52,11 +56,8 @@ pub fn evaluate(
         )),
         _ => None,
     };
-    let mut state = if known.state == "importBlocked" {
-        "importBlocked"
-    } else {
-        "downloading"
-    };
+    // Downloading or blocked, as it was.
+    let mut state = known.state;
 
     match item.status {
         DownloadItemStatus::Failed if !known.grabbed => {
@@ -67,7 +68,7 @@ pub fn evaluate(
         }
         // Upstream's `FailedDownloadService.Check`: the failure is handled
         // right after the poll (`failed::process_failed`).
-        DownloadItemStatus::Failed => state = "failedPending",
+        DownloadItemStatus::Failed => state = TrackedState::FailedPending,
         DownloadItemStatus::Completed => {
             if !known.grabbed
                 && item
@@ -82,22 +83,22 @@ pub fn evaluate(
                 );
             } else if let Some(warning) = ambiguous_series {
                 warnings.push(warning);
-                state = "importBlocked";
+                state = TrackedState::ImportBlocked;
             } else if matched.series_id().is_none() {
                 warnings.push(
                     "Series title mismatch; automatic import is not possible. Check the download troubleshooting entry on the wiki for common causes."
                         .to_owned(),
                 );
-                state = "importBlocked";
+                state = TrackedState::ImportBlocked;
             } else if matched.episodes_ambiguous {
                 // D14, D21: a default chose between orderings that disagree.
                 warnings.push(
                     "Episode numbering differs between orderings; import needs a review."
                         .to_owned(),
                 );
-                state = "importBlocked";
+                state = TrackedState::ImportBlocked;
             } else {
-                state = "importPending";
+                state = TrackedState::ImportPending;
             }
         }
         _ => warnings.extend(ambiguous_series),
@@ -134,25 +135,25 @@ pub struct MovieTrack {
 /// messages. A title naming no movie falls back on the grab's movie,
 /// unless the grab matched by id away from an interactive search.
 pub fn evaluate_movie(
-    known: Known<'_>,
+    known: Known,
     item: &DownloadClientItem,
     track: MovieTrack,
 ) -> Option<Evaluation> {
-    if !matches!(known.state, "downloading" | "importBlocked") {
+    if !matches!(
+        known.state,
+        TrackedState::Downloading | TrackedState::ImportBlocked
+    ) {
         return None;
     }
-    let mut state = if known.state == "importBlocked" {
-        "importBlocked"
-    } else {
-        "downloading"
-    };
+    // Downloading or blocked, as it was.
+    let mut state = known.state;
     let mut warnings = Vec::new();
     match item.status {
         DownloadItemStatus::Failed if !known.grabbed => warnings.push(
             "Download has failed wasn't grabbed by Denkeeper, skipping automatic download handling"
                 .to_owned(),
         ),
-        DownloadItemStatus::Failed => state = "failedPending",
+        DownloadItemStatus::Failed => state = TrackedState::FailedPending,
         DownloadItemStatus::Completed => {
             if !known.grabbed
                 && item
@@ -165,21 +166,21 @@ pub fn evaluate_movie(
                         .to_owned(),
                 );
             } else if track.by_title.is_some() {
-                state = "importPending";
+                state = TrackedState::ImportPending;
             } else if track.grabbed_movie.is_none() {
                 warnings.push(
                     "Movie title mismatch, automatic import is not possible. Manual Import required."
                         .to_owned(),
                 );
-                state = "importBlocked";
+                state = TrackedState::ImportBlocked;
             } else if track.grabbed_by_id {
                 warnings.push(
                     "Found matching movie via grab history, but release was matched to movie by ID. Manual Import required."
                         .to_owned(),
                 );
-                state = "importBlocked";
+                state = TrackedState::ImportBlocked;
             } else {
-                state = "importPending";
+                state = TrackedState::ImportPending;
             }
         }
         _ => {}
@@ -204,24 +205,24 @@ pub fn evaluate_movie(
 /// its messages. `artist_known` is an artist from the title (Lidarr's
 /// `GetArtist`) or the grab's.
 pub fn evaluate_music(
-    known: Known<'_>,
+    known: Known,
     item: &DownloadClientItem,
     artist_known: bool,
 ) -> Option<Evaluation> {
-    if !matches!(known.state, "downloading" | "importBlocked") {
+    if !matches!(
+        known.state,
+        TrackedState::Downloading | TrackedState::ImportBlocked
+    ) {
         return None;
     }
-    let mut state = if known.state == "importBlocked" {
-        "importBlocked"
-    } else {
-        "downloading"
-    };
+    // Downloading or blocked, as it was.
+    let mut state = known.state;
     let mut warnings = Vec::new();
     match item.status {
         DownloadItemStatus::Failed if !known.grabbed => {
             warnings.push("Download wasn't grabbed by Denkeeper, skipping".to_owned());
         }
-        DownloadItemStatus::Failed => state = "failedPending",
+        DownloadItemStatus::Failed => state = TrackedState::FailedPending,
         DownloadItemStatus::Completed => {
             if !known.grabbed
                 && item
@@ -234,13 +235,13 @@ pub fn evaluate_music(
                         .to_owned(),
                 );
             } else if artist_known {
-                state = "importPending";
+                state = TrackedState::ImportPending;
             } else {
                 warnings.push(
                     "Artist name mismatch, automatic import is not possible. Check the download troubleshooting entry on the wiki for common causes."
                         .to_owned(),
                 );
-                state = "importBlocked";
+                state = TrackedState::ImportBlocked;
             }
         }
         _ => {}
@@ -294,8 +295,8 @@ pub fn history_state(
         .collect();
     let latest = after.iter().max_by_key(|event| (event.date, event.id))?;
     let state = match (library, latest.event_type) {
-        (_, "downloadFailed") => "failed",
-        (_, "downloadIgnored") => "ignored",
+        (_, "downloadFailed") => TrackedState::Failed,
+        (_, "downloadIgnored") => TrackedState::Ignored,
         (Library::Series, "downloadFolderImported") => {
             let all_imported = grabbed.iter().all(|episode| {
                 after.iter().any(|event| {
@@ -306,10 +307,10 @@ pub fn history_state(
             if !all_imported {
                 return None;
             }
-            "imported"
+            TrackedState::Imported
         }
         (Library::Movies, "downloadFolderImported") | (Library::Music, "downloadImported") => {
-            "imported"
+            TrackedState::Imported
         }
         (Library::Music, "albumImportIncomplete") => {
             let messages: Vec<StatusMessage> = latest.data["statusMessages"]
@@ -317,7 +318,7 @@ pub fn history_state(
                 .and_then(|stored| serde_json::from_str(stored).ok())
                 .unwrap_or_default();
             return Some(Evaluation {
-                state: "importFailed",
+                state: TrackedState::ImportFailed,
                 status: "warning",
                 messages,
             });
@@ -364,7 +365,7 @@ mod tests {
         ];
         assert_eq!(
             state(Library::Series, &imported),
-            Some("imported"),
+            Some(TrackedState::Imported),
             "every episode imported"
         );
         assert_eq!(
@@ -387,21 +388,25 @@ mod tests {
         ];
         assert_eq!(
             state(Library::Series, &failed),
-            Some("failed"),
+            Some(TrackedState::Failed),
             "the latest"
         );
         let ignored = [event("downloadIgnored", 11, 1, &empty)];
-        assert_eq!(state(Library::Movies, &ignored), Some("ignored"), "ignored");
+        assert_eq!(
+            state(Library::Movies, &ignored),
+            Some(TrackedState::Ignored),
+            "ignored"
+        );
         let movie = [event("downloadFolderImported", 11, 0, &empty)];
         assert_eq!(
             state(Library::Movies, &movie),
-            Some("imported"),
+            Some(TrackedState::Imported),
             "the movie imported"
         );
         let album = [event("downloadImported", 11, 0, &empty)];
         assert_eq!(
             state(Library::Music, &album),
-            Some("imported"),
+            Some(TrackedState::Imported),
             "Lidarr's DownloadImported"
         );
         assert_eq!(
@@ -427,7 +432,7 @@ mod tests {
         .expect("a state");
         assert_eq!(
             (evaluation.state, evaluation.status),
-            ("importFailed", "warning"),
+            (TrackedState::ImportFailed, "warning"),
             "{evaluation:?}"
         );
         assert_eq!(
@@ -469,8 +474,8 @@ mod tests {
         }
     }
 
-    const NEW: Known<'static> = Known {
-        state: "downloading",
+    const NEW: Known = Known {
+        state: TrackedState::Downloading,
         grabbed: false,
     };
 
@@ -488,7 +493,11 @@ mod tests {
             &matched(SeriesFound::Found(3), false),
         )
         .expect("checked");
-        assert_eq!(evaluation.state, "importPending", "{evaluation:?}");
+        assert_eq!(
+            evaluation.state,
+            TrackedState::ImportPending,
+            "{evaluation:?}"
+        );
         assert_eq!(evaluation.status, "ok", "{evaluation:?}");
     }
 
@@ -508,7 +517,7 @@ mod tests {
         for (series, ambiguous, expected) in cases {
             let evaluation =
                 evaluate(NEW, &completed, &matched(series.clone(), ambiguous)).expect("checked");
-            assert_eq!(evaluation.state, "importBlocked", "{series:?}");
+            assert_eq!(evaluation.state, TrackedState::ImportBlocked, "{series:?}");
             assert_eq!(evaluation.status, "warning", "{series:?}");
             assert!(
                 only_message(&evaluation).contains(expected),
@@ -530,7 +539,8 @@ mod tests {
         )
         .expect("checked");
         assert_eq!(
-            evaluation.state, "downloading",
+            evaluation.state,
+            TrackedState::Downloading,
             "upstream skips, state unchanged"
         );
         assert!(
@@ -547,7 +557,11 @@ mod tests {
             &matched(SeriesFound::Found(3), false),
         )
         .expect("checked");
-        assert_eq!(evaluation.state, "downloading", "{evaluation:?}");
+        assert_eq!(
+            evaluation.state,
+            TrackedState::Downloading,
+            "{evaluation:?}"
+        );
         assert!(
             only_message(&evaluation).contains("wasn't grabbed"),
             "{evaluation:?}"
@@ -557,7 +571,7 @@ mod tests {
     #[test]
     fn a_blocked_download_is_checked_again_and_can_unblock() {
         let blocked = Known {
-            state: "importBlocked",
+            state: TrackedState::ImportBlocked,
             grabbed: false,
         };
         let evaluation = evaluate(
@@ -567,7 +581,8 @@ mod tests {
         )
         .expect("checked");
         assert_eq!(
-            evaluation.state, "importPending",
+            evaluation.state,
+            TrackedState::ImportPending,
             "the series was added since"
         );
         assert!(evaluation.messages.is_empty(), "old warnings dropped");
@@ -576,12 +591,12 @@ mod tests {
     #[test]
     fn downloads_past_the_checks_keep_their_state() {
         for state in [
-            "importPending",
-            "importing",
-            "imported",
-            "failed",
-            "ignored",
-            "failedPending",
+            TrackedState::ImportPending,
+            TrackedState::Importing,
+            TrackedState::Imported,
+            TrackedState::Failed,
+            TrackedState::Ignored,
+            TrackedState::FailedPending,
         ] {
             let known = Known {
                 state,
@@ -592,7 +607,7 @@ mod tests {
                 &item(DownloadItemStatus::Completed, Some("tv-sonarr")),
                 &matched(SeriesFound::NotFound, false),
             );
-            assert_eq!(result, None, "{state}");
+            assert_eq!(result, None, "{state:?}");
         }
     }
 
@@ -607,7 +622,11 @@ mod tests {
             ),
         )
         .expect("checked");
-        assert_eq!(evaluation.state, "downloading", "{evaluation:?}");
+        assert_eq!(
+            evaluation.state,
+            TrackedState::Downloading,
+            "{evaluation:?}"
+        );
         assert_eq!(
             only_message(&evaluation),
             "Unable to import automatically. Matches multiple series: A, B",
@@ -619,18 +638,18 @@ mod tests {
     fn failures_of_grabbed_downloads_are_handled() {
         let failed = item(DownloadItemStatus::Failed, Some("tv-sonarr"));
         let grabbed = Known {
-            state: "downloading",
+            state: TrackedState::Downloading,
             grabbed: true,
         };
         let evaluation =
             evaluate(grabbed, &failed, &matched(SeriesFound::Found(1), false)).expect("checked");
-        assert_eq!(evaluation.state, "failedPending");
+        assert_eq!(evaluation.state, TrackedState::FailedPending);
     }
 
     #[test]
     fn movie_downloads_follow_radarrs_checks() {
         let grabbed = Known {
-            state: "downloading",
+            state: TrackedState::Downloading,
             grabbed: true,
         };
         let done = item(DownloadItemStatus::Completed, Some("radarr"));
@@ -640,7 +659,7 @@ mod tests {
         };
         assert_eq!(
             evaluate_movie(grabbed, &done, by_title).unwrap().state,
-            "importPending"
+            TrackedState::ImportPending
         );
         let from_history = MovieTrack {
             grabbed_movie: Some(1),
@@ -648,7 +667,7 @@ mod tests {
         };
         assert_eq!(
             evaluate_movie(grabbed, &done, from_history).unwrap().state,
-            "importPending"
+            TrackedState::ImportPending
         );
         let by_id = MovieTrack {
             grabbed_by_id: true,
@@ -657,26 +676,26 @@ mod tests {
         let blocked = evaluate_movie(grabbed, &done, by_id).unwrap();
         assert_eq!(
             (blocked.state, blocked.status),
-            ("importBlocked", "warning")
+            (TrackedState::ImportBlocked, "warning")
         );
         let unknown = evaluate_movie(grabbed, &done, MovieTrack::default()).unwrap();
         assert!(unknown.messages[0].messages[0].starts_with("Movie title mismatch"));
         let failed = item(DownloadItemStatus::Failed, Some("radarr"));
         assert_eq!(
             evaluate_movie(grabbed, &failed, by_title).unwrap().state,
-            "failedPending"
+            TrackedState::FailedPending
         );
         let stranger = Known {
-            state: "downloading",
+            state: TrackedState::Downloading,
             grabbed: false,
         };
         let loose = item(DownloadItemStatus::Completed, None);
         assert_eq!(
             evaluate_movie(stranger, &loose, by_title).unwrap().state,
-            "downloading"
+            TrackedState::Downloading
         );
         let imported = Known {
-            state: "imported",
+            state: TrackedState::Imported,
             grabbed: true,
         };
         assert_eq!(evaluate_movie(imported, &done, by_title), None);
@@ -685,41 +704,44 @@ mod tests {
     #[test]
     fn music_downloads_are_checked_as_lidarrs() {
         let grabbed = Known {
-            state: "downloading",
+            state: TrackedState::Downloading,
             grabbed: true,
         };
         let stranger = Known {
-            state: "downloading",
+            state: TrackedState::Downloading,
             grabbed: false,
         };
         let done = item(DownloadItemStatus::Completed, None);
         let pending = evaluate_music(grabbed, &done, true).unwrap();
-        assert_eq!((pending.state, pending.status), ("importPending", "ok"));
+        assert_eq!(
+            (pending.state, pending.status),
+            (TrackedState::ImportPending, "ok")
+        );
         let blocked = evaluate_music(grabbed, &done, false).unwrap();
         assert_eq!(
             (blocked.state, blocked.status),
-            ("importBlocked", "warning")
+            (TrackedState::ImportBlocked, "warning")
         );
         assert!(blocked.messages[0].messages[0].starts_with("Artist name mismatch"));
         let skipped = evaluate_music(stranger, &done, true).unwrap();
-        assert_eq!(skipped.state, "downloading");
+        assert_eq!(skipped.state, TrackedState::Downloading);
         assert!(skipped.messages[0].messages[0].contains("not in a category"));
         let in_category = item(DownloadItemStatus::Completed, Some("music"));
         assert_eq!(
             evaluate_music(stranger, &in_category, true).unwrap().state,
-            "importPending"
+            TrackedState::ImportPending
         );
         let failed = item(DownloadItemStatus::Failed, None);
         assert_eq!(
             evaluate_music(grabbed, &failed, true).unwrap().state,
-            "failedPending"
+            TrackedState::FailedPending
         );
         assert_eq!(
             evaluate_music(stranger, &failed, true).unwrap().status,
             "warning"
         );
         let imported = Known {
-            state: "imported",
+            state: TrackedState::Imported,
             grabbed: true,
         };
         assert!(evaluate_music(imported, &done, true).is_none());

@@ -3,12 +3,13 @@
 
 use sqlx::PgPool;
 
+use crate::downloads::TrackedState;
+
 /// A tracked download the client still lists, and what became of its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadOutcome {
     pub download_id: String,
-    /// `tracked_downloads.state`.
-    pub state: String,
+    pub state: TrackedState,
     /// Its series, movie or artist is still in the library (deleting
     /// one clears it).
     pub has_item: bool,
@@ -28,7 +29,7 @@ pub async fn download_outcomes(
     sqlx::query_as!(
         DownloadOutcome,
         r#"
-        SELECT t.download_id, t.state,
+        SELECT t.download_id, t.state AS "state: TrackedState",
                num_nonnulls(t.series_id, t.movie_id, t.artist_id) > 0 AS "has_item!",
                count(*) FILTER (WHERE f.state = 'imported') AS "imported!",
                count(*) FILTER (WHERE f.state = 'imported'

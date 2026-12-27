@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use denkeeper_db::commands::{CommandError, HandlerResult};
 use denkeeper_db::downloads::{
     self, ClientView, DownloadClientRow, GrabbedFrom, GrabbedVersion, MatchUpdate, TrackedDownload,
-    TrackedUpdate,
+    TrackedState, TrackedUpdate,
 };
 use denkeeper_db::history::{self, HistoryEntry};
 use denkeeper_db::library;
@@ -193,7 +193,9 @@ async fn poll_client(
         // Only a row starting over takes the history's state; one the
         // user or an import moved on keeps its own.
         let finished = match (&grab, grab_rows.first()) {
-            (Some(grab), Some(newest)) if known.is_none_or(|row| row.state == "downloading") => {
+            (Some(grab), Some(newest))
+                if known.is_none_or(|row| row.state == TrackedState::Downloading) =>
+            {
                 let outcomes = all_outcomes.remove(&item.download_id).unwrap_or_default();
                 let events: Vec<HistoryEvent<'_>> = outcomes.iter().map(series_event).collect();
                 history_state(
@@ -234,30 +236,30 @@ async fn poll_client(
         // The same match again writes nothing.
         let new_match = new_match.filter(|update| !known.is_some_and(|row| update.same_as(row)));
         let state = Known {
-            state: known.map_or("downloading", |row| row.state.as_str()),
+            state: known.map_or(TrackedState::Downloading, |row| row.state),
             grabbed: known.is_some_and(|row| row.added.is_some()) || from_grab,
         };
         let update = match finished.or_else(|| evaluate(state, item, &matched)) {
             Some(evaluation) => TrackedUpdate {
                 view: client_view(item),
-                state: evaluation.state.to_owned(),
+                state: evaluation.state,
                 status: evaluation.status.to_owned(),
                 status_messages: evaluation.messages,
                 matched: new_match,
                 on_hold: item.on_hold,
-                read_state: known.map(|row| row.state.clone()),
+                read_state: known.map(|row| row.state),
             },
             None => {
                 // Past the checks: keep what was decided.
                 let row = known.expect("evaluate keeps the state only of stored rows");
                 TrackedUpdate {
                     view: client_view(item),
-                    state: row.state.clone(),
+                    state: row.state,
                     status: row.status.clone(),
                     status_messages: row.status_messages.clone(),
                     matched: new_match,
                     on_hold: item.on_hold,
-                    read_state: Some(row.state.clone()),
+                    read_state: Some(row.state),
                 }
             }
         };
@@ -334,7 +336,9 @@ pub(crate) async fn remove_imported(
     client_id: i32,
     connection: &DownloadClient,
 ) -> Result<(), PollError> {
-    for row in downloads::tracked_downloads_in_state(pool, client_id, "imported").await? {
+    for row in
+        downloads::tracked_downloads_in_state(pool, client_id, TrackedState::Imported).await?
+    {
         if row.view.can_be_removed
             && finished_in_client(&row.view)
             && !crate::dry_run::instead(

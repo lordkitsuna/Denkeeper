@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use denkeeper_db::blocklist::NewBlocklist;
 use denkeeper_db::commands;
 use denkeeper_db::commands::command_names;
-use denkeeper_db::downloads::{self, TrackedDownload};
+use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
 use denkeeper_db::history::{HistoryEntry, NewHistory};
 use denkeeper_db::library::{self, EpisodeFilter};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
@@ -237,7 +237,7 @@ pub async fn mark_failed(pool: &PgPool, failed: &FailedDownload<'_>) -> Result<(
         }
     }
     if let Some(tracked) = failed.tracked {
-        downloads::set_tracked_state(&mut *transaction, tracked.id, "failed").await?;
+        downloads::set_tracked_state(&mut *transaction, tracked.id, TrackedState::Failed).await?;
     }
     // Upstream's `RedownloadFailedDownloadService`: as the download client
     // settings say (D53; on by default, also after interactive grabs).
@@ -276,7 +276,9 @@ pub async fn mark_failed(pool: &PgPool, failed: &FailedDownload<'_>) -> Result<(
 /// A database error.
 pub async fn process_failed(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
     let mut failed = 0;
-    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "failedPending").await? {
+    for tracked in
+        downloads::tracked_downloads_in_state(pool, client_id, TrackedState::FailedPending).await?
+    {
         let grabbed =
             denkeeper_db::history::grabbed_history(pool, &tracked.view.download_id).await?;
         if grabbed.is_empty() {

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use denkeeper_db::downloads::{
-    self, ClientView, DownloadClientRow, GrabbedFrom, MatchUpdate, TrackedUpdate,
+    self, ClientView, DownloadClientRow, GrabbedFrom, MatchUpdate, TrackedState, TrackedUpdate,
 };
 use denkeeper_db::music::{self, MusicHistoryRow};
 use denkeeper_db::sqlx::PgPool;
@@ -83,7 +83,9 @@ pub(crate) async fn poll_music_client(
         let from_grab = grabbed.is_some() && known.is_none_or(|row| row.added.is_none());
         // Only a row starting over takes the history's state.
         let finished = match grabs.first() {
-            Some(newest) if from_grab && known.is_none_or(|row| row.state == "downloading") => {
+            Some(newest)
+                if from_grab && known.is_none_or(|row| row.state == TrackedState::Downloading) =>
+            {
                 let outcomes = all_outcomes.remove(&item.download_id).unwrap_or_default();
                 let events: Vec<HistoryEvent<'_>> = outcomes.iter().map(music_event).collect();
                 history_state(Library::Music, &music_event(newest), &[], &events)
@@ -105,8 +107,8 @@ pub(crate) async fn poll_music_client(
         // finished download whose state the checks decide without a grab
         // naming the artist. Not every item every minute (D181).
         let decides = matches!(
-            known.map_or("downloading", |row| row.state.as_str()),
-            "downloading" | "importBlocked"
+            known.map_or(TrackedState::Downloading, |row| row.state),
+            TrackedState::Downloading | TrackedState::ImportBlocked
         ) && item.status == denkeeper_download::DownloadItemStatus::Completed;
         let by_title = if rematch || (decides && grabbed.is_none()) {
             title_match(pool, library, &item.title).await?
@@ -148,7 +150,7 @@ pub(crate) async fn poll_music_client(
         // The same match again writes nothing.
         let matched = matched.filter(|update| !known.is_some_and(|row| update.same_as(row)));
         let state = Known {
-            state: known.map_or("downloading", |row| row.state.as_str()),
+            state: known.map_or(TrackedState::Downloading, |row| row.state),
             grabbed: known.is_some_and(|row| row.added.is_some()) || !grabs.is_empty(),
         };
         let artist_known = by_title.is_some() || grabbed.is_some();
@@ -156,23 +158,23 @@ pub(crate) async fn poll_music_client(
         let update = match finished.or_else(|| evaluate_music(state, item, artist_known)) {
             Some(evaluation) => TrackedUpdate {
                 view,
-                state: evaluation.state.to_owned(),
+                state: evaluation.state,
                 status: evaluation.status.to_owned(),
                 status_messages: evaluation.messages,
                 matched,
                 on_hold: item.on_hold,
-                read_state: known.map(|row| row.state.clone()),
+                read_state: known.map(|row| row.state),
             },
             None => {
                 let row = known.expect("evaluate keeps the state only of stored rows");
                 TrackedUpdate {
                     view,
-                    state: row.state.clone(),
+                    state: row.state,
                     status: row.status.clone(),
                     status_messages: row.status_messages.clone(),
                     matched,
                     on_hold: item.on_hold,
-                    read_state: Some(row.state.clone()),
+                    read_state: Some(row.state),
                 }
             }
         };

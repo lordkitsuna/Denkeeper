@@ -15,7 +15,7 @@ use denkeeper_api::{
     EpisodeResource, PagingResource, QueueResource, QueueSeasonResource, QueueStatusResource,
     SeriesResource, StatusMessageResource, time_span,
 };
-use denkeeper_db::downloads::{self, TrackedDownload};
+use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
 use denkeeper_db::history;
 use denkeeper_db::library::{self, EpisodeFilter, EpisodeView};
 use denkeeper_download::RemoveData;
@@ -167,7 +167,8 @@ async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingIte
                 can_move_files: false,
                 has_post_import_category: false,
             },
-            state: String::new(),
+            // Not shown: a pending release has no tracked state.
+            state: TrackedState::Downloading,
             status: String::new(),
             status_messages: Vec::new(),
             series_id: Some(pending.series_id),
@@ -438,7 +439,7 @@ async fn resources(
             added: row.added,
             status: row.view.client_status.clone(),
             tracked_download_status: tracked(&row.status),
-            tracked_download_state: tracked(&row.state),
+            tracked_download_state: (!pending).then(|| row.state.as_str().to_owned()),
             status_messages: messages,
             error_message: row.view.client_message.clone(),
             download_id: tracked(&row.view.download_id),
@@ -986,7 +987,7 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
     if let Some(history) = &ignored {
         history.insert(&mut transaction).await?;
     }
-    downloads::set_tracked_state(&mut *transaction, row.id, "ignored").await?;
+    downloads::set_tracked_state(&mut *transaction, row.id, TrackedState::Ignored).await?;
     transaction.commit().await?;
     Ok(())
 }

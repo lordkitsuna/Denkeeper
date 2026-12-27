@@ -9,6 +9,8 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
 
+use crate::downloads::TrackedState;
+
 /// A tracked download with the episodes it matched, in release order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackedDownload {
@@ -17,8 +19,7 @@ pub struct TrackedDownload {
     pub download_client_name: String,
     pub protocol: String,
     pub view: ClientView,
-    /// API v5's `TrackedDownloadState`.
-    pub state: String,
+    pub state: TrackedState,
     /// API v5's `TrackedDownloadStatus`.
     pub status: String,
     pub status_messages: Vec<StatusMessage>,
@@ -71,7 +72,7 @@ pub struct StatusMessage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackedUpdate {
     pub view: ClientView,
-    pub state: String,
+    pub state: TrackedState,
     pub status: String,
     pub status_messages: Vec<StatusMessage>,
     /// A new match replacing the stored one; `None` keeps it.
@@ -85,7 +86,7 @@ pub struct TrackedUpdate {
     /// only while the row is still in it: a user's action (ignore, fail, a
     /// manual import) or a grab committed since, outside the poll's lock,
     /// stands, and the next poll reads it.
-    pub read_state: Option<String>,
+    pub read_state: Option<TrackedState>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,7 +161,7 @@ struct Row {
     can_be_removed: bool,
     can_move_files: bool,
     has_post_import_category: bool,
-    state: String,
+    state: TrackedState,
     status: String,
     status_messages: Value,
     series_id: Option<i32>,
@@ -230,7 +231,7 @@ pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx
         SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
                d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
@@ -261,7 +262,7 @@ pub async fn movie_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>
         SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
                d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
@@ -292,7 +293,7 @@ pub async fn music_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>
         SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
                d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
@@ -326,7 +327,7 @@ pub async fn tracked_downloads_of_client(
         SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
                d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
@@ -363,7 +364,7 @@ pub async fn tracked_downloads_for_poll(
         SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
                d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
@@ -394,7 +395,7 @@ pub async fn tracked_downloads_for_poll(
 pub async fn tracked_downloads_in_state(
     pool: &PgPool,
     download_client_id: i32,
-    state: &str,
+    state: TrackedState,
 ) -> Result<Vec<TrackedDownload>, sqlx::Error> {
     let rows = sqlx::query_as!(
         Row,
@@ -402,7 +403,7 @@ pub async fn tracked_downloads_in_state(
         SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
                d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
@@ -419,7 +420,7 @@ pub async fn tracked_downloads_in_state(
         ORDER BY d.id
         "#,
         download_client_id,
-        state
+        state.as_str()
     )
     .fetch_all(pool)
     .await?;
@@ -439,7 +440,7 @@ pub async fn blocked_downloads_to_announce(
         SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
                d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
@@ -488,7 +489,7 @@ pub async fn tracked_download(
         SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
                d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
@@ -524,7 +525,7 @@ pub async fn tracked_download_by_download_id(
         SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
                d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
@@ -648,7 +649,7 @@ pub async fn apply_poll(
             view.can_be_removed,
             view.can_move_files,
             view.has_post_import_category,
-            update.state,
+            update.state.as_str(),
             update.status,
             messages,
             matched.is_some(),
@@ -660,7 +661,7 @@ pub async fn apply_poll(
             update.on_hold,
             grabbed.map(|grabbed| grabbed.added),
             grabbed.and_then(|grabbed| grabbed.indexer.as_deref()),
-            update.read_state.as_deref(),
+            update.read_state.map(TrackedState::as_str),
         )
         .fetch_optional(&mut *transaction)
         .await?;
@@ -767,12 +768,12 @@ fn messages_json(messages: &[StatusMessage]) -> Value {
 pub async fn set_tracked_state(
     executor: impl sqlx::PgExecutor<'_>,
     id: i32,
-    state: &str,
+    state: TrackedState,
 ) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query!(
         "UPDATE tracked_downloads SET state = $2 WHERE id = $1",
         id,
-        state
+        state.as_str()
     )
     .execute(executor)
     .await?;
@@ -1058,7 +1059,7 @@ pub async fn claim_imported_marks(
 pub async fn set_import_outcome(
     executor: impl sqlx::PgExecutor<'_>,
     id: i32,
-    state: &str,
+    state: TrackedState,
     status: &str,
     messages: &[StatusMessage],
 ) -> Result<(), sqlx::Error> {
@@ -1067,7 +1068,7 @@ pub async fn set_import_outcome(
     sqlx::query!(
         "UPDATE tracked_downloads SET state = $2, status = $3, status_messages = $4 WHERE id = $1",
         id,
-        state,
+        state.as_str(),
         status,
         messages,
     )

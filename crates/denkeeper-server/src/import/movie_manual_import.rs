@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
-use denkeeper_db::downloads::{self, TrackedDownload};
+use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
 use denkeeper_db::movies::{self, MovieFileRow, MovieHistoryRow, NewMovieFile};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_matching::find_movie::{
@@ -1155,9 +1155,15 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
                 .map_err(database)?;
         }
         if entry.imported > 0 {
-            downloads::set_import_outcome(pool, entry.tracked.id, "imported", "ok", &[])
-                .await
-                .map_err(database)?;
+            downloads::set_import_outcome(
+                pool,
+                entry.tracked.id,
+                TrackedState::Imported,
+                "ok",
+                &[],
+            )
+            .await
+            .map_err(database)?;
             tracing::info!(title = %entry.tracked.view.title, "movie download imported by hand");
         }
     }

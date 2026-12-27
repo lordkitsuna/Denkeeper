@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
-use denkeeper_db::downloads::{self, TrackedDownload};
+use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
 use denkeeper_db::history;
 use denkeeper_db::library::{self, StoredFile};
 use denkeeper_db::sqlx::{self, PgPool};
@@ -1171,7 +1171,7 @@ async fn finish_download(pool: &PgPool, entry: &DownloadImports) -> Result<(), s
         return Ok(());
     }
     let Some(series_id) = tracked.series_id else {
-        downloads::set_import_outcome(pool, tracked.id, "imported", "ok", &[]).await?;
+        downloads::set_import_outcome(pool, tracked.id, TrackedState::Imported, "ok", &[]).await?;
         return Ok(());
     };
     let Some((series_path, _)) = library::series_location(pool, series_id).await? else {
@@ -1195,7 +1195,14 @@ async fn finish_download(pool: &PgPool, entry: &DownloadImports) -> Result<(), s
         .map(|client| client.definition.implementation);
     let mut connection = pool.acquire().await?;
     let mut transaction = sqlx::Connection::begin(&mut *connection).await?;
-    downloads::set_import_outcome(&mut *transaction, tracked.id, "imported", "ok", &[]).await?;
+    downloads::set_import_outcome(
+        &mut *transaction,
+        tracked.id,
+        TrackedState::Imported,
+        "ok",
+        &[],
+    )
+    .await?;
     if !files.is_empty() {
         let notice = import_complete_notice(
             &mut transaction,

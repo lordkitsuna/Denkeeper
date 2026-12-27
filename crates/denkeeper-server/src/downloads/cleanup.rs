@@ -21,7 +21,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use denkeeper_db::downloads::{self, DownloadOutcome};
+use denkeeper_db::downloads::{self, DownloadOutcome, TrackedState};
 use denkeeper_db::music;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{ClientFolders, DownloadClientItem, RemoveData};
@@ -142,8 +142,10 @@ pub fn reason_for(
             CleanupReason::RemovedFromLibrary
         });
     }
-    match outcome.state.as_str() {
-        "imported" | "failed" | "ignored" => Some(CleanupReason::NeverImported),
+    match outcome.state {
+        TrackedState::Imported | TrackedState::Failed | TrackedState::Ignored => {
+            Some(CleanupReason::NeverImported)
+        }
         // Downloading, import pending or blocked: still the queue's.
         _ => None,
     }
@@ -960,14 +962,14 @@ mod tests {
 
     fn outcome(
         hash: &str,
-        state: &str,
+        state: TrackedState,
         series: bool,
         imported: i64,
         in_library: i64,
     ) -> DownloadOutcome {
         DownloadOutcome {
             download_id: hash.to_owned(),
-            state: state.to_owned(),
+            state,
             has_item: series,
             imported,
             in_library,
@@ -979,29 +981,35 @@ mod tests {
         let done = item("A", "/d/A", 0);
         let cases = [
             (None, Some(CleanupReason::Unknown)),
-            (Some(outcome("A", "imported", true, 2, 1)), None),
+            (Some(outcome("A", TrackedState::Imported, true, 2, 1)), None),
             (
-                Some(outcome("A", "imported", true, 2, 0)),
+                Some(outcome("A", TrackedState::Imported, true, 2, 0)),
                 Some(CleanupReason::Superseded),
             ),
             (
-                Some(outcome("A", "imported", false, 2, 0)),
+                Some(outcome("A", TrackedState::Imported, false, 2, 0)),
                 Some(CleanupReason::RemovedFromLibrary),
             ),
             (
-                Some(outcome("A", "failed", true, 0, 0)),
+                Some(outcome("A", TrackedState::Failed, true, 0, 0)),
                 Some(CleanupReason::NeverImported),
             ),
             (
-                Some(outcome("A", "ignored", true, 0, 0)),
+                Some(outcome("A", TrackedState::Ignored, true, 0, 0)),
                 Some(CleanupReason::NeverImported),
             ),
             (
-                Some(outcome("A", "imported", true, 0, 0)),
+                Some(outcome("A", TrackedState::Imported, true, 0, 0)),
                 Some(CleanupReason::NeverImported),
             ),
-            (Some(outcome("A", "importBlocked", true, 0, 0)), None),
-            (Some(outcome("A", "importPending", true, 0, 0)), None),
+            (
+                Some(outcome("A", TrackedState::ImportBlocked, true, 0, 0)),
+                None,
+            ),
+            (
+                Some(outcome("A", TrackedState::ImportPending, true, 0, 0)),
+                None,
+            ),
         ];
         for (outcome, expected) in cases {
             assert_eq!(reason_for(&done, outcome.as_ref()), expected, "{outcome:?}");
@@ -1055,8 +1063,8 @@ mod tests {
                 foreign_in_completed: Vec::new(),
             },
             outcomes: vec![
-                outcome("L", "imported", true, 1, 0),
-                outcome("O", "imported", true, 1, 0),
+                outcome("L", TrackedState::Imported, true, 1, 0),
+                outcome("O", TrackedState::Imported, true, 1, 0),
             ],
         }];
         let library = [library.join("e01.mkv").to_string_lossy().into_owned()];
@@ -1136,7 +1144,7 @@ mod tests {
         };
         let found = [
             copy(1, Vec::new()),
-            copy(2, vec![outcome("M", "imported", true, 1, 1)]),
+            copy(2, vec![outcome("M", TrackedState::Imported, true, 1, 1)]),
         ];
         let list = check_on_disk(&found, &[], None);
         let listed: Vec<(&str, CleanupReason)> = list
@@ -1166,7 +1174,7 @@ mod tests {
             outcomes: if own_category {
                 Vec::new()
             } else {
-                vec![outcome("T", "failed", true, 0, 0)]
+                vec![outcome("T", TrackedState::Failed, true, 0, 0)]
             },
         };
         let everything = [
@@ -1244,11 +1252,15 @@ mod tests {
                 1,
                 7,
                 vec![
-                    outcome("SHARED", "importPending", false, 0, 0),
-                    outcome("OWN", "downloading", false, 0, 0),
+                    outcome("SHARED", TrackedState::ImportPending, false, 0, 0),
+                    outcome("OWN", TrackedState::Downloading, false, 0, 0),
                 ],
             ),
-            copy(2, 7, vec![outcome("SHARED", "importPending", true, 0, 0)]),
+            copy(
+                2,
+                7,
+                vec![outcome("SHARED", TrackedState::ImportPending, true, 0, 0)],
+            ),
             // Another client: same ids, not the series'.
             copy(3, 8, Vec::new()),
         ];
@@ -1296,7 +1308,7 @@ mod tests {
                 completed: Some(downloads.to_string_lossy().into_owned()),
                 ..ClientFolders::default()
             },
-            outcomes: vec![outcome("L", "imported", false, 1, 0)],
+            outcomes: vec![outcome("L", TrackedState::Imported, false, 1, 0)],
         }];
         let deleted: DeletedDownloads = [(1, "L".to_owned())].into();
         let files = [kept.join("e01.mkv").to_string_lossy().into_owned()];

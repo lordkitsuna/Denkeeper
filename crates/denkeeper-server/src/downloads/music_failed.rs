@@ -9,7 +9,7 @@
 use chrono::{DateTime, Utc};
 use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, NewCommand};
-use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload};
+use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload, TrackedState};
 use denkeeper_db::music::{self, MusicHistoryRow, NewMusicBlocklist, NewMusicHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
@@ -224,7 +224,7 @@ pub async fn mark_music_failed(
         row.insert(&mut transaction).await?;
     }
     if let Some(id) = failed.failed_row {
-        downloads::set_tracked_state(&mut *transaction, id, "failed").await?;
+        downloads::set_tracked_state(&mut *transaction, id, TrackedState::Failed).await?;
     }
     if let Some(command) = &redownload {
         commands::push_in(&mut transaction, command).await?;
@@ -280,7 +280,9 @@ pub async fn remove_from(client: &DownloadClientRow, download_id: &str) -> Resul
 /// A database error.
 pub async fn process_failed_music(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
     let mut failed = 0;
-    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "failedPending").await? {
+    for tracked in
+        downloads::tracked_downloads_in_state(pool, client_id, TrackedState::FailedPending).await?
+    {
         let (grabs, album_ids) = grabbed_history(pool, &tracked.view.download_id).await?;
         let Some(grab) = grabs.first() else {
             continue;
