@@ -780,9 +780,9 @@ async fn remove_pending(
             .find(|row| Some(row.id) == target.indexer_id)
             .map(|row| row.definition.name),
             indexer_flags: release.indexer_flags.0,
-            release_type: parsed.as_ref().map(|parsed| {
-                crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
-            }),
+            release_type: parsed
+                .as_ref()
+                .map(|parsed| parsed.release_type().as_str().to_owned()),
             message: Some(
                 request
                     .message
@@ -933,9 +933,9 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
             parsed
                 .as_ref()
                 .and_then(|parsed| parsed.release_group.clone()),
-            parsed.as_ref().map(|parsed| {
-                crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
-            }),
+            parsed
+                .as_ref()
+                .map(|parsed| parsed.release_type().as_str().to_owned()),
         );
         ignored = Some(history::NewHistory {
             series_id,

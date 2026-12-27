@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use crate::import::import_decision::Outcome;
 use crate::import::import_download::{
-    block, cleaned_folder_name, display_name, download_mode, free_space, handle_rejected_files_of,
+    block, cleaned_folder_name, display_name, download_mode, handle_rejected_files_of,
 };
 use crate::import::media_files::{FoundFile, list_downloaded_video_files};
 use crate::import::movie_extras;
@@ -374,7 +374,7 @@ async fn decide_files(
     let movie_path = PathBuf::from(&loaded.row.path);
     let free_space = {
         let path = loaded.row.path.clone();
-        crate::blocking::run("free space", move || free_space(&path))
+        crate::blocking::run("free space", move || crate::disk::free_space(&path))
             .await
             .flatten()
     };

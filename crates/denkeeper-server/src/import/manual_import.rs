@@ -30,7 +30,7 @@ use crate::import::import_decision::{
     FileDecision, ImportContext, Outcome, decide_chosen, decide_file,
 };
 use crate::import::import_download::{
-    Placement, download_mode, free_space, import_complete_notice, release_type_name, stored_files,
+    Placement, download_mode, import_complete_notice, stored_files,
 };
 use crate::import::manual_command::{
     DownloadedScan, database_error, import_mode, import_summary, scan_summary,
@@ -178,7 +178,7 @@ impl<'a> ManualImport<'a> {
             let stored = library::series_files(self.pool, series_id).await?;
             let free = {
                 let path = series_path.clone();
-                tokio::task::spawn_blocking(move || free_space(&path))
+                tokio::task::spawn_blocking(move || crate::disk::free_space(&path))
                     .await
                     .ok()
                     .flatten()
@@ -1282,7 +1282,7 @@ fn item_of(judge: &SeriesJudge, decision: FileDecision, relative_path: String) -
         custom_formats,
         custom_format_score,
         indexer_flags: decision.indexer_flags,
-        release_type: parsed.map_or("unknown", |parsed| release_type_name(parsed.release_type())),
+        release_type: parsed.map_or("unknown", |parsed| parsed.release_type().as_str()),
         rejections,
     }
 }

@@ -26,6 +26,20 @@ pub enum ReleaseType {
     MultiSeasonPack,
 }
 
+impl ReleaseType {
+    /// The API's and the stored spelling (`singleEpisode`).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::SingleEpisode => "singleEpisode",
+            Self::MultiEpisode => "multiEpisode",
+            Self::SeasonPack => "seasonPack",
+            Self::MultiSeasonPack => "multiSeasonPack",
+        }
+    }
+}
+
 /// Upstream's `ParsedEpisodeInfo`. Numbers are as the release writes them;
 /// mapping them to episodes is the matching step's job (D14).
 #[derive(Debug, Clone, PartialEq)]

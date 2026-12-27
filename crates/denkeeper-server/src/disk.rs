@@ -351,6 +351,18 @@ pub fn space(path: &str) -> Option<(i64, i64)> {
     ))
 }
 
+/// Bytes free where the folder `path` is (or would be). Blocking: it
+/// walks up to a folder that exists and asks `statvfs`.
+#[must_use]
+pub fn free_space(path: &str) -> Option<i64> {
+    let mut path = Path::new(path);
+    while !path.exists() {
+        path = path.parent()?;
+    }
+    let stats = rustix::fs::statvfs(path).ok()?;
+    i64::try_from(stats.f_bavail.saturating_mul(stats.f_frsize)).ok()
+}
+
 /// Upstream's `SpecialFolders`, hidden from folder listings.
 const LISTING_HIDDEN: [&str; 20] = [
     "boot",

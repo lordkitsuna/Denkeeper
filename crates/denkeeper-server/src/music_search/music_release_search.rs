@@ -206,11 +206,10 @@ pub async fn load_artist_in(
         None
     } else {
         let path = row.path.clone();
-        let available =
-            tokio::task::spawn_blocking(move || crate::import::import_download::free_space(&path))
-                .await
-                .ok()
-                .flatten();
+        let available = tokio::task::spawn_blocking(move || crate::disk::free_space(&path))
+            .await
+            .ok()
+            .flatten();
         available.map(|available| FreeSpace {
             available,
             minimum: crate::media_settings::minimum_free_space_bytes(media),

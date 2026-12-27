@@ -281,12 +281,10 @@ impl SeriesJudge {
         let free_space = if media.skip_free_space_check_when_grabbing {
             None
         } else if let Some((path, _)) = library::series_location(pool, series_id).await? {
-            let available = tokio::task::spawn_blocking(move || {
-                crate::import::import_download::free_space(&path)
-            })
-            .await
-            .ok()
-            .flatten();
+            let available = tokio::task::spawn_blocking(move || crate::disk::free_space(&path))
+                .await
+                .ok()
+                .flatten();
             available.map(|available| crate::search::release_specs::FreeSpace {
                 available,
                 minimum: crate::media_settings::minimum_free_space_bytes(&media),

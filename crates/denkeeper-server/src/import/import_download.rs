@@ -23,12 +23,12 @@ use serde_json::{Map, Value, json};
 
 use crate::import::import_decision::{FileDecision, ImportContext, Outcome, decide_file};
 use crate::import::media_files::{FoundFile, list_downloaded_video_files, list_other_files};
-use crate::import::rejected_files;
 use crate::import::scene_name;
 use crate::import::script_import::{self, ScriptDecision, ScriptOutput};
 use crate::import::transfer::{self, Mode, Staged};
 use crate::naming_inputs;
 use crate::notifications::notice_builder;
+use crate::rejected_files;
 use crate::search::series_judge::SeriesJudge;
 use denkeeper_notifications::{Event, NoticeDownload, NoticeFile, NoticeRelease};
 
@@ -302,7 +302,7 @@ pub async fn import_download(
     let mut stored = stored_files(pool, series_id, version.as_ref()).await?;
     let free_space = {
         let path = series_path.clone();
-        crate::blocking::run("free space", move || free_space(&path))
+        crate::blocking::run("free space", move || crate::disk::free_space(&path))
             .await
             .flatten()
     };
@@ -548,17 +548,6 @@ pub(crate) fn display_name(file: &FoundFile) -> String {
     )
 }
 
-/// Bytes free where the series folder is (or would be). Blocking: it
-/// walks up to a folder that exists and asks `statvfs`.
-pub(crate) fn free_space(series_path: &str) -> Option<i64> {
-    let mut path = Path::new(series_path);
-    while !path.exists() {
-        path = path.parent()?;
-    }
-    let stats = rustix::fs::statvfs(path).ok()?;
-    i64::try_from(stats.f_bavail.saturating_mul(stats.f_frsize)).ok()
-}
-
 /// Upstream's `MediaFileDeletionService` on a file an import replaced
 /// (`EpisodeFileDeletedEvent`, reason `Upgrade` or `ManualOverride`):
 /// with "Delete Empty Folders" on, the
@@ -647,7 +636,8 @@ pub(crate) struct Placement<'a> {
     /// import script or connections' notices; `None` for the main one.
     pub version: Option<&'a library::SeriesVersionRow>,
     /// The release type the user chose in a manual import (upstream's
-    /// `ManualImportFile.ReleaseType`), one of [`release_type_name`]'s
+    /// `ManualImportFile.ReleaseType`), one of
+    /// [`ReleaseType::as_str`](denkeeper_parser::parsed_episode_info::ReleaseType::as_str)'s
     /// names; `None` keeps the parsed one, as upstream's
     /// `LocalEpisode.ToEpisodeFile` does for `Unknown`.
     pub release_type: Option<&'static str>,
@@ -1302,9 +1292,9 @@ impl Placement<'_> {
         } else {
             json!(decision.languages)
         };
-        let release_type = self.release_type.unwrap_or_else(|| {
-            parsed.map_or("unknown", |parsed| release_type_name(parsed.release_type()))
-        });
+        let release_type = self
+            .release_type
+            .unwrap_or_else(|| parsed.map_or("unknown", |parsed| parsed.release_type().as_str()));
         ImportedFile {
             series_id: self.judge.info.id,
             relative_path: relative_path.to_owned(),
@@ -1646,17 +1636,4 @@ fn series_type_name(series_type: &str) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
     })
-}
-
-pub(crate) fn release_type_name(
-    release_type: denkeeper_parser::parsed_episode_info::ReleaseType,
-) -> &'static str {
-    use denkeeper_parser::parsed_episode_info::ReleaseType;
-    match release_type {
-        ReleaseType::Unknown => "unknown",
-        ReleaseType::SingleEpisode => "singleEpisode",
-        ReleaseType::MultiEpisode => "multiEpisode",
-        ReleaseType::SeasonPack => "seasonPack",
-        ReleaseType::MultiSeasonPack => "multiSeasonPack",
-    }
 }

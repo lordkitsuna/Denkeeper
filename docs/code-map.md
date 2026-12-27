@@ -63,7 +63,10 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/outbound_proxy.rs`: the general settings' proxy put in use (D97).
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
-  - `src/disk.rs`: path rules and root folder disk details (D17).
+  - `src/disk.rs`: path rules and root folder disk details (D17), free
+    space where a folder is or would be.
+  - `src/rejected_files.rs`: dangerous, executable and user-rejected files,
+    Fail Downloads (D95), for imports and grabs alike.
   - `src/naming.rs`: `CleanFileName` with upstream's defaults and the
     series-folder-as-root-folder check; `src/naming_inputs.rs`: stored
     series, episodes and quality titles as `denkeeper-organizer` inputs, and
@@ -277,8 +280,7 @@ file updates its line here. Decision numbers (`D186`) point into
     D200), `extra_files.rs` (subtitles and other extras
     with their episode; D69), `existing_extras.rs` (extras already in a
     series folder, after a scan; D87), `file_attributes.rs` (permissions,
-    file dates, empty folders; D93), `rejected_files.rs` (dangerous,
-    executable and user-rejected files, Fail Downloads; D95),
+    file dates, empty folders; D93),
     `script_import.rs` (the import script for all three libraries: Sonarr's
     and Radarr's output, Lidarr's exit codes; D96, D202),
     `movie_import_decision.rs` (Radarr's aggregation and import

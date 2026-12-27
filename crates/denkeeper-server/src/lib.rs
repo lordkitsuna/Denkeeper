@@ -48,6 +48,7 @@ pub mod outbound_proxy;
 pub mod ping;
 pub mod radarr_import;
 pub mod refresh_rules;
+pub mod rejected_files;
 pub mod scheduler;
 pub mod search;
 pub(crate) mod series_adding;

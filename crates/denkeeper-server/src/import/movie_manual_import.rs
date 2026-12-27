@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::import::import_decision::Outcome;
-use crate::import::import_download::{cleaned_folder_name, download_mode, free_space};
+use crate::import::import_download::{cleaned_folder_name, download_mode};
 use crate::import::manual_command::{
     DownloadedScan, database_error, import_mode, import_summary, scan_summary,
 };
@@ -246,7 +246,7 @@ impl<'a> MovieManualImport<'a> {
                     .map(|found| found.file),
             };
             let path = loaded.row.path.clone();
-            let free_space = tokio::task::spawn_blocking(move || free_space(&path))
+            let free_space = tokio::task::spawn_blocking(move || crate::disk::free_space(&path))
                 .await
                 .ok()
                 .flatten();

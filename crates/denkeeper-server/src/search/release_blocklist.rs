@@ -38,9 +38,7 @@ pub fn from_decision(
         protocol: release.protocol.as_str().to_owned(),
         indexer: Some(decision.indexer.clone()),
         indexer_flags: release.indexer_flags.0,
-        release_type: parsed.map(|parsed| {
-            crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
-        }),
+        release_type: parsed.map(|parsed| parsed.release_type().as_str().to_owned()),
         message: Some(message),
         source: Some(source.to_owned()),
         torrent_info_hash: release.info_hash.clone(),

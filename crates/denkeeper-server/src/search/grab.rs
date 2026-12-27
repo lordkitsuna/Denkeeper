@@ -25,8 +25,8 @@ use serde_json::{Map, Value, json};
 use denkeeper_notifications::{Event, Notice, NoticeDownload, NoticeRelease};
 
 use crate::client_cache;
-use crate::import::rejected_files;
 use crate::notifications::notice_builder;
+use crate::rejected_files;
 use crate::search::release_blocklist;
 use crate::search::release_search::ReleaseDecision;
 

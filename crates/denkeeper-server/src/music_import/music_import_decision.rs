@@ -23,7 +23,6 @@ use denkeeper_profiles::quality_profile::QualityProfile;
 use denkeeper_profiles::upgradable::ProperDownloadTypes;
 
 use crate::import::import_decision::unpacking;
-use crate::import::import_download::free_space;
 use crate::music_import::audio_tag::{MediaInfo, file_track_info, read_audio_tag};
 use crate::music_import::fingerprint::Fingerprinting;
 use crate::music_import::identification::{
@@ -792,7 +791,7 @@ async fn load_judge(
             .unwrap_or(artist_path)
             .to_string_lossy()
             .into_owned();
-        crate::blocking::run("free space", move || free_space(&folder))
+        crate::blocking::run("free space", move || crate::disk::free_space(&folder))
             .await
             .flatten()
     };
