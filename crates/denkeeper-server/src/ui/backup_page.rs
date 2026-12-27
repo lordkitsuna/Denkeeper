@@ -275,12 +275,13 @@ pub async fn restore(
         Err(error) => return page_frame::server_error(&error),
     };
     let root = backup::root_folder(settings.backup_folder.as_deref());
+    let staging = ui.folders().restore_staging().to_path_buf();
     let outcome = tokio::task::spawn_blocking(move || {
         let backup = backup::list(&root)
             .into_iter()
             .find(|backup| backup.id() == id)
             .ok_or_else(|| "No such backup".to_owned())?;
-        backup_restore::stage_running(&backup::file(&root, &backup))
+        backup_restore::stage_running(&backup::file(&root, &backup), &staging)
             .map_err(|error| error.to_string())
     })
     .await
@@ -295,11 +296,12 @@ pub async fn upload(
     Extension(client): Extension<ClientInfo>,
     mut form: Multipart,
 ) -> Response {
-    let outcome = match crate::api::backup_routes::receive_upload(&mut form).await {
+    let staging = ui.folders().restore_staging().to_path_buf();
+    let outcome = match crate::api::backup_routes::receive_upload(&mut form, &staging).await {
         Ok(upload) => {
             let zip = upload.clone();
             let outcome = tokio::task::spawn_blocking(move || {
-                backup_restore::stage_running(&zip).map_err(|error| error.to_string())
+                backup_restore::stage_running(&zip, &staging).map_err(|error| error.to_string())
             })
             .await
             .unwrap_or_else(|error| Err(format!("restore task failed: {error}")));

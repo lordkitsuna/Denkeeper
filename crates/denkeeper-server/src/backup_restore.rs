@@ -19,8 +19,9 @@ use crate::backup::{self, DUMP_NAME, OLD_DUMP_NAME};
 use crate::config::BackupConfig;
 use crate::config_file;
 
-/// The staging folder's name, beside the config file.
-const STAGING_FOLDER: &str = "denkeeper-restore";
+/// The staging folder's name, beside the config file
+/// ([`Folders::restore_staging`](crate::folders::Folders::restore_staging)).
+pub(crate) const STAGING_FOLDER: &str = "denkeeper-restore";
 /// The end of an uploaded backup's name in the staging folder.
 const UPLOAD_SUFFIX: &str = ".upload~";
 /// The end of what [`stage`] writes before putting it in place.
@@ -87,31 +88,6 @@ pub fn record(config: &BackupConfig, database_url: Option<Secret>) {
         database_url,
         ..RestoreSetup::default()
     });
-}
-
-/// Set once to stage restores elsewhere (tests use a temporary folder, so
-/// nothing is written into the working directory).
-static STAGING_ROOT: OnceLock<PathBuf> = OnceLock::new();
-
-/// Stages restores in `folder` from now on; only the first call counts.
-pub fn use_staging_folder(folder: PathBuf) {
-    let _ = STAGING_ROOT.set(folder);
-}
-
-/// Where a dump waits for the next start: beside the config file, or in
-/// the working directory without one.
-#[must_use]
-pub fn staging_folder() -> PathBuf {
-    if let Some(folder) = STAGING_ROOT.get() {
-        return folder.clone();
-    }
-    config_file::path()
-        .and_then(|path| path.parent().map(Path::to_path_buf))
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map_or_else(
-            || PathBuf::from(STAGING_FOLDER),
-            |parent| parent.join(STAGING_FOLDER),
-        )
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -460,17 +436,17 @@ fn write_partials(
     Ok(())
 }
 
-/// The running server's [`stage`]: `RESTORING`, then the config file's
-/// save lock, are held while it runs.
+/// The running server's [`stage`], into its staging folder `staging`
+/// ([`Folders::restore_staging`](crate::folders::Folders::restore_staging)):
+/// `RESTORING`, then the config file's save lock, are held while it runs.
 ///
 /// # Errors
 /// See [`RestoreError`].
-pub fn stage_running(zip: &Path) -> Result<Staged, RestoreError> {
+pub fn stage_running(zip: &Path, staging: &Path) -> Result<Staged, RestoreError> {
     let setup = SETUP.get().cloned().unwrap_or_default();
     let config = config_file::path().filter(|path| path.is_file());
-    let staging = staging_folder();
     let Ok(_restoring) = RESTORING.lock() else {
-        return Err(interrupted(&staging));
+        return Err(interrupted(staging));
     };
     let save_failed = || {
         Err(RestoreError::Io(
@@ -480,7 +456,7 @@ pub fn stage_running(zip: &Path) -> Result<Staged, RestoreError> {
             io::Error::other("an earlier settings save failed midway; restart Denkeeper"),
         ))
     };
-    let staged = config_file::exclusive(|| stage_alone(zip, &staging, config.as_deref(), &setup))
+    let staged = config_file::exclusive(|| stage_alone(zip, staging, config.as_deref(), &setup))
         .unwrap_or_else(save_failed)?;
     tracing::info!(
         config = staged.config,
@@ -576,8 +552,9 @@ fn postgres_version(text: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-/// Startup: restores a staged dump, if there is one, before the
-/// migrations. A failure never stops the start: the database is left as
+/// Startup: restores a dump staged in `staging` (the server's
+/// [`Folders::restore_staging`](crate::folders::Folders::restore_staging)),
+/// if there is one, before the migrations. A failure never stops the start: the database is left as
 /// it was, the dump is renamed `.failed` so it isn't tried again, and the
 /// health check says why until the next start.
 ///
@@ -589,11 +566,10 @@ fn postgres_version(text: &str) -> Option<(u32, u32)> {
 /// waits until it's off, and the health check says so (D181); the staging
 /// folder isn't touched. The choice is read as the schema stands, before
 /// the migrations; a schema without it has dry run off.
-pub async fn apply_staged(pool: denkeeper_db::sqlx::PgPool) {
+pub async fn apply_staged(pool: denkeeper_db::sqlx::PgPool, staging: PathBuf) {
     let Some(setup) = SETUP.get().cloned() else {
         return;
     };
-    let staging = staging_folder();
     if restore_waits(&pool).await {
         let staged = staging.join(DUMP_NAME);
         if tokio::task::spawn_blocking(move || staged.is_file())
@@ -1437,19 +1413,19 @@ mod tests {
         }
     }
 
-    /// Without `use_staging_folder` and a config file, restores stage in
-    /// the working directory: the crate's while tests run. The folder a
-    /// test staging there leaves behind is never removed (and, empty,
-    /// git doesn't show it), so this fails on the next run, in the suite
-    /// that needs no database.
+    /// Folders beside no config file (`Folders::beside_config(None)`)
+    /// stage restores in the working directory: the crate's while tests
+    /// run. The folder a test staging there leaves behind is never removed
+    /// (and, empty, git doesn't show it), so this fails on the next run,
+    /// in the suite that needs no database.
     #[test]
     fn no_test_stages_in_the_crate_directory() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(STAGING_FOLDER);
         assert!(
             !folder.exists(),
             "{folder:?} was left by a test that restored or uploaded a backup without \
-             `backup_restore::use_staging_folder`: give it the test binary's temporary \
-             staging folder, then remove this one"
+             folders of its own: give its app `Folders::under` a temporary folder \
+             (`TestApp::with_folders`), then remove this one"
         );
     }
 

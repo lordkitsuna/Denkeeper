@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::config_file;
 
 /// The folder's name, as upstream's.
-const FOLDER: &str = "MediaCover";
+pub(crate) const FOLDER: &str = "MediaCover";
 /// Where each cover's TMDB path is noted, so an unchanged cover isn't
 /// fetched again.
 const SOURCES: &str = "sources.json";

@@ -758,6 +758,7 @@ dependencies = [
  "jsonschema",
  "lofty",
  "serde_json",
+ "tempfile",
  "tower",
 ]
 

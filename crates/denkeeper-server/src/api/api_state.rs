@@ -9,6 +9,7 @@ use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
 
 use crate::api::limited_key::LimitedKey;
+use crate::folders::Folders;
 use crate::lifecycle::Lifecycle;
 use crate::logs::log_files::LogFiles;
 use crate::search::release_cache::ReleaseCache;
@@ -36,4 +37,6 @@ pub struct ApiState {
     pub log_files: Option<LogFiles>,
     /// Stops or restarts the server (`/system/shutdown`, `/system/restart`).
     pub lifecycle: Lifecycle,
+    /// Where the covers are kept and restores are staged.
+    pub folders: Folders,
 }

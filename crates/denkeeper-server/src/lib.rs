@@ -18,6 +18,7 @@ pub mod disk;
 pub mod downloads;
 pub mod dry_run;
 pub mod dry_run_supervisor;
+pub mod folders;
 pub mod health;
 pub mod import;
 pub mod import_job;

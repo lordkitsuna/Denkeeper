@@ -26,4 +26,6 @@ jsonschema = { version = "0.65.0", default-features = false }
 # Audio tags, pure Rust (D177): the music suites' FLAC files.
 lofty = { version = "0.26.0", default-features = false }
 serde_json = "1.0.157"
+# Each test app's own folders (covers, restore staging).
+tempfile = "3.27.0"
 tower = { version = "0.5.3", default-features = false, features = ["util"] }

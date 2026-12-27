@@ -20,6 +20,7 @@ use denkeeper_server::config::Config;
 use denkeeper_server::dry_run::Enforcement;
 use denkeeper_server::dry_run_supervisor;
 use denkeeper_server::dry_run_supervisor::Supervised;
+use denkeeper_server::folders::Folders;
 use denkeeper_server::lifecycle::Lifecycle;
 use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::server::Server;
@@ -259,6 +260,8 @@ fn main() -> ExitCode {
 fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
     let config = Config::load(config_path.as_deref()).context("loading configuration")?;
     denkeeper_server::config_file::record(config_path.as_deref(), &config);
+    // The covers and the restore staging folder, beside the config file.
+    let folders = Folders::beside_config(config_path.as_deref());
     denkeeper_server::backup::record(&config.backup, config.database.url.clone());
     denkeeper_server::backup_restore::record(&config.backup, config.database.url.clone());
     let database_options = DatabaseOptions {
@@ -280,7 +283,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         .context("starting the async runtime")?;
     runtime.block_on(async {
         let stop = StopSwitch::new();
-        let Some(database) = open_database(&database_options, &stop).await? else {
+        let Some(database) = open_database(&database_options, &folders, &stop).await? else {
             return Ok(Ending::Stopped);
         };
         let keys = api_keys(database.pool(), &config).await?;
@@ -305,6 +308,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             tmdb,
             log_files,
             database_events,
+            folders,
         };
         serve(&config, serving, &stop).await
     })
@@ -390,18 +394,19 @@ impl StopSwitch {
     }
 }
 
-/// Connects (waiting for the database until stopped), applies a staged
-/// restore before the migrations (D60), runs them, then puts the stored
-/// proxy settings in use (D97). `None` when stopped while waiting.
+/// Connects (waiting for the database until stopped), applies a restore
+/// staged in `folders` before the migrations (D60), runs them, then puts
+/// the stored proxy settings in use (D97). `None` when stopped while
+/// waiting.
 async fn open_database(
     options: &DatabaseOptions,
+    folders: &Folders,
     stop: &StopSwitch,
 ) -> anyhow::Result<Option<Database>> {
-    let database = match Database::connect_then(
-        options,
-        stop.stopped(),
-        denkeeper_server::backup_restore::apply_staged,
-    )
+    let staging = folders.restore_staging().to_path_buf();
+    let database = match Database::connect_then(options, stop.stopped(), move |pool| {
+        denkeeper_server::backup_restore::apply_staged(pool, staging)
+    })
     .await
     {
         Ok(database) => database,
@@ -607,6 +612,8 @@ struct Serving {
     tmdb: Option<Arc<TmdbClient>>,
     log_files: Option<LogFiles>,
     database_events: mpsc::Receiver<NewLogEvent>,
+    /// The covers and the restore staging folder.
+    folders: Folders,
 }
 
 /// Serves until stopped: the web UI account, the database log, the
@@ -618,6 +625,7 @@ async fn serve(config: &Config, serving: Serving, stop: &StopSwitch) -> anyhow::
         tmdb,
         log_files,
         database_events,
+        folders,
     } = serving;
     let pool = database.pool();
     initial_user(pool, config).await?;
@@ -649,6 +657,7 @@ async fn serve(config: &Config, serving: Serving, stop: &StopSwitch) -> anyhow::
             releases: Arc::default(),
             log_files,
             lifecycle: lifecycle.clone(),
+            folders,
         },
     };
     let services = Services::spawn(pool, &state, registry, stop);

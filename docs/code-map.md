@@ -22,7 +22,12 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/backup.rs`: backups, the optional `pg_dump`, the `Backup`
     command (D60); `src/backup_restore.rs`: restoring one, the dump at
     the next start before the migrations, staged all or nothing (D61,
-    D206; `use_staging_folder` for tests).
+    D206), in the staging folder it is given.
+  - `src/folders.rs`: `Folders`, the server's own folders beside the
+    config file (the covers' `MediaCover/`, the restore staging folder),
+    worked out once by `main` and carried by `ApiState`, `UiState` and
+    the commands' context; `Folders::under` puts them in a test's
+    temporary folder.
   - `src/media_cover.rs`: series and movie posters and fanart kept under
     `MediaCover/` (D67; movies in `MediaCover/Movies/`, D147);
     `src/music_covers.rs`: artist images and album covers in
@@ -832,7 +837,8 @@ file updates its line here. Decision numbers (`D186`) point into
   the server's `tests/` use it): `src/app.rs` (`TestApp`, the one place
   tests build an `AppState`: key, limited key, stub commands or a
   registry, URL base, allowed hosts, TMDB, MusicBrainz, log files,
-  lifecycle, UI state; `KEY`; `api_router_alone`, which names the route
+  lifecycle, UI state, folders (by default a temporary folder of its
+  own, kept by the router); `KEY`; `api_router_alone`, which names the route
   that answered); `src/http.rs` (API requests: `send`, `Caller` for
   another key or a `User-Agent`, `status_with`, `Reply` with the body as
   JSON); `src/page.rs` (UI requests: `Call`, `send`, `sign_in`,

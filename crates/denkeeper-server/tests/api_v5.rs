@@ -24,6 +24,7 @@ use denkeeper_fakes::transmission::FakeTransmission;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::limited_key;
+use denkeeper_server::folders::Folders;
 use denkeeper_server::lifecycle::Lifecycle;
 use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
 use denkeeper_test_support::fixtures::{SHOW, command, tmdb_client};
@@ -301,11 +302,23 @@ const STUB_COMMANDS: &[&str] = &[
 ];
 
 fn app_with(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, lifecycle: Lifecycle) -> Router {
+    test_app(pool, tmdb, lifecycle).router()
+}
+
+/// The app [`app_with`] serves, for a test that adds to it (its folders).
+fn test_app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, lifecycle: Lifecycle) -> TestApp {
     TestApp::new(pool)
         .with_limited_key(LIMITED)
         .with_stub_commands(STUB_COMMANDS)
         .with_tmdb(tmdb)
         .with_lifecycle(lifecycle)
+}
+
+/// The app with TMDB and `folders`, where a test's commands also keep
+/// covers.
+fn app_with_folders(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, folders: &Folders) -> Router {
+    test_app(pool, tmdb, Lifecycle::default())
+        .with_folders(folders.clone())
         .router()
 }
 
@@ -12590,10 +12603,12 @@ async fn a_restore_blocked_by_a_lock_gives_up_and_changes_nothing(pool: PgPool) 
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn restore_requests_follow_upstream(pool: PgPool) {
-    // Uploads land in the staging folder: a temporary one, as without a
-    // config file it would be the working directory (the crate's).
-    denkeeper_server::backup_restore::use_staging_folder(tempfile::tempdir().unwrap().keep());
-    let staging = denkeeper_server::backup_restore::staging_folder();
+    // Uploads land in the app's staging folder: a temporary one, as
+    // without a config file it would be the working directory (the
+    // crate's).
+    let own = tempfile::tempdir().unwrap();
+    let folders = Folders::under(own.path());
+    let staging = folders.restore_staging().to_path_buf();
     assert!(
         staging.starts_with(std::env::temp_dir()),
         "staged in a temporary folder: {staging:?}"
@@ -12604,7 +12619,7 @@ async fn restore_requests_follow_upstream(pool: PgPool) {
     denkeeper_db::client_settings::save_general_settings(&pool, &json!({"backupFolder": root}))
         .await
         .unwrap();
-    let app = app(pool);
+    let app = app_with_folders(pool, None, &folders);
     let missing = send(&app, "POST", "/api/v5/system/backup/restore/12345", None).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 

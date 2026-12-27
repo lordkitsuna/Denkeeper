@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use axum::Extension;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::MatchedPath;
@@ -19,10 +20,12 @@ use denkeeper_server::api::ApiState;
 use denkeeper_server::api::limited_key::LimitedKey;
 use denkeeper_server::app_state::AppState;
 use denkeeper_server::config::Config;
+use denkeeper_server::folders::Folders;
 use denkeeper_server::lifecycle::Lifecycle;
 use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::ui_state::UiState;
+use tempfile::TempDir;
 
 /// The API key an app built here takes unless
 /// [`TestApp::with_api_key`] sets another.
@@ -34,7 +37,8 @@ pub const MATCHED_ROUTE: &str = "x-matched-route";
 
 /// An app for one test: by default [`KEY`], no limited key, no commands,
 /// no URL base, the default configuration, no TMDB or MusicBrainz client,
-/// no log files, a lifecycle wired to nothing and a fresh UI state.
+/// no log files, a lifecycle wired to nothing, a fresh UI state and
+/// folders of its own in a temporary folder.
 pub struct TestApp {
     pool: PgPool,
     api_key: String,
@@ -51,11 +55,23 @@ pub struct TestApp {
     lifecycle: Lifecycle,
     /// `None`: `UiState::new` on the pool.
     ui: Option<UiState>,
+    /// The covers and the restore staging folder: by default in
+    /// `scratch`.
+    folders: Folders,
+    /// The default folders' temporary folder, kept as long as the router
+    /// is (removed with it).
+    scratch: Arc<TempDir>,
 }
 
 impl TestApp {
+    /// # Panics
+    ///
+    /// When no temporary folder can be made.
     pub fn new(pool: PgPool) -> Self {
+        let scratch = TempDir::new().expect("a temporary folder for the app's folders");
         Self {
+            folders: Folders::under(scratch.path()),
+            scratch: Arc::new(scratch),
             pool,
             api_key: KEY.to_owned(),
             limited_key: LimitedKey::default(),
@@ -150,13 +166,31 @@ impl TestApp {
         self
     }
 
-    /// The state alone, for a test that serves it itself.
+    /// Where the app keeps covers and stages restores, instead of its own
+    /// temporary folder: the folders a test also gives the commands it
+    /// registers (`commands::registry`), so they write what the routes
+    /// serve. The test keeps the folder they are in.
+    #[must_use]
+    pub fn with_folders(mut self, folders: Folders) -> Self {
+        self.folders = folders;
+        self
+    }
+
+    /// The state alone, for a test that serves it itself. Without
+    /// [`with_folders`](Self::with_folders) its folders are gone as this
+    /// returns: a test whose state writes covers or stages a restore gives
+    /// it folders of its own.
     pub fn state(self) -> AppState {
+        self.state_and_scratch().0
+    }
+
+    /// The state and the temporary folder its default folders are in.
+    fn state_and_scratch(self) -> (AppState, Arc<TempDir>) {
         let ui = match self.ui {
             Some(ui) => ui,
             None => UiState::new(self.pool.clone()),
         };
-        AppState {
+        let state = AppState {
             health: Arc::new(FixedHealth::Healthy),
             ui,
             api: ApiState {
@@ -170,13 +204,16 @@ impl TestApp {
                 releases: Arc::default(),
                 log_files: self.log_files,
                 lifecycle: self.lifecycle,
+                folders: self.folders,
             },
-        }
+        };
+        (state, self.scratch)
     }
 
     /// The whole application router (`denkeeper_server::app::router`):
     /// `/ping`, the APIs and the UI, configured from the environment this
-    /// app sets and nothing else.
+    /// app sets and nothing else. The router keeps the app's temporary
+    /// folder.
     ///
     /// # Panics
     ///
@@ -196,7 +233,8 @@ impl TestApp {
                 .map(|(_, value)| value.clone())
         })
         .expect("the test configuration is valid");
-        denkeeper_server::app::router(&config.server, self.state())
+        let (state, scratch) = self.state_and_scratch();
+        denkeeper_server::app::router(&config.server, state).layer(Extension(scratch))
     }
 }
 
@@ -204,7 +242,8 @@ impl TestApp {
 /// or the UI), of a default [`TestApp`], with fallbacks that answer 418,
 /// which no handler does, for a path no route takes and for a method its
 /// route doesn't serve. Every routed answer names its route in
-/// [`MATCHED_ROUTE`].
+/// [`MATCHED_ROUTE`]. Its folders are a temporary folder the router
+/// keeps.
 ///
 /// # Panics
 ///
@@ -224,8 +263,10 @@ pub fn api_router_alone(pool: PgPool) -> Router {
         }
         response
     }
-    denkeeper_server::api::router(TestApp::new(pool).state().api)
+    let (state, scratch) = TestApp::new(pool).state_and_scratch();
+    denkeeper_server::api::router(state.api)
         .method_not_allowed_fallback(unrouted)
         .fallback(unrouted)
         .route_layer(middleware::from_fn(name_the_route))
+        .layer(Extension(scratch))
 }

@@ -95,12 +95,15 @@ fn refused(error: impl ToString) -> Response {
         .into_response()
 }
 
-async fn restore_file(zip: PathBuf) -> Response {
+/// Stages `zip` in the server's staging folder.
+async fn restore_file(api: &ApiState, zip: PathBuf) -> Response {
     // Dry run (D178): a restore can't be staged, nor kept for later.
     if crate::dry_run::active() {
         return refused(crate::dry_run::NOT_DONE);
     }
-    let staged = tokio::task::spawn_blocking(move || backup_restore::stage_running(&zip)).await;
+    let staging = api.folders.restore_staging().to_path_buf();
+    let staged =
+        tokio::task::spawn_blocking(move || backup_restore::stage_running(&zip, &staging)).await;
     match staged {
         Ok(Ok(_)) => Json(BackupRestoreResource {
             restart_required: true,
@@ -123,13 +126,16 @@ pub async fn restore(
         .into_iter()
         .find(|backup| backup.id() == id)
         .ok_or(ApiError::NotFound)?;
-    Ok(restore_file(backup::file(&root, &backup)).await)
+    Ok(restore_file(&api, backup::file(&root, &backup)).await)
 }
 
-/// Saves the form's first file, a `.zip`, in the staging folder under a
-/// name of its own (two uploads at once don't share one); the caller
-/// removes it. The reason when there is none to save.
-pub(crate) async fn receive_upload(form: &mut Multipart) -> Result<PathBuf, String> {
+/// Saves the form's first file, a `.zip`, in the staging folder `staging`
+/// under a name of its own (two uploads at once don't share one); the
+/// caller removes it. The reason when there is none to save.
+pub(crate) async fn receive_upload(
+    form: &mut Multipart,
+    staging: &std::path::Path,
+) -> Result<PathBuf, String> {
     if crate::dry_run::active() {
         return Err(crate::dry_run::NOT_DONE.to_owned());
     }
@@ -145,10 +151,9 @@ pub(crate) async fn receive_upload(form: &mut Multipart) -> Result<PathBuf, Stri
     if !is_zip {
         return Err("Invalid extension, must be one of: .zip".to_owned());
     }
-    let staging = backup_restore::staging_folder();
-    let upload = backup_restore::upload_file(&staging);
+    let upload = backup_restore::upload_file(staging);
     let written = async {
-        tokio::fs::create_dir_all(&staging).await?;
+        tokio::fs::create_dir_all(staging).await?;
         // A whole database and config: private, as backups are.
         let mut file = tokio::fs::OpenOptions::new()
             .write(true)
@@ -173,12 +178,12 @@ pub(crate) async fn receive_upload(form: &mut Multipart) -> Result<PathBuf, Stri
 }
 
 /// Restores an uploaded backup: the first file of the form, a `.zip`.
-pub async fn restore_upload(mut form: Multipart) -> Response {
-    let upload = match receive_upload(&mut form).await {
+pub async fn restore_upload(State(api): State<ApiState>, mut form: Multipart) -> Response {
+    let upload = match receive_upload(&mut form, api.folders.restore_staging()).await {
         Ok(upload) => upload,
         Err(error) => return refused(error),
     };
-    let response = restore_file(upload.clone()).await;
+    let response = restore_file(&api, upload.clone()).await;
     let _ = tokio::fs::remove_file(&upload).await;
     response
 }

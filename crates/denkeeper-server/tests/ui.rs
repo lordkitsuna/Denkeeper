@@ -24,6 +24,7 @@ use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::client_info::Peer;
 use denkeeper_server::credentials::{self, InitialUser};
+use denkeeper_server::folders::Folders;
 use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::ui::ui_state::UiState;
 use denkeeper_test_support::app::TestApp;
@@ -113,6 +114,19 @@ fn app_with_all(
     log_files: Option<LogFiles>,
     musicbrainz: Option<Arc<MusicBrainzClient>>,
 ) -> Router {
+    test_app(pool, url_base, tmdb, ui, log_files, musicbrainz).router()
+}
+
+/// The app [`app_with_all`] serves, for a test that adds to it (its
+/// folders).
+fn test_app(
+    pool: &PgPool,
+    url_base: &str,
+    tmdb: Option<Arc<TmdbClient>>,
+    ui: UiState,
+    log_files: Option<LogFiles>,
+    musicbrainz: Option<Arc<MusicBrainzClient>>,
+) -> TestApp {
     TestApp::new(pool.clone())
         .with_api_key(&"k".repeat(32))
         .with_stub_commands(STUB_COMMANDS)
@@ -122,7 +136,6 @@ fn app_with_all(
         .with_musicbrainz(musicbrainz)
         .with_ui(ui)
         .with_log_files(log_files)
-        .router()
 }
 
 /// The settings row (made by the API key at start) and the account.
@@ -6303,7 +6316,12 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
     zip.finish().unwrap();
     let bad = "sonarr_backup_v5.0.0.0_2026.12.13_02.30.00.zip";
     std::fs::write(format!("{root}/manual/{bad}"), b"not a zip").unwrap();
-    let app = app(&pool, "");
+    // The app's own folders, so the staged dump can be looked for.
+    let own = tempfile::tempdir().unwrap();
+    let folders = Folders::under(own.path());
+    let app = test_app(&pool, "", None, UiState::new(pool.clone()), None, None)
+        .with_folders(folders.clone())
+        .router();
     let cookie = sign_in(&app, false).await;
     let listed = api_json(&app, "/api/v5/system/backup").await;
     let id_of = |name: &str| {
@@ -6376,9 +6394,10 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
         nothing.body
     );
 
-    // A backup with a dump is staged for the next start, in a temporary
-    // staging folder (never the working directory), with stand-ins for
-    // PostgreSQL's programs.
+    // A backup with a dump is staged for the next start, in the app's
+    // temporary staging folder (never the working directory), with
+    // stand-ins for PostgreSQL's programs. Those are kept: the restore's
+    // programs are set once per test binary.
     let kept = tempfile::tempdir().unwrap().keep();
     let programs = kept.join("programs");
     std::fs::create_dir_all(&programs).unwrap();
@@ -6401,7 +6420,6 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
         },
         None,
     );
-    denkeeper_server::backup_restore::use_staging_folder(kept.join("staging"));
     let with_dump = "sonarr_backup_v5.0.0.0_2026.12.15_02.30.00.zip";
     let mut zip =
         zip::ZipWriter::new(std::fs::File::create(format!("{root}/manual/{with_dump}")).unwrap());
@@ -6442,7 +6460,7 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
         "{}",
         restored.body
     );
-    let staging = denkeeper_server::backup_restore::staging_folder();
+    let staging = folders.restore_staging();
     assert!(
         staging.starts_with(std::env::temp_dir()),
         "staged in a temporary folder: {staging:?}"

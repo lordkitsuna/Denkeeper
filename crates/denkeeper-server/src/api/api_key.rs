@@ -115,6 +115,8 @@ mod tests {
             releases: Arc::default(),
             log_files: None,
             lifecycle: Default::default(),
+            // Never written: `GET /api` reads no files.
+            folders: crate::folders::Folders::under(std::path::Path::new("/nonexistent")),
         })
     }
 

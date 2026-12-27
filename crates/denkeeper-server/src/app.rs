@@ -29,6 +29,7 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
         state.api.releases.clone(),
     );
     let log_files = state.api.log_files.clone();
+    let folders = state.api.folders.clone();
     let routes = Router::new()
         .route("/ping", routing::get(ping::ping))
         .with_state(Arc::new(PingState::new(state.health)))
@@ -40,6 +41,7 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
             allowed_hosts: config.allowed_hosts.clone().into(),
             api: Some(api_client),
             log_files,
+            folders: Some(folders),
             ..state.ui
         }))
         .layer(middleware::from_fn_with_state(trusted, client_info::layer));
@@ -151,6 +153,8 @@ mod tests {
                 releases: Arc::default(),
                 log_files: None,
                 lifecycle: Default::default(),
+                // Never written: these routes read no files.
+                folders: crate::folders::Folders::under(std::path::Path::new("/nonexistent")),
             },
         }
     }

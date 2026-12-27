@@ -63,11 +63,14 @@ cargo test -p denkeeper-metadata --features db-tests --test refresh --locked
 `/usr/lib/postgresql/19/bin`, since `PATH`'s may be an older major
 version), and is skipped without them.
 
-A test that restores or uploads a backup through the server calls
-`backup_restore::use_staging_folder` first, with one temporary folder
-per test binary (the hook is set once). Without it the restore stages in
-the crate's folder, and `no_test_stages_in_the_crate_directory` fails on
-the next run.
+Each test app has folders of its own (`folders::Folders`: the restore
+staging folder, the covers): `TestApp` puts them in a temporary folder
+it removes with the router, and a test that looks into them gives the
+app `Folders::under` a temporary folder of its own
+(`TestApp::with_folders`). (The covers still go through
+`media_cover::use_root`, set once per test binary.) Folders beside no config file are in the working directory, the
+crate's while tests run: `no_test_stages_in_the_crate_directory` fails
+on the next run if a test staged a restore there.
 
 No test calls a real outside service. The fakes several crates' tests
 share are in `crates/denkeeper-fakes` (dev-only): TMDB (also XEM),
