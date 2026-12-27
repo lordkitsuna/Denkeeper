@@ -25,14 +25,15 @@ use crate::search::profile_specs::file_quality;
 use crate::search::release_search::{
     ReleaseDecision, SearchError, SearchTarget, interactive_search,
 };
+use crate::search::rss_sync::rss_releases;
 
 /// How recently an episode aired to use the client's recent priority
 /// (upstream's `IsRecentEpisode`).
 const RECENT_DAYS: i64 = 14;
 
 /// Searches for an episode (`episodeId`) or a season (`seriesId` and
-/// `seasonNumber`). The RSS listing without either comes with RSS sync
-/// (7d); until then it is a 400.
+/// `seasonNumber`); without either, upstream's `GetRss`: the feeds judged
+/// as RSS, best first, nothing grabbed (D24, D192).
 pub async fn search(
     State(api): State<ApiState>,
     RawQuery(raw): RawQuery,
@@ -42,27 +43,25 @@ pub async fn search(
     let series_id = query.int("seriesId")?;
     let season_number = query.int("seasonNumber")?;
     let target = match (episode_id, series_id, season_number) {
-        (Some(id), _, _) => SearchTarget::Episode(id),
-        (None, Some(series_id), Some(season_number)) => SearchTarget::Season {
+        (Some(id), _, _) => Some(SearchTarget::Episode(id)),
+        (None, Some(series_id), Some(season_number)) => Some(SearchTarget::Season {
             series_id,
             season_number,
-        },
+        }),
         (None, Some(_), None) | (None, None, Some(_)) => {
             return Err(ApiError::BadRequest(
                 "seriesId and seasonNumber must be provided together".to_owned(),
             ));
         }
-        (None, None, None) => {
-            return Err(ApiError::BadRequest(
-                "Listing the RSS feeds isn't supported yet: search with episodeId, or seriesId and seasonNumber"
-                    .to_owned(),
-            ));
-        }
+        (None, None, None) => None,
     };
-    let decisions = match interactive_search(&api.pool, target).await {
-        Ok(decisions) => decisions,
-        Err(SearchError::Failed(message)) => return Err(ApiError::BadRequest(message)),
-        Err(SearchError::Database(error)) => return Err(error.into()),
+    let decisions = match target {
+        Some(target) => match interactive_search(&api.pool, target).await {
+            Ok(decisions) => decisions,
+            Err(SearchError::Failed(message)) => return Err(ApiError::BadRequest(message)),
+            Err(SearchError::Database(error)) => return Err(error.into()),
+        },
+        None => rss_releases(&api.pool).await?,
     };
     api.releases.store(&decisions).await;
 

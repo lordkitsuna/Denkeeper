@@ -9,11 +9,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use denkeeper_db::commands::{CommandError, HandlerResult};
-use denkeeper_db::downloads;
+use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::indexers::{self, IndexerRow, RssSyncRelease};
 use denkeeper_db::library;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_indexers::{Indexer, IndexerError, ReleaseInfo, RssMark};
+use denkeeper_matching::library::SeriesIdentity;
 use denkeeper_profiles::Library;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
@@ -22,7 +23,7 @@ use crate::search::grab::ReleaseSource;
 use crate::search::indexer_dispatch::library_indexer;
 use crate::search::process::{Processed, process_decisions};
 use crate::search::release_search::{
-    DecisionContext, DecisionOrder, Source, decide, release_series,
+    DecisionContext, DecisionOrder, ReleaseDecision, Source, decide, prioritize, release_series,
 };
 use crate::search::release_specs::Mode;
 use crate::search::series_judge::SeriesJudge;
@@ -227,34 +228,9 @@ async fn judge_and_process(
     if releases.is_empty() {
         return Ok((0, Processed::default()));
     }
-    let identities = library::series_identities(pool).await?;
-    let queue = downloads::queue_downloads(pool).await?;
-    let series_ids: HashSet<i32> = releases
-        .iter()
-        .filter_map(|(_, release)| release_series(&identities, release))
-        .collect();
-    let mut loaded = Vec::new();
-    for &series_id in &series_ids {
-        if let Some(judge) = SeriesJudge::load(pool, series_id, &queue).await? {
-            loaded.push(judge);
-        }
-    }
-    let judges: HashMap<i32, &SeriesJudge> =
-        loaded.iter().map(|judge| (judge.info.id, judge)).collect();
-    let context = DecisionContext {
-        identities: &identities,
-        target: None,
-        judges: &judges,
-        search: None,
-        mode: Mode::Rss,
-        pushed: false,
-        now: chrono::Utc::now(),
-        indexer_settings: denkeeper_db::client_settings::indexer_settings(pool).await?,
-    };
-    let decisions = releases
-        .iter()
-        .map(|(source, release)| decide(&context, source.clone(), release.clone()))
-        .collect();
+    let judging = RssJudging::load(pool, &releases).await?;
+    let decisions = judging.decide(pool, &releases).await?;
+    let judges = judging.judges();
     let mut processed = process_decisions(
         pool,
         decisions,
@@ -270,13 +246,99 @@ async fn judge_and_process(
     processed.grabbed += crate::search::series_version_search::rss_versions(
         pool,
         &releases,
-        &series_ids,
-        &identities,
-        &queue,
+        &judging.series_ids,
+        &judging.identities,
+        &judging.queue,
         &mut grabbed_guids,
     )
     .await?;
     Ok((found, processed))
+}
+
+/// Upstream's `GetRss` for `GET /api/v5/release` without an episode or a
+/// season: the first page of each feed judged as RSS, best first,
+/// nothing grabbed or held, no mark moved (D192).
+///
+/// # Errors
+/// The database's.
+pub async fn rss_releases(
+    pool: &PgPool,
+) -> Result<Vec<ReleaseDecision>, denkeeper_db::sqlx::Error> {
+    let releases =
+        fetch_first_pages(pool, Library::Series, Source::of_indexer, FeedWording::Rss).await?;
+    if releases.is_empty() {
+        return Ok(Vec::new());
+    }
+    let judging = RssJudging::load(pool, &releases).await?;
+    let mut decisions = judging.decide(pool, &releases).await?;
+    prioritize(&mut decisions, DecisionOrder::Upstream);
+    Ok(decisions)
+}
+
+/// What judging releases as RSS reads: the library's series, the queue,
+/// and a judge for each series the releases name.
+struct RssJudging {
+    identities: Vec<SeriesIdentity>,
+    queue: Vec<TrackedDownload>,
+    series_ids: HashSet<i32>,
+    loaded: Vec<SeriesJudge>,
+}
+
+impl RssJudging {
+    async fn load(
+        pool: &PgPool,
+        releases: &[(Source, ReleaseInfo)],
+    ) -> Result<Self, denkeeper_db::sqlx::Error> {
+        let identities = library::series_identities(pool).await?;
+        let queue = downloads::queue_downloads(pool).await?;
+        let series_ids: HashSet<i32> = releases
+            .iter()
+            .filter_map(|(_, release)| release_series(&identities, release))
+            .collect();
+        let mut loaded = Vec::new();
+        for &series_id in &series_ids {
+            if let Some(judge) = SeriesJudge::load(pool, series_id, &queue).await? {
+                loaded.push(judge);
+            }
+        }
+        Ok(Self {
+            identities,
+            queue,
+            series_ids,
+            loaded,
+        })
+    }
+
+    fn judges(&self) -> HashMap<i32, &SeriesJudge> {
+        self.loaded
+            .iter()
+            .map(|judge| (judge.info.id, judge))
+            .collect()
+    }
+
+    /// Upstream's `GetRssDecision`: each release decided in [`Mode::Rss`],
+    /// in their order.
+    async fn decide(
+        &self,
+        pool: &PgPool,
+        releases: &[(Source, ReleaseInfo)],
+    ) -> Result<Vec<ReleaseDecision>, denkeeper_db::sqlx::Error> {
+        let judges = self.judges();
+        let context = DecisionContext {
+            identities: &self.identities,
+            target: None,
+            judges: &judges,
+            search: None,
+            mode: Mode::Rss,
+            pushed: false,
+            now: chrono::Utc::now(),
+            indexer_settings: denkeeper_db::client_settings::indexer_settings(pool).await?,
+        };
+        Ok(releases
+            .iter()
+            .map(|(source, release)| decide(&context, source.clone(), release.clone()))
+            .collect())
+    }
 }
 
 /// How a library's feed fetches word their failures in the log: the

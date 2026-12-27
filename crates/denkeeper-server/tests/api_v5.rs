@@ -4335,6 +4335,74 @@ async fn rss_sync_grabs_the_best_release_per_episode_once(pool: PgPool) {
     assert_eq!(transmission.calls("torrent-add").len(), 2);
 }
 
+/// Upstream's `GetRss`: without an episode or a season, the feeds' first
+/// pages judged as RSS, best first per series, kept for a grab; nothing
+/// grabbed by the listing, no mark moved (D192).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn releases_without_a_search_list_the_rss_feeds(pool: PgPool) {
+    let spec = Spec::load();
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("hdtv", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 1),
+            magnet_item("web", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 2),
+            magnet_item("stranger", "Unknown.Show.S01E03.720p.HDTV-GRP", 5),
+            magnet_item("sd", "Possible.Agents.S01E02.HDTV.x264-GRP", 3),
+        ]);
+    });
+    let feeds = send(&app, "GET", "/api/v5/release", None).await;
+    assert_eq!(feeds.status, StatusCode::OK, "{}", feeds.body);
+    spec.check("get", "/api/v5/release", feeds.status, &feeds.body);
+    let releases = feeds.body.as_array().unwrap();
+    let order: Vec<&str> = releases
+        .iter()
+        .map(|r| r["release"]["guid"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        ["web", "hdtv", "sd", "stranger"],
+        "the series' releases best first, then what matched none"
+    );
+    let by_guid = |guid: &str| {
+        releases
+            .iter()
+            .find(|r| r["release"]["guid"] == guid)
+            .unwrap()
+    };
+    assert_eq!(
+        by_guid("sd")["decision"]["approved"],
+        true,
+        "RSS asks for no episode: {}",
+        by_guid("sd")
+    );
+    assert_eq!(by_guid("sd")["mappedSeriesId"], show.series);
+    assert_eq!(
+        by_guid("stranger")["decision"]["rejections"][0]["reason"],
+        "unknownSeries"
+    );
+    assert_eq!(by_guid("web")["releaseWeight"], 0);
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "a look at the feeds grabs nothing"
+    );
+    let indexer = by_guid("web")["release"]["indexerId"].as_i64().unwrap();
+    let mark = denkeeper_db::indexers::last_rss_release(&pool, i32::try_from(indexer).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(mark, None, "a look at the feeds moves no mark");
+
+    // The listed releases are kept for a grab, as a search's.
+    let grabbed = send(
+        &app,
+        "POST",
+        "/api/v5/release",
+        Some(json!({"guid": "web", "indexerId": indexer})),
+    )
+    .await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn episode_search_grabs_and_records_the_search(pool: PgPool) {
     let (show, _app, transmission, fake) = automatic_setup(&pool).await;
