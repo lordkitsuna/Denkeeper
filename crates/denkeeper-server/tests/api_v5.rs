@@ -9750,6 +9750,14 @@ async fn held_releases_are_grabbed_now_from_the_queue(pool: PgPool) {
     assert!(transmission.calls("torrent-add").is_empty());
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
     let id = queue.body["records"][0]["id"].as_i64().unwrap();
+    // What a grab read before another (or `ProcessPendingReleases`) took
+    // the release.
+    let stale = denkeeper_db::downloads::pending_releases(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|pending| pending.title == title)
+        .unwrap();
 
     let unknown = send(&app, "POST", "/api/v5/queue/grab/12345", None).await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
@@ -9788,6 +9796,21 @@ async fn held_releases_are_grabbed_now_from_the_queue(pool: PgPool) {
     assert_eq!((event.as_str(), source.as_str()), ("grabbed", title));
     let again = send(&app, "POST", &format!("/api/v5/queue/grab/{id}"), None).await;
     assert_eq!(again.status, StatusCode::NOT_FOUND, "no longer held");
+    // A grab that found it held before the first took it sends nothing:
+    // it checks again once it holds the held releases' lock.
+    let late = denkeeper_server::search::pending::grab_now(&pool, &stale).await;
+    assert!(
+        matches!(
+            late,
+            Err(denkeeper_server::search::pending::GrabNowError::NotHeld)
+        ),
+        "{late:?}"
+    );
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "no second job in the client"
+    );
 }
 
 /// D53: the indexer and download client settings, and the maximum size

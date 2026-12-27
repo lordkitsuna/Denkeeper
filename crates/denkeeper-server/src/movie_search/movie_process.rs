@@ -268,6 +268,15 @@ pub async fn grab_pending_movie(
     pool: &PgPool,
     pending: &MoviePendingRelease,
 ) -> Result<(), GrabNowError> {
+    // As the shows' (`grab_now`): one judge of the held releases at a time.
+    let _judging = crate::search::rss_sync::pending_lock().lock().await;
+    if !movies::movie_pending_of(pool, pending.movie_id)
+        .await?
+        .iter()
+        .any(|held| held.id == pending.id)
+    {
+        return Err(GrabNowError::NotHeld);
+    }
     let source = match pending.indexer_id {
         Some(indexer_id) => movie_source(
             &denkeeper_db::indexers::indexer(pool, Library::Movies, indexer_id)

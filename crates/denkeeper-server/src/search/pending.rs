@@ -415,6 +415,9 @@ mod tests {
 pub enum GrabNowError {
     /// The release's indexer is gone or its stored release unreadable.
     Unavailable(String),
+    /// The release is no longer held: an RSS sync or
+    /// `ProcessPendingReleases` grabbed or dropped it meanwhile.
+    NotHeld,
     Grab(crate::search::grab::GrabError),
     Database(sqlx::Error),
 }
@@ -441,6 +444,16 @@ pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), Gra
     use crate::search::release_search::{DecisionContext, decide};
     use crate::search::release_specs::Mode;
 
+    // An RSS sync or `ProcessPendingReleases` judging the held releases
+    // would grab this one too, from what it read: a second job.
+    let _judging = crate::search::rss_sync::pending_lock().lock().await;
+    if !downloads::series_pending_releases(pool, pending.series_id)
+        .await?
+        .iter()
+        .any(|held| held.id == pending.id)
+    {
+        return Err(GrabNowError::NotHeld);
+    }
     let source = match pending.indexer_id {
         Some(indexer_id) => Source::of(
             &denkeeper_db::indexers::indexer(pool, denkeeper_profiles::Library::Series, indexer_id)

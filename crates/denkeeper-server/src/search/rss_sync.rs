@@ -28,9 +28,10 @@ use crate::search::release_search::{
 use crate::search::release_specs::Mode;
 use crate::search::series_judge::SeriesJudge;
 
-/// Held by an RSS sync and by `ProcessPendingReleases`, so the held
-/// releases aren't judged (and grabbed) by both at once.
-fn pending_lock() -> &'static Mutex<()> {
+/// Held by an RSS sync, by `ProcessPendingReleases` and by a queue's grab
+/// of a held release, so the held releases aren't judged (and grabbed) by
+/// two at once.
+pub(crate) fn pending_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
 }

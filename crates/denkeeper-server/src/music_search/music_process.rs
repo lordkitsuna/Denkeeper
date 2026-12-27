@@ -332,6 +332,15 @@ pub async fn grab_pending_music(
     pool: &PgPool,
     pending: &MusicPendingRelease,
 ) -> Result<(), GrabNowError> {
+    // As the shows' (`grab_now`): one judge of the held releases at a time.
+    let _judging = crate::search::rss_sync::pending_lock().lock().await;
+    if !music::music_pending_of(pool, pending.artist_id)
+        .await?
+        .iter()
+        .any(|held| held.id == pending.id)
+    {
+        return Err(GrabNowError::NotHeld);
+    }
     let source = match pending.indexer_id {
         Some(indexer_id) => music_source(
             &denkeeper_db::indexers::indexer(pool, Library::Music, indexer_id)

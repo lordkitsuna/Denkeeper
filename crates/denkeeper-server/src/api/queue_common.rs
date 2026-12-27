@@ -62,6 +62,8 @@ impl RssSchedule {
 pub(crate) fn grab_failure(error: GrabNowError) -> ApiError {
     match error {
         GrabNowError::Unavailable(message) => ApiError::Conflict(message),
+        // Grabbed or dropped since the route found it: not a pending item.
+        GrabNowError::NotHeld => ApiError::NotFound,
         GrabNowError::Grab(GrabError::Release(message) | GrabError::Gone(message)) => {
             ApiError::Conflict(format!("Getting release from indexer failed: {message}"))
         }
