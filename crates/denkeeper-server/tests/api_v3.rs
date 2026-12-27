@@ -3229,6 +3229,42 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
     assert_eq!(bulk.body[0]["indexerFlags"], 0);
     assert_eq!(bulk.body[0]["edition"], "IMAX");
     assert_eq!(bulk.body[0]["releaseGroup"], "OTHER");
+    // An unknown language is refused, not stored as none.
+    for (uri, body) in [
+        (
+            "/api/v3/moviefile/bulk",
+            json!([{"id": file_id, "languages": [{"id": 9999}]}]),
+        ),
+        (
+            "/api/v3/moviefile/editor",
+            json!({"movieFileIds": [file_id], "languages": [{"id": 4}, {"id": 9999}]}),
+        ),
+    ] {
+        let refused = send(&app, "PUT", uri, Some(body)).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{uri}: {}",
+            refused.body
+        );
+    }
+    let mut unknown = bulk.body[0].clone();
+    unknown["languages"] = json!([{"id": 9999, "name": "Klingon"}]);
+    let refused = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/moviefile/{file_id}"),
+        Some(unknown),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let kept = send(&app, "GET", &format!("/api/v3/moviefile/{file_id}"), None).await;
+    assert_eq!(
+        kept.body["languages"],
+        json!([{"id": 4, "name": "German"}]),
+        "{}",
+        kept.body
+    );
 
     // Deleting: refused with no ids; the file goes from disk and from the
     // movie, with Radarr's history row.

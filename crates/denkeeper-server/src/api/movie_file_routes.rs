@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use denkeeper_api::{MovieFileListResource, MovieFileRequest, MovieFileResource};
 use denkeeper_db::movies::{self, MovieFileEdit, MovieFileRow, MovieRow, NewMovieHistory};
 use denkeeper_db::sqlx::{self, Connection, PgConnection, PgPool};
+use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::movie_quality::MovieQuality;
 use denkeeper_parser::movie_title_parser::movie_scene_title;
 use serde_json::{Value, json};
@@ -148,15 +149,22 @@ fn quality_of(value: &Value) -> Result<(i32, i16, i16, bool), ApiError> {
     ))
 }
 
-/// Language bodies as Radarr ids; `editor` leaves out Any and Original,
-/// as Radarr's editors do.
-fn languages_of(languages: &[Value], editor: bool) -> Vec<i32> {
-    languages
-        .iter()
-        .filter_map(|language| language["id"].as_i64())
-        .filter_map(|id| i32::try_from(id).ok())
-        .filter(|id| !editor || (*id != ANY && *id != ORIGINAL))
-        .collect()
+/// Language bodies as Radarr ids, nulls skipped; `editor` leaves out Any
+/// and Original, as Radarr's editors do. An unknown id is refused rather
+/// than stored as no language (Radarr's `Language.FindById` throws).
+fn languages_of(languages: &[Value], editor: bool) -> Result<Vec<i32>, ApiError> {
+    let mut ids = Vec::with_capacity(languages.len());
+    for language in languages.iter().filter(|language| !language.is_null()) {
+        let id = language["id"]
+            .as_i64()
+            .and_then(|id| i32::try_from(id).ok())
+            .filter(|id| MovieLanguage::by_id(*id).is_some())
+            .ok_or_else(|| ApiError::BadRequest(format!("Invalid language: {language}")))?;
+        if !editor || (id != ANY && id != ORIGINAL) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
 }
 
 /// Radarr's rule for a sent scene name: kept only when it is one.
@@ -176,7 +184,11 @@ fn edit_of(request: &MovieFileRequest) -> Result<MovieFileEdit, ApiError> {
             .filter(|q| !q.is_null())
             .map(quality_of)
             .transpose()?,
-        languages: request.languages.as_deref().map(|l| languages_of(l, false)),
+        languages: request
+            .languages
+            .as_deref()
+            .map(|l| languages_of(l, false))
+            .transpose()?,
         indexer_flags: request.indexer_flags,
         edition: Some(request.edition.clone()),
         release_group: request.release_group.clone(),
@@ -193,7 +205,11 @@ fn bulk_edit_of(request: &MovieFileRequest) -> Result<MovieFileEdit, ApiError> {
             .filter(|q| !q.is_null())
             .map(quality_of)
             .transpose()?,
-        languages: request.languages.as_deref().map(|l| languages_of(l, true)),
+        languages: request
+            .languages
+            .as_deref()
+            .map(|l| languages_of(l, true))
+            .transpose()?,
         indexer_flags: request.indexer_flags,
         edition: request.edition.clone().map(Some),
         release_group: request.release_group.clone(),
@@ -256,7 +272,11 @@ pub async fn editor(
             .filter(|q| !q.is_null())
             .map(quality_of)
             .transpose()?,
-        languages: request.languages.as_deref().map(|l| languages_of(l, true)),
+        languages: request
+            .languages
+            .as_deref()
+            .map(|l| languages_of(l, true))
+            .transpose()?,
         indexer_flags: request.indexer_flags,
         edition: request.edition.clone().map(Some),
         release_group: request.release_group.clone(),
