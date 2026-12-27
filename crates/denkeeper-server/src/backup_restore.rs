@@ -1365,6 +1365,22 @@ mod tests {
         }
     }
 
+    /// Without `use_staging_folder` and a config file, restores stage in
+    /// the working directory: the crate's while tests run. The folder a
+    /// test staging there leaves behind is never removed (and, empty,
+    /// git doesn't show it), so this fails on the next run, in the suite
+    /// that needs no database.
+    #[test]
+    fn no_test_stages_in_the_crate_directory() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(STAGING_FOLDER);
+        assert!(
+            !folder.exists(),
+            "{folder:?} was left by a test that restored or uploaded a backup without \
+             `backup_restore::use_staging_folder`: give it the test binary's temporary \
+             staging folder, then remove this one"
+        );
+    }
+
     #[test]
     fn versions_are_read_from_pg_restore() {
         assert_eq!(
