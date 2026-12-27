@@ -12553,6 +12553,7 @@ async fn restoring_a_backup_reloads_the_database(pool: PgPool) {
         pg_restore_command: program("pg_restore"),
         psql_command: program("psql"),
         database_url: Some(Secret::new(url.clone())),
+        ..RestoreSetup::default()
     };
     let staging = folder.path().join("staging");
     let staged = tokio::task::spawn_blocking({
@@ -12623,6 +12624,7 @@ async fn a_failing_pg_restore_leaves_the_database_as_it_was(pool: PgPool) {
         pg_restore_command: pg_restore.display().to_string(),
         psql_command: psql,
         database_url: Some(Secret::new(url.clone())),
+        ..RestoreSetup::default()
     };
     let applied = tokio::task::spawn_blocking({
         let staging = staging.clone();
@@ -12696,6 +12698,8 @@ async fn a_restore_blocked_by_a_lock_gives_up_and_changes_nothing(pool: PgPool) 
         pg_restore_command: pg_restore.display().to_string(),
         psql_command: psql,
         database_url: Some(Secret::new(url.clone())),
+        // Short, so the test doesn't wait out the 30 seconds a start does.
+        lock_timeout: Duration::from_secs(1),
     };
     // Another session holds a lock the drops need.
     let mut holder = pool.begin().await.unwrap();

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use denkeeper_db::Secret;
 
@@ -25,14 +26,31 @@ const UPLOAD_SUFFIX: &str = ".upload~";
 /// The end of what [`stage`] writes before putting it in place.
 const PARTIAL_SUFFIX: &str = ".partial~";
 
+/// How long the restore's drops wait for other sessions' locks, unless
+/// [`RestoreSetup::lock_timeout`] says otherwise.
+pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// What psql gets before `pg_restore`'s script (see [`restore_dump`]).
 /// `DROP SCHEMA` needs every object's lock, and another session holding
 /// one (a second instance, a psql shell) would keep the start waiting
-/// forever: after 30 seconds the drop fails instead, the transaction is
-/// rolled back and the database stays as it was. Only the drops wait on
-/// others; the script's own `SET lock_timeout = 0` comes after them, when
-/// all it does is fill the new, empty schema.
-const RESTORE_START: &[u8] = b"BEGIN;\nSET LOCAL lock_timeout = '30s';\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\n";
+/// forever: after `lock_timeout` (30 seconds by default) the drop fails
+/// instead, the transaction is rolled back and the database stays as it
+/// was. Only the drops wait on others; the script's own
+/// `SET lock_timeout = 0` comes after them, when all it does is fill the
+/// new, empty schema. The timeout is written in whole seconds when it is
+/// one, in milliseconds otherwise; at least a millisecond, as PostgreSQL's
+/// `0` would wait forever.
+fn restore_start(lock_timeout: Duration) -> String {
+    let millis = lock_timeout.as_millis().max(1);
+    let timeout = if millis.is_multiple_of(1000) {
+        format!("{}s", millis / 1000)
+    } else {
+        format!("{millis}ms")
+    };
+    format!(
+        "BEGIN;\nSET LOCAL lock_timeout = '{timeout}';\nDROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\n"
+    )
+}
 
 /// What restoring a dump needs.
 #[derive(Debug, Clone)]
@@ -40,6 +58,21 @@ pub struct RestoreSetup {
     pub pg_restore_command: String,
     pub psql_command: String,
     pub database_url: Option<Secret>,
+    /// How long the restore's drops wait for another session's lock
+    /// before giving up.
+    pub lock_timeout: Duration,
+}
+
+impl Default for RestoreSetup {
+    /// The programs on `PATH`, no database, [`DEFAULT_LOCK_TIMEOUT`].
+    fn default() -> Self {
+        Self {
+            pg_restore_command: "pg_restore".to_owned(),
+            psql_command: "psql".to_owned(),
+            database_url: None,
+            lock_timeout: DEFAULT_LOCK_TIMEOUT,
+        }
+    }
 }
 
 static SETUP: OnceLock<RestoreSetup> = OnceLock::new();
@@ -52,6 +85,7 @@ pub fn record(config: &BackupConfig, database_url: Option<Secret>) {
         pg_restore_command: config.pg_restore_command.clone(),
         psql_command: config.psql_command.clone(),
         database_url,
+        ..RestoreSetup::default()
     });
 }
 
@@ -432,11 +466,7 @@ fn write_partials(
 /// # Errors
 /// See [`RestoreError`].
 pub fn stage_running(zip: &Path) -> Result<Staged, RestoreError> {
-    let setup = SETUP.get().cloned().unwrap_or_else(|| RestoreSetup {
-        pg_restore_command: "pg_restore".to_owned(),
-        psql_command: "psql".to_owned(),
-        database_url: None,
-    });
+    let setup = SETUP.get().cloned().unwrap_or_default();
     let config = config_file::path().filter(|path| path.is_file());
     let staging = staging_folder();
     let Ok(_restoring) = RESTORING.lock() else {
@@ -669,7 +699,7 @@ pub fn apply_from(staging: &Path, setup: &RestoreSetup) -> Result<bool, String> 
 /// with `--single-transaction` or around large objects, which the schema
 /// has none of. A dump from before the log has no `logs` schema; its
 /// migration then makes it again. The drops wait at most
-/// [`RESTORE_START`]'s lock timeout for other sessions' locks.
+/// [`RestoreSetup::lock_timeout`] for other sessions' locks.
 fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
     let url = setup
         .database_url
@@ -717,7 +747,7 @@ fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
         let input = input
             .as_mut()
             .ok_or_else(|| io::Error::other("no psql input"))?;
-        input.write_all(RESTORE_START)?;
+        input.write_all(restore_start(setup.lock_timeout).as_bytes())?;
         if let Some(mut output) = script.stdout.take() {
             io::copy(&mut output, input)?;
         }
@@ -822,6 +852,7 @@ mod tests {
             pg_restore_command: ok.clone(),
             psql_command: ok,
             database_url: None,
+            ..RestoreSetup::default()
         };
         let config = folder.path().join("denkeeper.toml");
         fs::write(&config, "[server]\nport = 1\n").unwrap();
@@ -857,6 +888,7 @@ mod tests {
             pg_restore_command: folder.path().join("missing").display().to_string(),
             psql_command: "psql".to_owned(),
             database_url: None,
+            ..RestoreSetup::default()
         };
         let config = folder.path().join("denkeeper.toml");
         fs::write(&config, "old").unwrap();
@@ -894,6 +926,7 @@ mod tests {
             pg_restore_command: folder.path().join("missing").display().to_string(),
             psql_command: "psql".to_owned(),
             database_url: None,
+            ..RestoreSetup::default()
         };
         let zip = backup_zip(folder.path(), &[("denkeeper.toml", b"new")]);
         let staging = folder.path().join(STAGING_FOLDER);
@@ -923,6 +956,7 @@ mod tests {
             pg_restore_command: ok.clone(),
             psql_command: ok,
             database_url: None,
+            ..RestoreSetup::default()
         }
     }
 
@@ -1195,6 +1229,22 @@ mod tests {
     }
 
     #[test]
+    fn the_lock_timeout_is_written_in_seconds_or_milliseconds() {
+        for (timeout, written) in [
+            (DEFAULT_LOCK_TIMEOUT, "'30s'"),
+            (Duration::from_secs(1), "'1s'"),
+            (Duration::from_millis(1500), "'1500ms'"),
+            (Duration::ZERO, "'1ms'"),
+        ] {
+            let start = restore_start(timeout);
+            assert!(
+                start.contains(&format!("SET LOCAL lock_timeout = {written};")),
+                "{timeout:?} is written as {written}: {start}"
+            );
+        }
+    }
+
+    #[test]
     fn a_staged_dump_is_piped_into_one_transaction() {
         let folder = tempfile::tempdir().unwrap();
         let received = folder.path().join("received.sql");
@@ -1213,6 +1263,7 @@ mod tests {
                 ),
             ),
             database_url: Some(Secret::new("postgres://u:secret@db/sonarr".to_owned())),
+            ..RestoreSetup::default()
         };
         let staging = folder.path().join(STAGING_FOLDER);
         assert_eq!(apply_from(&staging, &setup), Ok(false), "nothing staged");
@@ -1271,6 +1322,7 @@ mod tests {
                 &format!("cat > '{}'", received.display()),
             ),
             database_url: Some(Secret::new("postgres://u@db/sonarr".to_owned())),
+            ..RestoreSetup::default()
         };
         let staging = folder.path().join(STAGING_FOLDER);
         fs::create_dir_all(&staging).unwrap();
@@ -1311,6 +1363,7 @@ mod tests {
                  exit 3",
             ),
             database_url: Some(Secret::new("postgres://u@db/sonarr".to_owned())),
+            ..RestoreSetup::default()
         };
         let staging = folder.path().join(STAGING_FOLDER);
         fs::create_dir_all(&staging).unwrap();
@@ -1350,6 +1403,7 @@ mod tests {
                 pg_restore_command: command.clone(),
                 psql_command: command,
                 database_url: None,
+                ..RestoreSetup::default()
             }
         };
         let unreadable = listing(
