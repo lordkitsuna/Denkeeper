@@ -81,6 +81,8 @@ fn file_row(
         episode_file_id: None,
         movie_file_id,
         track_file_id: None,
+        episode_version_file_id: None,
+        movie_version_file_id: None,
         reasons,
     }
 }
@@ -1075,18 +1077,17 @@ impl Placement<'_> {
             movies::link_history_version(&mut *transaction, history_id, version).await?;
         }
         if let Some(tracked) = self.tracked {
-            // A version's file isn't a `movie_files` row to point at.
-            downloads::set_download_file(
-                &mut transaction,
-                &file_row(
-                    tracked,
-                    &decision.file,
-                    "imported",
-                    version.is_none().then_some(file_id),
-                    Vec::new(),
-                ),
-            )
-            .await?;
+            // A version's file isn't a `movie_files` row to point at: it
+            // is linked as the version's (D186).
+            let mut row = file_row(
+                tracked,
+                &decision.file,
+                "imported",
+                version.is_none().then_some(file_id),
+                Vec::new(),
+            );
+            row.movie_version_file_id = version.is_some().then_some(file_id);
+            downloads::set_download_file(&mut transaction, &row).await?;
         }
         let mut notice =
             notice_builder::movie_notice(&mut transaction, Event::Download, movie.id).await?;

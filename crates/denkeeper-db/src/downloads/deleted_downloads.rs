@@ -82,9 +82,10 @@ pub async fn item_downloads<'e>(
     .await
 }
 
-/// The full paths of the series', movie's or artist's files (as
-/// `library_file_paths` builds them), read before it is deleted: files it
-/// keeps still protect the downloads hardlinked to them (D192).
+/// The full paths of the series', movie's or artist's files, extra
+/// versions' (D186) included (as `library_file_paths` builds them), read
+/// before it is deleted: files it keeps still protect the downloads
+/// hardlinked to them (D192).
 pub async fn item_file_paths<'e>(
     executor: impl PgExecutor<'e>,
     library: &str,
@@ -98,6 +99,14 @@ pub async fn item_file_paths<'e>(
         UNION ALL
         SELECT rtrim(m.path, '/') || '/' || f.relative_path
         FROM movie_files f JOIN movies m ON m.id = f.movie_id
+        WHERE $1::text = 'movies' AND m.id = $2
+        UNION ALL
+        SELECT rtrim(s.path, '/') || '/' || f.relative_path
+        FROM episode_version_files f JOIN series s ON s.id = f.series_id
+        WHERE $1::text = 'series' AND s.id = $2
+        UNION ALL
+        SELECT rtrim(m.path, '/') || '/' || f.relative_path
+        FROM movie_version_files f JOIN movies m ON m.id = f.movie_id
         WHERE $1::text = 'movies' AND m.id = $2
         UNION ALL
         SELECT f.path

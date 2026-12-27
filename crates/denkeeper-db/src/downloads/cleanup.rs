@@ -14,8 +14,9 @@ pub struct DownloadOutcome {
     pub has_item: bool,
     /// Files imported from it.
     pub imported: i64,
-    /// Of those, files whose episode, movie or track file is still in the
-    /// library (an upgrade or a deletion clears the link).
+    /// Of those, files whose episode, movie or track file, or extra
+    /// version's file (D186), is still in the library (an upgrade or a
+    /// deletion clears the link).
     pub in_library: i64,
 }
 
@@ -32,7 +33,8 @@ pub async fn download_outcomes(
                count(*) FILTER (WHERE f.state = 'imported') AS "imported!",
                count(*) FILTER (WHERE f.state = 'imported'
                                   AND num_nonnulls(f.episode_file_id, f.movie_file_id,
-                                                   f.track_file_id) > 0)
+                                                   f.track_file_id, f.episode_version_file_id,
+                                                   f.movie_version_file_id) > 0)
                    AS "in_library!"
         FROM tracked_downloads t
         LEFT JOIN download_files f ON f.tracked_download_id = t.id
@@ -45,8 +47,9 @@ pub async fn download_outcomes(
     .await
 }
 
-/// Every episode, movie and track file's full path, for telling which
-/// downloaded files are hardlinked into the library.
+/// Every episode, movie and track file's full path, extra versions'
+/// files (D186) included, for telling which downloaded files are
+/// hardlinked into the library.
 pub async fn library_file_paths(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar!(
         r#"
@@ -55,6 +58,12 @@ pub async fn library_file_paths(pool: &PgPool) -> Result<Vec<String>, sqlx::Erro
         UNION ALL
         SELECT rtrim(m.path, '/') || '/' || f.relative_path
         FROM movie_files f JOIN movies m ON m.id = f.movie_id
+        UNION ALL
+        SELECT rtrim(s.path, '/') || '/' || f.relative_path
+        FROM episode_version_files f JOIN series s ON s.id = f.series_id
+        UNION ALL
+        SELECT rtrim(m.path, '/') || '/' || f.relative_path
+        FROM movie_version_files f JOIN movies m ON m.id = f.movie_id
         UNION ALL
         SELECT path FROM track_files
         "#

@@ -95,6 +95,8 @@ fn file_row(
         episode_file_id,
         movie_file_id: None,
         track_file_id: None,
+        episode_version_file_id: None,
+        movie_version_file_id: None,
         reasons,
     }
 }
@@ -1491,13 +1493,12 @@ impl Placement<'_> {
         .await?;
         history_ids.extend(imported);
         if let Some(tracked) = tracked {
-            // A version's file isn't an `episode_files` row.
+            // A version's file isn't an `episode_files` row: it is
+            // linked as the version's (D186).
             let main_file = self.version.is_none().then_some(file_id);
-            downloads::set_download_file(
-                &mut transaction,
-                &file_row(tracked, &decision.file, "imported", main_file, Vec::new()),
-            )
-            .await?;
+            let mut row = file_row(tracked, &decision.file, "imported", main_file, Vec::new());
+            row.episode_version_file_id = self.version.is_some().then_some(file_id);
+            downloads::set_download_file(&mut transaction, &row).await?;
         }
         if let Some(version) = self.version {
             library::link_series_history_version(&mut *transaction, &history_ids, version.id)

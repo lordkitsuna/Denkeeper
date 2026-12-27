@@ -5061,6 +5061,169 @@ async fn cleanup_lists_a_movie_copy_by_its_own_category(pool: PgPool) {
     }
 }
 
+/// Downloads imported as a movie's extra version (D186) are the
+/// version's while its file is: Cleanup offers neither the one linked to
+/// the version's file nor one hardlinked to it (imported before the
+/// link was kept); once the version's file is gone, both are superseded.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn cleanup_keeps_downloads_imported_as_a_version(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let folder = tempfile::tempdir().unwrap();
+    let downloads = folder.path().join("downloads");
+    let movie_folder = folder.path().join("movies/Possible Heist (2021)");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::create_dir_all(&movie_folder).unwrap();
+    let dir = downloads.to_string_lossy().into_owned();
+    let fake = transmission_support::FakeTransmission::start().await;
+    let mut settings = fake.settings();
+    settings.remove("tvCategory");
+    settings.insert("movieCategory".to_owned(), json!("radarr"));
+    let client = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings,
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let movie: i32 = sqlx::query_scalar(
+        "INSERT INTO movies (tmdb_id, title, sort_title, clean_title, title_slug, path,
+                             quality_profile_id)
+         VALUES (603, 'Possible Heist', 'possible heist', 'possibleheist', 'possible-heist-603',
+                 $1, (SELECT min(id) FROM movie_quality_profiles))
+         RETURNING id",
+    )
+    .bind(movie_folder.to_string_lossy().into_owned())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let version: i32 = sqlx::query_scalar(
+        "INSERT INTO movie_versions (movie_id, name, quality_profile_id)
+         VALUES ($1, '2160p', (SELECT min(id) FROM movie_quality_profiles)) RETURNING id",
+    )
+    .bind(movie)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let relative = "Possible Heist (2021) - 2160p.mkv";
+    let library_file = movie_folder.join(relative);
+    std::fs::write(&library_file, vec![1_u8; 2048]).unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let version_file = denkeeper_db::movies::insert_movie_version_file(
+        &mut connection,
+        version,
+        &denkeeper_db::movies::NewMovieFile {
+            movie_id: movie,
+            relative_path: relative.to_owned(),
+            size: 2048,
+            scene_name: None,
+            release_group: None,
+            edition: None,
+            original_file_path: None,
+            indexer_flags: 0,
+            indexer: None,
+            quality_id: 19,
+            revision_version: 1,
+            revision_real: 0,
+            revision_is_repack: false,
+            languages: vec![1],
+        },
+    )
+    .await
+    .unwrap();
+    drop(connection);
+
+    // A copy linked to the version's file, and a hardlink of it whose
+    // row names no file.
+    let copied = "Possible.Heist.2021.2160p.WEB-DL-GRP.mkv";
+    let linked = "Possible.Heist.2021.2160p.UHD.BluRay-GRP.mkv";
+    std::fs::write(downloads.join(copied), vec![2_u8; 2048]).unwrap();
+    std::fs::hard_link(&library_file, downloads.join(linked)).unwrap();
+    let torrent = |hash: &str, name: &str| {
+        json!({"hashString": hash, "name": name, "downloadDir": dir, "status": 6,
+               "isFinished": true, "totalSize": 2048, "leftUntilDone": 0,
+               "labels": ["radarr"], "eta": -1, "addedDate": 1_700_000_000,
+               "secondsSeeding": 7200, "downloadedEver": 2048, "uploadedEver": 4096})
+    };
+    let (copied_hash, linked_hash) = ("c".repeat(40), "d".repeat(40));
+    fake.with(|state| {
+        state.torrents = vec![torrent(&copied_hash, copied), torrent(&linked_hash, linked)];
+    });
+    for (hash, name, file) in [
+        (&copied_hash, copied, Some(version_file)),
+        (&linked_hash, linked, None),
+    ] {
+        let tracked: i32 = sqlx::query_scalar(
+            "INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title,
+                 output_path, total_size, remaining_size, client_status, state, movie_id)
+             VALUES ($1, $2, 'torrent', $3, $4, 2048, 0, 'completed', 'imported', $5)
+             RETURNING id",
+        )
+        .bind(client)
+        .bind(hash.to_uppercase())
+        .bind(name)
+        .bind(format!("{dir}/{name}"))
+        .bind(movie)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO tracked_download_versions (tracked_download_id, version_id)
+             VALUES ($1, $2)",
+        )
+        .bind(tracked)
+        .bind(version)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO download_files (tracked_download_id, relative_path, size, state,
+                                         movie_version_file_id)
+             VALUES ($1, '', 2048, 'imported', $2)",
+        )
+        .bind(tracked)
+        .bind(file)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for name in [copied, linked] {
+        assert!(
+            !page.body.contains(name),
+            "{name} is the version's: {}",
+            page.body
+        );
+    }
+
+    // The version's file deleted: both downloads are superseded.
+    std::fs::remove_file(&library_file).unwrap();
+    sqlx::query("DELETE FROM movie_version_files WHERE id = $1")
+        .bind(version_file)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    for name in [copied, linked, "Superseded by an upgrade"] {
+        assert!(page.body.contains(name), "{name}: {}", page.body);
+    }
+}
+
 /// A client copy without its own category lists every download in the
 /// client: Cleanup offers what Denkeeper tracked, never a stranger.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

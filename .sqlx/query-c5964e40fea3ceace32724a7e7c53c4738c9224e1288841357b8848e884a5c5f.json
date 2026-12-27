@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT rtrim(s.path, '/') || '/' || f.relative_path AS \"path!\"\n        FROM episode_files f JOIN series s ON s.id = f.series_id\n        UNION ALL\n        SELECT rtrim(m.path, '/') || '/' || f.relative_path\n        FROM movie_files f JOIN movies m ON m.id = f.movie_id\n        UNION ALL\n        SELECT rtrim(s.path, '/') || '/' || f.relative_path\n        FROM episode_version_files f JOIN series s ON s.id = f.series_id\n        UNION ALL\n        SELECT rtrim(m.path, '/') || '/' || f.relative_path\n        FROM movie_version_files f JOIN movies m ON m.id = f.movie_id\n        UNION ALL\n        SELECT path FROM track_files\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c5964e40fea3ceace32724a7e7c53c4738c9224e1288841357b8848e884a5c5f"
+}

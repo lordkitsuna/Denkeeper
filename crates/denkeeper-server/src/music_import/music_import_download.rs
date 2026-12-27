@@ -375,6 +375,8 @@ async fn record_files(
                 // The track file it became, for the download folder
                 // cleanup (D181).
                 track_file_id: track_file_id.filter(|_| state == "imported"),
+                episode_version_file_id: None,
+                movie_version_file_id: None,
                 reasons,
             },
         )
