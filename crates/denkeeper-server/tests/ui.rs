@@ -14,7 +14,6 @@ use axum::body::{self, Body};
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use denkeeper_db::Secret;
-use denkeeper_db::commands::{CommandFlags, Registry};
 use denkeeper_db::history::HistoryEventType;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_fakes::indexer::FakeIndexer;
@@ -24,14 +23,11 @@ use denkeeper_fakes::transmission::FakeTransmission;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
-use denkeeper_server::api::ApiState;
-use denkeeper_server::app_state::AppState;
 use denkeeper_server::client_info::Peer;
-use denkeeper_server::config::Config;
 use denkeeper_server::credentials::{self, InitialUser};
 use denkeeper_server::logs::log_files::LogFiles;
-use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::ui_state::UiState;
+use denkeeper_test_support::app::TestApp;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -68,6 +64,48 @@ fn app_with_musicbrainz(pool: &PgPool, musicbrainz: Arc<MusicBrainzClient>) -> R
     )
 }
 
+/// The commands the pages queue, with handlers that do nothing.
+const STUB_COMMANDS: &[&str] = &[
+    "RefreshSeries",
+    "RescanSeries",
+    "SeriesSearch",
+    "SeasonSearch",
+    "EpisodeSearch",
+    "MissingEpisodeSearch",
+    "CutoffUnmetEpisodeSearch",
+    "RssSync",
+    "ImportSonarr",
+    "ImportRadarr",
+    "ImportLidarr",
+    "ImportLibrary",
+    "IdentifyMusicFolders",
+    "AddMusicFolders",
+    "RenameFiles",
+    "RenameSeries",
+    "RefreshMonitoredDownloads",
+    "ClearLog",
+    "ImportListSync",
+    "MoveSeries",
+    "ManualImport",
+    "RefreshMovie",
+    "RescanMovie",
+    "MoviesSearch",
+    "MovieVersionsSearch",
+    "SeriesVersionsSearch",
+    "RemoveDeletedDownloads",
+    "MissingMoviesSearch",
+    "CutoffUnmetMoviesSearch",
+    "RenameMovie",
+    "RefreshCollections",
+    "RefreshArtist",
+    "RefreshAlbum",
+    "AlbumSearch",
+    "MissingAlbumSearch",
+    "CutoffUnmetAlbumSearch",
+    "ArtistSearch",
+    "RetagFiles",
+];
+
 fn app_with_all(
     pool: &PgPool,
     url_base: &str,
@@ -76,78 +114,16 @@ fn app_with_all(
     log_files: Option<LogFiles>,
     musicbrainz: Option<Arc<MusicBrainzClient>>,
 ) -> Router {
-    let mut registry = Registry::new();
-    for name in [
-        "RefreshSeries",
-        "RescanSeries",
-        "SeriesSearch",
-        "SeasonSearch",
-        "EpisodeSearch",
-        "MissingEpisodeSearch",
-        "CutoffUnmetEpisodeSearch",
-        "RssSync",
-        "ImportSonarr",
-        "ImportRadarr",
-        "ImportLidarr",
-        "ImportLibrary",
-        "IdentifyMusicFolders",
-        "AddMusicFolders",
-        "RenameFiles",
-        "RenameSeries",
-        "RefreshMonitoredDownloads",
-        "ClearLog",
-        "ImportListSync",
-        "MoveSeries",
-        "ManualImport",
-        "RefreshMovie",
-        "RescanMovie",
-        "MoviesSearch",
-        "MovieVersionsSearch",
-        "SeriesVersionsSearch",
-        "RemoveDeletedDownloads",
-        "MissingMoviesSearch",
-        "CutoffUnmetMoviesSearch",
-        "RenameMovie",
-        "RefreshCollections",
-        "RefreshArtist",
-        "RefreshAlbum",
-        "AlbumSearch",
-        "MissingAlbumSearch",
-        "CutoffUnmetAlbumSearch",
-        "ArtistSearch",
-        "RetagFiles",
-    ] {
-        registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
-    }
-    let env = [
-        ("DENKEEPER_URL_BASE", url_base.to_owned()),
-        ("DENKEEPER_ALLOWED_HOSTS", "denkeeper.lan".to_owned()),
-    ];
-    let config = Config::from_sources(None, |name| {
-        env.iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.clone())
-    })
-    .unwrap();
-    denkeeper_server::app::router(
-        &config.server,
-        AppState {
-            health: Arc::new(FixedHealth::Healthy),
-            ui,
-            api: ApiState {
-                api_key: Arc::new(Secret::new("k".repeat(32))),
-                limited_key: Default::default(),
-                pool: pool.clone(),
-                registry: Arc::new(registry),
-                url_base: url_base.into(),
-                tmdb,
-                musicbrainz,
-                releases: Arc::default(),
-                log_files,
-                lifecycle: Default::default(),
-            },
-        },
-    )
+    TestApp::new(pool.clone())
+        .with_api_key(&"k".repeat(32))
+        .with_stub_commands(STUB_COMMANDS)
+        .with_url_base(url_base)
+        .with_allowed_hosts("denkeeper.lan")
+        .with_tmdb(tmdb)
+        .with_musicbrainz(musicbrainz)
+        .with_ui(ui)
+        .with_log_files(log_files)
+        .router()
 }
 
 /// The settings row (made by the API key at start) and the account.

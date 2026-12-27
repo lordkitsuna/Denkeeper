@@ -10,7 +10,6 @@
 #![allow(clippy::unwrap_used)]
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -18,19 +17,14 @@ use axum::body::{self, Body};
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use denkeeper_db::Secret;
-use denkeeper_db::commands::{CommandFlags, Registry};
 use denkeeper_db::music::{self, ArtistMetadataInput, NewArtist};
 use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::{AlbumRefreshOutcome, refresh_album, refresh_artist};
-use denkeeper_server::api::ApiState;
-use denkeeper_server::app_state::AppState;
 use denkeeper_server::client_info::Peer;
-use denkeeper_server::config::Config;
 use denkeeper_server::credentials;
 use denkeeper_server::music_artists::AlbumDeleteNotices;
-use denkeeper_server::ping::FixedHealth;
-use denkeeper_server::ui::ui_state::UiState;
+use denkeeper_test_support::app::TestApp;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -46,46 +40,19 @@ const LOCAL_ALBUM: &str = "local-00000000-0000-4000-8000-000000000001";
 const LOCAL_ARTIST: &str = "local-00000000-0000-4000-8000-000000000002";
 
 fn app(pool: &PgPool) -> Router {
-    let mut registry = Registry::new();
-    for name in [
-        "RefreshArtist",
-        "RefreshAlbum",
-        "AlbumSearch",
-        "MissingAlbumSearch",
-        "CutoffUnmetAlbumSearch",
-        "ArtistSearch",
-    ] {
-        registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
-    }
-    let env = [
-        ("DENKEEPER_URL_BASE", String::new()),
-        ("DENKEEPER_ALLOWED_HOSTS", "denkeeper.lan".to_owned()),
-    ];
-    let config = Config::from_sources(None, |name| {
-        env.iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.clone())
-    })
-    .unwrap();
-    denkeeper_server::app::router(
-        &config.server,
-        AppState {
-            health: Arc::new(FixedHealth::Healthy),
-            ui: UiState::new(pool.clone()),
-            api: ApiState {
-                api_key: Arc::new(Secret::new("k".repeat(32))),
-                limited_key: Default::default(),
-                pool: pool.clone(),
-                registry: Arc::new(registry),
-                url_base: "".into(),
-                tmdb: None,
-                musicbrainz: None,
-                releases: Arc::default(),
-                log_files: None,
-                lifecycle: Default::default(),
-            },
-        },
-    )
+    TestApp::new(pool.clone())
+        .with_api_key(&"k".repeat(32))
+        .with_stub_commands(&[
+            "RefreshArtist",
+            "RefreshAlbum",
+            "AlbumSearch",
+            "MissingAlbumSearch",
+            "CutoffUnmetAlbumSearch",
+            "ArtistSearch",
+        ])
+        .with_url_base("")
+        .with_allowed_hosts("denkeeper.lan")
+        .router()
 }
 
 struct Reply {

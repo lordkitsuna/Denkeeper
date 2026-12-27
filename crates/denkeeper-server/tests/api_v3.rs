@@ -13,29 +13,17 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{self, Body};
-use axum::extract::MatchedPath;
-use axum::http::{HeaderValue, Request, StatusCode, header};
-use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::http::{Request, StatusCode, header};
 use denkeeper_db::Secret;
-use denkeeper_db::commands::Registry;
 use denkeeper_db::movies::MovieHistoryEvent;
 use denkeeper_fakes::indexer::FakeIndexer;
 use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::tmdb::TmdbClient;
-use denkeeper_server::api::ApiState;
-use denkeeper_server::api::limited_key::LimitedKey;
-use denkeeper_server::app_state::AppState;
-use denkeeper_server::config::Config;
-use denkeeper_server::lifecycle::Lifecycle;
-use denkeeper_server::ping::FixedHealth;
-use denkeeper_server::ui::ui_state::UiState;
+use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
-
-const KEY: &str = "0123456789abcdef0123456789abcdef";
 
 /// The routes this build serves under `/api/v3`; each must exist in
 /// Radarr's spec, and each of the spec's operations the API router
@@ -280,46 +268,6 @@ const UNLISTED_BUT_ROUTED: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// The header in which [`api_router_alone`] names the route that
-/// answered.
-const MATCHED_ROUTE: &str = "x-matched-route";
-
-/// The API router alone (`denkeeper_server::api::router`, without `/ping`
-/// or the UI), with fallbacks that answer 418, which no handler does, for
-/// a path no route takes and for a method its route doesn't serve. Every
-/// routed answer names its route in [`MATCHED_ROUTE`].
-fn api_router_alone(pool: PgPool) -> Router {
-    async fn unrouted() -> StatusCode {
-        StatusCode::IM_A_TEAPOT
-    }
-    async fn name_the_route(request: Request<Body>, next: Next) -> Response {
-        let matched = request
-            .extensions()
-            .get::<MatchedPath>()
-            .map(|route| HeaderValue::from_str(route.as_str()).unwrap());
-        let mut response = next.run(request).await;
-        if let Some(matched) = matched {
-            response.headers_mut().insert(MATCHED_ROUTE, matched);
-        }
-        response
-    }
-    denkeeper_server::api::router(ApiState {
-        api_key: Arc::new(Secret::new(KEY.to_owned())),
-        limited_key: LimitedKey::default(),
-        pool,
-        registry: Arc::new(Registry::new()),
-        url_base: "".into(),
-        tmdb: None,
-        musicbrainz: None,
-        releases: Arc::default(),
-        log_files: None,
-        lifecycle: Lifecycle::default(),
-    })
-    .method_not_allowed_fallback(unrouted)
-    .fallback(unrouted)
-    .route_layer(middleware::from_fn(name_the_route))
-}
-
 /// Radarr's spec, parsed once per test binary ([`SPEC`]), with each response's
 /// JSON Schema validator compiled the first time a test needs it.
 struct Spec {
@@ -431,48 +379,19 @@ fn to_json_schema(value: &mut Value) {
     }
 }
 
+/// The commands the tests queue here, with handlers that do nothing.
+const STUB_COMMANDS: &[&str] = &[
+    "RefreshMovie",
+    "RefreshCollections",
+    "MoveMovie",
+    "ImportListSync",
+];
+
 fn app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
-    let mut registry = Registry::new();
-    registry.register(
-        "RefreshMovie",
-        denkeeper_db::commands::CommandFlags::default(),
-        |_| async { Ok(None) },
-    );
-    registry.register(
-        "RefreshCollections",
-        denkeeper_db::commands::CommandFlags::default(),
-        |_| async { Ok(None) },
-    );
-    registry.register(
-        "MoveMovie",
-        denkeeper_db::commands::CommandFlags::default(),
-        |_| async { Ok(None) },
-    );
-    registry.register(
-        "ImportListSync",
-        denkeeper_db::commands::CommandFlags::default(),
-        |_| async { Ok(None) },
-    );
-    let config = Config::from_sources(None, |_| None).unwrap();
-    denkeeper_server::app::router(
-        &config.server,
-        AppState {
-            health: Arc::new(FixedHealth::Healthy),
-            ui: UiState::new(pool.clone()),
-            api: ApiState {
-                api_key: Arc::new(Secret::new(KEY.to_owned())),
-                limited_key: Default::default(),
-                pool,
-                registry: Arc::new(registry),
-                url_base: "".into(),
-                tmdb,
-                musicbrainz: None,
-                releases: Arc::default(),
-                log_files: None,
-                lifecycle: Lifecycle::default(),
-            },
-        },
-    )
+    TestApp::new(pool)
+        .with_stub_commands(STUB_COMMANDS)
+        .with_tmdb(tmdb)
+        .router()
 }
 
 struct Reply {

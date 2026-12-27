@@ -599,6 +599,9 @@ file updates its line here. Decision numbers (`D186`) point into
     (`UNLISTED_BUT_ROUTED` names the exceptions; api_v3 and api_v1 the same).
     `tests/api_v3.rs`: the same for Radarr's `/api/v3` (D101);
     `tests/api_v1.rs` for Lidarr's `/api/v1` (D177).
+  - The test binaries build their app with `denkeeper-test-support`'s
+    `TestApp` (none writes an `AppState` itself) and use
+    `denkeeper-fakes`' fakes.
 - `crates/denkeeper-api/`: API v5 resources and JSON rules.
   - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`);
     `openapi/radarr-v3.json`: Radarr's (D101); `openapi/lidarr-v1.json`:
@@ -821,6 +824,13 @@ file updates its line here. Decision numbers (`D186`) point into
   `src/indexer.rs` (`FakeIndexer`, Newznab/Torznab) and
   `src/webhook.rs` (`FakeReceiver`). Used by the metadata, download,
   indexer, notification and server tests.
+- `crates/denkeeper-test-support/`: what the server's test binaries
+  share (dev-only, `publish = false`; it depends on the server, so only
+  the server's `tests/` use it): `src/app.rs` (`TestApp`, the one place
+  tests build an `AppState`: key, limited key, stub commands or a
+  registry, URL base, allowed hosts, TMDB, MusicBrainz, log files,
+  lifecycle, UI state; `KEY`; `api_router_alone`, which names the route
+  that answered).
 - `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
     `connect_then` runs a step before the migrations).

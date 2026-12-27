@@ -12,12 +12,9 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{self, Body};
-use axum::extract::MatchedPath;
-use axum::http::{HeaderValue, Request, StatusCode, header};
-use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::http::{Request, StatusCode, header};
 use denkeeper_db::Secret;
-use denkeeper_db::commands::{self, CommandFlags, Registry};
+use denkeeper_db::commands;
 use denkeeper_db::history::HistoryEventType;
 use denkeeper_db::library::{
     self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries, SeriesType,
@@ -27,19 +24,14 @@ use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_fakes::transmission::FakeTransmission;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::tmdb::TmdbClient;
-use denkeeper_server::api::ApiState;
-use denkeeper_server::api::limited_key::{self, LimitedKey};
-use denkeeper_server::app_state::AppState;
-use denkeeper_server::config::Config;
+use denkeeper_server::api::limited_key;
 use denkeeper_server::lifecycle::Lifecycle;
-use denkeeper_server::ping::FixedHealth;
-use denkeeper_server::ui::ui_state::UiState;
+use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-const KEY: &str = "0123456789abcdef0123456789abcdef";
 /// The limited key (D199) every app here also accepts.
 const LIMITED: &str = "fedcba9876543210fedcba9876543210";
 
@@ -275,46 +267,6 @@ const UNLISTED_BUT_ROUTED: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// The header in which [`api_router_alone`] names the route that
-/// answered.
-const MATCHED_ROUTE: &str = "x-matched-route";
-
-/// The API router alone (`denkeeper_server::api::router`, without `/ping`
-/// or the UI), with fallbacks that answer 418, which no handler does, for
-/// a path no route takes and for a method its route doesn't serve. Every
-/// routed answer names its route in [`MATCHED_ROUTE`].
-fn api_router_alone(pool: PgPool) -> Router {
-    async fn unrouted() -> StatusCode {
-        StatusCode::IM_A_TEAPOT
-    }
-    async fn name_the_route(request: Request<Body>, next: Next) -> Response {
-        let matched = request
-            .extensions()
-            .get::<MatchedPath>()
-            .map(|route| HeaderValue::from_str(route.as_str()).unwrap());
-        let mut response = next.run(request).await;
-        if let Some(matched) = matched {
-            response.headers_mut().insert(MATCHED_ROUTE, matched);
-        }
-        response
-    }
-    denkeeper_server::api::router(ApiState {
-        api_key: Arc::new(Secret::new(KEY.to_owned())),
-        limited_key: LimitedKey::default(),
-        pool,
-        registry: Arc::new(Registry::new()),
-        url_base: "".into(),
-        tmdb: None,
-        musicbrainz: None,
-        releases: Arc::default(),
-        log_files: None,
-        lifecycle: Lifecycle::default(),
-    })
-    .method_not_allowed_fallback(unrouted)
-    .fallback(unrouted)
-    .route_layer(middleware::from_fn(name_the_route))
-}
-
 /// Sonarr's spec, parsed once per test binary ([`SPEC`]), with each response's
 /// JSON Schema validator compiled the first time a test needs it.
 struct Spec {
@@ -437,44 +389,23 @@ fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
     app_with(pool, tmdb, Lifecycle::default())
 }
 
+/// The commands the tests queue here, with handlers that do nothing.
+const STUB_COMMANDS: &[&str] = &[
+    "RssSync",
+    "RefreshSeries",
+    "ImportListSync",
+    "MoveSeries",
+    "ManualImport",
+    "EpisodeSearch",
+];
+
 fn app_with(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, lifecycle: Lifecycle) -> Router {
-    let mut registry = Registry::new();
-    registry.register("RssSync", CommandFlags::default(), |_| async { Ok(None) });
-    registry.register("RefreshSeries", CommandFlags::default(), |_| async {
-        Ok(None)
-    });
-    registry.register("ImportListSync", CommandFlags::default(), |_| async {
-        Ok(None)
-    });
-    registry.register("MoveSeries", CommandFlags::default(), |_| async {
-        Ok(None)
-    });
-    registry.register("ManualImport", CommandFlags::default(), |_| async {
-        Ok(None)
-    });
-    registry.register("EpisodeSearch", CommandFlags::default(), |_| async {
-        Ok(None)
-    });
-    let config = Config::from_sources(None, |_| None).unwrap();
-    denkeeper_server::app::router(
-        &config.server,
-        AppState {
-            health: Arc::new(FixedHealth::Healthy),
-            ui: UiState::new(pool.clone()),
-            api: ApiState {
-                api_key: Arc::new(Secret::new(KEY.to_owned())),
-                limited_key: LimitedKey::new(Some(Secret::new(LIMITED.to_owned()))),
-                pool,
-                registry: Arc::new(registry),
-                url_base: "".into(),
-                tmdb,
-                musicbrainz: None,
-                releases: Arc::default(),
-                log_files: None,
-                lifecycle,
-            },
-        },
-    )
+    TestApp::new(pool)
+        .with_limited_key(LIMITED)
+        .with_stub_commands(STUB_COMMANDS)
+        .with_tmdb(tmdb)
+        .with_lifecycle(lifecycle)
+        .router()
 }
 
 struct Reply {

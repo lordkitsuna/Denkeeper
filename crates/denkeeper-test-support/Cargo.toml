@@ -1,0 +1,29 @@
+[package]
+name = "denkeeper-test-support"
+description = "What the server's test binaries share: the app as tests build it, requests, the OpenAPI spec checks and fixtures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Only denkeeper-server's tests/ use this crate (a dev-dependency there,
+# which cargo allows beside this crate's dependency on the server). No
+# crate below the server may use it: the fakes they need are in
+# denkeeper-fakes.
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "matched-path"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
+denkeeper-db = { version = "0.1.0", path = "../denkeeper-db" }
+denkeeper-fakes = { path = "../denkeeper-fakes" }
+denkeeper-metadata = { version = "0.1.0", path = "../denkeeper-metadata" }
+denkeeper-server = { version = "0.1.0", path = "../denkeeper-server" }
+jsonschema = { version = "0.65.0", default-features = false }
+# Audio tags, pure Rust (D177): the music suites' FLAC files.
+lofty = { version = "0.26.0", default-features = false }
+serde_json = "1.0.157"
+tower = { version = "0.5.3", default-features = false, features = ["util"] }

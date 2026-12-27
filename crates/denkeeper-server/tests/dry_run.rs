@@ -16,7 +16,6 @@ use axum::body::{self, Body};
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use denkeeper_db::Secret;
-use denkeeper_db::commands::Registry;
 use denkeeper_db::library::{
     self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries, SeriesType,
 };
@@ -25,17 +24,12 @@ use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_fakes::transmission::FakeTransmission;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_profiles::Library;
-use denkeeper_server::api::ApiState;
-use denkeeper_server::app_state::AppState;
 use denkeeper_server::client_info::Peer;
-use denkeeper_server::config::Config;
 use denkeeper_server::dry_run::Enforcement;
-use denkeeper_server::ping::FixedHealth;
-use denkeeper_server::ui::ui_state::UiState;
+use denkeeper_test_support::app::{KEY, TestApp};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-const KEY: &str = "0123456789abcdef0123456789abcdef";
 /// A fictional show; nothing here is real TMDB data.
 const SHOW: i64 = 900_002;
 
@@ -44,26 +38,7 @@ fn dry_run() {
 }
 
 fn app(pool: &PgPool) -> Router {
-    let config = Config::from_sources(None, |_| None).unwrap();
-    denkeeper_server::app::router(
-        &config.server,
-        AppState {
-            health: Arc::new(FixedHealth::Healthy),
-            ui: UiState::new(pool.clone()),
-            api: ApiState {
-                api_key: Arc::new(Secret::new(KEY.to_owned())),
-                limited_key: Default::default(),
-                pool: pool.clone(),
-                registry: Arc::new(Registry::new()),
-                url_base: "".into(),
-                tmdb: None,
-                musicbrainz: None,
-                releases: Arc::default(),
-                log_files: None,
-                lifecycle: Default::default(),
-            },
-        },
-    )
+    TestApp::new(pool.clone()).router()
 }
 
 struct Reply {

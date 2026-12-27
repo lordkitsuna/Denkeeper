@@ -15,24 +15,16 @@
 #![cfg(feature = "db-bench")]
 
 use std::str::FromStr;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{self, Body};
 use axum::http::{Request, StatusCode};
-use denkeeper_db::Secret;
-use denkeeper_db::commands::Registry;
-use denkeeper_server::api::ApiState;
-use denkeeper_server::app_state::AppState;
-use denkeeper_server::config::Config;
-use denkeeper_server::ping::FixedHealth;
-use denkeeper_server::ui::ui_state::UiState;
+use denkeeper_test_support::app::{KEY, TestApp};
 use sqlx::PgPool;
 use sqlx::postgres::PgConnectOptions;
 use tower::ServiceExt;
 
-const KEY: &str = "0123456789abcdef0123456789abcdef";
 const RUNS: usize = 7;
 
 /// Page reads (one request) and the download poll's reads, in milliseconds.
@@ -46,26 +38,7 @@ const LIBRARY_BUDGET: u64 = 200;
 const ARCHIVE_BUDGET: u64 = 500;
 
 fn app(pool: PgPool) -> Router {
-    let config = Config::from_sources(None, |_| None).expect("default config");
-    denkeeper_server::app::router(
-        &config.server,
-        AppState {
-            health: Arc::new(FixedHealth::Healthy),
-            ui: UiState::new(pool.clone()),
-            api: ApiState {
-                api_key: Arc::new(Secret::new(KEY.to_owned())),
-                limited_key: Default::default(),
-                pool,
-                registry: Arc::new(Registry::new()),
-                url_base: "".into(),
-                tmdb: None,
-                musicbrainz: None,
-                releases: Arc::default(),
-                log_files: None,
-                lifecycle: Default::default(),
-            },
-        },
-    )
+    TestApp::new(pool).router()
 }
 
 async fn get(app: &Router, uri: &str) -> usize {

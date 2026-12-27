@@ -4,18 +4,13 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
-use denkeeper_db::Secret;
-use denkeeper_db::commands::Registry;
 use denkeeper_db::sqlx::postgres::PgPoolOptions;
-use denkeeper_server::api::ApiState;
 use denkeeper_server::app_state::AppState;
 use denkeeper_server::config::Config;
-use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::server::Server;
-use denkeeper_server::ui::ui_state::UiState;
+use denkeeper_test_support::app::TestApp;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::oneshot;
@@ -39,22 +34,7 @@ fn state() -> AppState {
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://127.0.0.1:1/unused")
         .unwrap();
-    AppState {
-        health: Arc::new(FixedHealth::Healthy),
-        ui: UiState::new(pool.clone()),
-        api: ApiState {
-            api_key: Arc::new(Secret::new("test-api-key".to_owned())),
-            limited_key: Default::default(),
-            pool,
-            registry: Arc::new(Registry::new()),
-            url_base: "".into(),
-            tmdb: None,
-            musicbrainz: None,
-            releases: Arc::default(),
-            log_files: None,
-            lifecycle: Default::default(),
-        },
-    }
+    TestApp::new(pool).with_api_key("test-api-key").state()
 }
 
 struct RawResponse {
