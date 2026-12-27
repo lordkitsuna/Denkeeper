@@ -506,7 +506,7 @@ pub(crate) async fn delete_series(
     }
     // Its downloads, removed from the client after (D188).
     crate::downloads::cleanup::queue_deleted_downloads(&mut transaction, "series", id).await?;
-    if !library::delete_series_in(&mut transaction, id).await? {
+    if !library::delete_series(&mut *transaction, id).await? {
         return Ok(false);
     }
     crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;

@@ -105,6 +105,17 @@ only for deliberate alignment or generated code, never for taste).
   missing_panics_doc]** and the invariants of any unsafe code. Don't write
   comments that restate the code.
 
+## Database access
+- One statement: take `executor: impl PgExecutor<'_>`, so the caller
+  passes the pool or its transaction (`&mut *transaction`).
+- Several statements: take `connection: &mut PgConnection`; the caller
+  begins the transaction when the work needs one.
+- `pool.begin()` only where the whole unit of work lives: a command
+  handler, a route, a job.
+- No `_in` twins (`delete_movie` beside `delete_movie_in`) in new code:
+  one function, taking the executor or the connection. Existing functions
+  follow the rule when they are next changed.
+
 ## Library-only rules (skip in application code)
 Apply only to a crate published or shared as a library: return iterators
 instead of `Vec`; accept `impl IntoIterator` when only iterating; generics

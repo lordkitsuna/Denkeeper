@@ -1,7 +1,7 @@
 //! [`Series`] rows and their external ids.
 
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 /// API v5 `SeriesStatusType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
@@ -199,20 +199,14 @@ pub async fn missing_tags(pool: &PgPool, ids: &[i32]) -> Result<Vec<i32>, sqlx::
 
 /// Deletes a series and everything under it (episodes, orderings, files'
 /// records, ids, tags) in one statement; `false` if there was none. Files on
-/// disk are untouched.
-pub async fn delete_series(pool: &PgPool, series_id: i32) -> Result<bool, sqlx::Error> {
-    let mut connection = pool.acquire().await?;
-    delete_series_in(&mut connection, series_id).await
-}
-
-/// [`delete_series`] on a connection, so a caller can do it in a
-/// transaction with something else (the notification it queues).
-pub async fn delete_series_in(
-    connection: &mut PgConnection,
+/// disk are untouched. A caller can run it in a transaction with something
+/// else (the notification it queues).
+pub async fn delete_series(
+    executor: impl PgExecutor<'_>,
     series_id: i32,
 ) -> Result<bool, sqlx::Error> {
     let deleted = sqlx::query!("DELETE FROM series WHERE id = $1", series_id)
-        .execute(connection)
+        .execute(executor)
         .await?;
     Ok(deleted.rows_affected() > 0)
 }
