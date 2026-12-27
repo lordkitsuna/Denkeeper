@@ -225,6 +225,21 @@ pub struct SonarrEpisodeFile {
     pub revision_real: i32,
     pub revision_is_repack: bool,
     pub languages: Vec<i32>,
+    /// Where the file came from. Absent from a series staged before it
+    /// was read (D194), as the next two.
+    #[serde(default)]
+    pub original_file_path: Option<String>,
+    /// Sonarr's `ReleaseType` as Denkeeper stores it: `unknown`,
+    /// `singleEpisode`, `multiEpisode`, `seasonPack` or `multiSeasonPack`.
+    #[serde(default = "unknown_release_type")]
+    pub release_type: String,
+    /// Sonarr's `IndexerFlags` bits.
+    #[serde(default)]
+    pub indexer_flags: i32,
+}
+
+fn unknown_release_type() -> String {
+    "unknown".to_owned()
 }
 
 /// An indexer or download client: upstream's provider definition.
@@ -569,6 +584,9 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
             "ReleaseGroup",
             "Quality",
             "Languages",
+            "OriginalFilePath",
+            "ReleaseType",
+            "IndexerFlags",
         ],
     )
     .await?
@@ -762,6 +780,17 @@ fn episode_file(row: &Row) -> SonarrEpisodeFile {
             .and_then(|revision| revision.get("isRepack")?.as_bool())
             .unwrap_or(false),
         languages: ids(&json(row, "Languages")),
+        original_file_path: text(row, "OriginalFilePath").filter(|path| !path.is_empty()),
+        // Upstream's `ReleaseType` enum, stored as its number.
+        release_type: match optional_int(row, "ReleaseType") {
+            Some(1) => "singleEpisode",
+            Some(2) => "multiEpisode",
+            Some(3) => "seasonPack",
+            Some(4) => "multiSeasonPack",
+            _ => "unknown",
+        }
+        .to_owned(),
+        indexer_flags: optional_int(row, "IndexerFlags").unwrap_or(0),
     }
 }
 
@@ -1195,6 +1224,20 @@ mod tests {
         );
         assert_eq!(file.languages, [1]);
         assert_eq!(file.size, 734_003_200);
+        assert_eq!(
+            (
+                file.original_file_path.as_deref(),
+                file.release_type.as_str(),
+                file.indexer_flags,
+                file.date_added.map(|added| added.to_rfc3339()).as_deref(),
+            ),
+            (
+                Some("Kim.Possible.S01E01E02.1080p.WEB-DL-GRP/kp.mkv"),
+                "multiEpisode",
+                9,
+                Some("2023-04-05T06:10:00+00:00")
+            )
+        );
 
         let jackett = &data.indexers[0];
         assert_eq!(jackett.implementation, "Torznab");

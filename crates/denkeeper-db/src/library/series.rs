@@ -169,6 +169,23 @@ pub async fn set_series_choices(
     set_series_tags(connection, series_id, &choices.tags).await
 }
 
+/// Sets when a series was added: an import keeps the other library's
+/// date (D35).
+pub async fn set_series_added(
+    executor: impl sqlx::PgExecutor<'_>,
+    series_id: i32,
+    added: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE series SET added = $2 WHERE id = $1",
+        series_id,
+        added
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 /// Of `ids`, the ones that aren't tags.
 pub async fn missing_tags(pool: &PgPool, ids: &[i32]) -> Result<Vec<i32>, sqlx::Error> {
     sqlx::query_scalar!(

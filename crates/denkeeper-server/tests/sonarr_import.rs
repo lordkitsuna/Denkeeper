@@ -257,16 +257,18 @@ async fn series_come_over_with_monitoring_and_files(pool: PgPool) {
         log.lines
     );
 
-    let (kim, kim_path, kim_profile): (i32, String, String) = sqlx::query_as(
-        "SELECT s.id, s.path, p.name FROM series s JOIN quality_profiles p ON p.id = s.quality_profile_id
+    let (kim, kim_path, kim_profile, kim_added): (i32, String, String, String) = sqlx::query_as(
+        "SELECT s.id, s.path, p.name, to_char(s.added AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+         FROM series s JOIN quality_profiles p ON p.id = s.quality_profile_id
          WHERE s.title = 'Kim Possible'",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
     assert_eq!(
-        (kim_path.as_str(), kim_profile.as_str()),
-        ("/tv/Kim Possible", "HD-1080p")
+        (kim_path.as_str(), kim_profile.as_str(), kim_added.as_str()),
+        ("/tv/Kim Possible", "HD-1080p", "2023-04-05 06:07:08"),
+        "Sonarr's path, profile and added date"
     );
     let tags: Vec<String> = sqlx::query_scalar(
         "SELECT t.label FROM series_tags st JOIN tags t ON t.id = st.tag_id WHERE st.series_id = $1",
@@ -306,6 +308,27 @@ async fn series_come_over_with_monitoring_and_files(pool: PgPool) {
     assert_eq!(files[0].2["revision"]["version"], 2);
     assert_eq!(files[0].2["revision"]["isRepack"], true);
     assert_eq!(files[0].3.as_deref(), Some("GRP"));
+    // And Sonarr's languages, dates, origin, release type and flags.
+    let kept: (serde_json::Value, String, Option<String>, String, i32) = sqlx::query_as(
+        "SELECT languages, to_char(date_added AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),
+                original_file_path, release_type, indexer_flags
+         FROM episode_files WHERE series_id = $1",
+    )
+    .bind(kim)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        (
+            json!([{"id": 1, "name": "English"}]),
+            "2023-04-05 06:10:00".to_owned(),
+            Some("Kim.Possible.S01E01E02.1080p.WEB-DL-GRP/kp.mkv".to_owned()),
+            "multiEpisode".to_owned(),
+            9
+        ),
+        "the file keeps what Sonarr recorded"
+    );
     let with_file: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM episodes WHERE series_id = $1 AND episode_file_id IS NOT NULL",
     )

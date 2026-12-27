@@ -11,7 +11,7 @@
 //! D194); the command line adds them there and then.
 
 use denkeeper_db::library::{
-    self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries, SeriesChoices,
+    self, Coverage, ExternalProvider, ImportedFile, MetadataProvider, NewSeries, SeriesChoices,
     SeriesType,
 };
 use std::collections::HashMap;
@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::lookup_series;
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
+use denkeeper_parser::language::Language;
 use denkeeper_parser::quality::{Quality, QualityModel, Revision};
 use serde_json::Value;
 
@@ -305,6 +306,11 @@ async fn add_series(
     )
     .await
     .map_err(database)?;
+    if let Some(added) = series.added {
+        library::set_series_added(&mut *transaction, series_id, added)
+            .await
+            .map_err(database)?;
+    }
     transaction.commit().await.map_err(database)?;
 
     // Episodes and orderings, as an added series gets them.
@@ -373,22 +379,23 @@ async fn add_series(
                 part: 0,
             })
             .collect();
-        let mut connection = pool.acquire().await.map_err(database)?;
-        match library::insert_episode_file(
-            &mut connection,
-            &NewEpisodeFile {
-                series_id,
-                relative_path: relative_path.clone(),
-                size: file.size,
-                scene_name: file.scene_name.clone(),
-                release_group: file.release_group.clone(),
-                quality: file_quality(file),
-            },
-            &coverage,
-        )
-        .await
-        {
-            Ok(_) => linked += 1,
+        let imported = ImportedFile {
+            series_id,
+            relative_path: relative_path.clone(),
+            size: file.size,
+            scene_name: file.scene_name.clone(),
+            release_group: file.release_group.clone(),
+            original_file_path: file.original_file_path.clone(),
+            release_type: file.release_type.clone(),
+            indexer_flags: file.indexer_flags,
+            // Sonarr doesn't keep a file's indexer.
+            indexer: None,
+            quality: file_quality(file),
+            languages: file_languages(file),
+            coverage,
+        };
+        match store_file(pool, &imported, file.date_added).await {
+            Ok(()) => linked += 1,
             Err(_) => left += 1,
         }
     }
@@ -432,6 +439,33 @@ async fn add_series(
         .map_err(database)?;
     log.done(line);
     Ok(())
+}
+
+/// Stores one of Sonarr's files with its added date, all or nothing.
+async fn store_file(
+    pool: &PgPool,
+    file: &ImportedFile,
+    date_added: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<(), denkeeper_db::sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    // Nothing replaced: the series was added just now.
+    let id = library::replace_episode_files(&mut transaction, &[], file).await?;
+    if let Some(date_added) = date_added {
+        library::set_episode_file_date_added(&mut *transaction, id, date_added).await?;
+    }
+    // The coverage's series check is deferred to here (G2).
+    transaction.commit().await
+}
+
+/// Sonarr's file languages as Denkeeper stores them: `{id, name}` each,
+/// as the API shows them. An id Denkeeper doesn't know is dropped.
+fn file_languages(file: &SonarrEpisodeFile) -> serde_json::Value {
+    let languages: Vec<Language> = file
+        .languages
+        .iter()
+        .filter_map(|id| Language::by_id(*id))
+        .collect();
+    serde_json::to_value(languages).unwrap_or_default()
 }
 
 /// Sonarr's file quality as Denkeeper stores it: the quality model's JSON.

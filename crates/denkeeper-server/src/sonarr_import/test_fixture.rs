@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 const SCHEMA: &str = include_str!("../../tests/fixtures/sonarr-v4-schema.sql");
 
-/// Two series: Kim Possible (TMDB id known, one file holding S01E01-E02)
+/// Two series: Kim Possible (TMDB id known, one file holding S01E01-E02,
+/// English, freeleech and internal, a multi-episode release)
 /// and One Piece (anime, TVDB id only); a tag each, a profile with a
 /// group and a format score, a Torznab indexer and Transmission, Discord and Plex connections, a delay
 /// profile with a delay and one without, and a metadata writer that's off
@@ -29,9 +30,10 @@ VALUES
   '[{"seasonNumber":0,"monitored":false},{"seasonNumber":1,"monitored":true}]', 1, '[2]', '2023-04-05 06:07:08Z', 0, 1, 0, 2045),
  (2, 81797, 0, NULL, 'One Piece', 'one-piece', 'onepiece', 0, '[]', '/tv/One Piece', 1, 0, 24, 2, 0, 1999,
   '[{"seasonNumber":1,"monitored":true}]', 1, '[1]', '2023-04-06 00:00:00Z', 0, 8, 1, 0);
-INSERT INTO EpisodeFiles (Id, SeriesId, Quality, Size, DateAdded, SeasonNumber, SceneName, ReleaseGroup, MediaInfo, RelativePath, Languages)
+INSERT INTO EpisodeFiles (Id, SeriesId, Quality, Size, DateAdded, SeasonNumber, SceneName, ReleaseGroup, MediaInfo, RelativePath, Languages, OriginalFilePath, IndexerFlags, ReleaseType)
 VALUES (1, 1, '{"quality":3,"revision":{"version":2,"real":0,"isRepack":true}}', 734003200, '2023-04-05 06:10:00Z', 1,
-  'Kim.Possible.S01E01E02.1080p.WEB-DL-GRP', 'GRP', '{}', 'Season 01/Kim Possible - S01E01-E02.mkv', '[1]');
+  'Kim.Possible.S01E01E02.1080p.WEB-DL-GRP', 'GRP', '{}', 'Season 01/Kim Possible - S01E01-E02.mkv', '[1]',
+  'Kim.Possible.S01E01E02.1080p.WEB-DL-GRP/kp.mkv', 9, 2);
 INSERT INTO Episodes (Id, SeriesId, SeasonNumber, EpisodeNumber, Title, EpisodeFileId, AbsoluteEpisodeNumber, Monitored, AirDateUtc, AirDate, UnverifiedSceneNumbering, TvdbId, Runtime)
 VALUES
  (1, 1, 1, 1, 'Crush', 1, NULL, 1, '2002-06-07 22:00:00Z', '2002-06-07', 0, 123, 22),

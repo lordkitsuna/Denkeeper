@@ -179,6 +179,23 @@ pub async fn replace_episode_files(
     Ok(id)
 }
 
+/// Sets when a file was added: an import keeps the other library's date
+/// (D35).
+pub async fn set_episode_file_date_added(
+    executor: impl sqlx::PgExecutor<'_>,
+    file_id: i32,
+    date_added: chrono::DateTime<chrono::Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE episode_files SET date_added = $2 WHERE id = $1",
+        file_id,
+        date_added
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 /// A stored file with the episodes it holds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredFile {

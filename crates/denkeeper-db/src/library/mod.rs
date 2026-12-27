@@ -30,8 +30,8 @@ pub use episode::{
 pub use episode_file::{
     Coverage, EpisodeFileEdit, EpisodeFileRow, FileQuality, ImportedFile, NewEpisodeFile,
     StoredFile, delete_episode_files, episode_file_qualities, episode_file_rows,
-    insert_episode_file, replace_episode_files, series_files, set_episode_file_path,
-    update_episode_file,
+    insert_episode_file, replace_episode_files, series_files, set_episode_file_date_added,
+    set_episode_file_path, update_episode_file,
 };
 pub use extra_file::{
     ExtraFile, NewExtraFile, delete_extra_files, episode_files_extras, move_extra_file,
@@ -72,8 +72,8 @@ pub use series::{
     delete_series_in, external_ids, finish_series_move, get_series, insert_series, missing_tags,
     series_by_external_id, series_external_id, series_id_by_slug, series_ids_by_provider,
     series_names, series_path_for_move, series_quality_profiles, series_refresh_facts,
-    set_series_choices, set_series_external_id, set_series_pending_path, set_series_tags,
-    update_series, update_series_metadata,
+    set_series_added, set_series_choices, set_series_external_id, set_series_pending_path,
+    set_series_tags, update_series, update_series_metadata,
 };
 pub use series_version::{
     EpisodeVersionFile, RecordedSeriesDownload, SaveSeriesVersionError, SeriesVersionDeletion,
