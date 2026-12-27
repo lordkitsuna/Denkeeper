@@ -44,6 +44,8 @@ only for deliberate alignment or generated code, never for taste).
 - `if let` / `match` instead of checking then unwrapping. **[lint]**
 - `assert!` carries a message explaining the expectation, with values.
   **[lint: missing_assert_message]**
+  The lint skips test code, so there it is a review rule; `assert_eq!`
+  and `assert_ne!` may go without one, as they print both values.
 - Never reach into a poisoned mutex. Don't call `panic::catch_unwind`.
   **[lint: disallowed-methods]**
 
