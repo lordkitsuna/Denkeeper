@@ -253,7 +253,10 @@ async fn an_artist_refreshes_its_albums_releases_and_tracks(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert!(synced.is_some());
+    assert!(
+        synced.is_some(),
+        "a refresh records when the artist was synced"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -266,7 +269,10 @@ async fn a_failed_fetch_writes_nothing(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("/release"), "{error}");
-    assert!(albums(&pool).await.is_empty());
+    assert!(
+        albums(&pool).await.is_empty(),
+        "a failed fetch stores no album"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

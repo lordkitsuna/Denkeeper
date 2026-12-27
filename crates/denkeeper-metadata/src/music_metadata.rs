@@ -868,7 +868,10 @@ mod tests {
         assert_eq!(mapped.countries, ["GB"]);
         assert_eq!(mapped.labels, ["Made Up"]);
         assert_eq!(mapped.release_date, NaiveDate::from_ymd_opt(2001, 5, 1));
-        assert!(map_release(&release(json!({"id": "r2", "media": []})), "a1").is_none());
+        assert!(
+            map_release(&release(json!({"id": "r2", "media": []})), "a1").is_none(),
+            "a release without audio media is left out"
+        );
     }
 
     #[test]
@@ -922,9 +925,18 @@ mod tests {
             secondary_types: vec!["Studio".to_owned()],
             release_statuses: vec!["Official".to_owned()],
         };
-        assert!(filter.wants_types("Album", &[]));
-        assert!(!filter.wants_types("Album", &["Live".to_owned()]));
-        assert!(!filter.wants_types("Single", &[]));
+        assert!(
+            filter.wants_types("Album", &[]),
+            "a studio album without secondary types passes the filter"
+        );
+        assert!(
+            !filter.wants_types("Album", &["Live".to_owned()]),
+            "a secondary type the profile lacks fails the filter"
+        );
+        assert!(
+            !filter.wants_types("Single", &[]),
+            "a primary type the profile lacks fails the filter"
+        );
         let live = AlbumFilter {
             secondary_types: vec!["Live".to_owned()],
             ..filter
@@ -933,7 +945,10 @@ mod tests {
             !live.wants_types("Album", &[]),
             "no secondary type needs Studio"
         );
-        assert!(live.wants_types("Album", &["Live".to_owned(), "Remix".to_owned()]));
+        assert!(
+            live.wants_types("Album", &["Live".to_owned(), "Remix".to_owned()]),
+            "one wanted secondary type is enough"
+        );
     }
 
     #[test]

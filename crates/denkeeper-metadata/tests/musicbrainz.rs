@@ -164,12 +164,16 @@ async fn searching_takes_text_or_an_id() {
     let unknown = search_artists(&client, "mbid:99999999-2222-3333-4444-555555555555")
         .await
         .unwrap();
-    assert!(unknown.is_empty());
+    assert!(
+        unknown.is_empty(),
+        "an unknown MusicBrainz id finds no artist: {unknown:?}"
+    );
     assert!(
         search_artists(&client, "lidarr:nope")
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "a malformed lidarr: id finds nothing"
     );
 }
 
@@ -216,12 +220,14 @@ async fn series_and_album_searches_for_the_music_lists() {
         search_albums_by(&client, "First", None)
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "an album search without an artist finds nothing"
     );
     assert!(
         series_albums(&client, "11111111-0000-0000-0000-000000000000")
             .await
-            .is_err()
+            .is_err(),
+        "a series MusicBrainz lacks is an error"
     );
 }
 
@@ -258,7 +264,10 @@ async fn a_links_kind_says_what_it_names() {
     )
     .await
     .unwrap();
-    assert!(albums.is_empty());
+    assert!(
+        albums.is_empty(),
+        "an artist's link names no album: {albums:?}"
+    );
     assert_eq!(fake.seen().len(), asked, "no request for an artist's link");
 }
 

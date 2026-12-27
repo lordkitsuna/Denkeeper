@@ -521,16 +521,33 @@ mod tests {
             stored(None),
             stored(day(2015, 6, 1)),
         ];
-        assert!(should_monitor_new_album(None, &existing, "all"));
-        assert!(!should_monitor_new_album(
-            day(2030, 1, 1),
-            &existing,
-            "none"
-        ));
-        assert!(should_monitor_new_album(day(2015, 6, 1), &existing, "new"));
-        assert!(!should_monitor_new_album(day(2012, 1, 1), &existing, "new"));
-        assert!(!should_monitor_new_album(None, &existing, "new"));
-        assert!(should_monitor_new_album(None, &[stored(None)], "new"));
-        assert!(should_monitor_new_album(day(1990, 1, 1), &[], "new"));
+        assert!(
+            should_monitor_new_album(None, &existing, "all"),
+            "all monitors an album without a date"
+        );
+        assert!(
+            !should_monitor_new_album(day(2030, 1, 1), &existing, "none"),
+            "none monitors no album, even a future one"
+        );
+        assert!(
+            should_monitor_new_album(day(2015, 6, 1), &existing, "new"),
+            "new monitors an album released on the latest one's day"
+        );
+        assert!(
+            !should_monitor_new_album(day(2012, 1, 1), &existing, "new"),
+            "new skips an album older than the latest one"
+        );
+        assert!(
+            !should_monitor_new_album(None, &existing, "new"),
+            "new skips an undated album when others have dates"
+        );
+        assert!(
+            should_monitor_new_album(None, &[stored(None)], "new"),
+            "new monitors an undated album when none has a date"
+        );
+        assert!(
+            should_monitor_new_album(day(1990, 1, 1), &[], "new"),
+            "new monitors any album of an artist without albums"
+        );
     }
 }

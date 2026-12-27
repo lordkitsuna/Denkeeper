@@ -164,7 +164,10 @@ async fn first_refresh_builds_episodes_orderings_and_ids(pool: PgPool) {
     let stored = library::get_series(&pool, series).await.unwrap().unwrap();
     assert_eq!(stored.title, "Possible Agents", "title comes from TMDB");
     assert_eq!(stored.status, SeriesStatus::Ended);
-    assert!(stored.last_refreshed.is_some());
+    assert!(
+        stored.last_refreshed.is_some(),
+        "a refresh records when it ran"
+    );
     assert_eq!(
         library::series_external_id(&pool, series, ExternalProvider::Tvdb)
             .await
@@ -365,7 +368,8 @@ async fn a_failed_fetch_changes_nothing(pool: PgPool) {
         library::displayed_episodes(&pool, series)
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "a failed first fetch stores no episode"
     );
     assert_eq!(
         library::get_series(&pool, series)
@@ -458,7 +462,10 @@ async fn a_refresh_monitors_new_seasons_and_episodes_as_the_series_says(pool: Pg
         "new items: all, but not the specials"
     );
     let special = ours(&pool, series, 1000).await;
-    assert!(!monitored(&pool, series).await.contains(&special));
+    assert!(
+        !monitored(&pool, series).await.contains(&special),
+        "a new special is not monitored"
+    );
 
     // The user unmonitors season 1 and new items.
     let mut connection = pool.acquire().await.unwrap();
@@ -559,7 +566,10 @@ async fn first_refresh_applies_the_add_choices(pool: PgPool) {
         applied.search_for_missing_episodes,
         "recorded for the search step"
     );
-    assert!(!library::has_pending_add(&pool, series).await.unwrap());
+    assert!(
+        !library::has_pending_add(&pool, series).await.unwrap(),
+        "the add choices are cleared once applied"
+    );
 
     // DVD season 1 is 1102, 1101, 1103; aired 1x04 sits in DVD season 2.
     let mut wanted = vec![
@@ -589,7 +599,10 @@ async fn first_refresh_applies_the_add_choices(pool: PgPool) {
 
     // Later refreshes leave monitoring alone.
     let again = refresh_series(&pool, &client(&fake), series).await.unwrap();
-    assert!(again.applied_add.is_none());
+    assert!(
+        again.applied_add.is_none(),
+        "later refreshes apply no add choices"
+    );
     assert_eq!(monitored(&pool, series).await, wanted);
 }
 
@@ -610,12 +623,21 @@ async fn a_failed_first_refresh_keeps_the_add_choices(pool: PgPool) {
     .unwrap();
     drop(connection);
 
-    assert!(refresh_series(&pool, &client(&fake), series).await.is_err());
-    assert!(library::has_pending_add(&pool, series).await.unwrap());
+    assert!(
+        refresh_series(&pool, &client(&fake), series).await.is_err(),
+        "the first refresh fails without season 2"
+    );
+    assert!(
+        library::has_pending_add(&pool, series).await.unwrap(),
+        "a failed first refresh keeps the add choices"
+    );
 
     serve_first_version(&fake);
     let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
-    assert!(report.applied_add.is_some());
+    assert!(
+        report.applied_add.is_some(),
+        "the next good refresh applies the kept choices"
+    );
     assert!(monitored(&pool, series).await.is_empty(), "monitor none");
 }
 
@@ -773,7 +795,7 @@ async fn xem_mappings_become_the_scene_ordering(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert!(flag);
+    assert!(flag, "XEM mappings turn scene numbering on");
     // Matching reads releases in the scene ordering too: its seasons exist.
     let seasons: Vec<i32> = sqlx::query_scalar(
         "SELECT s.season_number FROM ordering_seasons s JOIN orderings o ON o.id = s.ordering_id

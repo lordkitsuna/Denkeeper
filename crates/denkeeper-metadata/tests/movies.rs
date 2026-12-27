@@ -132,7 +132,10 @@ async fn movies_are_looked_up_added_and_refreshed(pool: PgPool) {
     assert_eq!(refreshed.title, "Possible Heist: Redux");
     assert_eq!(refreshed.sort_title, "possible heist redux");
     assert_eq!(refreshed.path, "/movies/Possible Heist (2021)");
-    assert!(refreshed.last_refreshed.is_some());
+    assert!(
+        refreshed.last_refreshed.is_some(),
+        "a refresh records when it ran"
+    );
     assert_eq!(refreshed.youtube_trailer_id.as_deref(), Some("trailer1"));
     // Radarr's CleanMovieTitle, and the translations with Radarr's
     // language ids: Portuguese (Brazil) by country, German by language
@@ -176,12 +179,14 @@ async fn movies_are_looked_up_added_and_refreshed(pool: PgPool) {
     assert!(
         !movies::set_title_choice(&pool, id, Some("Not Its Title"))
             .await
-            .unwrap()
+            .unwrap(),
+        "a title the movie lacks is refused"
     );
     assert!(
         movies::set_title_choice(&pool, id, Some("Der letzte Coup"))
             .await
-            .unwrap()
+            .unwrap(),
+        "one of the movie's translations can be chosen"
     );
     let choices = movies::title_choices(&pool, id).await.unwrap().unwrap();
     assert_eq!(choices.tmdb_title, "Possible Heist: Redux");
@@ -200,7 +205,10 @@ async fn movies_are_looked_up_added_and_refreshed(pool: PgPool) {
     );
     let choices = movies::title_choices(&pool, id).await.unwrap().unwrap();
     assert_eq!(choices.tmdb_title, "Possible Heist: Reloaded");
-    assert!(movies::set_title_choice(&pool, id, None).await.unwrap());
+    assert!(
+        movies::set_title_choice(&pool, id, None).await.unwrap(),
+        "the chosen title can be cleared"
+    );
     let back = movies::movie(&pool, id).await.unwrap().unwrap();
     assert_eq!(back.title, "Possible Heist: Reloaded");
 
@@ -209,16 +217,26 @@ async fn movies_are_looked_up_added_and_refreshed(pool: PgPool) {
     refresh_movie(&pool, &tmdb, id, "US").await.unwrap();
     let gone = movies::movie(&pool, id).await.unwrap().unwrap();
     assert_eq!(gone.status, "deleted");
-    assert!(matches!(
-        refresh_movie(&pool, &tmdb, id + 1, "US").await,
-        Err(MovieRefreshError::MissingMovie(_))
-    ));
-    assert!(movies::delete_movie(&pool, id).await.unwrap());
-    assert!(movies::translations(&pool, &[id]).await.unwrap().is_empty());
+    assert!(
+        matches!(
+            refresh_movie(&pool, &tmdb, id + 1, "US").await,
+            Err(MovieRefreshError::MissingMovie(_))
+        ),
+        "refreshing a movie that is not stored fails"
+    );
+    assert!(
+        movies::delete_movie(&pool, id).await.unwrap(),
+        "a stored movie is deleted"
+    );
+    assert!(
+        movies::translations(&pool, &[id]).await.unwrap().is_empty(),
+        "deleting a movie removes its translations"
+    );
     assert!(
         movies::alternative_titles(&pool, &[id])
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "deleting a movie removes its alternative titles"
     );
 }

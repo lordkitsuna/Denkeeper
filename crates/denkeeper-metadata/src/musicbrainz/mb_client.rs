@@ -421,9 +421,15 @@ mod tests {
 
     #[test]
     fn the_user_agent_names_the_application_and_its_address() {
-        assert!(USER_AGENT.starts_with("Denkeeper/"));
+        assert!(
+            USER_AGENT.starts_with("Denkeeper/"),
+            "the user agent starts with the application's name: {USER_AGENT}"
+        );
         assert!(USER_AGENT.contains(" ( https://"), "{USER_AGENT}");
-        assert!(USER_AGENT.ends_with(" )"));
+        assert!(
+            USER_AGENT.ends_with(" )"),
+            "the user agent closes its address: {USER_AGENT}"
+        );
     }
 
     /// A mirror is unpaced; MusicBrainz itself never is (D191).
@@ -464,11 +470,23 @@ mod tests {
     #[test]
     fn a_mirrors_not_found_is_musicbrainzs_own() {
         let own = r#"{"error": "Not Found", "help": "For usage, please see the docs"}"#;
-        assert!(is_musicbrainz_not_found(own));
+        assert!(
+            is_musicbrainz_not_found(own),
+            "MusicBrainz's own JSON error is a not found"
+        );
         let page = "<html><body>404 Not Found</body></html>";
-        assert!(!is_musicbrainz_not_found(page));
-        assert!(!is_musicbrainz_not_found(""));
-        assert!(!is_musicbrainz_not_found(r#"{"error": "slow down"}"#));
+        assert!(
+            !is_musicbrainz_not_found(page),
+            "a mirror's HTML 404 page is not MusicBrainz's not found"
+        );
+        assert!(
+            !is_musicbrainz_not_found(""),
+            "an empty body is not MusicBrainz's not found"
+        );
+        assert!(
+            !is_musicbrainz_not_found(r#"{"error": "slow down"}"#),
+            "another JSON error is not a not found"
+        );
         let service = |url: &str| {
             MusicBrainzClient::with_base_url(url.to_owned(), Duration::ZERO)
                 .unwrap()

@@ -160,9 +160,15 @@ mod tests {
 
     #[test]
     fn ids_with_wide_characters_dont_panic() {
-        assert!(!is_imdb_id("té"));
-        assert!(!is_imdb_id("éé1"));
-        assert!(is_imdb_id("TT0903747"));
+        assert!(
+            !is_imdb_id("té"),
+            "a short id with a wide character is no IMDb id"
+        );
+        assert!(
+            !is_imdb_id("éé1"),
+            "wide characters in place of tt are no IMDb id"
+        );
+        assert!(is_imdb_id("TT0903747"), "an IMDb id's prefix ignores case");
     }
 
     #[test]

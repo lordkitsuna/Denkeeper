@@ -113,9 +113,15 @@ async fn too_many_requests_is_retried_and_other_errors_are_refusals() {
         matches!(&error, AcoustIdError::Service { code: 4, .. }),
         "{error}"
     );
-    assert!(!error.to_string().contains("user-key"));
+    assert!(
+        !error.to_string().contains("user-key"),
+        "the error hides the user's key: {error}"
+    );
 
     let (client, fake) = start(vec![json!({})]).await;
-    assert!(client.lookup(&[], 0.5).await.unwrap().is_empty());
+    assert!(
+        client.lookup(&[], 0.5).await.unwrap().is_empty(),
+        "no fingerprints give no matches without a request"
+    );
     assert!(fake.lock().unwrap().bodies.is_empty(), "nothing to look up");
 }

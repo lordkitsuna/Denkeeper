@@ -288,6 +288,9 @@ mod tests {
             "client=k%26y&format=json&meta=recordingids&batch=1\
              &duration.0=242&fingerprint.0=AQAA-x_y&duration.1=12&fingerprint.1=AQAB"
         );
-        assert!(!format!("{client:?}").contains("k&y"));
+        assert!(
+            !format!("{client:?}").contains("k&y"),
+            "the client's debug output hides the user's key"
+        );
     }
 }

@@ -266,7 +266,10 @@ mod tests {
 
     #[test]
     fn nothing_mapped_is_no_ordering() {
-        assert!(scene_entries(&official(&[(1, 3)]), &[]).is_empty());
+        assert!(
+            scene_entries(&official(&[(1, 3)]), &[]).is_empty(),
+            "no XEM mapping gives no scene ordering"
+        );
     }
 
     #[test]
