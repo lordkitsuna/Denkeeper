@@ -16,7 +16,9 @@ use denkeeper_profiles::Library;
 use crate::downloads::monitor::{
     PollError, client_view, mark_imported, record_folders, remove_imported,
 };
-use crate::downloads::tracked_state::{Known, MovieTrack, evaluate_movie};
+use crate::downloads::tracked_state::{
+    HistoryEvent, Known, MovieTrack, evaluate_movie, history_state,
+};
 use crate::search::grab::connect;
 
 /// Polls one movie client. `identities` is loaded once per command, on the
@@ -44,6 +46,25 @@ pub(crate) async fn poll_movie_client(
             .into_iter()
             .filter_map(|grab| Some((grab.download_id.clone()?, grab)))
             .collect();
+    // What became of those that lost their rows since their grab
+    // (Radarr's `GetStateFromHistory`).
+    let lost: Vec<String> = items
+        .iter()
+        .filter(|item| {
+            grabs.contains_key(&item.download_id)
+                && existing
+                    .get(item.download_id.as_str())
+                    .is_none_or(|row| row.added.is_none())
+        })
+        .map(|item| item.download_id.clone())
+        .collect();
+    let mut all_outcomes: std::collections::HashMap<String, Vec<movies::MovieHistoryRow>> =
+        std::collections::HashMap::new();
+    for event in movies::movie_outcomes_of_downloads(pool, &lost).await? {
+        if let Some(download_id) = event.download_id.clone() {
+            all_outcomes.entry(download_id).or_default().push(event);
+        }
+    }
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
         let known = existing.get(item.download_id.as_str()).copied();
@@ -88,6 +109,15 @@ pub(crate) async fn poll_movie_client(
             Some(grab) => Some(grabbed_from(pool, grab).await?),
             None => None,
         };
+        // Only a row starting over takes the history's state.
+        let finished = match grab.as_ref().filter(|_| from_grab) {
+            Some(grab) if known.is_none_or(|row| row.state == "downloading") => {
+                let outcomes = all_outcomes.remove(&item.download_id).unwrap_or_default();
+                let events: Vec<HistoryEvent<'_>> = outcomes.iter().map(movie_event).collect();
+                history_state(Library::Movies, &movie_event(grab), &[], &events)
+            }
+            _ => None,
+        };
         let matched = rematch.then(|| MatchUpdate {
             title: item.title.clone(),
             series_id: None,
@@ -111,7 +141,7 @@ pub(crate) async fn poll_movie_client(
             grabbed: known.is_some_and(|row| row.added.is_some()) || grab.is_some(),
         };
         let view: ClientView = client_view(item);
-        let update = match evaluate_movie(state, item, track) {
+        let update = match finished.or_else(|| evaluate_movie(state, item, track)) {
             Some(evaluation) => TrackedUpdate {
                 view,
                 state: evaluation.state.to_owned(),
@@ -158,6 +188,17 @@ pub(crate) async fn poll_movie_client(
     }
     record_folders(pool, client.id, &connection).await?;
     Ok(())
+}
+
+/// A history row as [`history_state`] reads it.
+fn movie_event(row: &movies::MovieHistoryRow) -> HistoryEvent<'_> {
+    HistoryEvent {
+        event_type: &row.event_type,
+        date: row.date,
+        id: row.id,
+        episode_id: None,
+        data: &row.data,
+    }
 }
 
 /// What the grab wrote on its tracked download, read back from its

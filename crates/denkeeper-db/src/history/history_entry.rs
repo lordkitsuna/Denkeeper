@@ -868,3 +868,31 @@ pub async fn grabbed_history_of_downloads(
     .fetch_all(pool)
     .await
 }
+
+/// The rows that say what became of each of `download_ids` after a grab
+/// (upstream's download history: imported from it, failed, ignored), any
+/// order: the state a download whose tracked row was lost comes back in
+/// (D181's poll reads them at once).
+pub async fn download_outcomes_of_downloads(
+    pool: &PgPool,
+    download_ids: &[String],
+) -> Result<Vec<HistoryEntry>, sqlx::Error> {
+    if download_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as!(
+        HistoryEntry,
+        r#"
+        SELECT id, series_id, episode_id, source_title,
+               history_quality_json(quality_id, revision_version, revision_real,
+                                    revision_is_repack) AS "quality!",
+               languages, date, event_type::text AS "event_type!", download_id, data
+        FROM history
+        WHERE download_id = ANY($1)
+          AND event_type IN ('downloadFolderImported', 'downloadFailed', 'downloadIgnored')
+        "#,
+        download_ids
+    )
+    .fetch_all(pool)
+    .await
+}

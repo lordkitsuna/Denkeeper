@@ -19,7 +19,7 @@ use denkeeper_profiles::Library;
 
 use crate::client_cache;
 use crate::downloads::release_match::{ReleaseMatch, SeriesFound, match_release};
-use crate::downloads::tracked_state::{Known, evaluate};
+use crate::downloads::tracked_state::{HistoryEvent, Known, evaluate, history_state};
 
 /// Polls every enabled client. A client that can't be reached keeps its
 /// rows (upstream: "TODO: Stop tracking items for the offline client") and
@@ -174,15 +174,37 @@ async fn poll_client(
             all_grabs.entry(download_id).or_default().push(grab);
         }
     }
+    // And what became of those since: one imported, failed or ignored
+    // comes back so (upstream's `GetStateFromHistory`).
+    let regrabbed: Vec<String> = all_grabs.keys().cloned().collect();
+    let mut all_outcomes: HashMap<String, Vec<HistoryEntry>> = HashMap::new();
+    for event in history::download_outcomes_of_downloads(pool, &regrabbed).await? {
+        if let Some(download_id) = event.download_id.clone() {
+            all_outcomes.entry(download_id).or_default().push(event);
+        }
+    }
 
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
         let known = existing.get(item.download_id.as_str()).copied();
-        let grab = match all_grabs.remove(&item.download_id) {
-            Some(rows) => series_grab(pool, &rows).await?,
-            None => None,
-        };
+        let grab_rows = all_grabs.remove(&item.download_id).unwrap_or_default();
+        let grab = series_grab(pool, &grab_rows).await?;
         let from_grab = grab.is_some();
+        // Only a row starting over takes the history's state; one the
+        // user or an import moved on keeps its own.
+        let finished = match (&grab, grab_rows.first()) {
+            (Some(grab), Some(newest)) if known.is_none_or(|row| row.state == "downloading") => {
+                let outcomes = all_outcomes.remove(&item.download_id).unwrap_or_default();
+                let events: Vec<HistoryEvent<'_>> = outcomes.iter().map(series_event).collect();
+                history_state(
+                    Library::Series,
+                    &series_event(newest),
+                    &grab.episode_ids,
+                    &events,
+                )
+            }
+            _ => None,
+        };
         let stored = known.filter(|row| !from_grab && !needs_match(row, &item.title));
         let (matched, new_match) = match stored {
             Some(row) => (stored_match(row), None),
@@ -215,7 +237,7 @@ async fn poll_client(
             state: known.map_or("downloading", |row| row.state.as_str()),
             grabbed: known.is_some_and(|row| row.added.is_some()) || from_grab,
         };
-        let update = match evaluate(state, item, &matched) {
+        let update = match finished.or_else(|| evaluate(state, item, &matched)) {
             Some(evaluation) => TrackedUpdate {
                 view: client_view(item),
                 state: evaluation.state.to_owned(),
@@ -451,6 +473,17 @@ async fn series_grab(
             version,
         },
     }))
+}
+
+/// A history row as [`history_state`] reads it.
+fn series_event(row: &HistoryEntry) -> HistoryEvent<'_> {
+    HistoryEvent {
+        event_type: &row.event_type,
+        date: row.date,
+        id: row.id,
+        episode_id: Some(row.episode_id),
+        data: &row.data,
+    }
 }
 
 /// The stored match, as the state rules read it.

@@ -3,9 +3,13 @@
 //! `CompletedDownloadService.Check`, before any import (that is step 7d);
 //! Radarr's for movie downloads (D138).
 
+use chrono::DateTime;
+use chrono::Utc;
 use denkeeper_db::downloads::StatusMessage;
 use denkeeper_download::DownloadClientItem;
 use denkeeper_download::DownloadItemStatus;
+use denkeeper_profiles::Library;
+use serde_json::Value;
 
 use crate::downloads::release_match::ReleaseMatch;
 use crate::downloads::release_match::SeriesFound;
@@ -254,9 +258,185 @@ pub fn evaluate_music(
     })
 }
 
+/// A history row as [`history_state`] reads it.
+#[derive(Debug, Clone, Copy)]
+pub struct HistoryEvent<'a> {
+    pub event_type: &'a str,
+    pub date: DateTime<Utc>,
+    pub id: i32,
+    /// The episode the row is for (the shows' rows).
+    pub episode_id: Option<i32>,
+    pub data: &'a Value,
+}
+
+/// The state a download whose tracked row was lost (its client deleted
+/// and added again) comes back in, from its history, as upstream's
+/// `TrackDownload` sets it (`GetStateFromHistory` over the latest download
+/// event): failed, ignored or imported after its newest grab `grab`;
+/// `None` keeps it downloading. `events` are the download's rows of the
+/// library's outcome events, in any order. The shows' import counts only
+/// once every episode in `grabbed` was imported from the download after
+/// the grab, as upstream writes the download's `DownloadImported` only
+/// then; Lidarr's incomplete album import comes back as `importFailed`
+/// with its messages.
+#[must_use]
+pub fn history_state(
+    library: Library,
+    grab: &HistoryEvent<'_>,
+    grabbed: &[i32],
+    events: &[HistoryEvent<'_>],
+) -> Option<Evaluation> {
+    let after: Vec<&HistoryEvent<'_>> = events
+        .iter()
+        .filter(|event| (event.date, event.id) > (grab.date, grab.id))
+        .collect();
+    let latest = after.iter().max_by_key(|event| (event.date, event.id))?;
+    let state = match (library, latest.event_type) {
+        (_, "downloadFailed") => "failed",
+        (_, "downloadIgnored") => "ignored",
+        (Library::Series, "downloadFolderImported") => {
+            let all_imported = grabbed.iter().all(|episode| {
+                after.iter().any(|event| {
+                    event.event_type == "downloadFolderImported"
+                        && event.episode_id == Some(*episode)
+                })
+            });
+            if !all_imported {
+                return None;
+            }
+            "imported"
+        }
+        (Library::Movies, "downloadFolderImported") | (Library::Music, "downloadImported") => {
+            "imported"
+        }
+        (Library::Music, "albumImportIncomplete") => {
+            let messages: Vec<StatusMessage> = latest.data["statusMessages"]
+                .as_str()
+                .and_then(|stored| serde_json::from_str(stored).ok())
+                .unwrap_or_default();
+            return Some(Evaluation {
+                state: "importFailed",
+                status: "warning",
+                messages,
+            });
+        }
+        _ => return None,
+    };
+    Some(Evaluation {
+        state,
+        status: "ok",
+        messages: Vec::new(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn event<'a>(
+        event_type: &'a str,
+        id: i32,
+        episode_id: i32,
+        data: &'a Value,
+    ) -> HistoryEvent<'a> {
+        HistoryEvent {
+            event_type,
+            date: DateTime::from_timestamp(1_700_000_000 + i64::from(id), 0).expect("a date"),
+            id,
+            episode_id: Some(episode_id),
+            data,
+        }
+    }
+
+    #[test]
+    fn a_lost_download_comes_back_as_its_history_left_it() {
+        let empty = Value::Null;
+        let grab = event("grabbed", 10, 1, &empty);
+        let state = |library, events: &[HistoryEvent<'_>]| {
+            history_state(library, &grab, &[1, 2], events).map(|evaluation| evaluation.state)
+        };
+        assert_eq!(state(Library::Series, &[]), None, "nothing after the grab");
+        let imported = [
+            event("downloadFolderImported", 11, 1, &empty),
+            event("downloadFolderImported", 12, 2, &empty),
+        ];
+        assert_eq!(
+            state(Library::Series, &imported),
+            Some("imported"),
+            "every episode imported"
+        );
+        assert_eq!(
+            state(Library::Series, &imported[..1]),
+            None,
+            "one of two episodes imported: still to import"
+        );
+        let before = [
+            event("downloadFolderImported", 8, 1, &empty),
+            event("downloadFolderImported", 9, 2, &empty),
+        ];
+        assert_eq!(
+            state(Library::Series, &before),
+            None,
+            "imported before a newer grab: imported again"
+        );
+        let failed = [
+            event("downloadFolderImported", 11, 1, &empty),
+            event("downloadFailed", 13, 1, &empty),
+        ];
+        assert_eq!(
+            state(Library::Series, &failed),
+            Some("failed"),
+            "the latest"
+        );
+        let ignored = [event("downloadIgnored", 11, 1, &empty)];
+        assert_eq!(state(Library::Movies, &ignored), Some("ignored"), "ignored");
+        let movie = [event("downloadFolderImported", 11, 0, &empty)];
+        assert_eq!(
+            state(Library::Movies, &movie),
+            Some("imported"),
+            "the movie imported"
+        );
+        let album = [event("downloadImported", 11, 0, &empty)];
+        assert_eq!(
+            state(Library::Music, &album),
+            Some("imported"),
+            "Lidarr's DownloadImported"
+        );
+        assert_eq!(
+            state(Library::Music, &movie),
+            None,
+            "not one of the music's events"
+        );
+    }
+
+    #[test]
+    fn an_incomplete_album_import_comes_back_with_its_messages() {
+        let data = serde_json::json!({
+            "statusMessages": r#"[{"title":"01.flac","messages":["Not an upgrade"]}]"#
+        });
+        let empty = Value::Null;
+        let grab = event("grabbed", 10, 0, &empty);
+        let evaluation = history_state(
+            Library::Music,
+            &grab,
+            &[],
+            &[event("albumImportIncomplete", 11, 0, &data)],
+        )
+        .expect("a state");
+        assert_eq!(
+            (evaluation.state, evaluation.status),
+            ("importFailed", "warning"),
+            "{evaluation:?}"
+        );
+        assert_eq!(
+            evaluation.messages,
+            [StatusMessage {
+                title: "01.flac".to_owned(),
+                messages: vec!["Not an upgrade".to_owned()],
+            }],
+            "the stored messages"
+        );
+    }
 
     fn item(status: DownloadItemStatus, category: Option<&str>) -> DownloadClientItem {
         DownloadClientItem {

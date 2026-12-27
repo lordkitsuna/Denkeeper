@@ -275,6 +275,32 @@ pub async fn movie_grabs_of_downloads(
     .await
 }
 
+/// The rows that say what became of each of `download_ids` after a grab
+/// (Radarr's download history: imported from it, failed, ignored), any
+/// order: the state a download whose tracked row was lost comes back in.
+pub async fn movie_outcomes_of_downloads(
+    pool: &PgPool,
+    download_ids: &[String],
+) -> Result<Vec<MovieHistoryRow>, sqlx::Error> {
+    if download_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as!(
+        MovieHistoryRow,
+        r#"
+        SELECT id, movie_id, event_type::text AS "event_type!", date, quality_id,
+               revision_version, revision_real, revision_is_repack, source_title, download_id,
+               languages, data
+        FROM movie_history
+        WHERE download_id = ANY($1)
+          AND event_type IN ('downloadFolderImported', 'downloadFailed', 'downloadIgnored')
+        "#,
+        download_ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// One history row by id.
 pub async fn movie_history_entry(
     pool: &PgPool,

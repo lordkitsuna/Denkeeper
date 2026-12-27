@@ -328,6 +328,37 @@ pub async fn music_latest_grabs(
     .await
 }
 
+/// The rows that say what became of each of `download_ids` after a grab
+/// (Lidarr's download history: imported, imported in part, failed,
+/// ignored), any order: the state a download whose tracked row was lost
+/// comes back in.
+///
+/// # Errors
+/// The database's.
+pub async fn music_outcomes_of_downloads(
+    pool: &PgPool,
+    download_ids: &[String],
+) -> Result<Vec<MusicHistoryRow>, sqlx::Error> {
+    if download_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as!(
+        MusicHistoryRow,
+        r#"
+        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+               quality_id, revision_version, revision_real, revision_is_repack, source_title,
+               download_id, data
+        FROM music_history
+        WHERE download_id = ANY($1)
+          AND event_type IN ('downloadImported', 'albumImportIncomplete', 'downloadFailed',
+                             'downloadIgnored')
+        "#,
+        download_ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// A download's history, newest first (Lidarr's `FindByDownloadId`).
 ///
 /// # Errors

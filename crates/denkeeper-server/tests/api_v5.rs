@@ -5256,6 +5256,69 @@ async fn a_client_added_again_takes_its_downloads_grabs_from_history(pool: PgPoo
     assert_eq!(linked, [format!("{:040x}", 22)], "the version's only");
 }
 
+/// A download that lost its row comes back as its history left it
+/// (upstream's `GetStateFromHistory`): imported, it isn't imported again.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_client_added_again_leaves_an_imported_download_imported(pool: PgPool) {
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 7)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    transmission.with(|state| {
+        state.torrents = vec![torrent(&format!("{:040x}", 7), name, "tv-sonarr", 0)];
+    });
+    // Imported from the download: its history says so.
+    let imported = sqlx::query(
+        "INSERT INTO history (series_id, episode_id, event_type, quality_id, source_title,
+                              download_id)
+         SELECT series_id, episode_id, 'downloadFolderImported'::history_event_type,
+                quality_id, source_title, download_id
+         FROM history WHERE event_type = 'grabbed'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(imported.rows_affected(), 1, "one episode imported");
+
+    // The client deleted and added again: its rows went with it.
+    let clients = send(&app, "GET", "/api/v5/downloadclient", None).await;
+    let client = clients.body[0]["id"].as_i64().unwrap();
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/downloadclient/{client}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(transmission.port, "")),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+
+    let states: Vec<String> = sqlx::query_scalar("SELECT state FROM tracked_downloads")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(states, ["imported"], "back as its history left it");
+    let imports: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM history WHERE event_type = 'downloadFolderImported'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(imports, 1, "not imported again");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn stalled_downloads_are_failed_once_the_setting_allows(pool: PgPool) {
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
