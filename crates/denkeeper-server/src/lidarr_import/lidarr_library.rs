@@ -7,13 +7,16 @@
 //!
 //! No "artist added" notice is sent and nothing is searched: the artist
 //! comes without add options (D177). Its usual refresh is still queued,
-//! as for any added artist, for covers, auto tags and the folder scan;
-//! the worker runs it, at the next start after a command-line import. An
+//! as for any added artist, for covers, auto tags and the folder scan,
+//! but only once its track files are in, so that the scan can't record
+//! them first; the worker runs it, at the next start after a
+//! command-line import. An
 //! artist is one unit: if adding it fails, the log says so and the next
 //! goes on. An import from the page stages its artists
 //! ([`stage_music_library`]) and the background job adds them
 //! ([`add_staged`], D194).
 
+use denkeeper_db::commands;
 use denkeeper_db::music::{self, AlbumEdit, NewTrackFile};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
@@ -233,15 +236,57 @@ async fn add_artist(
         tags,
         add_options: None,
     };
-    let refresh = queued("RefreshArtist", Value::Null);
     let id =
-        match music_artists::add_artist(pool, client, &artist.foreign_artist_id, &choices, refresh)
+        match music_artists::add_imported_artist(pool, client, &artist.foreign_artist_id, &choices)
             .await
         {
             Ok(id) => id,
-            Err(ArtistAddError::Exists) => return Ok("already in Denkeeper".to_owned()),
+            Err(ArtistAddError::Exists) => {
+                // An earlier try that stopped before its refresh was queued
+                // (or an add meanwhile): queued now, so the artist isn't left
+                // without its first refresh and scan.
+                if let Some(existing) = music::artist_id_by_foreign(pool, &artist.foreign_artist_id)
+                    .await
+                    .map_err(database)?
+                {
+                    queue_refresh(pool, existing).await?;
+                }
+                return Ok("already in Denkeeper".to_owned());
+            }
             Err(error) => return Err(error.to_string()),
         };
+    let outcome = fill_artist(pool, client, data, artist, id, log).await;
+    // The added artist's first refresh (covers, auto tags, the folder
+    // scan), as for any added artist; queued only once Lidarr's track
+    // files are in, so that its scan can't record them first without
+    // Lidarr's quality, release group and dates.
+    queue_refresh(pool, id).await?;
+    outcome
+}
+
+/// Queues an imported artist's first refresh.
+async fn queue_refresh(pool: &PgPool, artist_id: i32) -> Result<(), String> {
+    let refresh =
+        music_artists::new_artist_refresh(queued("RefreshArtist", Value::Null), artist_id);
+    match commands::push(pool, &refresh).await {
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!(
+            "added, but its refresh couldn't be queued ({error}); refresh it to finish"
+        )),
+    }
+}
+
+/// An added artist's added date, refresh, albums' monitoring and track
+/// files as Lidarr has them. A line for the log, or why it failed.
+async fn fill_artist(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    data: &LidarrData,
+    artist: &LidarrArtist,
+    id: i32,
+    log: &mut ImportLog,
+) -> Result<String, String> {
+    let database = |error: denkeeper_db::sqlx::Error| error.to_string();
     if let Some(added) = artist.added {
         music::set_artist_added(pool, id, added)
             .await
@@ -327,6 +372,8 @@ async fn apply_track_files(
         .collect();
     let mut added = 0;
     let mut unlinked = 0;
+    // Paths Denkeeper has a record of already: kept as they are.
+    let mut recorded = 0;
     for file in data
         .track_files
         .iter()
@@ -365,6 +412,7 @@ async fn apply_track_files(
             .await?
             .is_some()
         {
+            recorded += 1;
             continue;
         }
         let id = new.insert(&mut transaction).await?;
@@ -377,6 +425,12 @@ async fn apply_track_files(
     if unlinked > 0 {
         log.done(format!(
             "Artist {}: {unlinked} track file(s) hold no track MusicBrainz lists now; the folder scan finds them",
+            artist.name
+        ));
+    }
+    if recorded > 0 {
+        log.done(format!(
+            "Artist {}: {recorded} track file(s) were recorded here already (a scan found them first); kept as recorded, without Lidarr's quality, release group and dates",
             artist.name
         ));
     }

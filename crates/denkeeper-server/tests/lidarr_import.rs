@@ -242,6 +242,27 @@ fn serve_artist(fake: &FakeMusicBrainz) {
     }
 }
 
+/// Has every `RefreshArtist` queued from here on noted in
+/// `refresh_seen` with its body and how many track files there were
+/// then.
+async fn note_track_files_at_refresh(pool: &PgPool) {
+    sqlx::raw_sql(
+        "CREATE TABLE refresh_seen (seen integer GENERATED ALWAYS AS IDENTITY, body jsonb, track_files bigint);
+         CREATE FUNCTION note_refresh() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF NEW.name = 'RefreshArtist' THEN
+                 INSERT INTO refresh_seen (body, track_files) SELECT NEW.body, count(*) FROM track_files;
+             END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER note_refresh AFTER INSERT ON commands
+             FOR EACH ROW EXECUTE FUNCTION note_refresh();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// A track file's path, quality, revision, release group, track count
 /// and added date.
 type FileSummary<'a> = (&'a str, i32, i16, Option<&'a str>, usize, String);
@@ -294,6 +315,7 @@ async fn lidarrs_artists_come_with_their_albums_and_files(pool: PgPool) {
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
+    note_track_files_at_refresh(&pool).await;
     let report = run_lidarr_import(&pool, Some(&client), &path, "sqlite3", false)
         .await
         .unwrap();
@@ -303,6 +325,20 @@ async fn lidarrs_artists_come_with_their_albums_and_files(pool: PgPool) {
     assert!(
         text.contains("Artist Made Up Band: added with 2 albums as in Lidarr and 2 track files"),
         "{text}"
+    );
+    let seen: Vec<(serde_json::Value, i64)> =
+        sqlx::query_as("SELECT body, track_files FROM refresh_seen ORDER BY seen")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let artist_id = music::artist_id_by_foreign(&pool, ARTIST)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        seen,
+        [(json!({"artistIds": [artist_id], "isNewArtist": true}), 2)],
+        "one refresh queued, once Lidarr's 2 track files were in"
     );
     assert!(
         text.contains("1 album(s) Lidarr has aren't among MusicBrainz's"),
@@ -438,6 +474,59 @@ async fn lidarrs_artists_come_with_their_albums_and_files(pool: PgPool) {
             .unwrap()
             .len(),
         2
+    );
+}
+
+/// A track file Denkeeper has a record of already (a scan found it
+/// first) is kept as recorded, and the report says so; the others come
+/// with Lidarr's quality.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_track_file_recorded_already_is_reported(pool: PgPool) {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = lidarr_database(folder.path(), LIBRARY_ROWS) else {
+        return;
+    };
+    sqlx::query(
+        "INSERT INTO track_files (path, size, modified, quality_id)
+         VALUES ('/music/Made Up Band/First (2001)/01 - One.flac', 1, now(), 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
+    let report = run_lidarr_import(&pool, Some(&client), &path, "sqlite3", false)
+        .await
+        .unwrap();
+    let text = report.text();
+    assert_eq!(report.log.as_ref().unwrap().failures, 0, "{text}");
+    for line in [
+        "Artist Made Up Band: added with 2 albums as in Lidarr and 1 track files",
+        "Artist Made Up Band: 1 track file(s) were recorded here already (a scan found them first)",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    let files: Vec<(String, i32, i64)> =
+        sqlx::query_as("SELECT path, quality_id, size FROM track_files ORDER BY path")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        files,
+        [
+            (
+                "/music/Made Up Band/First (2001)/01 - One.flac".to_owned(),
+                0,
+                1
+            ),
+            (
+                "/music/Made Up Band/First (2001)/02 - Two.flac".to_owned(),
+                6,
+                32_000_000
+            ),
+        ],
+        "the record there kept, the other with Lidarr's quality"
     );
 }
 

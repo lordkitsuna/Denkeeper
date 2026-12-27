@@ -197,7 +197,41 @@ pub async fn add_artist(
     client: &MusicBrainzClient,
     foreign_artist_id: &str,
     choices: &ArtistAddChoices,
-    mut refresh: NewCommand,
+    refresh: NewCommand,
+) -> Result<i32, ArtistAddError> {
+    store_artist(pool, client, foreign_artist_id, choices, Some(refresh)).await
+}
+
+/// [`add_artist`] for an artist the Lidarr import brings over, with no
+/// refresh queued: the import queues it ([`new_artist_refresh`]) once
+/// Lidarr's track files are in, so that the refresh's folder scan can't
+/// record them first without Lidarr's quality, release group and dates.
+///
+/// # Errors
+/// As [`add_artist`].
+pub async fn add_imported_artist(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    foreign_artist_id: &str,
+    choices: &ArtistAddChoices,
+) -> Result<i32, ArtistAddError> {
+    store_artist(pool, client, foreign_artist_id, choices, None).await
+}
+
+/// `refresh` as a new artist's first `RefreshArtist`: the artist's id,
+/// and its folder scanned whatever the settings.
+#[must_use]
+pub fn new_artist_refresh(mut refresh: NewCommand, artist_id: i32) -> NewCommand {
+    refresh.body = json!({"artistIds": [artist_id], "isNewArtist": true});
+    refresh
+}
+
+async fn store_artist(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    foreign_artist_id: &str,
+    choices: &ArtistAddChoices,
+    refresh: Option<NewCommand>,
 ) -> Result<i32, ArtistAddError> {
     if music::artist_id_by_foreign(pool, foreign_artist_id)
         .await?
@@ -263,8 +297,9 @@ pub async fn add_artist(
         }
         Err(error) => return Err(error.into()),
     };
-    refresh.body = json!({"artistIds": [id], "isNewArtist": true});
-    commands::push_in(&mut transaction, &refresh).await?;
+    if let Some(refresh) = refresh {
+        commands::push_in(&mut transaction, &new_artist_refresh(refresh, id)).await?;
+    }
     transaction.commit().await?;
     tracing::info!(artist_id = id, name = %artist.name, "artist added");
     Ok(id)
