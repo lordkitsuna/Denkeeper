@@ -239,7 +239,10 @@ mod tests {
             "webHookUrl".to_owned(),
             json!("https://discord.com/api/webhooks/1/x"),
         );
-        assert!(validate(&settings).is_empty());
+        assert!(
+            validate(&settings).is_empty(),
+            "a Discord webhook URL passes the validator"
+        );
     }
 
     #[test]

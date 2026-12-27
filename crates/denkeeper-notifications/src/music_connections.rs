@@ -156,7 +156,10 @@ mod tests {
         let emby = find_implementation("MediaBrowser")
             .unwrap()
             .fields(Library::Music);
-        assert!(emby.iter().all(|field| !field.name.starts_with("map")));
+        assert!(
+            emby.iter().all(|field| !field.name.starts_with("map")),
+            "Lidarr's Emby has no path mapping fields"
+        );
     }
 
     #[test]

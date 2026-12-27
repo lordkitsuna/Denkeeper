@@ -56,11 +56,23 @@ mod tests {
 
     #[test]
     fn urls_must_be_absolute_and_untrimmed() {
-        assert!(is_valid_url("https://discord.com/api/webhooks/1/abc"));
-        assert!(is_valid_url("http://10.0.0.2:8080/hook"));
-        assert!(!is_valid_url(""));
-        assert!(!is_valid_url(" https://example.com"));
-        assert!(!is_valid_url("example.com/hook"));
-        assert!(!is_valid_url("/relative"));
+        assert!(
+            is_valid_url("https://discord.com/api/webhooks/1/abc"),
+            "an https URL is valid"
+        );
+        assert!(
+            is_valid_url("http://10.0.0.2:8080/hook"),
+            "an http URL with an address and port is valid"
+        );
+        assert!(!is_valid_url(""), "an empty URL is invalid");
+        assert!(
+            !is_valid_url(" https://example.com"),
+            "a URL with leading space is invalid"
+        );
+        assert!(
+            !is_valid_url("example.com/hook"),
+            "a URL without a scheme is invalid"
+        );
+        assert!(!is_valid_url("/relative"), "a relative path is invalid");
     }
 }

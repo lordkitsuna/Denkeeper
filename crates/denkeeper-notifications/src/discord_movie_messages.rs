@@ -520,6 +520,9 @@ mod tests {
             ..NoticeMovie::default()
         };
         assert_eq!(title(&movie).chars().count(), 256);
-        assert!(title(&movie).ends_with("..."));
+        assert!(
+            title(&movie).ends_with("..."),
+            "a cut title ends with an ellipsis"
+        );
     }
 }

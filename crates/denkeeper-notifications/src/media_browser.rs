@@ -626,7 +626,8 @@ mod tests {
             matching_paths(&json!({"Items": [{"Name": "x", "Path": "/x"}]}), |item| {
                 match_quality(item, &series)
             })
-            .is_empty()
+            .is_empty(),
+            "an item without the series' ids or name matches nothing"
         );
     }
 

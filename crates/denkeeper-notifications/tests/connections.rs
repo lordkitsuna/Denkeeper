@@ -18,7 +18,10 @@ async fn discord_test_posts_a_message_as_the_set_name() {
         &settings(json!({"webHookUrl": fake.url("/api/webhooks/1/x"), "username": "Sonarr", "avatar": ""})),
     )
     .unwrap();
-    assert!(connection.test("").await.is_empty());
+    assert!(
+        connection.test("").await.is_empty(),
+        "the Discord test posts without failures"
+    );
     let received = fake.received();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].method, "POST");
@@ -72,7 +75,10 @@ async fn webhook_puts_with_basic_auth_and_headers() {
         })),
     )
     .unwrap();
-    assert!(connection.test("").await.is_empty());
+    assert!(
+        connection.test("").await.is_empty(),
+        "the webhook test puts without failures"
+    );
     let received = &fake.received()[0];
     assert_eq!(received.method, "PUT");
     assert_eq!(received.headers["x-token"], "abc");
@@ -100,7 +106,10 @@ async fn telegram_test_sends_the_bot_an_html_message() {
         &settings(json!({"botToken": "123:abc", "chatId": "-100", "sendSilently": true})),
         &fake.url(""),
     );
-    assert!(connection.test("").await.is_empty());
+    assert!(
+        connection.test("").await.is_empty(),
+        "the Telegram test sends without failures"
+    );
     let received = fake.received();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].method, "POST");
@@ -152,7 +161,8 @@ async fn emby_notifies_then_updates_the_mapped_series_folder() {
         media_browser(&fake, true)
             .send_notice(&notice, "Denkeeper", "")
             .await
-            .unwrap()
+            .unwrap(),
+        "Emby acts on the notice"
     );
     let received = fake.received();
     let calls: Vec<(&str, &str)> = received
@@ -198,7 +208,10 @@ async fn emby_updates_the_music_folders_for_lidarrs_events() {
     });
     let emby = media_browser(&fake, true);
     // No music folder: the whole library is refreshed.
-    assert!(emby.send_notice(&notice, "Denkeeper", "").await.unwrap());
+    assert!(
+        emby.send_notice(&notice, "Denkeeper", "").await.unwrap(),
+        "Emby acts on the notice without a music folder"
+    );
     fake.reply(
         "/Library/MediaFolders",
         json!({"Items": [
@@ -207,7 +220,10 @@ async fn emby_updates_the_music_folders_for_lidarrs_events() {
         ]}),
     );
     notice.event = Event::Rename;
-    assert!(emby.send_notice(&notice, "Denkeeper", "").await.unwrap());
+    assert!(
+        emby.send_notice(&notice, "Denkeeper", "").await.unwrap(),
+        "Emby acts on a rename"
+    );
     let received = fake.received();
     let calls: Vec<(&str, &str)> = received
         .iter()
@@ -241,7 +257,10 @@ async fn emby_updates_the_music_folders_for_lidarrs_events() {
 #[tokio::test]
 async fn an_emby_test_names_the_api_key_when_refused() {
     let fake = FakeReceiver::start().await;
-    assert!(media_browser(&fake, true).test("").await.is_empty());
+    assert!(
+        media_browser(&fake, true).test("").await.is_empty(),
+        "an Emby that accepts the key passes the test"
+    );
     let paths: Vec<String> = fake.received().into_iter().map(|r| r.path).collect();
     assert_eq!(paths, ["/System/Configuration", "/Notifications/Admin"]);
     fake.answer(StatusCode::UNAUTHORIZED);

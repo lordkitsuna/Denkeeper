@@ -644,7 +644,8 @@ mod tests {
             embed["fields"][1]["value"]
                 .as_str()
                 .unwrap()
-                .ends_with("[IMDB](https://imdb.com/title/tt0279600/)")
+                .ends_with("[IMDB](https://imdb.com/title/tt0279600/)"),
+            "the links field ends with the IMDb link: {embed}"
         );
     }
 
@@ -703,7 +704,10 @@ mod tests {
         .unwrap()["embeds"][0]
             .clone();
         assert_eq!(embed["description"], "Manual interaction needed");
-        assert!(embed.get("url").is_none());
+        assert!(
+            embed.get("url").is_none(),
+            "a notice without a series links nowhere: {embed}"
+        );
         let names: Vec<&str> = embed["fields"]
             .as_array()
             .unwrap()

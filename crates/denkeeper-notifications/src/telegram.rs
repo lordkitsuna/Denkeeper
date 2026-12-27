@@ -560,7 +560,10 @@ mod tests {
             payload["text"],
             "<b>Denkeeper - Movie Downloaded</b>\nPossible Heist (2021) [Bluray-1080p Proper] https://www.imdb.com/title/tt9100010/\n<a href=\"https://www.themoviedb.org/movie/900001\">TMDb</a>\n<a href=\"https://trakt.tv/movies/tt9100010\">Trakt</a>\n"
         );
-        assert!(payload.get("link_preview_options").is_none());
+        assert!(
+            payload.get("link_preview_options").is_none(),
+            "Radarr's Telegram messages set no link preview: {payload}"
+        );
         notice.event = crate::Event::Rename;
         assert!(
             message(&settings, &notice, "x").is_none(),

@@ -214,11 +214,17 @@ mod tests {
             .unwrap();
         assert_eq!(import.select_options[13].name, "Tags");
         assert_eq!(import.default, first(14));
-        assert!(import.advanced);
+        assert!(
+            import.advanced,
+            "Radarr's Discord import fields are advanced"
+        );
         let telegram = find_implementation("Telegram")
             .unwrap()
             .fields(Library::Movies);
-        assert!(telegram.iter().all(|field| field.name != "linkPreview"));
+        assert!(
+            telegram.iter().all(|field| field.name != "linkPreview"),
+            "Radarr's Telegram has no link preview field"
+        );
         let links = telegram
             .iter()
             .find(|field| field.name == "metadataLinks")

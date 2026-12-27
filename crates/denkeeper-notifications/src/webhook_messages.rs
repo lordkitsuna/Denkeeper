@@ -502,7 +502,10 @@ mod tests {
         assert_eq!(payload["eventType"], "HealthRestored");
         assert_eq!(payload["level"], "error");
         assert_eq!(payload["type"], "IndexerStatusCheck");
-        assert!(payload.get("applicationUrl").is_none());
+        assert!(
+            payload.get("applicationUrl").is_none(),
+            "a health payload without an application URL leaves it out: {payload}"
+        );
     }
 
     #[test]
@@ -546,10 +549,16 @@ mod tests {
             "/movies/Possible Heist (2021)"
         );
         assert_eq!(payload["movie"]["releaseDate"], "2021-06-03");
-        assert!(payload["movie"].get("filePath").is_none());
+        assert!(
+            payload["movie"].get("filePath").is_none(),
+            "a grab's movie has no file path: {payload}"
+        );
         assert_eq!(payload["remoteMovie"]["tmdbId"], 900_001);
         assert_eq!(payload["release"]["indexerFlags"], json!([]));
-        assert!(payload.get("series").is_none());
+        assert!(
+            payload.get("series").is_none(),
+            "a movie payload has no series: {payload}"
+        );
 
         let mut import = Notice::new(Event::Download);
         import.movie = Some(heist());

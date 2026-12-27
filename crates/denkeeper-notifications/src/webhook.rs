@@ -215,7 +215,7 @@ mod tests {
     fn fields_follow_upstream() {
         let names: Vec<_> = fields().iter().map(|field| field.name).collect();
         assert_eq!(names, ["url", "method", "username", "password", "headers"]);
-        assert!(fields()[3].is_secret());
+        assert!(fields()[3].is_secret(), "the webhook password is secret");
     }
 
     #[test]
@@ -223,7 +223,10 @@ mod tests {
         let mut settings = Map::new();
         assert_eq!(validate(&settings)[0].message, "Invalid Url: ''");
         settings.insert("url".to_owned(), json!("http://10.0.0.2:5000/hook"));
-        assert!(validate(&settings).is_empty());
+        assert!(
+            validate(&settings).is_empty(),
+            "an http URL with an address and port passes the validator"
+        );
     }
 
     #[test]
