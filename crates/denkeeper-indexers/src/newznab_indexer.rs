@@ -167,10 +167,7 @@ impl Indexer {
         };
         let settings = NewznabSettings::from_stored_for(flavor, library, stored)
             .map_err(|error| IndexerError::Settings(error.to_string()))?;
-        install_ring_provider();
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
-            .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+        let http = denkeeper_http::client_builder()
             .timeout(Duration::from_secs(100))
             .build()
             .map_err(|error| IndexerError::Settings(error.to_string()))?;
@@ -723,16 +720,6 @@ fn describe(error: reqwest::Error) -> String {
     } else {
         error.to_string()
     }
-}
-
-/// Same as denkeeper-metadata's: ring, deprecated for lacking post-quantum key
-/// exchange, accepted (gotcha G3).
-#[allow(
-    deprecated,
-    reason = "ring has no post-quantum key exchange; accepted, see G3"
-)]
-fn install_ring_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 #[cfg(test)]

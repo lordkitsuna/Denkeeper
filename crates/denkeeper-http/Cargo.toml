@@ -1,6 +1,6 @@
 [package]
 name = "denkeeper-http"
-description = "Outbound HTTP settings shared by Denkeeper's clients: the proxy"
+description = "Outbound HTTP settings shared by Denkeeper's clients: TLS provider, User-Agent, proxy"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,8 +15,10 @@ workspace = true
 # TLS build (its connector lets the proxy's own scheme through), as every
 # client here is.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "socks"] }
+# ring as rustls's only provider, so rustls picks it itself (G3); `std`
+# for `ClientConfig::builder`.
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 url = "2.5.9"
 
 [dev-dependencies]
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "io-util"] }

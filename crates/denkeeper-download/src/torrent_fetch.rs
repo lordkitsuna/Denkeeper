@@ -21,10 +21,7 @@ fn http_client() -> Result<reqwest::Client, String> {
     if let Some(client) = CLIENT.get() {
         return Ok(client.clone());
     }
-    crate::transmission::install_ring_provider();
-    let client = reqwest::Client::builder()
-        .proxy(denkeeper_http::proxy())
-        .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+    let client = denkeeper_http::client_builder()
         .timeout(Duration::from_secs(60))
         // No idle connections kept: a static client outlives a runtime
         // (each test has its own), and a pooled connection is tied to the

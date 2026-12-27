@@ -16,7 +16,6 @@ use tokio::sync::Mutex;
 use crate::DownloadClientError;
 use crate::SeedGoal;
 use crate::deluge::deluge_settings::DelugeSettings;
-use crate::transmission::install_ring_provider;
 
 const UNABLE_TO_CONNECT: &str = "Unable to connect to Deluge, please check your settings";
 
@@ -120,10 +119,7 @@ pub(crate) struct DelugeRpc {
 
 impl DelugeRpc {
     pub(crate) fn new(settings: &DelugeSettings) -> Result<Self, DownloadClientError> {
-        install_ring_provider();
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
-            .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+        let http = denkeeper_http::client_builder()
             // Upstream's `RequestTimeout`.
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())

@@ -87,10 +87,7 @@ impl TmdbClient {
         base_url: String,
         spacing: Duration,
     ) -> Result<Self, TmdbError> {
-        install_ring_provider();
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
-            .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+        let http = denkeeper_http::client_builder()
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(TmdbError::Setup)?;
@@ -338,18 +335,6 @@ impl TmdbClient {
             attempt += 1;
         }
     }
-}
-
-/// reqwest is built without a crypto provider (its default pulls in aws-lc-rs,
-/// a C library); ring is what the rest of the stack uses (D9). rustls deprecated
-/// ring's provider because it has no post-quantum key exchange; accepted for now
-/// (gotcha G3). Installing fails harmlessly when a provider is already set.
-#[allow(
-    deprecated,
-    reason = "ring has no post-quantum key exchange; accepted, see G3"
-)]
-pub(crate) fn install_ring_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 /// A user-typed id reduced to letters and digits, so it stays one path segment.

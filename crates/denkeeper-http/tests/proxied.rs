@@ -2,7 +2,7 @@
 //! one that answer the request themselves. One test, as the proxy is
 //! process-wide.
 
-use denkeeper_http::{ProxyKind, ProxySettings, proxy, set_proxy};
+use denkeeper_http::{ProxyKind, ProxySettings, install_crypto_provider, proxy, set_proxy};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -102,18 +102,9 @@ fn settings(kind: ProxyKind, port: u16) -> ProxySettings {
     }
 }
 
-/// As the clients' (gotcha G3).
-#[allow(
-    deprecated,
-    reason = "ring has no post-quantum key exchange; accepted, see G3"
-)]
-fn install_ring_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-}
-
 #[tokio::test]
 async fn requests_go_through_the_proxy_in_use() {
-    install_ring_provider();
+    install_crypto_provider();
     let client = reqwest::Client::builder().proxy(proxy()).build().unwrap();
 
     let (port, seen) = http_proxy().await;

@@ -6,29 +6,16 @@ use crate::ImportListError;
 
 /// A client with upstream's 100 s timeout and Denkeeper's user agent.
 pub(crate) fn client(follow_redirects: bool) -> Result<reqwest::Client, ImportListError> {
-    install_ring_provider();
     let policy = if follow_redirects {
         reqwest::redirect::Policy::limited(5)
     } else {
         reqwest::redirect::Policy::none()
     };
-    reqwest::Client::builder()
-        .proxy(denkeeper_http::proxy())
-        .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+    denkeeper_http::client_builder()
         .timeout(Duration::from_secs(100))
         .redirect(policy)
         .build()
         .map_err(|error| ImportListError::Settings(error.to_string()))
-}
-
-/// Same as denkeeper-download's: ring, deprecated for lacking post-quantum key
-/// exchange, accepted (gotcha G3).
-#[allow(
-    deprecated,
-    reason = "ring has no post-quantum key exchange; accepted, see G3"
-)]
-fn install_ring_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 /// The body of a successful answer; another status is an error.

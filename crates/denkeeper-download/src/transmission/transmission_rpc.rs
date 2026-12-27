@@ -116,10 +116,7 @@ pub(crate) struct TransmissionRpc {
 
 impl TransmissionRpc {
     pub(crate) fn new(settings: &TransmissionSettings) -> Result<Self, DownloadClientError> {
-        install_ring_provider();
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
-            .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+        let http = denkeeper_http::client_builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -350,16 +347,6 @@ impl TransmissionRpc {
         *cached = Some(id.clone());
         Ok(id)
     }
-}
-
-/// Same as denkeeper-metadata's: ring, deprecated for lacking post-quantum key
-/// exchange, accepted (gotcha G3).
-#[allow(
-    deprecated,
-    reason = "ring has no post-quantum key exchange; accepted, see G3"
-)]
-pub(crate) fn install_ring_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 fn unavailable(error: reqwest::Error) -> DownloadClientError {

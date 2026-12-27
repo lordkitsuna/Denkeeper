@@ -9,7 +9,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::musicbrainz::mb_client::USER_AGENT;
-use crate::tmdb::tmdb_client::install_ring_provider;
 
 pub const COVER_ART_ARCHIVE_BASE: &str = "https://coverartarchive.org";
 pub const FANART_TV_BASE: &str = "https://webservice.fanart.tv/v3";
@@ -120,9 +119,8 @@ impl CoverArtClient {
         fanart_tv: String,
         fanart_key: Option<Secret>,
     ) -> Result<Self, CoverArtError> {
-        install_ring_provider();
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
+        let http = denkeeper_http::client_builder()
+            // Its own User-Agent, with a contact, replaces the shared one.
             .user_agent(USER_AGENT)
             .timeout(Duration::from_secs(60))
             .build()

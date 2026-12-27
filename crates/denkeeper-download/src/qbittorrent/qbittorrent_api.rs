@@ -162,10 +162,7 @@ fn failed(status: Option<StatusCode>, error: DownloadClientError) -> ApiFailure 
 
 impl QBittorrentApi {
     pub(crate) fn new(settings: &QBittorrentSettings) -> Result<Self, DownloadClientError> {
-        crate::transmission::install_ring_provider();
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
-            .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+        let http = denkeeper_http::client_builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()

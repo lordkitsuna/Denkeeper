@@ -13,8 +13,6 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::tmdb::tmdb_client::install_ring_provider;
-
 pub const ACOUSTID_API_BASE: &str = "https://api.acoustid.org/v2";
 
 /// Lidarr's spacing: one request every 0.334 s.
@@ -133,9 +131,8 @@ impl AcoustIdClient {
         key: &str,
         spacing: Duration,
     ) -> Result<Self, AcoustIdError> {
-        install_ring_provider();
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
+        let http = denkeeper_http::client_builder()
+            // Its own User-Agent, with a contact, replaces the shared one.
             .user_agent(crate::musicbrainz::mb_client::USER_AGENT)
             .timeout(Duration::from_secs(5))
             .build()

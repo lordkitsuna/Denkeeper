@@ -9,10 +9,7 @@ use crate::FetchError;
 /// [`FetchError::Gone`]; the error text never holds the URL, which carries
 /// the indexer's key.
 pub async fn fetch_nzb(url: &str) -> Result<Vec<u8>, FetchError> {
-    crate::transmission::install_ring_provider();
-    let http = reqwest::Client::builder()
-        .proxy(denkeeper_http::proxy())
-        .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+    let http = denkeeper_http::client_builder()
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()

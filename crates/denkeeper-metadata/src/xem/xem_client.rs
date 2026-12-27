@@ -12,8 +12,6 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::tmdb::tmdb_client::install_ring_provider;
-
 /// Upstream's `ROOT_URL`.
 pub const XEM_BASE: &str = "https://thexem.info/map";
 
@@ -115,10 +113,7 @@ impl XemClient {
     /// # Errors
     /// The HTTP client can't be set up.
     pub fn with_base_url(base_url: String) -> Result<Self, XemError> {
-        install_ring_provider();
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
-            .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+        let http = denkeeper_http::client_builder()
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(XemError::Setup)?;

@@ -6,7 +6,6 @@ use std::time::Duration;
 use crate::DownloadClientError;
 use crate::rtorrent::rtorrent_settings::{PRIORITY_NORMAL, RTorrentSettings};
 use crate::rtorrent::xml_rpc::{self, Param, Response, XmlValue};
-use crate::transmission::install_ring_provider;
 
 const UNABLE_TO_CONNECT: &str = "Unable to connect to rTorrent, please check your settings";
 
@@ -62,10 +61,7 @@ fn url_decode(text: &str) -> String {
 
 impl RTorrentRpc {
     pub(crate) fn new(settings: &RTorrentSettings) -> Result<Self, DownloadClientError> {
-        install_ring_provider();
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
-            .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+        let http = denkeeper_http::client_builder()
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|error| DownloadClientError::Settings(error.to_string()))?;

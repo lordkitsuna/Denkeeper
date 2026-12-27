@@ -12,10 +12,7 @@ pub(crate) fn client() -> Result<reqwest::Client, ConnectionError> {
     if let Some(client) = CLIENT.get() {
         return Ok(client.clone());
     }
-    install_ring_provider();
-    let client = reqwest::Client::builder()
-        .proxy(denkeeper_http::proxy())
-        .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+    let client = denkeeper_http::client_builder()
         .timeout(Duration::from_secs(100))
         // No idle connections kept: a static client outlives a runtime
         // (each test has its own), and a pooled connection is tied to the
@@ -24,16 +21,6 @@ pub(crate) fn client() -> Result<reqwest::Client, ConnectionError> {
         .build()
         .map_err(|error| ConnectionError::Settings(error.to_string()))?;
     Ok(CLIENT.get_or_init(|| client).clone())
-}
-
-/// Same as denkeeper-download's: ring, deprecated for lacking post-quantum key
-/// exchange, accepted (gotcha G3).
-#[allow(
-    deprecated,
-    reason = "ring has no post-quantum key exchange; accepted, see G3"
-)]
-fn install_ring_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 /// Upstream's `IsValidUrl`: absolute, well formed, no surrounding spaces.

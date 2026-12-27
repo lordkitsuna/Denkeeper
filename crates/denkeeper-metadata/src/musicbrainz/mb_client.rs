@@ -13,7 +13,6 @@ use crate::musicbrainz::mb_models::{
     MbArtist, MbArtistSearch, MbRecordingReleases, MbRelease, MbReleaseBrowse, MbReleaseGroup,
     MbReleaseGroupBrowse, MbReleaseGroupSearch, MbSeries,
 };
-use crate::tmdb::tmdb_client::install_ring_provider;
 
 pub const MUSICBRAINZ_API_BASE: &str = "https://musicbrainz.org/ws/2";
 
@@ -149,7 +148,6 @@ impl MusicBrainzClient {
     /// A client for another base URL (tests use a local fake).
     /// Any URL not on musicbrainz.org is asked as a mirror.
     pub fn with_base_url(base_url: String, spacing: Duration) -> Result<Self, MusicBrainzError> {
-        install_ring_provider();
         let service = if is_musicbrainz_org(&base_url) {
             Service::MusicBrainz
         } else {
@@ -159,8 +157,8 @@ impl MusicBrainzClient {
             Service::MusicBrainz => reqwest::redirect::Policy::default(),
             Service::Mirror => mirror_redirects(),
         };
-        let http = reqwest::Client::builder()
-            .proxy(denkeeper_http::proxy())
+        let http = denkeeper_http::client_builder()
+            // Its own User-Agent, with a contact, replaces the shared one.
             .user_agent(USER_AGENT)
             .timeout(Duration::from_secs(30))
             .redirect(redirects)
