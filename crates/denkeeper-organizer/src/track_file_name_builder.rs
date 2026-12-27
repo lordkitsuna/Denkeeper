@@ -806,16 +806,34 @@ mod tests {
             artist_folder_format: "{Artist SortName}".to_owned(),
             ..renaming()
         };
-        assert!(is_valid_artist_folder_format(&config.artist_folder_format));
-        assert!(is_valid_artist_folder_format("{Artist.SortName}"));
-        assert!(is_valid_artist_folder_format("{Artist NameThe}"));
+        assert!(
+            is_valid_artist_folder_format(&config.artist_folder_format),
+            "the sort name names an artist folder"
+        );
+        assert!(
+            is_valid_artist_folder_format("{Artist.SortName}"),
+            "the dotted sort name token names an artist folder"
+        );
+        assert!(
+            is_valid_artist_folder_format("{Artist NameThe}"),
+            "the name with The moved names an artist folder"
+        );
         assert!(
             !is_valid_artist_folder_format("{Artist SortNameThe}"),
             "no such token: it would name no folder (D192)"
         );
-        assert!(!is_valid_artist_folder_format("{Artist CleanSortName}"));
-        assert!(artist_folder_uses_sort_name(&config));
-        assert!(!artist_folder_uses_sort_name(&renaming()));
+        assert!(
+            !is_valid_artist_folder_format("{Artist CleanSortName}"),
+            "Lidarr has no clean sort name token"
+        );
+        assert!(
+            artist_folder_uses_sort_name(&config),
+            "a sort name format is seen as using the sort name"
+        );
+        assert!(
+            !artist_folder_uses_sort_name(&renaming()),
+            "the default artist folder does not use the sort name"
+        );
         assert_eq!(artist_folder_sample(&config), "Artist Name, The");
         let unsorted = NamingArtist {
             name: "Solo".to_owned(),
@@ -841,7 +859,10 @@ mod tests {
             track_sample(&config, false, 2026),
             "Album - Live - 03 Track Title (1)"
         );
-        assert!(is_valid_track_format(&config.standard_track_format));
+        assert!(
+            is_valid_track_format(&config.standard_track_format),
+            "the album type tokens make a valid track format"
+        );
     }
 
     #[test]
@@ -903,11 +924,26 @@ mod tests {
             "A/The Artist Name: US Rock Band",
             "only the tokens' values are cleaned"
         );
-        assert!(is_valid_track_format("{track} {Track Title}"));
-        assert!(is_valid_track_format("{Original Title}"));
-        assert!(!is_valid_track_format("{Track Title}"));
-        assert!(is_valid_artist_folder_format("{Artist CleanNameThe}"));
-        assert!(!is_valid_artist_folder_format("{Album Title}"));
+        assert!(
+            is_valid_track_format("{track} {Track Title}"),
+            "a track number and title make a valid track format"
+        );
+        assert!(
+            is_valid_track_format("{Original Title}"),
+            "an Original Title alone makes a valid track format"
+        );
+        assert!(
+            !is_valid_track_format("{Track Title}"),
+            "a title without a track number names no unique file"
+        );
+        assert!(
+            is_valid_artist_folder_format("{Artist CleanNameThe}"),
+            "the clean name with The moved names an artist folder"
+        );
+        assert!(
+            !is_valid_artist_folder_format("{Album Title}"),
+            "an artist folder needs an artist token"
+        );
         assert_eq!(basic_naming(&config), BasicMusicNaming::default());
         assert_eq!(audio_sample_rate(48_000), "48kHz");
     }

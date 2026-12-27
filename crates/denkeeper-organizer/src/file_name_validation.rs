@@ -344,10 +344,16 @@ mod tests {
         assert!(standard_name_parses(&multi), "{}", multi.file_name);
         let daily = file_name_sample::daily_sample(&config);
         assert!(daily_name_parses(&daily), "{}", daily.file_name);
-        assert!(anime_name_parses(&file_name_sample::anime_sample(&config)));
-        assert!(anime_name_parses(
-            &file_name_sample::anime_multi_episode_sample(&config)
-        ));
+        assert!(
+            anime_name_parses(&file_name_sample::anime_sample(&config)),
+            "the default anime name parses back: {}",
+            file_name_sample::anime_sample(&config).file_name
+        );
+        assert!(
+            anime_name_parses(&file_name_sample::anime_multi_episode_sample(&config)),
+            "the default anime multi-episode name parses back: {}",
+            file_name_sample::anime_multi_episode_sample(&config).file_name
+        );
         assert_eq!(
             file_name_sample::series_folder_sample(&config),
             "The Series Title's!"
@@ -363,9 +369,10 @@ mod tests {
             standard_episode_format: "{Series Title}".to_owned(),
             ..NamingConfig::default()
         };
-        assert!(!standard_name_parses(&file_name_sample::standard_sample(
-            &bare
-        )));
+        assert!(
+            !standard_name_parses(&file_name_sample::standard_sample(&bare)),
+            "a name without season and episode numbers does not parse back"
+        );
     }
 
     #[test]
@@ -376,7 +383,8 @@ mod tests {
                 "{Series Title} {Original Title}",
                 "Standard Episode Format"
             )
-            .is_empty()
+            .is_empty(),
+            "an Original Title is enough for a standard format"
         );
         assert_eq!(
             format_failures(FormatKind::StandardEpisode, "", "Standard Episode Format")
@@ -388,8 +396,14 @@ mod tests {
                 "Must contain season and episode numbers OR Original Title"
             ]
         );
-        assert!(format_failures(FormatKind::DailyEpisode, "{Air-Date}", "x").is_empty());
-        assert!(format_failures(FormatKind::AnimeEpisode, "{absolute:000}", "x").is_empty());
+        assert!(
+            format_failures(FormatKind::DailyEpisode, "{Air-Date}", "x").is_empty(),
+            "an air date is enough for a daily format"
+        );
+        assert!(
+            format_failures(FormatKind::AnimeEpisode, "{absolute:000}", "x").is_empty(),
+            "an absolute number is enough for an anime format"
+        );
         assert_eq!(
             format_failures(FormatKind::SeriesFolder, "Shows", "x")[0].message,
             "Must contain series title"

@@ -114,7 +114,10 @@ mod tests {
         ] {
             assert!(!valid_version_name(bad), "{bad:?}");
         }
-        assert!(valid_version_name(&"x".repeat(32)));
+        assert!(
+            valid_version_name(&"x".repeat(32)),
+            "32 characters is the longest name allowed"
+        );
     }
 
     #[test]
@@ -191,9 +194,21 @@ mod tests {
     #[test]
     fn a_name_a_main_file_can_end_with_clashes() {
         let titles = ["WEBDL-1080p", "Bluray-2160p", "Unknown"];
-        assert!(clashes_with("webdl-1080p", &titles));
-        assert!(clashes_with("Unknown", &titles));
-        assert!(!clashes_with("2160p", &titles));
-        assert!(!clashes_with("4K HDR", &[]));
+        assert!(
+            clashes_with("webdl-1080p", &titles),
+            "a name equal to a quality title clashes, case ignored"
+        );
+        assert!(
+            clashes_with("Unknown", &titles),
+            "Unknown is a quality title too"
+        );
+        assert!(
+            !clashes_with("2160p", &titles),
+            "part of a quality title does not clash"
+        );
+        assert!(
+            !clashes_with("4K HDR", &[]),
+            "with no quality titles nothing clashes"
+        );
     }
 }
