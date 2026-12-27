@@ -243,9 +243,12 @@ impl Sources {
     }
 }
 
-/// Blocking: writes a backup of `kind` under `root`, first removing
-/// backups of the same kind older than `retention_days` (not manual ones,
-/// as upstream).
+/// Blocking: writes a backup of `kind` under `root`, then removes backups
+/// of the same kind older than `retention_days` (not manual ones, as
+/// upstream). Unlike upstream, old backups go only once the new one is
+/// written, and while dumps are on the newest backup holding one stays
+/// whatever its age: a run of failed dumps writes config-only backups,
+/// which must not age out the last copy of the database.
 ///
 /// # Errors
 /// The folder or the zip can't be written, or there is nothing to put in it.
@@ -259,9 +262,6 @@ pub fn create(
     let folder = root.join(kind.as_str());
     fs::create_dir_all(&folder)
         .map_err(|error| BackupError::Folder(folder.display().to_string(), error))?;
-    if kind != BackupKind::Manual {
-        clean_up(&folder, retention_days, SystemTime::now());
-    }
     let name = format!(
         "sonarr_backup_v{VERSION}_{}.zip",
         now.format("%Y.%m.%d_%H.%M.%S")
@@ -288,31 +288,73 @@ pub fn create(
         let _ = fs::remove_file(&partial);
         return Err(BackupError::Write(path.display().to_string(), error));
     }
+    if kind != BackupKind::Manual {
+        let dumps = if sources.dump.is_some() {
+            DumpBackups::KeepNewest
+        } else {
+            DumpBackups::AgeOut
+        };
+        clean_up(&folder, retention_days, SystemTime::now(), dumps);
+    }
     Ok(Created { path, dump_failure })
 }
 
+/// Whether [`clean_up`] spares the newest backup holding a database dump.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DumpBackups {
+    /// Dumps are on: the newest backup with one stays, however old.
+    KeepNewest,
+    /// Dumps are off: every backup ages out alike.
+    AgeOut,
+}
+
 /// Upstream's `CleanupOldBackups`: by the file's last write.
-fn clean_up(folder: &Path, retention_days: i32, now: SystemTime) {
+fn clean_up(folder: &Path, retention_days: i32, now: SystemTime, dumps: DumpBackups) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
     let keep = Duration::from_secs(u64::try_from(retention_days.max(0)).unwrap_or(0) * 86_400);
+    let mut backups: Vec<(PathBuf, String, SystemTime)> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !is_backup_name(&name) {
             continue;
         }
-        let old = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .is_ok_and(|modified| modified + keep < now);
-        if old {
-            tracing::debug!(backup = %name, "deleting old backup");
-            if let Err(error) = fs::remove_file(entry.path()) {
-                tracing::warn!(backup = %name, %error, "could not delete old backup");
-            }
+        let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) else {
+            continue;
+        };
+        backups.push((entry.path(), name, modified));
+    }
+    backups.sort_by_key(|(_, _, modified)| std::cmp::Reverse(*modified));
+    let spared = match dumps {
+        DumpBackups::KeepNewest => backups.iter().position(|(path, _, _)| holds_dump(path)),
+        DumpBackups::AgeOut => None,
+    };
+    for (index, (path, name, modified)) in backups.iter().enumerate() {
+        if *modified + keep >= now {
+            continue;
+        }
+        if spared == Some(index) {
+            tracing::debug!(backup = %name, "keeping old backup: the newest with the database");
+            continue;
+        }
+        tracing::debug!(backup = %name, "deleting old backup");
+        if let Err(error) = fs::remove_file(path) {
+            tracing::warn!(backup = %name, %error, "could not delete old backup");
         }
     }
+}
+
+/// Whether the zip at `path` has a database dump in it; reads only its
+/// central directory.
+fn holds_dump(path: &Path) -> bool {
+    File::open(path)
+        .ok()
+        .and_then(|file| zip::ZipArchive::new(file).ok())
+        .is_some_and(|archive| {
+            archive.index_for_name(DUMP_NAME).is_some()
+                || archive.index_for_name(OLD_DUMP_NAME).is_some()
+        })
 }
 
 /// Owner-only: a backup holds the database URL and the API key.
@@ -603,10 +645,160 @@ mod tests {
             .unwrap()
             .set_modified(later)
             .unwrap();
-        clean_up(folder.path(), 7, later);
+        clean_up(folder.path(), 7, later, DumpBackups::AgeOut);
         assert!(!old.exists());
         assert!(new.exists());
         assert!(other.exists());
+    }
+
+    fn zip_with(path: &Path, entries: &[&str]) {
+        use std::io::Write as _;
+        let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
+        for name in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"x").unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn set_age(path: &Path, days: u64) {
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(days * 86_400))
+            .unwrap();
+    }
+
+    fn fake_pg_dump(folder: &Path) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let program = folder.join("fake_pg_dump");
+        fs::write(
+            &program,
+            "#!/bin/sh\nwhile [ \"$1\" != --file ]; do shift; done\necho dump > \"$2\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        program.display().to_string()
+    }
+
+    #[test]
+    fn retention_keeps_the_newest_backup_with_the_database() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().join("denkeeper.toml");
+        fs::write(&config, b"[server]\n").unwrap();
+        let root = folder.path().join("Backups");
+        let scheduled = root.join("scheduled");
+        fs::create_dir_all(&scheduled).unwrap();
+        let with_dump = scheduled.join("sonarr_backup_v5.0.0.0_2020.01.01_00.00.00.zip");
+        zip_with(&with_dump, &["denkeeper.toml", DUMP_NAME]);
+        set_age(&with_dump, 30);
+        let config_only = scheduled.join("sonarr_backup_v5.0.0.0_2020.01.02_00.00.00.zip");
+        zip_with(&config_only, &["denkeeper.toml"]);
+        set_age(&config_only, 20);
+        let now = Local::now();
+
+        // A write that fails removes nothing.
+        let unwritable = Sources {
+            config: Some(folder.path().join("missing.toml")),
+            dump: None,
+        };
+        let failed = create(&root, BackupKind::Scheduled, 7, now, &unwritable);
+        assert!(
+            matches!(failed, Err(BackupError::Write(..))),
+            "the zip can't be written: {failed:?}"
+        );
+        assert!(
+            with_dump.exists(),
+            "an old backup stays after a failed write"
+        );
+        assert!(
+            config_only.exists(),
+            "an old backup stays after a failed write"
+        );
+
+        // A dump that fails: the old backup with the database stays.
+        let failing = Sources {
+            config: Some(config.clone()),
+            dump: Some(DumpSetup {
+                pg_dump_command: folder.path().join("missing").display().to_string(),
+                database_url: Some(Secret::new("postgres://u@localhost/db".to_owned())),
+            }),
+        };
+        let created = create(
+            &root,
+            BackupKind::Scheduled,
+            7,
+            now + chrono::TimeDelta::seconds(1),
+            &failing,
+        )
+        .unwrap();
+        assert!(
+            created.dump_failure.is_some(),
+            "the dump failed: {created:?}"
+        );
+        assert!(
+            with_dump.exists(),
+            "the newest backup with the database is kept, however old"
+        );
+        assert!(
+            !config_only.exists(),
+            "an old backup without the database still ages out"
+        );
+
+        // A dump that works: the new backup holds the database, and the
+        // old one ages out.
+        let working = Sources {
+            config: Some(config),
+            dump: Some(DumpSetup {
+                pg_dump_command: fake_pg_dump(folder.path()),
+                database_url: Some(Secret::new("postgres://u@localhost/db".to_owned())),
+            }),
+        };
+        let created = create(
+            &root,
+            BackupKind::Scheduled,
+            7,
+            now + chrono::TimeDelta::seconds(2),
+            &working,
+        )
+        .unwrap();
+        assert_eq!(created.dump_failure, None, "the dump worked");
+        assert!(holds_dump(&created.path), "the new backup holds the dump");
+        assert!(
+            !with_dump.exists(),
+            "the old backup with the database ages out once a newer one holds it"
+        );
+        assert_eq!(
+            list(&root).len(),
+            2,
+            "the failed dump's backup and the new one: {:?}",
+            list(&root)
+        );
+    }
+
+    #[test]
+    fn only_the_newest_backup_with_a_dump_is_spared_and_only_with_dumps_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let with_dump = folder
+            .path()
+            .join("sonarr_backup_v5.0.0.0_2020.01.01_00.00.00.zip");
+        zip_with(&with_dump, &[OLD_DUMP_NAME]);
+        set_age(&with_dump, 30);
+        let spared = folder
+            .path()
+            .join("sonarr_backup_v5.0.0.0_2020.01.02_00.00.00.zip");
+        zip_with(&spared, &[DUMP_NAME]);
+        set_age(&spared, 20);
+        clean_up(folder.path(), 7, SystemTime::now(), DumpBackups::KeepNewest);
+        assert!(
+            !with_dump.exists(),
+            "only the newest backup with a dump is spared"
+        );
+        assert!(spared.exists(), "the newest backup with a dump is spared");
+        clean_up(folder.path(), 7, SystemTime::now(), DumpBackups::AgeOut);
+        assert!(!spared.exists(), "with dumps off it ages out too");
     }
 
     fn unzip_names(path: &Path) -> Vec<String> {
