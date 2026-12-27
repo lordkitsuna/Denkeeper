@@ -1,9 +1,237 @@
 # Decisions
 
 Each entry: the decision, why, and what it rules out. Newest at the bottom.
-The gotchas (`G1`, ...) come first, in their own section; the decisions
-(`D1`, ...) follow in number order. A new gotcha goes at the end of its
-section, a new decision at the end of the file.
+After the index, the gotchas (`G1`, ...) have their own section; the
+decisions (`D1`, ...) follow in number order. A new gotcha goes at the
+end of its section, a new decision at the end of the file.
+
+## Index
+
+One line per entry, in the file's order. Kept in step by hand: a new
+entry adds its line, and an entry that amends an earlier one adds
+"amended by" to that one's line here as well as an "Amended by" line
+at its end. This prints nothing while every heading has its line:
+`diff <(grep -oE '^##+ [DG][0-9]+\.' docs/DECISIONS.md | grep -oE '[DG][0-9]+') <(grep -oE '^- [DG][0-9]+\.' docs/DECISIONS.md | grep -oE '[DG][0-9]+')`
+
+Gotchas:
+
+- G1. Don't use `Router::nest` for the URL base (2026-12-06)
+- G2. Cascades are checked step by step, not per statement (2026-12-06)
+- G3. rustls deprecates ring's provider (2026-12-06)
+- G4. Generic plans can't use an index for optional filters (2026-12-07)
+- G5. A new migration file doesn't rebuild the migrator (2026-12-16)
+- G6. `psql --single-transaction` commits whatever came before EOF (2026-12-26)
+- G7. A `pg_restore` script resets the session's timeouts (2026-12-27)
+
+Decisions:
+
+- D1. License: GPL-3.0-only (2026-12-06)
+- D2. API compatibility target: Sonarr API v5 only (2026-12-06), amended by D98
+- D3. Database: PostgreSQL 19 only (2026-12-06)
+- D4. Listeners: Unix socket first, TCP HTTP/1.1 fallback (2026-12-06)
+- D5. Web UI: server-rendered with axum, minimal JS (2026-12-06)
+- D6. State is persistent and explicit (2026-12-06)
+- D7. Pure Rust where reasonable (2026-12-06)
+- D8. A download whose files are all handled leaves the queue (2026-12-06)
+- D9. Database stack details (2026-12-06)
+- D10. Season searches try packs first, for every series type (2026-12-06)
+- D11. API key: generated, stored in the database, overridable (2026-12-06)
+- D12. API v5 conventions (2026-12-06)
+- D13. Metadata: TMDB by default, TVDB optional, both on the user's own key (2026-12-06)
+- D14. Episodes are content; orderings are labels; the release picks the ordering (2026-12-06)
+- D15. Download folder cleanup from tracked downloads (2026-12-06)
+- D16. Library reads in API v5 (2026-12-06)
+- D17. Root folders (2026-12-06)
+- D18. Adding and deleting series (2026-12-06), amended by D153
+- D19. Editing series and monitoring (2026-12-06)
+- D20. Release parsing on upstream's regexes (2026-12-06)
+- D21. Matching reads a release in every ordering (2026-12-06)
+- D22. Download clients and tracked downloads (2026-12-06)
+- D23. Indexers, interactive search and grabbing (2026-12-06)
+- D24. Quality profiles and the decision engine (2026-12-06)
+- D25. RSS sync and automatic search (2026-12-06)
+- D26. Blocklist, failed downloads and indexer backoff (2026-12-07)
+- D27. Custom formats (2026-12-07)
+- D28. Import and disk scan (2026-12-07), amended by D43
+- D29. Web UI: askama, forms sign-in, sessions in the database (2026-12-07)
+- D30. UI pages use the API in process (2026-12-07)
+- D31. Latest stable Rust, never nightly (2026-12-07)
+- D32. How sonarr-rs names itself in `/api/v5/system/status` (2026-12-07)
+- D33. Log files and `archive.log.zst` (2026-12-07), amended by D124
+- D34. The schema answers to our access paths, not Sonarr's (2026-12-07)
+- D35. Importing an existing Sonarr database (2026-12-08), amended by D206
+- D36. Health checks run on request (2026-12-08)
+- D37. Connections (2026-12-08)
+- D38. Delay profiles (2026-12-08), amended by D205
+- D39. More download clients (2026-12-09)
+- D40. Release profiles (2026-12-09)
+- D41. Remote path mappings (2026-12-09)
+- D42. Naming settings (2026-12-09)
+- D43. Naming on import and for new series (2026-12-09)
+- D44. Renaming files (2026-12-09)
+- D45. Import lists, the lists themselves (2026-12-09)
+- D46. Import list exclusions (2026-12-09)
+- D47. The import list sync (2026-12-09)
+- D48. Download client and indexer connections are kept (2026-12-09)
+- D49. Moving and deleting series folders (2026-12-09)
+- D50. `/api/v5/episodefile` (2026-12-09)
+- D51. Grabbing a held release now (2026-12-09)
+- D52. `/api/v5/series/editor` (2026-12-09)
+- D53. Indexer and download client settings (2026-12-09), amended by D191
+- D54. Media management settings and the recycle bin (2026-12-09)
+- D55. UI settings (2026-12-09)
+- D56. General settings (option B) (2026-12-09), amended by D60, D97, D201, D206
+- D57. Disk space and file system browsing (2026-12-14)
+- D58. Language listing (2026-12-14)
+- D59. Restart and shutdown (2026-12-14)
+- D60. Backups, with an optional database dump (2026-12-14), amended by D206
+- D61. Restoring a backup, the database at the next start (2026-12-14), amended by D124, D204, D206, D207
+- D62. Manual import: listing and reprocessing (2026-12-15)
+- D63. Manual import: the `ManualImport` command (2026-12-15)
+- D64. Manual import in the UI (2026-12-15)
+- D65. Importing series already on disk: the API (2026-12-15)
+- D66. Add > Library Import in the UI (2026-12-15)
+- D67. Series images kept on disk (2026-12-15)
+- D68. The downloads-folder scan: `DownloadedEpisodesScan` (2026-12-15)
+- D69. Extra files: subtitles and others (2026-12-15)
+- D70. Metadata consumers: the provider API (2026-12-15)
+- D71. Kodi (XBMC) / Emby metadata files (2026-12-15), amended by D74
+- D72. The metadata settings page (2026-12-15)
+- D73. More TMDB data for metadata files (2026-12-15)
+- D74. Cast, ratings, season posters and episode thumbs in Kodi files (2026-12-15)
+- D75. The calendar feed (2026-12-15)
+- D76. Pushed releases (2026-12-15)
+- D77. Scene numbering from TheXEM (2026-12-15)
+- D78. Searching by scene numbers (2026-12-15)
+- D79. XEM's scene names (2026-12-15)
+- D80. Deluge (2026-12-15)
+- D81. rTorrent (2026-12-15)
+- D82. Torrent and Usenet Blackhole (2026-12-15)
+- D83. Telegram (2026-12-15)
+- D84. Emby / Jellyfin (2026-12-15)
+- D85. Renamed to Denkeeper (2026-12-15)
+- D86. The Ember theme (2026-12-15), amended by D125
+- D87. Extra files already on disk (2026-12-15)
+- D88. Extras of episode files gone from disk (2026-12-15)
+- D89. Deleting source folders after an import (2026-12-15)
+- D90. Season and episode images in the v5 API (2026-12-15)
+- D91. Roksbox, WDTV and Plex metadata (2026-12-16)
+- D92. Options pages for the settings resources (2026-12-16)
+- D93. Media management: folders, dates, permissions, rescans (2026-12-16), amended by D201
+- D94. Media management: decisions (2026-12-16)
+- D95. Rejected file extensions and Fail Downloads (2026-12-16)
+- D96. Script import (2026-12-16), amended by D202
+- D97. The outbound proxy (2026-12-16)
+- D98. Movies beside shows (Radarr) (2026-12-16)
+- D99. Movie metadata from TMDB (2026-12-16), amended by D127
+- D100. Movie qualities (2026-12-16)
+- D101. The first Radarr API v3 routes (2026-12-16)
+- D102. The Movies pages (2026-12-16)
+- D103. Editing movie qualities and profiles (2026-12-16)
+- D104. Movie custom formats (2026-12-16), amended by D207
+- D105. Movie delay and release profiles (2026-12-16)
+- D106. Radarr's quality parser (2026-12-16)
+- D107. Radarr's title parser (2026-12-16)
+- D108. Sonarr's UI tools before the movie work goes on (2026-12-16)
+- D109. The series index's views, filters and sorting (2026-12-16)
+- D110. Custom filters (2026-12-16)
+- D111. The series table's columns (2026-12-16)
+- D112. Series details: files, seasons and links (2026-12-16)
+- D113. Episode details and series history (2026-12-16)
+- D114. Interactive search (2026-12-16)
+- D115. Season Pass (2026-12-16)
+- D116. Series select mode (2026-12-16)
+- D117. Calendar views (2026-12-17)
+- D118. Queue tools (2026-12-17)
+- D119. History and blocklist tools (2026-12-17)
+- D120. Wanted tools (2026-12-17)
+- D121. Settings > Tags (2026-12-18)
+- D122. Auto tagging (2026-12-18)
+- D123. Auto tagging on the Tags page (2026-12-18)
+- D124. The database log and System > Events (2026-12-18)
+- D125. The UI settings' style in use (2026-12-19)
+- D126. Radarr's languages and language parser (2026-12-19)
+- D127. Movie translations and Radarr's clean titles (2026-12-19)
+- D128. Matching a release to a movie (2026-12-19)
+- D129. Indexers per library, linked (2026-12-19)
+- D130. Download clients per library, linked (2026-12-19), amended by D131
+- D131. Connections per library, linked (2026-12-19)
+- D132. One settings entry per linked provider (2026-12-19)
+- D133. Judging a movie release (2026-12-19), amended by D141
+- D134. Searching for a movie (2026-12-20)
+- D135. Grabbing a movie (2026-12-20)
+- D136. Movie history and blocklist (2026-12-20)
+- D137. Pending and pushed movie releases (2026-12-20)
+- D138. Tracked movie downloads and the movie queue (2026-12-20)
+- D139. Failed movie downloads, queue removal and MoviesSearch (2026-12-20)
+- D140. RSS sync for movies and the missing movie search (2026-12-20)
+- D141. Movie files and Radarr's naming (2026-12-20)
+- D142. Importing finished movie downloads (2026-12-20), amended by D202
+- D143. Renaming movie files (2026-12-20)
+- D144. The movie disk scan (2026-12-20)
+- D145. Moving movie folders (2026-12-20)
+- D146. Movie extras (2026-12-20)
+- D147. Movie covers and credits (2026-12-20)
+- D148. Metadata consumers per library (2026-12-20)
+- D149. Kodi's movie files (2026-12-20)
+- D150. The other movie consumers and existing metadata (2026-12-20)
+- D151. Manual import for movies (2026-12-20)
+- D152. The movie pages for files, manual import and naming (2026-12-20)
+- D153. The movie editor and searches after an add (2026-12-20)
+- D154. The movie calendar, its feed and Wanted (2026-12-20)
+- D155. Alternative titles and the certification country (2026-12-20)
+- D156. Scheduled library refreshes (2026-12-20)
+- D157. Movie collections (2026-12-20)
+- D158. Monitored collections add their movies (2026-12-21)
+- D159. Movie import list exclusions (2026-12-21)
+- D160. Movie import lists (2026-12-21)
+- D161. The movie list sync (2026-12-21)
+- D162. Discover (2026-12-21)
+- D163. The movie list pages (2026-12-21)
+- D164. Movies > Discover (2026-12-21)
+- D165. The TMDb lists (2026-12-21)
+- D166. Radarr's notification messages (2026-12-21)
+- D167. Movie notices queued (2026-12-21)
+- D168. Health for movies (2026-12-21)
+- D169. Radarr's system routes (2026-12-21), amended by D170
+- D170. Radarr's shared settings routes (2026-12-21)
+- D171. Radarr's host, UI and media management settings (2026-12-21)
+- D172. Radarr's parse, movie import, folder and custom filters (2026-12-21)
+- D173. Auto tagging for movies (2026-12-21)
+- D174. The movies' auto tagging rules on Settings > Tags (2026-12-21)
+- D175. Movies on the Calendar and Wanted pages (2026-12-21)
+- D176. Importing a Radarr database (2026-12-21), amended by D206
+- D177. Music beside shows and movies (Lidarr) (2026-12-21), amended by D205, D206
+- D178. Dry run mode (2026-12-22)
+- D179. The code audit's fixes (2026-12-22)
+- D180. The audit's leftovers (2026-12-22), amended by D181
+- D181. The final audit's fixes (2026-12-22), amended by D182
+- D182. The by-library audit's fixes (2026-12-22)
+- D183. A UX pass over the web UI (2026-12-23)
+- D184. The feature program after the UX pass (2026-12-23)
+- D185. The UX pass's gaps closed (2026-12-23)
+- D186. Versions: their own tables beside the main ones (2026-12-23), amended by D205
+- D187. Stalled downloads failed as failed ones (2026-12-23)
+- D188. A deleted item's downloads removed as Cleanup removes them (2026-12-23)
+- D189. OR in custom filters: groups of rows (2026-12-23)
+- D190. Health issues dismissed or snoozed (2026-12-23)
+- D191. The small wins (2026-12-23), amended by D192
+- D192. The fourth audit's fixes (2026-12-23)
+- D193. Contributor documents for a public repository (2026-12-24)
+- D194. Findings from installing on a real server (2026-12-25)
+- D195. A season search grabs the season before its episodes (2026-12-25)
+- D196. Music > Library Import reviews folders before adding (2026-12-25), amended by D198
+- D197. Cleanup's long lists: pages, a reason filter, Clean All (2026-12-25)
+- D198. Album-first music, as the files are (2026-12-25), amended by D204
+- D199. A limited API key, for a media server (2026-12-25)
+- D200. Shared code across the libraries (2026-12-25)
+- D201. Behaviour audit fixes (2026-12-26)
+- D202. TV's missing Sonarr checks; the import script everywhere (2026-12-26)
+- D203. Behaviour audit, third round: API inputs and the rest (2026-12-26)
+- D204. Data safety audit, first fixes (2026-12-26)
+- D205. Data safety audit, second round (2026-12-26), amended by D206, D207
+- D206. Data safety audit, third round (2026-12-27), amended by D207
+- D207. The audit's open items (2026-12-27)
 
 ## Gotchas
 
