@@ -356,9 +356,21 @@ mod tests {
 
     #[test]
     fn the_search_after_an_add_is_read_in_any_letter_case() {
-        assert!(search_for_movie(&json!({"searchForMovie": true})));
-        assert!(search_for_movie(&json!({"SearchForMovie": true})));
-        assert!(!search_for_movie(&json!({"searchForMovie": false})));
-        assert!(!search_for_movie(&json!(null)));
+        assert!(
+            search_for_movie(&json!({"searchForMovie": true})),
+            "searchForMovie true asks for a search"
+        );
+        assert!(
+            search_for_movie(&json!({"SearchForMovie": true})),
+            "the flag is read in any letter case"
+        );
+        assert!(
+            !search_for_movie(&json!({"searchForMovie": false})),
+            "searchForMovie false asks for none"
+        );
+        assert!(
+            !search_for_movie(&json!(null)),
+            "a body without the flag asks for none"
+        );
     }
 }

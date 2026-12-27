@@ -69,12 +69,21 @@ mod tests {
     #[test]
     fn root_folder_named_like_the_series() {
         assert_eq!(levenshtein("kitten", "sitting"), 3);
-        assert!(root_folder_is_series_folder("Breaking Bad", "Breaking Bad"));
-        assert!(root_folder_is_series_folder("Breaking Bed", "Breaking Bad"));
-        assert!(!root_folder_is_series_folder(
-            "Breaking Bad (1)",
-            "Breaking Bad"
-        ));
-        assert!(!root_folder_is_series_folder("TV", "Breaking Bad"));
+        assert!(
+            root_folder_is_series_folder("Breaking Bad", "Breaking Bad"),
+            "a root folder named as the series is its folder"
+        );
+        assert!(
+            root_folder_is_series_folder("Breaking Bed", "Breaking Bad"),
+            "a name one letter off is the series' folder"
+        );
+        assert!(
+            !root_folder_is_series_folder("Breaking Bad (1)", "Breaking Bad"),
+            "a name four letters off is another folder"
+        );
+        assert!(
+            !root_folder_is_series_folder("TV", "Breaking Bad"),
+            "a name nothing like the series is another folder"
+        );
     }
 }

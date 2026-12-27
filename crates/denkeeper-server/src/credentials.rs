@@ -189,10 +189,22 @@ mod tests {
         let hash = hash_password(Secret::new("correct horse".to_owned()))
             .await
             .unwrap();
-        assert!(hash.starts_with("$argon2id$"));
-        assert!(verify_password(Secret::new("correct horse".to_owned()), Some(hash.clone())).await);
-        assert!(!verify_password(Secret::new("wrong".to_owned()), Some(hash)).await);
-        assert!(!verify_password(Secret::new("decoy".to_owned()), None).await);
+        assert!(
+            hash.starts_with("$argon2id$"),
+            "passwords are hashed with Argon2id"
+        );
+        assert!(
+            verify_password(Secret::new("correct horse".to_owned()), Some(hash.clone())).await,
+            "the right password verifies against its hash"
+        );
+        assert!(
+            !verify_password(Secret::new("wrong".to_owned()), Some(hash)).await,
+            "a wrong password fails against the hash"
+        );
+        assert!(
+            !verify_password(Secret::new("decoy".to_owned()), None).await,
+            "with no hash stored, every password fails"
+        );
     }
 
     #[test]
@@ -202,6 +214,9 @@ mod tests {
         assert_eq!(hash, token_hash(&token));
         let password = generate_password().unwrap();
         assert_eq!(password.len(), 20);
-        assert!(password.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert!(
+            password.chars().all(|c| c.is_ascii_alphanumeric()),
+            "a generated password is letters and digits only"
+        );
     }
 }

@@ -456,7 +456,8 @@ mod tests {
                 .album_metadata(&unlabelled, "First")
                 .unwrap()
                 .1
-                .ends_with("<artistdesc />\n  <label></label>\n</album>")
+                .ends_with("<artistdesc />\n  <label></label>\n</album>"),
+            "an album without labels or a date keeps an empty label"
         );
         let off = MusicConsumer::from_settings(
             KODI,
@@ -465,9 +466,18 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        assert!(off.album_metadata(&unlabelled, "First").is_none());
-        assert!(off.artist_metadata(&artist()).is_some());
-        assert!(kodi().track_metadata(&artist(), &[], "a.flac").is_none());
+        assert!(
+            off.album_metadata(&unlabelled, "First").is_none(),
+            "album metadata turned off writes no album.nfo"
+        );
+        assert!(
+            off.artist_metadata(&artist()).is_some(),
+            "album metadata turned off still writes the artist's"
+        );
+        assert!(
+            kodi().track_metadata(&artist(), &[], "a.flac").is_none(),
+            "Kodi writes no file per track"
+        );
     }
 
     #[test]
@@ -523,7 +533,10 @@ mod tests {
             roksbox.artist_images(&images, "Made Up Band"),
             [("Made Up Band.jpg".to_owned(), "poster".to_owned())]
         );
-        assert!(roksbox.album_images(&images, "First").is_empty());
+        assert!(
+            roksbox.album_images(&images, "First").is_empty(),
+            "Roksbox writes no album images"
+        );
         let covers = [("cover".to_owned(), ".jpg".to_owned())];
         assert_eq!(
             kodi().album_images(&covers, "First (2001)"),

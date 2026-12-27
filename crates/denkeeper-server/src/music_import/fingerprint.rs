@@ -295,10 +295,22 @@ mod tests {
         assert_eq!(stored(None), AllowFingerprinting::NewFiles);
         assert_eq!(stored(Some("never")), AllowFingerprinting::Never);
         assert_eq!(stored(Some("allFiles")), AllowFingerprinting::AllFiles);
-        assert!(stored(Some("newFiles")).allows(true));
-        assert!(!stored(Some("newFiles")).allows(false));
-        assert!(!stored(Some("never")).allows(true));
-        assert!(stored(Some("allFiles")).allows(false));
+        assert!(
+            stored(Some("newFiles")).allows(true),
+            "newFiles fingerprints a new file"
+        );
+        assert!(
+            !stored(Some("newFiles")).allows(false),
+            "newFiles leaves a file already in the library alone"
+        );
+        assert!(
+            !stored(Some("never")).allows(true),
+            "never fingerprints nothing, new or not"
+        );
+        assert!(
+            stored(Some("allFiles")).allows(false),
+            "allFiles fingerprints a file already in the library"
+        );
     }
 
     #[test]
@@ -358,13 +370,16 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("notes.flac");
         std::fs::write(&path, b"not audio at all").unwrap();
-        assert!(matches!(
-            fingerprint_file(&path),
-            Err(FingerprintError::Decode(_))
-        ));
-        assert!(matches!(
-            fingerprint_file(&folder.path().join("missing.flac")),
-            Err(FingerprintError::Open(_))
-        ));
+        assert!(
+            matches!(fingerprint_file(&path), Err(FingerprintError::Decode(_))),
+            "a file that isn't audio fails to decode"
+        );
+        assert!(
+            matches!(
+                fingerprint_file(&folder.path().join("missing.flac")),
+                Err(FingerprintError::Open(_))
+            ),
+            "a missing file fails to open"
+        );
     }
 }

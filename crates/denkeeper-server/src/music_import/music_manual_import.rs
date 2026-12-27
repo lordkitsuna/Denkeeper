@@ -724,14 +724,25 @@ mod tests {
     #[test]
     fn a_music_import_names_an_artist_or_a_release() {
         let body = |file: Value| json!({"files": [file]});
-        assert!(is_music_import(&body(
-            json!({"path": "/a.flac", "artistId": 3})
-        )));
-        assert!(is_music_import(&json!({"Files": [{"AlbumReleaseId": 9}]})));
-        assert!(!is_music_import(&body(
-            json!({"seriesId": 1, "episodeIds": [2]})
-        )));
-        assert!(!is_music_import(&body(json!({"movieId": 1}))));
-        assert!(!is_music_import(&body(json!({"artistId": 0}))));
+        assert!(
+            is_music_import(&body(json!({"path": "/a.flac", "artistId": 3}))),
+            "a file naming an artist is a music import"
+        );
+        assert!(
+            is_music_import(&json!({"Files": [{"AlbumReleaseId": 9}]})),
+            "a file naming a release is a music import, in any letter case"
+        );
+        assert!(
+            !is_music_import(&body(json!({"seriesId": 1, "episodeIds": [2]}))),
+            "a file naming a series and episodes is no music import"
+        );
+        assert!(
+            !is_music_import(&body(json!({"movieId": 1}))),
+            "a file naming a movie is no music import"
+        );
+        assert!(
+            !is_music_import(&body(json!({"artistId": 0}))),
+            "artist 0 names no artist"
+        );
     }
 }

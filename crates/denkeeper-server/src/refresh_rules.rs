@@ -77,7 +77,10 @@ mod tests {
     fn series_follow_sonarrs_rules() {
         let mut never = series(0, true);
         never.last_refreshed = None;
-        assert!(should_refresh_series(&never, now()));
+        assert!(
+            should_refresh_series(&never, now()),
+            "a series never refreshed is refreshed"
+        );
         assert!(
             should_refresh_series(&series(31, true), now()),
             "a month on"
@@ -149,8 +152,14 @@ mod tests {
             !should_refresh_movie(&movie(0, "announced"), now()),
             "fresh"
         );
-        assert!(should_refresh_movie(&movie(1, "announced"), now()));
-        assert!(should_refresh_movie(&movie(1, "inCinemas"), now()));
+        assert!(
+            should_refresh_movie(&movie(1, "announced"), now()),
+            "an announced movie refreshes after a day"
+        );
+        assert!(
+            should_refresh_movie(&movie(1, "inCinemas"), now()),
+            "a movie in cinemas refreshes after a day"
+        );
         assert!(
             !should_refresh_movie(&movie(1, "released"), now()),
             "long out"
@@ -165,6 +174,9 @@ mod tests {
             "cinemas plus 90 days"
         );
         cinemas.in_cinemas = Some(now() - TimeDelta::days(200));
-        assert!(!should_refresh_movie(&cinemas, now()));
+        assert!(
+            !should_refresh_movie(&cinemas, now()),
+            "cinemas 200 days ago is past the window, so a released movie waits"
+        );
     }
 }

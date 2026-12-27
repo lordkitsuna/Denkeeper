@@ -320,7 +320,10 @@ mod tests {
         let artist = dir.path().join("Artist");
         fs::create_dir_all(artist.join("Album/CD1")).unwrap();
         remove_empty_music_folders(&artist, Some(&artist.join("Album")));
-        assert!(!artist.exists());
+        assert!(
+            !artist.exists(),
+            "an artist folder left with no files goes whole"
+        );
     }
 
     #[test]
@@ -372,8 +375,17 @@ mod tests {
         fs::create_dir_all(artist.join("Other")).unwrap();
         fs::write(artist.join("Other/01.flac"), b"x").unwrap();
         remove_empty_music_folders(&artist, Some(&artist.join("Album")));
-        assert!(artist.join("Album").is_dir());
-        assert!(!artist.join("Album/CD1").exists());
-        assert!(artist.join("Other/01.flac").is_file());
+        assert!(
+            artist.join("Album").is_dir(),
+            "the album folder stays while the artist has files"
+        );
+        assert!(
+            !artist.join("Album/CD1").exists(),
+            "an empty folder under the album goes"
+        );
+        assert!(
+            artist.join("Other/01.flac").is_file(),
+            "the artist's other files stay"
+        );
     }
 }

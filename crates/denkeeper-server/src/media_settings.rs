@@ -196,20 +196,32 @@ mod tests {
             mode: "All",
             threshold: 50.0,
         };
-        assert!(!all.allows(2, 3));
-        assert!(all.allows(3, 3));
+        assert!(
+            !all.allows(2, 3),
+            "All needs every episode upgraded, not 2 of 3"
+        );
+        assert!(all.allows(3, 3), "All passes with every episode upgraded");
         let any = SeasonPackUpgrade {
             mode: "Any",
             threshold: 100.0,
         };
-        assert!(any.allows(1, 10));
-        assert!(!any.allows(0, 10));
+        assert!(any.allows(1, 10), "Any passes with one episode upgraded");
+        assert!(
+            !any.allows(0, 10),
+            "Any needs at least one episode upgraded"
+        );
         let threshold = SeasonPackUpgrade {
             mode: "Threshold",
             threshold: 60.0,
         };
-        assert!(threshold.allows(6, 10));
-        assert!(!threshold.allows(5, 10));
+        assert!(
+            threshold.allows(6, 10),
+            "60% upgraded meets a threshold of 60%"
+        );
+        assert!(
+            !threshold.allows(5, 10),
+            "50% upgraded is below a threshold of 60%"
+        );
     }
 
     #[test]

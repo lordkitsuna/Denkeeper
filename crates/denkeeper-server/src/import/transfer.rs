@@ -475,7 +475,10 @@ mod tests {
         fs::write(&source, b"video").expect("file");
         let destination = root.path().join("tv/Show/Season 1/Show.S01E01.mkv");
         let temporary = place(&source, &destination, Mode::HardlinkOrCopy).expect("placed");
-        assert!(temporary.ends_with("Show.S01E01.mkv.partial~"));
+        assert!(
+            temporary.ends_with("Show.S01E01.mkv.partial~"),
+            "the file is placed under a temporary name first: {temporary:?}"
+        );
         assert!(!destination.exists(), "not named before it is recorded");
         finish(&temporary, &destination, &source, Mode::HardlinkOrCopy).expect("named");
         assert_eq!(fs::read(&destination).expect("read"), b"video");
@@ -496,14 +499,20 @@ mod tests {
         let destination = root.path().join("tv/Show.S01E02.mkv");
         let temporary = place(&source, &destination, Mode::Move).expect("placed");
         finish(&temporary, &destination, &source, Mode::Move).expect("named");
-        assert!(!source.exists());
-        assert!(destination.exists());
+        assert!(!source.exists(), "a move removes the source");
+        assert!(
+            destination.exists(),
+            "a move leaves the file at its destination"
+        );
         let again = root.path().join("Show.S01E03.mkv");
         fs::write(&again, b"video").expect("file");
         let temporary =
             place(&again, &root.path().join("tv/Show.S01E03.mkv"), Mode::Move).expect("placed");
         abandon(&temporary);
-        assert!(!temporary.exists());
+        assert!(
+            !temporary.exists(),
+            "abandoning a placement removes its temporary file"
+        );
         assert!(again.exists(), "the source stays");
     }
 
@@ -581,7 +590,10 @@ mod tests {
         );
         assert!(source.exists(), "the source goes only after the commit");
         remove_moved_source(&source, &destination, Mode::Move);
-        assert!(!source.exists());
+        assert!(
+            !source.exists(),
+            "a move's source goes once the import is committed"
+        );
     }
 
     #[test]
@@ -624,7 +636,7 @@ mod tests {
         fs::remove_file(&temporary).expect("removed");
         take_name(&temporary, &destination, true).expect_err("rename fails");
         assert_eq!(fs::read(&destination).expect("read"), b"old", "put back");
-        assert!(source.exists());
+        assert!(source.exists(), "a failed copy leaves its source");
 
         // Named, but the record didn't commit.
         let temporary = place(&source, &destination, Mode::Copy).expect("placed");

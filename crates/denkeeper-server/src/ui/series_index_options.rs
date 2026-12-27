@@ -710,8 +710,14 @@ mod tests {
     #[test]
     fn columns_read_and_write_back() {
         let options = from_cookie("view=table&cols=year,network,nonsense").resolve();
-        assert!(options.columns.shows(Column::Year) && options.columns.shows(Column::Network));
-        assert!(!options.columns.shows(Column::SizeOnDisk));
+        assert!(
+            options.columns.shows(Column::Year) && options.columns.shows(Column::Network),
+            "the known columns in the cookie are shown"
+        );
+        assert!(
+            !options.columns.shows(Column::SizeOnDisk),
+            "a column the cookie doesn't name is hidden"
+        );
         assert_eq!(
             options.to_string(),
             "view=table&filter=all&sort=sortTitle&dir=asc&cols=network,year",
@@ -749,11 +755,15 @@ mod tests {
     #[test]
     fn sorting_the_same_key_again_turns_it_around() {
         let options = IndexOptions::default();
-        assert!(options.with_sort(SortKey::SortTitle).ends_with("dir=desc"));
+        assert!(
+            options.with_sort(SortKey::SortTitle).ends_with("dir=desc"),
+            "sorting the current key again turns it to descending"
+        );
         assert!(
             options
                 .with_sort(SortKey::Added)
-                .ends_with("sort=added&dir=asc")
+                .ends_with("sort=added&dir=asc"),
+            "sorting by another key starts ascending"
         );
     }
 }

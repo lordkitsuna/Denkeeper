@@ -414,11 +414,26 @@ mod tests {
     fn recent_movies_are_radarrs() {
         let now = Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap();
         let days = |n| Some(now - Duration::days(n));
-        assert!(is_recent_movie(None, days(20), None, now));
-        assert!(!is_recent_movie(None, days(22), days(22), now));
-        assert!(is_recent_movie(days(100), None, None, now));
-        assert!(!is_recent_movie(days(121), None, None, now));
-        assert!(!is_recent_movie(None, None, None, now));
+        assert!(
+            is_recent_movie(None, days(20), None, now),
+            "a physical release 20 days ago is recent"
+        );
+        assert!(
+            !is_recent_movie(None, days(22), days(22), now),
+            "physical and digital releases 22 days ago are past the 21 days"
+        );
+        assert!(
+            is_recent_movie(days(100), None, None, now),
+            "cinemas 100 days ago is recent"
+        );
+        assert!(
+            !is_recent_movie(days(121), None, None, now),
+            "cinemas 121 days ago is past the 120 days"
+        );
+        assert!(
+            !is_recent_movie(None, None, None, now),
+            "a movie without dates is never recent"
+        );
     }
 
     #[test]
@@ -456,11 +471,14 @@ mod tests {
             ),
             "the version's release, for the main"
         );
-        assert!(!queued_for_another_version(
-            "Possible.Heist.2021.720p.WEB-DL-NEW",
-            Some(""),
-            Some(4),
-            &tracked
-        ));
+        assert!(
+            !queued_for_another_version(
+                "Possible.Heist.2021.720p.WEB-DL-NEW",
+                Some(""),
+                Some(4),
+                &tracked
+            ),
+            "a release nothing tracks, with an empty hash, is queued for no version"
+        );
     }
 }

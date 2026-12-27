@@ -512,7 +512,10 @@ mod tests {
     /// The fields a write sets, as read back.
     fn assert_written(read: &AudioTag) {
         let wanted = wanted();
-        assert!(read.is_valid);
+        assert!(
+            read.is_valid,
+            "the written file reads back as a valid tag: {read:?}"
+        );
         assert_eq!(read.title, wanted.title);
         assert_eq!(read.performers, wanted.performers);
         assert_eq!(read.album_artists, wanted.album_artists);
@@ -598,7 +601,11 @@ mod tests {
             image_size: 0,
             ..read.clone()
         });
-        assert!(tag_diff(&read, &written).is_empty());
+        assert!(
+            tag_diff(&read, &written).is_empty(),
+            "the tags read back are the tags written: {:?}",
+            tag_diff(&read, &written)
+        );
         let file: FlacFile = read_file(&path);
         let comments = file.vorbis_comments().unwrap();
         assert_eq!(comments.get("COMMENT"), Some("kept"));
@@ -614,7 +621,11 @@ mod tests {
         let read = read_audio_tag(&path);
         assert_eq!(read.image_size, PNG.len() as u64);
         assert_eq!(read.musicbrainz_album_comment, None);
-        assert!(read.genres.is_empty());
+        assert!(
+            read.genres.is_empty(),
+            "genres left out of a write are removed: {:?}",
+            read.genres
+        );
 
         remove_all_tags(&path).unwrap();
         let read = read_audio_tag(&path);
@@ -651,10 +662,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("one.flac");
         std::fs::write(&path, b"not audio").unwrap();
-        assert!(matches!(
-            write_audio_tag(&path, &wanted(), None),
-            Err(TagWriteError::Read(_))
-        ));
+        assert!(
+            matches!(
+                write_audio_tag(&path, &wanted(), None),
+                Err(TagWriteError::Read(_))
+            ),
+            "a file that isn't audio is refused before any write"
+        );
     }
 
     #[test]
@@ -687,9 +701,17 @@ mod tests {
         year_only.original_release_date = NaiveDate::from_ymd_opt(1999, 1, 1);
         let mut same_year = wanted();
         same_year.original_release_date = NaiveDate::from_ymd_opt(1999, 7, 8);
-        assert!(tag_diff(&year_only, &same_year).is_empty());
+        assert!(
+            tag_diff(&year_only, &same_year).is_empty(),
+            "a first of January matches any day of its year: {:?}",
+            tag_diff(&year_only, &same_year)
+        );
         let invalid = AudioTag::default();
-        assert!(tag_diff(&invalid, &new).is_empty());
+        assert!(
+            tag_diff(&invalid, &new).is_empty(),
+            "a tag that couldn't be read has nothing to compare: {:?}",
+            tag_diff(&invalid, &new)
+        );
     }
 
     #[test]

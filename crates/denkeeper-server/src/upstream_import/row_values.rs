@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(stored.len(), 2);
         assert_eq!(stored[0].implementation, "ReleaseTitleSpecification");
         assert_eq!(stored[0].name, "x265");
-        assert!(stored[0].negate);
+        assert!(stored[0].negate, "the negate flag is kept");
         assert_eq!(
             stored[0].fields,
             js!({"value": "x265|HEVC"}).as_object().unwrap().clone()
@@ -232,14 +232,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Some(3), Some(15)]
         );
-        assert!(profile_items(&js!([{"quality": "x", "allowed": true}])).is_err());
-        assert!(profile_items(&js!({})).is_err());
+        assert!(
+            profile_items(&js!([{"quality": "x", "allowed": true}])).is_err(),
+            "a quality that isn't a number is refused"
+        );
+        assert!(
+            profile_items(&js!({})).is_err(),
+            "profile items that aren't a list are refused"
+        );
     }
 
     #[test]
     fn id_lists_take_both_shapes() {
         assert_eq!(ids(&js!([1, 2])), [1, 2]);
         assert_eq!(ids(&js!([{"id": 3}])), [3]);
-        assert!(ids(&Value::Null).is_empty());
+        assert!(ids(&Value::Null).is_empty(), "null is an empty id list");
     }
 }

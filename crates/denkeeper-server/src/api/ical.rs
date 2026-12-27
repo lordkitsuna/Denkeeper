@@ -156,25 +156,34 @@ mod tests {
             stamp,
         });
         let text = calendar.finish();
-        assert!(text.starts_with("BEGIN:VCALENDAR\r\nPRODID:-//sonarr.tv//Sonarr//EN\r\nVERSION:2.0\r\nNAME:Sonarr TV Schedule\r\n"));
+        assert!(text.starts_with("BEGIN:VCALENDAR\r\nPRODID:-//sonarr.tv//Sonarr//EN\r\nVERSION:2.0\r\nNAME:Sonarr TV Schedule\r\n"), "the calendar opens with Sonarr's product and name: {text}");
         assert!(
             text.contains("DESCRIPTION:One\\; two\\, three\\nfour\r\n"),
             "{text}"
         );
         assert!(text.contains("DTSTART:20261215T100000Z\r\n"), "{text}");
         assert!(text.contains("DTEND:20261215T103000Z\r\n"), "{text}");
-        assert!(text.contains("STATUS:TENTATIVE\r\n") && text.contains("STATUS:CONFIRMED\r\n"));
+        assert!(
+            text.contains("STATUS:TENTATIVE\r\n") && text.contains("STATUS:CONFIRMED\r\n"),
+            "the events carry both statuses, tentative and confirmed: {text}"
+        );
         assert!(text.contains("DTSTART;VALUE=DATE:20261216\r\n"), "{text}");
         assert!(text.contains("DTEND;VALUE=DATE:20261216\r\n"), "{text}");
         let radarr = Ical::with_product("-//radarr.video//Radarr//EN", "Radarr Movies Calendar");
         assert!(radarr.finish().starts_with(
             "BEGIN:VCALENDAR\r\nPRODID:-//radarr.video//Radarr//EN\r\nVERSION:2.0\r\nNAME:Radarr Movies Calendar\r\n"
-        ));
-        assert!(text.ends_with("END:VCALENDAR\r\n"));
+        ), "a calendar with Radarr's product names it in its header");
+        assert!(
+            text.ends_with("END:VCALENDAR\r\n"),
+            "the calendar ends with its closing line: {text}"
+        );
         for line in text.split("\r\n") {
             assert!(line.len() <= 75, "{line}");
         }
         let unfolded = text.replace("\r\n ", "");
-        assert!(unfolded.contains(&format!("DESCRIPTION:{}", "é".repeat(60))));
+        assert!(
+            unfolded.contains(&format!("DESCRIPTION:{}", "é".repeat(60))),
+            "a long line folds and unfolds back whole: {unfolded}"
+        );
     }
 }

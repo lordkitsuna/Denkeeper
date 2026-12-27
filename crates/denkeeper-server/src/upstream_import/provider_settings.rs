@@ -95,13 +95,22 @@ mod tests {
         assert_eq!(values["recentTvPriority"], 0);
         assert_eq!(values["olderTvPriority"], 1);
         assert_eq!(values["host"], "localhost");
-        assert!(!values.contains_key("notAField"));
+        assert!(
+            !values.contains_key("notAField"),
+            "a stored setting the provider has no field for is dropped: {values:?}"
+        );
     }
 
     #[test]
     fn names_compare_without_case_or_spaces() {
-        assert!(same_name("Keep Seeding", "keepSeeding"));
-        assert!(same_name("Last", "last"));
-        assert!(!same_name("Last", "first"));
+        assert!(
+            same_name("Keep Seeding", "keepSeeding"),
+            "a name with a space matches its camel case"
+        );
+        assert!(
+            same_name("Last", "last"),
+            "names compare with their case ignored"
+        );
+        assert!(!same_name("Last", "first"), "different names don't match");
     }
 }
