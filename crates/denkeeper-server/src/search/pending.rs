@@ -264,7 +264,7 @@ pub async fn hold(
 
 fn same_release(pending: &PendingRelease, decision: &ReleaseDecision) -> bool {
     pending.title == decision.release.title
-        && pending.publish_date == decision.release.publish_date
+        && same_publish_date(pending.publish_date, decision.release.publish_date)
         && pending.indexer_id.unwrap_or(0) == decision.indexer_id
 }
 
@@ -324,9 +324,33 @@ pub async fn drop_grabbed(
     Ok(())
 }
 
+/// A held release's publish date against the release judged again: the
+/// stored column keeps microseconds (PostgreSQL's `timestamptz`) while the
+/// release kept with it may carry nanoseconds, so they compare to the
+/// microsecond. Without that a release dated to the nanosecond (a push,
+/// say) never matched its held row, and wasn't dropped when rejected.
+pub(crate) fn same_publish_date(stored: DateTime<Utc>, judged: DateTime<Utc>) -> bool {
+    stored.timestamp_micros() == judged.timestamp_micros()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_date_matches_to_the_microsecond() {
+        let stored: DateTime<Utc> = "2026-12-27T07:36:09.825400Z".parse().unwrap();
+        let judged: DateTime<Utc> = "2026-12-27T07:36:09.825400020Z".parse().unwrap();
+        assert!(
+            same_publish_date(stored, judged),
+            "nanoseconds the column can't keep don't count"
+        );
+        let later: DateTime<Utc> = "2026-12-27T07:36:09.825401Z".parse().unwrap();
+        assert!(
+            !same_publish_date(stored, later),
+            "a microsecond apart is another date"
+        );
+    }
 
     #[test]
     fn releases_survive_storage() {

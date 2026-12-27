@@ -171,7 +171,10 @@ pub async fn process_music_decisions(
 /// Lidarr's `MatchingReleasePredicate`: title, publish date and indexer.
 fn same_release(pending: &MusicPendingRelease, decision: &MusicDecision) -> bool {
     pending.title == decision.release.title
-        && pending.publish_date == decision.release.publish_date
+        && crate::search::pending::same_publish_date(
+            pending.publish_date,
+            decision.release.publish_date,
+        )
         && pending.indexer_id.unwrap_or(0) == decision.source.id
 }
 

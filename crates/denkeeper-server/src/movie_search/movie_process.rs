@@ -205,7 +205,10 @@ async fn hold(pool: &PgPool, decision: &MovieDecision, reason: &str) -> Result<(
 /// Radarr's `MatchingReleasePredicate`: title, publish date and indexer.
 fn same_release(pending: &MoviePendingRelease, decision: &MovieDecision) -> bool {
     pending.title == decision.release.title
-        && pending.publish_date == decision.release.publish_date
+        && crate::search::pending::same_publish_date(
+            pending.publish_date,
+            decision.release.publish_date,
+        )
         && pending.indexer_id.unwrap_or(0) == decision.source.id
 }
 
