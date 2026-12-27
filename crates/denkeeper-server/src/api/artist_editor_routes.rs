@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::artist_routes::{monitor_new_items, queue_artist_move, remove_artist, resources};
+use crate::api::artist_routes::{MonitorNewItems, queue_artist_move, remove_artist, resources};
 use crate::api::editor_common::{self, ApplyTags};
 use crate::api::series_edit::read_body;
 use crate::disk;
@@ -26,7 +26,7 @@ use crate::disk;
 pub struct ArtistEditorRequest {
     artist_ids: Vec<i32>,
     monitored: Option<bool>,
-    monitor_new_items: Option<String>,
+    monitor_new_items: Option<MonitorNewItems>,
     quality_profile_id: Option<i32>,
     metadata_profile_id: Option<i32>,
     root_folder_path: Option<String>,
@@ -174,9 +174,9 @@ pub async fn update(
             &ArtistEdit {
                 path,
                 monitored: request.monitored.unwrap_or(artist.monitored),
-                monitor_new_items: request.monitor_new_items.as_deref().map_or_else(
+                monitor_new_items: request.monitor_new_items.map_or_else(
                     || artist.monitor_new_items.clone(),
-                    |text| monitor_new_items(Some(text)),
+                    |value| value.name().to_owned(),
                 ),
                 quality_profile_id: request
                     .quality_profile_id

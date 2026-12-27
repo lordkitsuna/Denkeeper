@@ -462,6 +462,35 @@ pub fn should_refresh_artist(artist: &ArtistView, now: chrono::DateTime<Utc>) ->
         .is_some_and(|date| date > (now - chrono::TimeDelta::days(30)).date_naive())
 }
 
+/// Lidarr's `NewItemMonitorTypes`, by number.
+pub(crate) const NEW_ITEM_MONITOR_TYPES: [&str; 3] = ["all", "none", "new"];
+
+/// A Lidarr enum as its STJson converter reads one
+/// (`JsonStringEnumConverter` with integer values allowed): a name in
+/// any letter case, or the enum's number (its index in `names`) as a
+/// JSON number or a string of digits. The name as `names` spells it;
+/// `None` for anything else, a number outside the enum included (which
+/// .NET would cast and keep).
+pub(crate) fn lidarr_enum(value: &Value, names: &[&'static str]) -> Option<&'static str> {
+    let number = match value {
+        Value::Number(number) => number.as_u64()?,
+        Value::String(text) => {
+            let text = text.trim();
+            match text.parse::<u64>() {
+                Ok(number) => number,
+                Err(_) => {
+                    return names
+                        .iter()
+                        .copied()
+                        .find(|name| name.eq_ignore_ascii_case(text));
+                }
+            }
+        }
+        _ => return None,
+    };
+    names.get(usize::try_from(number).ok()?).copied()
+}
+
 /// Lidarr's `MonitoringOptions` as stored in `add_options`, and as Album
 /// Studio sends them.
 #[derive(Debug, Default, Deserialize)]
@@ -991,6 +1020,18 @@ pub fn register(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lidarr_enums_read_by_name_or_number() {
+        let names = &NEW_ITEM_MONITOR_TYPES;
+        assert_eq!(lidarr_enum(&json!("NEW"), names), Some("new"), "any case");
+        assert_eq!(lidarr_enum(&json!(1), names), Some("none"), "by number");
+        assert_eq!(lidarr_enum(&json!("2"), names), Some("new"), "digits");
+        assert_eq!(lidarr_enum(&json!("sometimes"), names), None, "unknown");
+        assert_eq!(lidarr_enum(&json!(3), names), None, "past the enum");
+        assert_eq!(lidarr_enum(&json!(-1), names), None, "negative");
+        assert_eq!(lidarr_enum(&json!(true), names), None, "not a name");
+    }
 
     #[test]
     fn a_refresh_is_followed_by_lidarrs_rescan() {

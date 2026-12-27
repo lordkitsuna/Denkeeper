@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::artist_routes::monitor_new_items;
+use crate::api::artist_routes::MonitorNewItems;
 use crate::api::series_edit::read_body;
 use crate::music_artists::{MonitoringOptions, set_album_monitored_status};
 
@@ -22,7 +22,7 @@ use crate::music_artists::{MonitoringOptions, set_album_monitored_status};
 pub struct AlbumStudioRequest {
     artist: Vec<StudioArtist>,
     monitoring_options: Option<MonitoringOptions>,
-    monitor_new_items: Option<String>,
+    monitor_new_items: Option<MonitorNewItems>,
 }
 
 /// Lidarr's `AlbumStudioArtistResource`; its `albums` are ignored, as
@@ -55,9 +55,9 @@ pub async fn update(
             continue;
         };
         let monitored = !none && entry.monitored.unwrap_or(artist.monitored);
-        let new_items = request.monitor_new_items.as_deref().map_or_else(
+        let new_items = request.monitor_new_items.map_or_else(
             || artist.monitor_new_items.clone(),
-            |text| monitor_new_items(Some(text)),
+            |value| value.name().to_owned(),
         );
         set_album_monitored_status(
             &api.pool,

@@ -48,9 +48,31 @@ pub(crate) struct ArtistRequest {
     pub(crate) quality_profile_id: Option<i32>,
     pub(crate) metadata_profile_id: Option<i32>,
     pub(crate) monitored: Option<bool>,
-    pub(crate) monitor_new_items: Option<String>,
+    pub(crate) monitor_new_items: Option<MonitorNewItems>,
     pub(crate) tags: Option<Vec<i32>>,
     pub(crate) add_options: Option<Value>,
+}
+
+/// Lidarr's `NewItemMonitorTypes` in a request body, read as
+/// [`music_artists::lidarr_enum`] reads it. Anything else fails the
+/// body's read: a 400, as Lidarr's model binding answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MonitorNewItems(&'static str);
+
+impl MonitorNewItems {
+    /// The value as stored: `all`, `none` or `new`.
+    pub(crate) fn name(self) -> &'static str {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for MonitorNewItems {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        music_artists::lidarr_enum(&value, &music_artists::NEW_ITEM_MONITOR_TYPES)
+            .map(Self)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown monitorNewItems {value}")))
+    }
 }
 
 pub(crate) fn musicbrainz(api: &ApiState) -> Result<&MusicBrainzClient, ApiError> {
@@ -514,7 +536,10 @@ pub(crate) fn add_choices(request: &ArtistRequest) -> ArtistAddChoices {
             None => ArtistFolder::Root(root.unwrap_or_default().to_owned()),
         },
         monitored: request.monitored.unwrap_or(true),
-        monitor_new_items: monitor_new_items(request.monitor_new_items.as_deref()),
+        monitor_new_items: request
+            .monitor_new_items
+            .map_or("all", MonitorNewItems::name)
+            .to_owned(),
         quality_profile_id: request.quality_profile_id.unwrap_or(0),
         metadata_profile_id: request.metadata_profile_id.unwrap_or(0),
         tags: request.tags.clone().unwrap_or_default(),
@@ -569,16 +594,6 @@ async fn check_tags(api: &ApiState, tags: &[i32]) -> Result<(), ApiError> {
         )));
     }
     Ok(())
-}
-
-/// Lidarr's `NewItemMonitorTypes`, `all` when unknown (the enum's
-/// default).
-pub(crate) fn monitor_new_items(text: Option<&str>) -> String {
-    ["all", "none", "new"]
-        .into_iter()
-        .find(|option| text.is_some_and(|text| option.eq_ignore_ascii_case(text)))
-        .unwrap_or("all")
-        .to_owned()
 }
 
 /// `POST /api/v1/artist`: 201 with the artist, by Lidarr's rules; its
@@ -770,9 +785,9 @@ pub async fn update(
     let edit = ArtistEdit {
         path: saved_path,
         monitored: request.monitored.unwrap_or(current.monitored),
-        monitor_new_items: request.monitor_new_items.as_deref().map_or_else(
+        monitor_new_items: request.monitor_new_items.map_or_else(
             || current.monitor_new_items.clone(),
-            |text| monitor_new_items(Some(text)),
+            |value| value.name().to_owned(),
         ),
         quality_profile_id: request
             .quality_profile_id

@@ -1793,6 +1793,35 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
             &json!("none")
         )
     );
+    // Lidarr's enum converter takes the number too; anything else is a
+    // 400 and changes nothing.
+    edit["monitorNewItems"] = json!(2);
+    let by_number = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/artist/{id}"),
+        Some(edit.clone()),
+    )
+    .await;
+    assert_eq!(by_number.status, StatusCode::ACCEPTED, "{}", by_number.body);
+    assert_eq!(by_number.body["monitorNewItems"], "new", "2 is New");
+    edit["monitorNewItems"] = json!("sometimes");
+    let unknown = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/artist/{id}"),
+        Some(edit.clone()),
+    )
+    .await;
+    assert_eq!(
+        unknown.status,
+        StatusCode::BAD_REQUEST,
+        "an unknown monitorNewItems: {}",
+        unknown.body
+    );
+    let kept = send(&app, "GET", &format!("/api/v1/artist/{id}"), None).await;
+    assert_eq!(kept.body["monitorNewItems"], "new", "not turned into all");
+    edit["monitorNewItems"] = json!("NONE");
     let details = send(&app, "GET", "/api/v1/tag/detail", None).await;
     assert_eq!(details.body[0]["artistIds"], json!([id]));
     edit["qualityProfileId"] = json!(99);
@@ -5208,6 +5237,21 @@ async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
     assert_eq!(one["monitored"], false);
     assert_eq!(one["monitorNewItems"], "none");
     assert_eq!(one["tags"], json!([tag]));
+    let unknown = send(
+        &app,
+        "PUT",
+        "/api/v1/artist/editor",
+        Some(json!({"artistIds": [id], "monitorNewItems": "sometimes"})),
+    )
+    .await;
+    assert_eq!(
+        unknown.status,
+        StatusCode::BAD_REQUEST,
+        "Lidarr's enum converter refuses it: {}",
+        unknown.body
+    );
+    let kept = send(&app, "GET", &format!("/api/v1/artist/{id}"), None).await;
+    assert_eq!(kept.body["monitorNewItems"], "none", "not turned into all");
     assert_eq!(
         one["path"],
         json!(first.path().join("Renamed Band").to_str().unwrap())
@@ -5445,6 +5489,26 @@ async fn album_studio_monitors_artists_and_albums(pool: PgPool) {
         .body;
     assert_eq!(got["monitorNewItems"], "new");
     assert_eq!(got["monitored"], true);
+    // The enum by number, as Lidarr's converter reads it; an unknown
+    // value is a 400.
+    studio(json!({"artist": [{"id": artist}], "monitorNewItems": 1})).await;
+    let got = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None)
+        .await
+        .body;
+    assert_eq!(got["monitorNewItems"], "none", "1 is None");
+    let unknown = send(
+        &app,
+        "POST",
+        "/api/v1/albumstudio",
+        Some(json!({"artist": [{"id": artist}], "monitorNewItems": "sometimes"})),
+    )
+    .await;
+    assert_eq!(
+        unknown.status,
+        StatusCode::BAD_REQUEST,
+        "an unknown monitorNewItems: {}",
+        unknown.body
+    );
 
     studio(json!({"artist": [{"id": artist}], "monitoringOptions": {"monitor": "missing"}})).await;
     assert_eq!(
