@@ -1726,11 +1726,18 @@ async fn deleting_an_artist_removes_its_downloads_from_the_client(pool: PgPool) 
     // Deleting the artist removes its downloads from the client (D188):
     // the command commits with the delete, so it finds the artist gone
     // and the download no longer in use (D192).
-    let (_, waiting_folder) = finish(
+    let (tracked_id, waiting_folder) = finish(
         "Made Up Band - Second (2005) [FLAC]",
         &[("Second", "One", 1)],
     )
     .await;
+    // Only Denkeeper's grabs go with their item (D212): this one was
+    // grabbed, not just matched by the poll.
+    sqlx::query("UPDATE tracked_downloads SET added = now() WHERE id = $1")
+        .bind(tracked_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let deleted = send(&app, "DELETE", &format!("/api/v1/artist/{artist}"), None).await;
     assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
     let body: Value = sqlx::query_scalar(

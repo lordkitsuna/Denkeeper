@@ -877,7 +877,14 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     // Deleting the movie removes its downloads from the client, as
     // Activity > Cleanup would (D188); the unknown one stays.
     let waiting = "Possible.Heist.2021.720p.WEB-DL.x264-NEW";
-    let (_, _, waiting_folder) = finish(waiting).await;
+    let (waiting_id, _, waiting_folder) = finish(waiting).await;
+    // Only Denkeeper's grabs go with their item (D212): this one was
+    // grabbed, not just matched by the poll.
+    sqlx::query("UPDATE tracked_downloads SET added = now() WHERE id = $1")
+        .bind(waiting_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let deleted = send(&app, "DELETE", &format!("/api/v3/movie/{movie_id}"), None).await;
     assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
     let body: Value = sqlx::query_scalar(

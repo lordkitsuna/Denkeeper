@@ -56,8 +56,13 @@ pub struct ItemDownload {
     pub download_id: String,
 }
 
-/// [`item_download_ids`] with the client that tracks each, sorted by
-/// client then id.
+/// The downloads still in a client that Denkeeper grabbed for the series,
+/// movie or artist `id` (`library` as [`item_download_ids`]), with the
+/// client that tracks each, sorted by client then id. Grabbed is the
+/// row's grab time, or a grab of the item in its library's history under
+/// that download id (a lost download not yet read back, D205): a download
+/// the poll only matched to the item by its title is someone else's, and
+/// deleting the item never removes it (D188).
 pub async fn item_downloads<'e>(
     executor: impl PgExecutor<'e>,
     library: &str,
@@ -66,13 +71,29 @@ pub async fn item_downloads<'e>(
     sqlx::query_as!(
         ItemDownload,
         r#"
-        SELECT DISTINCT download_client_id AS "client_id!", download_id AS "download_id!"
-        FROM tracked_downloads
-        WHERE gone_at IS NULL
-          AND CASE $1::text WHEN 'series' THEN series_id = $2
-                            WHEN 'movies' THEN movie_id = $2
-                            WHEN 'music' THEN artist_id = $2
+        SELECT DISTINCT t.download_client_id AS "client_id!", t.download_id AS "download_id!"
+        FROM tracked_downloads t
+        WHERE t.gone_at IS NULL
+          AND CASE $1::text WHEN 'series' THEN t.series_id = $2
+                            WHEN 'movies' THEN t.movie_id = $2
+                            WHEN 'music' THEN t.artist_id = $2
                             ELSE false END
+          AND (t.added IS NOT NULL
+               OR CASE $1::text
+                      WHEN 'series' THEN EXISTS (
+                          SELECT 1 FROM history h
+                          WHERE h.download_id = t.download_id AND h.series_id = $2
+                            AND h.event_type = 'grabbed')
+                      WHEN 'movies' THEN EXISTS (
+                          SELECT 1 FROM movie_history h
+                          WHERE h.download_id = t.download_id AND h.movie_id = $2
+                            AND h.event_type = 'grabbed')
+                      WHEN 'music' THEN EXISTS (
+                          SELECT 1 FROM music_history h
+                          WHERE h.download_id = t.download_id AND h.artist_id = $2
+                            AND h.event_type = 'grabbed')
+                      ELSE false
+                  END)
         ORDER BY 1, 2
         "#,
         library,

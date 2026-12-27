@@ -722,9 +722,11 @@ fn reason_of_all(item: &DownloadClientItem, tracked: &[&DownloadOutcome]) -> Opt
 /// Why the download `item` (as `client` lists it) is on the list.
 /// With `deleted`, only a deleted item's downloads are, and those go
 /// whatever their state once no copy's row has an item any more (D188):
-/// one another library still wants stays (D192). A download no copy
-/// tracked is offered only by a copy that keeps to its own category: one
-/// without lists the client's other downloads too, which may be anyone's.
+/// one another library still wants stays (D192), and one no copy grabbed
+/// (a stranger the poll matched to the item by its title) is never on it.
+/// A download no copy tracked is offered only by a copy that keeps to its
+/// own category: one without lists the client's other downloads too,
+/// which may be anyone's.
 fn download_reason(
     item: &DownloadClientItem,
     client: &ClientFindings,
@@ -734,7 +736,9 @@ fn download_reason(
     let reason = match deleted {
         None => reason_of_all(item, tracked)?,
         Some(deleted) => {
-            if !deleted.contains(&(client.link_id, item.download_id.to_uppercase())) {
+            if !deleted.contains(&(client.link_id, item.download_id.to_uppercase()))
+                || !tracked.iter().any(|outcome| outcome.grabbed)
+            {
                 return None;
             }
             reason_of_all(item, tracked).or_else(|| {
@@ -973,6 +977,7 @@ mod tests {
             has_item: series,
             imported,
             in_library,
+            grabbed: true,
         }
     }
 
@@ -1291,6 +1296,40 @@ mod tests {
             !any_listed(&found, Some(&nothing_left)),
             "no disk read when nothing of the item's would go"
         );
+    }
+
+    /// D188: a download the poll only matched to the deleted item by its
+    /// title (no copy grabbed it) is never removed with it, whatever its
+    /// state; the grabbed one beside it goes.
+    #[test]
+    fn a_deleted_items_download_nobody_grabbed_stays() {
+        let stranger = |state, imported| DownloadOutcome {
+            grabbed: false,
+            ..outcome("STRANGER", state, false, imported, 0)
+        };
+        for (state, imported) in [
+            (TrackedState::Downloading, 0),
+            (TrackedState::ImportPending, 0),
+            (TrackedState::Imported, 1),
+        ] {
+            let found = [ClientFindings {
+                client_id: 1,
+                link_id: 1,
+                client_name: "Transmission".to_owned(),
+                own_category: true,
+                items: vec![item("STRANGER", "/d/STRANGER", 0), item("OWN", "/d/OWN", 0)],
+                folders: ClientFolders::default(),
+                outcomes: vec![
+                    stranger(state, imported),
+                    outcome("OWN", TrackedState::ImportPending, false, 0, 0),
+                ],
+            }];
+            let deleted: DeletedDownloads =
+                [(1, "STRANGER".to_owned()), (1, "OWN".to_owned())].into();
+            let list = check_on_disk(&found, &[], Some(&deleted));
+            let listed: Vec<&str> = list.items.iter().map(|item| item.title.as_str()).collect();
+            assert_eq!(listed, ["OWN"], "the stranger stays when {state:?}");
+        }
     }
 
     /// D192: a deleted item's removal lists no leftovers, and a file the

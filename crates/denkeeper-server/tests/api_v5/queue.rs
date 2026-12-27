@@ -1169,6 +1169,107 @@ async fn a_deleted_series_downloads_leave_the_client(pool: PgPool) {
     );
 }
 
+/// D188: a download in the client's category that Denkeeper never grabbed,
+/// but whose title the poll matched to the series, stays in the client
+/// when the series is deleted; the series' own grab goes.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_deleted_series_keeps_downloads_it_never_grabbed(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item(
+            "two",
+            "Possible.Agents.S01E02.1080p.WEB-DL-GRP",
+            3,
+        )]);
+    });
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let hash = |n: u128| format!("{n:040x}");
+    transmission.with(|state| {
+        state.torrents = vec![
+            torrent(
+                &hash(3),
+                "Possible.Agents.S01E02.1080p.WEB-DL-GRP",
+                "tv-sonarr",
+                500,
+            ),
+            // Someone else's, in the same category, named for the series.
+            torrent(
+                &hash(7),
+                "Possible.Agents.S02E01.1080p.WEB-DL-GRP",
+                "tv-sonarr",
+                500,
+            ),
+        ];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+        .await
+        .unwrap();
+    let stranger = hash(7).to_uppercase();
+    let (matched, grabbed): (Option<i32>, bool) = sqlx::query_as(
+        "SELECT series_id, added IS NOT NULL FROM tracked_downloads WHERE upper(download_id) = $1",
+    )
+    .bind(&stranger)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (matched, grabbed),
+        (Some(show.series), false),
+        "the poll matched the stranger to the series by its title"
+    );
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let queued = queued_commands(&pool).await;
+    let (_, body) = queued
+        .iter()
+        .find(|(name, _)| name == "RemoveDeletedDownloads")
+        .expect("queued with the delete");
+    let listed: Vec<String> = body["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["downloadId"].as_str().unwrap().to_uppercase())
+        .collect();
+    assert_eq!(listed, [hash(3).to_uppercase()], "only the grab: {body}");
+    let message = denkeeper_server::downloads::cleanup::remove_deleted_downloads(
+        &pool,
+        &command("RemoveDeletedDownloads", body.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(message.as_deref(), Some("Removed 1 download(s)"));
+    let removed: Vec<String> = transmission
+        .calls("torrent-remove")
+        .iter()
+        .map(|call| call["ids"][0].as_str().unwrap_or_default().to_uppercase())
+        .collect();
+    assert_eq!(removed, [hash(3).to_uppercase()], "the stranger stays");
+
+    // A command naming the stranger (queued before this fix) removes
+    // nothing of it either.
+    let forged = json!({
+        "downloads": [{"clientId": body["downloads"][0]["clientId"], "downloadId": stranger}],
+        "files": [],
+    });
+    let message = denkeeper_server::downloads::cleanup::remove_deleted_downloads(
+        &pool,
+        &command("RemoveDeletedDownloads", forged),
+    )
+    .await
+    .unwrap();
+    assert_eq!(message.as_deref(), Some("Removed 0 download(s)"));
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_activity_pages_show_and_act_on_downloads(pool: PgPool) {
     let server_folders = TestFolders::new();

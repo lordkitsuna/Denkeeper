@@ -19,6 +19,10 @@ pub struct DownloadOutcome {
     /// version's file (D186), is still in the library (an upgrade or a
     /// deletion clears the link).
     pub in_library: i64,
+    /// Denkeeper grabbed it: the row has a grab time (a grab, or the grab
+    /// read back from the history, D205). A download the poll only
+    /// matched by its title has none.
+    pub grabbed: bool,
 }
 
 /// The outcome of every download of `client_id` the client still lists.
@@ -36,7 +40,8 @@ pub async fn download_outcomes(
                                   AND num_nonnulls(f.episode_file_id, f.movie_file_id,
                                                    f.track_file_id, f.episode_version_file_id,
                                                    f.movie_version_file_id) > 0)
-                   AS "in_library!"
+                   AS "in_library!",
+               t.added IS NOT NULL AS "grabbed!"
         FROM tracked_downloads t
         LEFT JOIN download_files f ON f.tracked_download_id = t.id
         WHERE t.download_client_id = $1 AND t.gone_at IS NULL

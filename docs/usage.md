@@ -279,7 +279,10 @@ downloads alone.
 
 Deleting one also removes its downloads from the download client, with
 their data, finished or not, as Activity > Cleanup would remove them.
-A download with a file still hardlinked into the library stays. To
+Only downloads Denkeeper grabbed for it go: one someone else added to
+the client, even under Denkeeper's category and named for the deleted
+item, stays. A download with a file still hardlinked into the library
+stays. To
 keep seeding them (private trackers' seeding rules), turn off
 Settings > Download Clients > Options > Remove Downloads of Deleted
 Items; they then wait on Activity > Cleanup's list.
