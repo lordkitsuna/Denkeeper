@@ -8,9 +8,10 @@ use axum::http::HeaderMap;
 use chrono::Utc;
 use denkeeper_api::{
     DownloadRejectionResource, OverrideReleaseResource, ReleaseDecisionResource,
-    ReleaseEpisodeResource, ReleaseGrabResource, ReleaseInfoResource, ReleaseParsedInfoResource,
-    ReleaseResource, ValidationFailure,
+    ReleaseEpisodeResource, ReleaseGrabResource, ReleaseHistoryResource, ReleaseInfoResource,
+    ReleaseParsedInfoResource, ReleaseResource, ValidationFailure,
 };
+use denkeeper_db::history::{self, HistoryEntry, HistoryFilter};
 use denkeeper_db::library::{self, EpisodeFilter, EpisodeView};
 use denkeeper_parser::language::Language;
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
@@ -18,10 +19,12 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::history_routes::season_history;
 use crate::api::query::Query;
 use crate::api::series_edit::read_body;
 use crate::search::grab::{GrabError, GrabRequest, ReleaseSource, grab};
 use crate::search::profile_specs::file_quality;
+use crate::search::release_comparer::{HistoryRecord, release_grab};
 use crate::search::release_search::{
     ReleaseDecision, SearchError, SearchTarget, interactive_search,
 };
@@ -80,15 +83,48 @@ pub async fn search(
         };
         library::episode_views(&api.pool, &filter).await?
     };
+    // Upstream's `FindByEpisodeId` and `GetBySeason`; none for the feeds.
+    let history = match target {
+        Some(SearchTarget::Episode(episode_id)) => {
+            let filter = HistoryFilter {
+                episode_id: Some(episode_id),
+                ..HistoryFilter::default()
+            };
+            history::history(&api.pool, &filter, false, i64::MAX, 0).await?
+        }
+        Some(SearchTarget::Season {
+            series_id,
+            season_number,
+        }) => season_history(&api.pool, series_id, season_number, Vec::new()).await?,
+        None => Vec::new(),
+    };
+    let records = history_records(&history);
     let mut resources = Vec::with_capacity(decisions.len());
     for (weight, decision) in decisions.iter().enumerate() {
-        resources.push(resource(
-            decision,
-            &views,
-            i32::try_from(weight).unwrap_or(i32::MAX),
-        ));
+        let mut resource = resource(decision, &views, i32::try_from(weight).unwrap_or(i32::MAX));
+        if let Some(grab) = release_grab(&decision.release, &decision.indexer, &records) {
+            resource.history = Some(ReleaseHistoryResource {
+                grabbed: Some(grab.grabbed),
+                failed: grab.failed,
+            });
+        }
+        resources.push(resource);
     }
     Ok(Json(resources))
+}
+
+/// The series' history rows as the shared `AddHistory` reads them.
+fn history_records(history: &[HistoryEntry]) -> Vec<HistoryRecord<'_>> {
+    history
+        .iter()
+        .map(|row| HistoryRecord {
+            event_type: &row.event_type,
+            source_title: &row.source_title,
+            date: row.date,
+            download_id: row.download_id.as_deref(),
+            data: &row.data,
+        })
+        .collect()
 }
 
 /// Upstream's `MapDecision`: `releaseWeight` is the place in the

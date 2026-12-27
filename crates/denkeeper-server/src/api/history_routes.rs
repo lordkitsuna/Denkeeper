@@ -1,7 +1,7 @@
 //! `/api/v5/history` (upstream's `HistoryController`): paged, since a date,
 //! per series and per episode.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{RawQuery, State};
@@ -12,6 +12,7 @@ use denkeeper_api::{
 };
 use denkeeper_db::history::{self, HistoryEntry, HistoryFilter};
 use denkeeper_db::library::{self, EpisodeFilter};
+use denkeeper_db::sqlx::PgPool;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
@@ -161,6 +162,41 @@ pub async fn episode(
     let include = include(&query)?;
     let rows = history::history(&api.pool, &filter, false, i64::MAX, 0).await?;
     Ok(Json(resources(&api, rows, include).await?))
+}
+
+/// Upstream's `GetBySeason`: the series' rows of the season's episodes
+/// (by the display ordering's season), newest first; `event_types` empty
+/// for every type.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn season_history(
+    pool: &PgPool,
+    series_id: i32,
+    season_number: i32,
+    event_types: Vec<String>,
+) -> Result<Vec<HistoryEntry>, denkeeper_db::sqlx::Error> {
+    let filter = EpisodeFilter {
+        series_ids: Some(vec![series_id]),
+        season_number: Some(season_number),
+        ..EpisodeFilter::default()
+    };
+    let episodes: HashSet<i32> = library::episode_views(pool, &filter)
+        .await?
+        .iter()
+        .map(|episode| episode.id)
+        .collect();
+    if episodes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let filter = HistoryFilter {
+        event_types,
+        series_ids: vec![series_id],
+        ..HistoryFilter::default()
+    };
+    let mut rows = history::history(pool, &filter, false, i64::MAX, 0).await?;
+    rows.retain(|row| episodes.contains(&row.episode_id));
+    Ok(rows)
 }
 
 async fn resources(

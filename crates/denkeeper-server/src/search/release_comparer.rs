@@ -1,9 +1,11 @@
 //! Upstream's `ReleaseComparer` and `BlocklistService.Blocklisted` (Sonarr's
 //! and Radarr's are the same; D136): whether a blocklisted or grabbed
-//! release is the one in hand.
+//! release is the one in hand, and upstream's `AddHistory`: when a release
+//! in a search's results was grabbed.
 
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_indexers::{DownloadProtocol, ReleaseInfo};
+use serde_json::Value;
 
 /// Upstream's `ReleaseComparerModel`: what a blocklist or history row says
 /// of the release it recorded.
@@ -90,6 +92,99 @@ pub fn blocklisted<'a>(
                 && same_nzb(&row, release, indexer)
         }),
     }
+}
+
+/// A history row as upstream's `AddHistory` reads it: Sonarr's episode
+/// history and Radarr's movie history alike.
+#[derive(Debug, Clone, Copy)]
+pub struct HistoryRecord<'a> {
+    /// camelCase, as `grabbed` and `downloadFailed`.
+    pub event_type: &'a str,
+    pub source_title: &'a str,
+    pub date: DateTime<Utc>,
+    pub download_id: Option<&'a str>,
+    /// The row's string dictionary.
+    pub data: &'a Value,
+}
+
+impl<'a> HistoryRecord<'a> {
+    fn text(&self, key: &str) -> Option<&'a str> {
+        let data: &'a Value = self.data;
+        data.get(key).and_then(Value::as_str)
+    }
+
+    /// Upstream's `ReleaseComparerModel(history)`: the grab's date as the
+    /// published date, no info hash.
+    fn recorded(&self) -> Recorded<'a> {
+        Recorded {
+            title: self.source_title,
+            protocol: "",
+            indexer: self.text("indexer"),
+            published_date: Some(self.date),
+            size: self
+                .text("size")
+                .and_then(|size| size.parse().ok())
+                .unwrap_or(0),
+            torrent_info_hash: None,
+        }
+    }
+}
+
+/// When a release was grabbed and, if that download failed, when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleaseGrab {
+    pub grabbed: DateTime<Utc>,
+    pub failed: Option<DateTime<Utc>>,
+}
+
+/// Upstream's `AddHistory` (Sonarr's and Radarr's `ReleaseController`):
+/// the first grab in `history` of this release (by guid or info URL; else
+/// a torrent by hash, then by title and protocol; an NZB as the blocklist
+/// compares them, D136) and that download's failure, if any. `indexer` is
+/// the release's indexer name.
+#[must_use]
+pub fn release_grab(
+    release: &ReleaseInfo,
+    indexer: &str,
+    history: &[HistoryRecord<'_>],
+) -> Option<ReleaseGrab> {
+    let grabs = || history.iter().filter(|row| row.event_type == "grabbed");
+    let same = |row: &HistoryRecord<'_>, check: fn(&Recorded<'_>, &ReleaseInfo, &str) -> bool| {
+        check(&row.recorded(), release, indexer)
+    };
+    let mut grabbed = grabs().find(|row| {
+        row.text("guid").is_some_and(|guid| guid == release.guid)
+            || row.text("nzbInfoUrl").is_some_and(|url| {
+                !url.trim().is_empty() && release.info_url.as_deref() == Some(url)
+            })
+    });
+    if grabbed.is_none() {
+        grabbed = match release.protocol {
+            DownloadProtocol::Torrent => {
+                let hashed = torrent_hash(release).is_some();
+                hashed
+                    .then(|| grabs().find(|row| same(row, same_torrent)))
+                    .flatten()
+                    .or_else(|| {
+                        grabs().find(|row| {
+                            row.source_title == release.title
+                                && row.text("protocol") == Some("2")
+                                && same(row, same_torrent)
+                        })
+                    })
+            }
+            DownloadProtocol::Usenet => grabs().find(|row| same(row, same_nzb)),
+        };
+    }
+    let grabbed = grabbed?;
+    let failed = history
+        .iter()
+        .find(|row| row.event_type == "downloadFailed" && row.download_id == grabbed.download_id)
+        .map(|row| row.date);
+    Some(ReleaseGrab {
+        grabbed: grabbed.date,
+        failed,
+    })
 }
 
 #[cfg(test)]

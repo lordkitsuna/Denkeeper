@@ -4403,6 +4403,113 @@ async fn releases_without_a_search_list_the_rss_feeds(pool: PgPool) {
     assert_eq!(transmission.calls("torrent-add").len(), 1);
 }
 
+/// Upstream's `AddHistory`: a searched release says when it was grabbed
+/// and when that download failed, from the episode's history or the
+/// season's.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn searched_releases_carry_their_grab_history(pool: PgPool) {
+    let spec = Spec::load();
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("web", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 1),
+            magnet_item("hdtv", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 2),
+        ]);
+    });
+    let by_guid = |body: &Value, guid: &str| -> Value {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["release"]["guid"] == guid)
+            .unwrap()
+            .clone()
+    };
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let path = format!("/api/v5/release?episodeId={episode}");
+    let first = send(&app, "GET", &path, None).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert!(
+        by_guid(&first.body, "web").get("history").is_none(),
+        "nothing grabbed yet: {}",
+        first.body
+    );
+    let indexer = by_guid(&first.body, "web")["release"]["indexerId"].clone();
+    let grabbed = send(
+        &app,
+        "POST",
+        "/api/v5/release",
+        Some(json!({"guid": "web", "indexerId": indexer})),
+    )
+    .await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+    let rows = send(
+        &app,
+        "GET",
+        &format!("/api/v5/history/episode?episodeId={episode}"),
+        None,
+    )
+    .await;
+    let grab = rows.body[0].clone();
+    assert_eq!(grab["eventType"], "grabbed", "{}", rows.body);
+
+    let again = send(&app, "GET", &path, None).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    spec.check("get", "/api/v5/release", again.status, &again.body);
+    let web = by_guid(&again.body, "web");
+    assert_eq!(web["history"]["grabbed"], grab["date"], "{web}");
+    assert!(web["history"].get("failed").is_none(), "{web}");
+    assert!(
+        by_guid(&again.body, "hdtv").get("history").is_none(),
+        "another release wasn't grabbed: {}",
+        again.body
+    );
+
+    // The download fails: the season's search says so too.
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::history::NewHistory {
+        series_id: show.series,
+        episode_ids: vec![i32::try_from(episode).unwrap()],
+        source_title: "Possible.Agents.S01E03.1080p.WEB-DL-GRP".to_owned(),
+        quality: grab["quality"].clone(),
+        languages: json!([]),
+        event_type: "downloadFailed",
+        download_id: grab["downloadId"].as_str().map(str::to_owned),
+        data: json!({}),
+    }
+    .insert(&mut connection)
+    .await
+    .unwrap();
+    drop(connection);
+    let rows = send(
+        &app,
+        "GET",
+        &format!("/api/v5/history/episode?episodeId={episode}"),
+        None,
+    )
+    .await;
+    let failed = rows
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["eventType"] == "downloadFailed")
+        .unwrap()
+        .clone();
+    let season = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?seriesId={}&seasonNumber=1", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(season.status, StatusCode::OK, "{}", season.body);
+    spec.check("get", "/api/v5/release", season.status, &season.body);
+    let web = by_guid(&season.body, "web");
+    assert_eq!(web["history"]["grabbed"], grab["date"], "{web}");
+    assert_eq!(web["history"]["failed"], failed["date"], "{web}");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn episode_search_grabs_and_records_the_search(pool: PgPool) {
     let (show, _app, transmission, fake) = automatic_setup(&pool).await;
