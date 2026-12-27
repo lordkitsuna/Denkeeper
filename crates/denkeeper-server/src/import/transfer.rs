@@ -3,6 +3,7 @@
 //! its name once the database has recorded it. Blocking functions, but
 //! for [`Staged`], whose steps run them on the blocking pool.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::future::Future;
 use std::io;
@@ -105,15 +106,67 @@ fn copy_checked(source: &Path, copy: &Path) -> io::Result<()> {
     checked
 }
 
+/// Whether `a` and `b` are one file, told by device and inode with links
+/// followed: the same path spelled through a symlinked or bind-mounted
+/// folder, in another letter case on a case-insensitive filesystem, or
+/// another hard link. `false` when either is missing.
+///
+/// # Errors
+/// Either can't be read for another reason than being missing.
+pub fn same_file(a: &Path, b: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let read = |path: &Path| match fs::metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    };
+    Ok(match (read(a)?, read(b)?) {
+        (Some(a), Some(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    })
+}
+
+/// Whether `a` and `b` are one name in one folder, so removing one removes
+/// the other: equal, or in the same folder ([`same_file`]) under the same
+/// name, or under names differing only in letter case when they are the
+/// same file (a case-insensitive filesystem). Unlike [`same_file`], not a
+/// second hard link, whose removal loses nothing: once a move has linked
+/// its file into place the destination always is the source's file.
+fn same_entry(a: &Path, b: &Path) -> io::Result<bool> {
+    if a == b {
+        return Ok(true);
+    }
+    let (Some(folder_a), Some(name_a), Some(folder_b), Some(name_b)) =
+        (a.parent(), a.file_name(), b.parent(), b.file_name())
+    else {
+        return Ok(false);
+    };
+    if !same_file(folder_a, folder_b)? {
+        return Ok(false);
+    }
+    if name_a == name_b {
+        return Ok(true);
+    }
+    let lowercase = |name: &OsStr| name.to_string_lossy().to_lowercase();
+    Ok(lowercase(name_a) == lowercase(name_b) && same_file(a, b)?)
+}
+
 /// After the import is recorded: the file takes its name (replacing a file
-/// there) and, for a move, the source goes.
+/// there) and, for a move, the source goes, unless it is the destination
+/// itself under another path. A destination that already is the placed
+/// file only loses the temporary name: renaming a link onto its own file
+/// does nothing (POSIX) and would leave the temporary name behind.
 ///
 /// # Errors
 /// The rename or the removal failed; the caller logs it with both paths.
 pub fn finish(temporary: &Path, destination: &Path, source: &Path, mode: Mode) -> io::Result<()> {
     crate::dry_run::writes_allowed()?;
-    fs::rename(temporary, destination)?;
-    if mode == Mode::Move && source != destination {
+    if same_file(temporary, destination)? {
+        fs::remove_file(temporary)?;
+    } else {
+        fs::rename(temporary, destination)?;
+    }
+    if mode == Mode::Move && !same_entry(source, destination)? {
         fs::remove_file(source)?;
     }
     Ok(())
@@ -170,9 +223,12 @@ impl SetAside {
 /// While the import's record is still uncommitted: the placed file takes
 /// its name. With `set_aside_old`, a file of that name already there is
 /// first set aside ([`SetAside`]), and comes back if the rename fails;
-/// without, the rename replaces it. On failure the temporary file is
-/// removed too, so the caller rolls back and nothing of the import is
-/// left.
+/// without, the rename replaces it. A destination that already is the
+/// placed file (linked from the destination itself under another path,
+/// or from another link to it) is neither set aside nor renamed onto,
+/// which would leave it only under the hidden name to be recycled; the
+/// temporary name just goes. On failure the temporary file is removed
+/// too, so the caller rolls back and nothing of the import is left.
 ///
 /// # Errors
 /// Setting the old file aside or the rename failed: the new file isn't
@@ -182,6 +238,17 @@ pub fn take_name(
     destination: &Path,
     set_aside_old: bool,
 ) -> io::Result<Option<SetAside>> {
+    match same_file(temporary, destination) {
+        Ok(false) => {}
+        Ok(true) => {
+            abandon(temporary);
+            return Ok(None);
+        }
+        Err(error) => {
+            abandon(temporary);
+            return Err(error);
+        }
+    }
     let aside = if set_aside_old && destination.is_file() {
         let set_aside = crate::dry_run::writes_allowed().and_then(|()| {
             let folder = destination
@@ -217,13 +284,19 @@ pub fn take_name(
     Err(error)
 }
 
-/// After a move's import is committed: the source goes. A failure leaves
-/// a copy behind, which is logged rather than undoing the import.
+/// After a move's import is committed: the source goes, unless it is the
+/// destination itself under another path. A failure leaves a copy behind,
+/// which is logged rather than undoing the import.
 pub fn remove_moved_source(source: &Path, destination: &Path, mode: Mode) {
     if mode != Mode::Move || source == destination {
         return;
     }
-    let removed = crate::dry_run::writes_allowed().and_then(|()| fs::remove_file(source));
+    let removed = crate::dry_run::writes_allowed().and_then(|()| {
+        if same_entry(source, destination)? {
+            return Ok(());
+        }
+        fs::remove_file(source)
+    });
     if let Err(error) = removed {
         tracing::warn!(path = %source.display(), %error, "moved file's source not removed");
     }
@@ -406,6 +479,54 @@ mod tests {
         abandon(&temporary);
         assert!(!temporary.exists());
         assert!(again.exists(), "the source stays");
+    }
+
+    #[test]
+    fn a_destination_that_is_the_source_keeps_its_file() {
+        let root = tempfile::tempdir().expect("folder");
+        let real = root.path().join("real");
+        fs::create_dir_all(&real).expect("folder");
+        let destination = real.join("Show.S01E01.mkv");
+        fs::write(&destination, b"video").expect("file");
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).expect("linked");
+        let source = alias.join("Show.S01E01.mkv");
+        for mode in [Mode::Move, Mode::HardlinkOrCopy, Mode::Copy] {
+            let temporary = place(&source, &destination, mode).expect("placed");
+            finish(&temporary, &destination, &source, mode).expect("named");
+            assert_eq!(
+                fs::read(&destination).expect("kept"),
+                b"video",
+                "{mode:?} keeps the file"
+            );
+            assert!(!temporary.exists(), "{mode:?} leaves no temporary name");
+        }
+
+        // An import's steps: not set aside, not removed as its own source.
+        let temporary = place(&source, &destination, Mode::Move).expect("placed");
+        let aside = take_name(&temporary, &destination, true).expect("named");
+        assert!(aside.is_none(), "not set aside: {aside:?}");
+        assert!(!temporary.exists(), "no temporary name left");
+        remove_moved_source(&source, &destination, Mode::Move);
+        assert_eq!(
+            fs::read(&destination).expect("kept"),
+            b"video",
+            "the source was the destination"
+        );
+
+        // Another hard link at the destination is another name: a move
+        // removes it, the file stays.
+        let download = root.path().join("Show.S01E01.mkv");
+        fs::hard_link(&destination, &download).expect("linked");
+        let temporary = place(&download, &destination, Mode::Move).expect("placed");
+        finish(&temporary, &destination, &download, Mode::Move).expect("named");
+        assert!(!download.exists(), "the moved link goes");
+        assert!(!temporary.exists(), "no temporary name left");
+        assert_eq!(
+            fs::read(&destination).expect("kept"),
+            b"video",
+            "the file stays"
+        );
     }
 
     #[test]

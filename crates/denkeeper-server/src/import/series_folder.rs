@@ -29,12 +29,19 @@ fn ignored(name: &str, is_dir: bool) -> bool {
 
 /// Moves `source` to `destination` (its parent made as needed): a rename
 /// when the folder isn't there yet and both are on one filesystem,
-/// otherwise each file moved into place (copied across filesystems) and the
-/// emptied folders removed. Blocking.
+/// otherwise each file and symbolic link moved into place (copied, or the
+/// link made anew, across filesystems) and the emptied folders removed. A
+/// destination that is the source folder itself under another path (a
+/// symlinked or bind-mounted folder, or another letter case on a
+/// case-insensitive filesystem) moves nothing, since moving its files onto
+/// themselves would delete them; only a new spelling of its name is
+/// taken. Blocking.
 ///
 /// # Errors
-/// A folder can't be made or read, a file can't be moved, or more than
-/// 100 MiB of files stayed behind in a source folder (left in place then).
+/// A folder can't be made or read, a file or link can't be moved, a
+/// folder inside is its destination under another path, or more than
+/// 100 MiB of files or any link stayed behind in a source folder (left in
+/// place then).
 pub fn move_folder(source: &Path, destination: &Path) -> io::Result<()> {
     crate::dry_run::writes_allowed()?;
     if source == destination {
@@ -42,6 +49,9 @@ pub fn move_folder(source: &Path, destination: &Path) -> io::Result<()> {
             "Source and destination can't be the same {}",
             source.display()
         )));
+    }
+    if transfer::same_file(source, destination)? {
+        return respell(source, destination);
     }
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
@@ -56,8 +66,58 @@ pub fn move_folder(source: &Path, destination: &Path) -> io::Result<()> {
     move_contents(source, destination)
 }
 
+/// `destination` is the folder `source` under another path. When it is
+/// the same name in the same folder spelled otherwise (letter case on a
+/// case-insensitive filesystem), the folder is renamed through a hidden
+/// name beside it, since a rename straight to another spelling of its own
+/// name may do nothing; otherwise (a symlinked or bind-mounted path)
+/// there is nothing to move, and the caller records the new path.
+fn respell(source: &Path, destination: &Path) -> io::Result<()> {
+    let (Some(folder), Some(name), Some(destination_folder)) =
+        (source.parent(), source.file_name(), destination.parent())
+    else {
+        return Ok(());
+    };
+    if Some(name) == destination.file_name()
+        || fs::symlink_metadata(source)?.is_symlink()
+        || fs::symlink_metadata(destination)?.is_symlink()
+        || !transfer::same_file(folder, destination_folder)?
+    {
+        return Ok(());
+    }
+    let hidden = |index: u32| folder.join(format!(".{}.moving~{index}", name.to_string_lossy()));
+    let mut index = 1;
+    while fs::symlink_metadata(hidden(index)).is_ok() {
+        index += 1;
+    }
+    let temporary = hidden(index);
+    fs::rename(source, &temporary)?;
+    if let Err(error) = fs::rename(&temporary, destination) {
+        if let Err(back) = fs::rename(&temporary, source) {
+            tracing::error!(
+                from = %temporary.display(),
+                to = %source.display(),
+                error = %back,
+                "folder not put back"
+            );
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Upstream's recursive `TransferFolder` in move mode.
 fn move_contents(source: &Path, destination: &Path) -> io::Result<()> {
+    // A folder inside reached again in the destination (a link there to
+    // it, say): moving onto itself, then removing the source, would
+    // delete it.
+    if transfer::same_file(source, destination)? {
+        return Err(io::Error::other(format!(
+            "{} is {} under another path, not moving it",
+            destination.display(),
+            source.display()
+        )));
+    }
     fs::create_dir_all(destination)?;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
@@ -72,22 +132,55 @@ fn move_contents(source: &Path, destination: &Path) -> io::Result<()> {
         } else if kind.is_file() {
             let temporary = transfer::place(&entry.path(), &target, Mode::Move)?;
             transfer::finish(&temporary, &target, &entry.path(), Mode::Move)?;
+        } else if kind.is_symlink() {
+            move_link(&entry.path(), &target)?;
         }
     }
     let mut left: u64 = 0;
+    let mut linked = false;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
-        if entry.file_type()?.is_file() {
+        let kind = entry.file_type()?;
+        if kind.is_file() {
             left += entry.metadata()?.len();
+        } else if kind.is_symlink() && !ignored(&entry.file_name().to_string_lossy(), false) {
+            linked = true;
         }
     }
-    if left > LEFT_BEHIND_LIMIT {
+    if left > LEFT_BEHIND_LIMIT || linked {
         return Err(io::Error::other(format!(
-            "Large files still exist in {} after folder move, not deleting source folder",
+            "Large files or links still exist in {} after folder move, not deleting source folder",
             source.display()
         )));
     }
     fs::remove_dir_all(source)
+}
+
+/// Moves the symbolic link `link` to `target` as a link pointing where it
+/// did: a rename, or across filesystems the link made anew and the old one
+/// removed. Never over something at `target`, which could be the very file
+/// the link points to: a link there pointing the same way only drops this
+/// one, anything else leaves it in place (and its folder then stays).
+fn move_link(link: &Path, target: &Path) -> io::Result<()> {
+    let pointing = fs::read_link(link)?;
+    match fs::symlink_metadata(target) {
+        Ok(there) => {
+            if there.file_type().is_symlink() && fs::read_link(target)? == pointing {
+                fs::remove_file(link)?;
+            }
+            return Ok(());
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    match fs::rename(link, target) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+            std::os::unix::fs::symlink(&pointing, target)?;
+            fs::remove_file(link)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// A move command's body: `{seriesId | movieId | artistId, sourcePath,
@@ -503,6 +596,101 @@ mod tests {
 
         let same = move_folder(&destination, &destination);
         assert!(same.is_err(), "a folder can't move onto itself");
+    }
+
+    #[test]
+    fn a_folder_moved_onto_itself_through_a_link_stays_whole() {
+        let disk = tempfile::tempdir().expect("a temporary folder");
+        let real = disk.path().join("real");
+        let source = real.join("Show");
+        fs::create_dir_all(&source).expect("made");
+        fs::write(source.join("e01.mkv"), b"video").expect("written");
+        fs::write(source.join("e01.nfo"), b"info").expect("written");
+        let alias = disk.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).expect("linked");
+        let destination = alias.join("Show");
+        move_folder(&source, &destination).expect("nothing to move");
+        let files: [(&str, &[u8]); 2] = [("e01.mkv", b"video"), ("e01.nfo", b"info")];
+        for (name, contents) in files {
+            assert_eq!(
+                fs::read(source.join(name)).expect("still there"),
+                contents,
+                "{name} kept"
+            );
+            assert_eq!(
+                fs::read(destination.join(name)).expect("there"),
+                contents,
+                "{name} seen at the new path"
+            );
+        }
+        let names: Vec<_> = fs::read_dir(&source)
+            .expect("listed")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(names.len(), 2, "no temporary names left: {names:?}");
+
+        // A folder inside that the destination reaches again through a
+        // link is refused, its files kept.
+        let elsewhere = disk.path().join("new/Show");
+        fs::create_dir_all(source.join("Season 1")).expect("made");
+        fs::write(source.join("Season 1/e02.mkv"), b"more").expect("written");
+        fs::create_dir_all(&elsewhere).expect("made");
+        std::os::unix::fs::symlink(source.join("Season 1"), elsewhere.join("Season 1"))
+            .expect("linked");
+        let refused = move_folder(&source, &elsewhere);
+        assert!(refused.is_err(), "refused: {refused:?}");
+        assert_eq!(
+            fs::read(source.join("Season 1/e02.mkv")).expect("still there"),
+            b"more",
+            "the folder inside is kept"
+        );
+        assert!(source.is_dir(), "the source stays after the refusal");
+    }
+
+    #[test]
+    fn links_in_a_merged_folder_move_as_links() {
+        let disk = tempfile::tempdir().expect("a temporary folder");
+        let art = disk.path().join("art.jpg");
+        fs::write(&art, b"art").expect("written");
+        let source = disk.path().join("Show");
+        fs::create_dir_all(&source).expect("made");
+        fs::write(source.join("e01.mkv"), b"video").expect("written");
+        std::os::unix::fs::symlink(&art, source.join("poster.jpg")).expect("linked");
+        let destination = disk.path().join("new/Show");
+        fs::create_dir_all(&destination).expect("made");
+        move_folder(&source, &destination).expect("merged");
+        assert!(!source.exists(), "the emptied source is removed");
+        let link = destination.join("poster.jpg");
+        assert!(
+            fs::symlink_metadata(&link).expect("there").is_symlink(),
+            "still a link"
+        );
+        assert_eq!(
+            fs::read_link(&link).expect("a link"),
+            art,
+            "pointing where it did"
+        );
+        assert_eq!(fs::read(&art).expect("there"), b"art", "untouched");
+        assert_eq!(
+            fs::read(destination.join("e01.mkv")).expect("there"),
+            b"video",
+            "the file moved"
+        );
+
+        // A link whose name is taken by a file there isn't put over it,
+        // and its folder stays.
+        let again = disk.path().join("Again");
+        fs::create_dir_all(&again).expect("made");
+        std::os::unix::fs::symlink(&art, again.join("e01.mkv")).expect("linked");
+        let refused = move_folder(&again, &destination);
+        assert!(refused.is_err(), "a link left behind: {refused:?}");
+        let left = fs::symlink_metadata(again.join("e01.mkv")).expect("there");
+        assert!(left.is_symlink(), "the link stays in its folder");
+        assert_eq!(
+            fs::read(destination.join("e01.mkv")).expect("there"),
+            b"video",
+            "the file isn't replaced by the link"
+        );
     }
 
     #[test]
