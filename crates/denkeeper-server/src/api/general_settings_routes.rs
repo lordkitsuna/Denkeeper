@@ -1,7 +1,8 @@
 //! `/api/v5/settings/general` (upstream's v5 `HostConfigController`;
 //! D56). The owner's option B: listening, the URL base, trusted networks,
 //! allowed hosts and the log level are written to the config file and
-//! apply after a restart (`GET` shows what runs); sign-in settings and
+//! apply after a restart (`GET` shows what the file holds, and a change is
+//! a change from it); sign-in settings and
 //! the account change at once; the proxy applies at once to every
 //! outbound request (D97); the application URL is kept and given to the
 //! import script (D96); instance name and certificate validation are kept
@@ -33,14 +34,29 @@ use crate::ui::credentials;
 /// Upstream's log levels, as Denkeeper's `log.level` takes them.
 const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
 
-fn running(api: &ApiState) -> RunningGeneral {
-    config_file::running().unwrap_or_else(|| RunningGeneral {
+/// What the config file holds ([`config_file::saved`]); without one
+/// recorded (tests), what the API state knows.
+async fn saved(api: &ApiState) -> Result<RunningGeneral, ApiError> {
+    let saved = tokio::task::spawn_blocking(config_file::saved)
+        .await
+        .map_err(|error| ApiError::Internal(error.to_string()))?;
+    Ok(saved.unwrap_or_else(|| RunningGeneral {
         tcp_bind: None,
         url_base: api.url_base.to_string(),
         trusted_networks: Vec::new(),
         allowed_hosts: Vec::new(),
         log_level: "info".to_owned(),
-    })
+    }))
+}
+
+/// `bindAddress` and `port` for `tcp_bind`: `*` and 0 for the Unix socket
+/// only (D56).
+fn shown_bind(bind: Option<SocketAddr>) -> (String, i32) {
+    match bind {
+        Some(bind) if bind.ip().is_unspecified() => ("*".to_owned(), i32::from(bind.port())),
+        Some(bind) => (bind.ip().to_string(), i32::from(bind.port())),
+        None => ("*".to_owned(), 0),
+    }
 }
 
 async fn current(api: &ApiState, id: i32) -> Result<GeneralSettingsResource, ApiError> {
@@ -50,25 +66,14 @@ async fn current(api: &ApiState, id: i32) -> Result<GeneralSettingsResource, Api
             tracing::warn!(%error, "general settings unreadable; upstream's defaults used");
             GeneralSettingsResource::default()
         });
-    let running = running(api);
-    match running.tcp_bind {
-        Some(bind) => {
-            settings.bind_address = Some(if bind.ip().is_unspecified() {
-                "*".to_owned()
-            } else {
-                bind.ip().to_string()
-            });
-            settings.port = i32::from(bind.port());
-        }
-        None => {
-            settings.bind_address = Some("*".to_owned());
-            settings.port = 0;
-        }
-    }
-    settings.url_base = Some(running.url_base);
-    settings.trusted_networks = Some(running.trusted_networks.join(","));
-    settings.allowed_hosts = Some(running.allowed_hosts.join(","));
-    settings.log_level = Some(running.log_level);
+    let saved = saved(api).await?;
+    let (bind_address, port) = shown_bind(saved.tcp_bind);
+    settings.bind_address = Some(bind_address);
+    settings.port = port;
+    settings.url_base = Some(saved.url_base);
+    settings.trusted_networks = Some(saved.trusted_networks.join(","));
+    settings.allowed_hosts = Some(saved.allowed_hosts.join(","));
+    settings.log_level = Some(saved.log_level);
     let sign_in = auth::auth_settings(&api.pool).await?;
     settings.authentication_method = sign_in.method;
     settings.authentication_required = sign_in.required;
@@ -136,11 +141,12 @@ fn is_valid_host(host: &str) -> bool {
         })
 }
 
-/// The config file change the request asks for, against what runs; the
-/// failures of the values it can't take.
+/// The config file change the request asks for, against what the file
+/// holds (not what runs: a change back before the restart must reach the
+/// file); the failures of the values it can't take.
 fn config_change(
     request: &GeneralSettingsResource,
-    running: &RunningGeneral,
+    saved: &RunningGeneral,
     failures: &mut Vec<ValidationFailure>,
 ) -> GeneralChange {
     let mut change = GeneralChange::default();
@@ -172,7 +178,7 @@ fn config_change(
         )),
         (Some(ip), Ok(port)) => {
             let wanted = (port != 0).then_some(SocketAddr::new(ip, port));
-            if wanted != running.tcp_bind {
+            if wanted != saved.tcp_bind {
                 change.tcp_bind = Some(wanted);
             }
         }
@@ -181,7 +187,7 @@ fn config_change(
     // file too.
     let hosts = allowed_hosts(request.allowed_hosts.as_deref().unwrap_or_default());
     if hosts.iter().all(|host| is_valid_host(host)) {
-        if hosts != running.allowed_hosts {
+        if hosts != saved.allowed_hosts {
             change.allowed_hosts = Some(hosts);
         }
     } else {
@@ -193,7 +199,7 @@ fn config_change(
         ));
     }
     match normalize_url_base(request.url_base.as_deref().unwrap_or_default()) {
-        Ok(url_base) if url_base != running.url_base => change.url_base = Some(url_base),
+        Ok(url_base) if url_base != saved.url_base => change.url_base = Some(url_base),
         Ok(_) => {}
         Err(error) => failures.push(rule(
             "UrlBase",
@@ -219,7 +225,7 @@ fn config_change(
         .map(String::as_str)
         .collect();
     if bad.is_empty() {
-        if networks != running.trusted_networks {
+        if networks != saved.trusted_networks {
             change.trusted_networks = Some(networks);
         }
     } else {
@@ -237,7 +243,7 @@ fn config_change(
         .trim()
         .to_lowercase();
     if LOG_LEVELS.contains(&level.as_str()) {
-        if level != running.log_level.to_lowercase() {
+        if level != saved.log_level.to_lowercase() {
             change.log_level = Some(level);
         }
     } else {
@@ -346,8 +352,8 @@ pub async fn update(
         ));
     }
     backup_rules(&request, &mut failures);
-    let running = running(&api);
-    let change = config_change(&request, &running, &mut failures);
+    let saved = saved(&api).await?;
+    let change = config_change(&request, &saved, &mut failures);
     if !failures.is_empty() {
         return Err(ApiError::Validation(failures));
     }
@@ -413,33 +419,8 @@ pub async fn update(
     crate::outbound_proxy::apply(&kept);
     crate::scheduler::apply_backup_interval(&api.pool, request.backup_interval).await?;
 
-    let mut answer = current(&api, id).await?;
-    // The config file's values as saved, not yet running.
-    if let Some(bind) = change.tcp_bind {
-        match bind {
-            Some(bind) => {
-                answer.bind_address = Some(if bind.ip().is_unspecified() {
-                    "*".to_owned()
-                } else {
-                    bind.ip().to_string()
-                });
-                answer.port = i32::from(bind.port());
-            }
-            None => answer.port = 0,
-        }
-    }
-    if let Some(url_base) = change.url_base {
-        answer.url_base = Some(url_base);
-    }
-    if let Some(networks) = change.trusted_networks {
-        answer.trusted_networks = Some(networks.join(","));
-    }
-    if let Some(hosts) = change.allowed_hosts {
-        answer.allowed_hosts = Some(hosts.join(","));
-    }
-    if let Some(level) = change.log_level {
-        answer.log_level = Some(level);
-    }
+    // The config file's values as saved, not yet running, as `GET` shows.
+    let answer = current(&api, id).await?;
     Ok((StatusCode::ACCEPTED, Json(answer)).into_response())
 }
 
@@ -468,5 +449,64 @@ mod tests {
         ] {
             assert!(!is_valid_host(invalid), "{invalid} is not a host");
         }
+    }
+
+    #[test]
+    fn a_change_back_before_the_restart_reaches_the_file() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let file = folder.path().join("denkeeper.toml");
+        std::fs::write(
+            &file,
+            "[server]\nurl_base = \"\"\n\n[log]\nlevel = \"info\"\n",
+        )
+        .expect("written");
+        let saved = || config_file::saved_in(&file, |_| None).expect("a valid config");
+        let running = saved();
+        let (bind_address, port) = shown_bind(running.tcp_bind);
+        let request = |level: &str, url_base: &str| GeneralSettingsResource {
+            bind_address: Some(bind_address.clone()),
+            port,
+            url_base: Some(url_base.to_owned()),
+            log_level: Some(level.to_owned()),
+            ..GeneralSettingsResource::default()
+        };
+        let change = |request: &GeneralSettingsResource, against: &RunningGeneral| {
+            let mut failures = Vec::new();
+            let change = config_change(request, against, &mut failures);
+            assert!(failures.is_empty(), "taken: {failures:?}");
+            change
+        };
+
+        let first = change(&request("debug", "/tv"), &saved());
+        assert_eq!(
+            first,
+            GeneralChange {
+                url_base: Some("/tv".to_owned()),
+                log_level: Some("debug".to_owned()),
+                ..GeneralChange::default()
+            },
+            "only what was asked"
+        );
+        config_file::save_to(&file, &first).expect("saved");
+        let pending = saved();
+        assert_eq!(
+            (pending.log_level.as_str(), pending.url_base.as_str()),
+            ("debug", "/tv"),
+            "shown as saved, before the restart"
+        );
+
+        let back = request("info", "");
+        assert!(
+            change(&back, &running).is_empty(),
+            "against what runs, the change back would be lost"
+        );
+        let second = change(&back, &saved());
+        assert_eq!(
+            (second.log_level.as_deref(), second.url_base.as_deref()),
+            (Some("info"), Some("")),
+            "the change back is a change to the file"
+        );
+        config_file::save_to(&file, &second).expect("saved");
+        assert_eq!(saved(), running, "the file says what runs again");
     }
 }

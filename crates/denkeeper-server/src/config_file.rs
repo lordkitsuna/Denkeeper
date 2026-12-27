@@ -1,6 +1,6 @@
 //! The config file the server started with, for `/api/v5/settings/general`
-//! (D56): what is running, and rewriting the TOML for a change (applied
-//! after a restart, as upstream's host settings). `toml_edit` keeps the
+//! (D56): what is running, what the file holds, and rewriting the TOML for
+//! a change (applied after a restart, as upstream's host settings). `toml_edit` keeps the
 //! file's comments and layout.
 
 use std::net::SocketAddr;
@@ -9,9 +9,10 @@ use std::sync::OnceLock;
 
 use toml_edit::{Array, DocumentMut, Item, value};
 
-use crate::config::Config;
+use crate::config::{Config, ConfigError};
 
-/// The general settings the server runs with.
+/// The general settings of a config: the one the server runs with, or the
+/// one the file holds now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunningGeneral {
     pub tcp_bind: Option<SocketAddr>,
@@ -20,6 +21,23 @@ pub struct RunningGeneral {
     /// `server.allowed_hosts`, as `Config` normalized them.
     pub allowed_hosts: Vec<String>,
     pub log_level: String,
+}
+
+impl RunningGeneral {
+    fn from_config(config: &Config) -> Self {
+        Self {
+            tcp_bind: config.server.tcp_bind,
+            url_base: config.server.url_base.clone(),
+            trusted_networks: config
+                .server
+                .trusted_networks
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            allowed_hosts: config.server.allowed_hosts.clone(),
+            log_level: config.log.level.clone(),
+        }
+    }
 }
 
 struct State {
@@ -33,28 +51,54 @@ static STATE: OnceLock<State> = OnceLock::new();
 pub fn record(path: Option<&Path>, config: &Config) {
     let state = State {
         path: path.map(Path::to_path_buf),
-        running: RunningGeneral {
-            tcp_bind: config.server.tcp_bind,
-            url_base: config.server.url_base.clone(),
-            trusted_networks: config
-                .server
-                .trusted_networks
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-            allowed_hosts: config.server.allowed_hosts.clone(),
-            log_level: config.log.level.clone(),
-        },
+        running: RunningGeneral::from_config(config),
     };
     if STATE.set(state).is_err() {
         tracing::warn!("config file recorded twice; the first is kept");
     }
 }
 
-/// What is running; `None` when `main` didn't record it (tests).
+/// What the next start will run with: the file as it is now, read as
+/// `Config::load` reads it (the environment over it). So a change saved
+/// before a restart shows, and a change back to what runs is still a
+/// change to the file. What runs when there is no file or it can't be
+/// read (logged); `None` when `main` didn't record it (tests). Blocking.
 #[must_use]
-pub fn running() -> Option<RunningGeneral> {
-    STATE.get().map(|state| state.running.clone())
+pub fn saved() -> Option<RunningGeneral> {
+    let state = STATE.get()?;
+    let Some(path) = &state.path else {
+        return Some(state.running.clone());
+    };
+    Some(
+        saved_in(path, |name| std::env::var(name).ok()).unwrap_or_else(|error| {
+            match error {
+                // Its message quotes the line, which may hold a password.
+                ConfigError::Parse(_) => {
+                    tracing::warn!("the config file isn't valid TOML; what runs is shown");
+                }
+                error => {
+                    tracing::warn!(%error, "the config file can't be read; what runs is shown");
+                }
+            }
+            state.running.clone()
+        }),
+    )
+}
+
+/// [`saved`] for the file at `path`, `env` standing for the environment.
+///
+/// # Errors
+/// The file can't be read or isn't a valid config.
+pub(crate) fn saved_in(
+    path: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<RunningGeneral, ConfigError> {
+    let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let config = Config::from_sources(Some(&text), env)?;
+    Ok(RunningGeneral::from_config(&config))
 }
 
 /// The file the server was started with.
@@ -144,7 +188,11 @@ pub fn save(change: &GeneralChange) -> Result<(), SaveError> {
     save_to(&path().ok_or(SaveError::NoFile)?, change)
 }
 
-fn save_to(path: &Path, change: &GeneralChange) -> Result<(), SaveError> {
+/// [`save`] to the file at `path`.
+///
+/// # Errors
+/// [`SaveError`].
+pub(crate) fn save_to(path: &Path, change: &GeneralChange) -> Result<(), SaveError> {
     let path = path.to_path_buf();
     let text =
         std::fs::read_to_string(&path).map_err(|error| SaveError::Io(path.clone(), error))?;
