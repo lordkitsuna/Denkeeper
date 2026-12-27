@@ -619,7 +619,11 @@ file updates its line here. Decision numbers (`D186`) point into
     `profiles`, `providers`, `import_lists`, `metadata`, `files`,
     `downloads_import`, `manual_import`, `collections`, `calendar`,
     `search`) holds its tests;
-    `tests/api_v1.rs` for Lidarr's `/api/v1` (D177).
+    `tests/api_v1/` for Lidarr's `/api/v1` (D177): `main.rs` holds
+    `ROUTES`, the spec, the two route checks and the helpers several
+    areas use; one module per area (`profiles`, `settings`, `artists`,
+    `albums`, `providers`, `releases`, `import_lists`, `system`,
+    `approved_import`, `downloads_import`, `rescan`).
   - The test binaries build their app with `denkeeper-test-support`'s
     `TestApp` (none writes an `AppState` itself), send API and page
     requests with its `http` and `page` modules (`dry_run.rs` keeps its
