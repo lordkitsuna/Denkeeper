@@ -1,8 +1,8 @@
 //! Lidarr's `ImportApprovedTracks` with its `UpgradeMediaFileService`
 //! and `TrackFileMovingService` (D177): approved files put in the
-//! library under their names, the files they replace recycled, the
-//! track files recorded with their history. Files are placed under a
-//! temporary name, recorded, then named (D28).
+//! library under their names, the files they replace recycled once
+//! they are in, the track files recorded with their history. Files are
+//! placed under a temporary name, recorded, then named (D28).
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::HashMap;
@@ -87,7 +87,8 @@ pub struct ImportedDownload<'a> {
 /// How the files reach the library and what came with them.
 #[derive(Debug, Clone, Copy)]
 pub struct ImportOptions<'a> {
-    /// Lidarr's "replace existing files": the albums' files go first.
+    /// Lidarr's "replace existing files": the albums' files are replaced
+    /// by the imported ones, once those are in.
     pub replace_existing: bool,
     pub download: Option<ImportedDownload<'a>>,
     pub mode: Mode,
@@ -134,9 +135,10 @@ pub async fn import_approved_tracks(
         .into_iter()
         .partition(MusicImportDecision::approved);
 
-    // Each album's release becomes its monitored one, its files gone
-    // first when replacing.
+    // Each album's release becomes its monitored one. When replacing, its
+    // files are noted, to go once the new ones are in.
     let mut albums: Vec<i32> = Vec::new();
+    let mut previous: Vec<(i32, Vec<i32>)> = Vec::new();
     for decision in &approved {
         let (Some(album_id), Some(release_id)) = (decision.album_id, decision.release_id) else {
             continue;
@@ -151,7 +153,9 @@ pub async fn import_approved_tracks(
             continue;
         }
         if options.replace_existing {
-            remove_existing_files(pool, album_id, &settings).await?;
+            let files =
+                music::track_files(pool, &TrackFileSelection::Albums(vec![album_id])).await?;
+            previous.push((album_id, files.iter().map(|file| file.id).collect()));
         }
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
@@ -217,6 +221,13 @@ pub async fn import_approved_tracks(
         .collect();
     ordered.sort_by_key(|(track, size, index)| (*track, *size, rank[index]));
 
+    // The files this import was given, never replaced as a file of the
+    // album in the way of one of them.
+    let sources: Vec<&str> = approved
+        .iter()
+        .chain(&rejected)
+        .map(|decision| decision.file.path.as_str())
+        .collect();
     let mut imported_tracks: Vec<i32> = Vec::new();
     let mut slots: Vec<Option<MusicImportResult>> = vec![None; approved.len()];
     for (_, _, index) in ordered {
@@ -236,6 +247,7 @@ pub async fn import_approved_tracks(
                 definitions: &definitions,
                 profile: decision.artist_id.and_then(|id| artist_profiles.get(&id)),
                 options,
+                sources: &sources,
             };
             import_one(pool, &mut loaded, &context, decision).await?
         };
@@ -256,10 +268,23 @@ pub async fn import_approved_tracks(
         });
     }
     let mut results: Vec<MusicImportResult> = slots.into_iter().flatten().collect();
-    // Lidarr's `AlbumImportedEvent` per album with an import; its
-    // notification only for a "new download", which Lidarr passes as
-    // "replace existing".
     if options.replace_existing {
+        // The albums' earlier files go once the new ones are in.
+        for (album_id, files) in &previous {
+            let replaced = Replaced {
+                album_id: *album_id,
+                previous: files,
+                results: &results,
+                imported_tracks: &imported_tracks,
+                rejected: &rejected,
+            };
+            remove_replaced_files(pool, &replaced, &settings).await?;
+        }
+        // Lidarr's `AlbumImportedEvent` per album with an import; its
+        // notification only for a "new download", which Lidarr passes as
+        // "replace existing". It names no replaced files: Lidarr's
+        // `RemoveExistingTrackFiles` ran before the imports.
+        loaded.replaced.clear();
         album_import_notices(pool, &results, options, &mut loaded.replaced).await?;
     }
     results.extend(rejected.into_iter().map(|decision| MusicImportResult {
@@ -335,6 +360,8 @@ struct Context<'a> {
     definitions: &'a [music::MusicQualityDefinitionRow],
     profile: Option<&'a QualityProfile>,
     options: &'a ImportOptions<'a>,
+    /// The paths of all the files the import was given.
+    sources: &'a [&'a str],
 }
 
 /// Releases' naming inputs, loaded once each.
@@ -434,7 +461,7 @@ async fn import_one(
             }
             ids
         });
-    let old_files = if old_ids.is_empty() {
+    let mut old_files = if old_ids.is_empty() {
         Vec::new()
     } else {
         music::track_files(pool, &TrackFileSelection::Ids(old_ids)).await?
@@ -467,6 +494,21 @@ async fn import_one(
     };
     if destination == source {
         return Ok(Err(FAILED.to_owned()));
+    }
+    // Replacing the album's files: one of them at the name is replaced by
+    // this file whatever tracks it holds, set aside until the record
+    // commits (D181), as Lidarr's removal before the imports frees the
+    // name; never one the import was given too.
+    if context.options.replace_existing
+        && !old_files
+            .iter()
+            .any(|old| Path::new(&old.path) == destination)
+    {
+        let album_files =
+            music::track_files(pool, &TrackFileSelection::Albums(vec![album_id])).await?;
+        old_files.extend(album_files.into_iter().filter(|old| {
+            Path::new(&old.path) == destination && !context.sources.contains(&old.path.as_str())
+        }));
     }
     // Lidarr's `DestinationAlreadyExistsException`: only a file this
     // import replaces may be at the name. Anything else there (a file not
@@ -1163,8 +1205,6 @@ async fn grab_flags(pool: &PgPool, download_id: &str) -> Result<i32, sqlx::Error
         .map_or(0, music_flag_bits))
 }
 
-/// Lidarr's `RemoveExistingTrackFiles`: the album's files recycled, their
-/// records gone with `trackFileDeleted` history (reason `Upgrade`).
 /// Where in the recycle bin a file from `folder` goes: its place under
 /// the artists' `root`, or, for a folder outside it, the folder's own
 /// name (a whole absolute path would make the join leave the bin).
@@ -1178,34 +1218,93 @@ fn recycle_subfolder(folder: &Path, root: &Path) -> String {
     }
 }
 
-async fn remove_existing_files(
-    pool: &PgPool,
+/// An album's import when replacing, for [`remove_replaced_files`].
+struct Replaced<'a> {
     album_id: i32,
+    /// The album's track files before the import.
+    previous: &'a [i32],
+    /// The approved files' results.
+    results: &'a [MusicImportResult],
+    /// The tracks the import put new files in for.
+    imported_tracks: &'a [i32],
+    rejected: &'a [MusicImportDecision],
+}
+
+/// Lidarr's `RemoveExistingTrackFiles`, but once the new files are in:
+/// the album's earlier files still recorded go to the recycle bin, their
+/// records with `trackFileDeleted` history (reason `Upgrade`), so the
+/// album holds only the imported files. Each import already replaced the
+/// files holding its tracks, the one at its name set aside until its
+/// record committed (D181); these are the rest. None goes unless at least
+/// one file of the album imported and none of its approved files failed,
+/// so a failed import never leaves the album without either copy; a file
+/// holding a rejected file's track, or a rejected file itself (a manual
+/// import's library file), stays. A file that couldn't be recycled keeps
+/// its record.
+async fn remove_replaced_files(
+    pool: &PgPool,
+    replaced: &Replaced<'_>,
     settings: &MediaManagementSettingsResource,
 ) -> Result<(), sqlx::Error> {
-    let Some(facts): Option<AlbumImportFacts> = music::album_import_facts(pool, album_id).await?
+    let of_album: Vec<&MusicImportResult> = replaced
+        .results
+        .iter()
+        .filter(|result| result.decision.album_id == Some(replaced.album_id))
+        .collect();
+    // A file skipped as "already imported", its tracks in another new
+    // file, isn't a failure.
+    let failed = of_album.iter().any(|result| {
+        let tracks = &result.decision.track_ids;
+        result.track_file_id.is_none()
+            && (tracks.is_empty()
+                || tracks
+                    .iter()
+                    .any(|track| !replaced.imported_tracks.contains(track)))
+    });
+    if failed || !of_album.iter().any(|result| result.track_file_id.is_some()) {
+        return Ok(());
+    }
+    let Some(facts): Option<AlbumImportFacts> =
+        music::album_import_facts(pool, replaced.album_id).await?
     else {
         return Ok(());
     };
-    let files = music::track_files(pool, &TrackFileSelection::Albums(vec![album_id])).await?;
     let root = Path::new(&facts.artist_path)
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
+    let files =
+        music::track_files(pool, &TrackFileSelection::Ids(replaced.previous.to_vec())).await?;
     for file in files {
+        let kept = file.album_id != Some(replaced.album_id)
+            || replaced.rejected.iter().any(|decision| {
+                decision.file.path == file.path
+                    || decision
+                        .track_ids
+                        .iter()
+                        .any(|track| file.track_ids.contains(track))
+            });
+        if kept {
+            continue;
+        }
         let path = PathBuf::from(&file.path);
-        let bin = settings.recycle_bin.clone();
-        let root = root.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            if path.is_file() {
-                let folder = path.parent().unwrap_or(Path::new(""));
-                let subfolder = recycle_subfolder(folder, &root);
-                if let Err(error) = recycle_file(&bin, &path, &subfolder) {
-                    tracing::warn!(path = %path.display(), %error, "existing track file not deleted");
+        let recycled = {
+            let (bin, path) = (settings.recycle_bin.clone(), path.clone());
+            let subfolder = recycle_subfolder(path.parent().unwrap_or(Path::new("")), &root);
+            tokio::task::spawn_blocking(move || {
+                if path.is_file() {
+                    recycle_file(&bin, &path, &subfolder)
+                } else {
+                    Ok(())
                 }
-            }
-        })
-        .await;
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+        };
+        if let Err(error) = recycled {
+            tracing::warn!(path = %path.display(), %error, "existing track file not deleted");
+            continue;
+        }
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
         let extras = record_deleted(&mut transaction, &file, "Upgrade").await?;

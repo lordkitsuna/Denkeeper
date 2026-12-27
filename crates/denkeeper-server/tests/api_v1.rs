@@ -9306,6 +9306,207 @@ async fn a_rescan_of_artists_alone_reads_only_their_folders(pool: PgPool) {
     );
 }
 
+/// An import replacing an album's files keeps them until the new ones
+/// are in (as D181's shows and movies): a download that can't be placed
+/// leaves the album's files and records, with no recycle bin; one that is
+/// placed replaces them, a file at a new name set aside and recycled
+/// after the commit, the album's other files once all are in; a manual
+/// import of the album's own file keeps it.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_replacing_music_import_keeps_the_album_until_the_new_files_are_in(pool: PgPool) {
+    use denkeeper_server::music_import::downloaded_albums_scan::run_downloaded_albums_scan;
+    use std::path::{Path, PathBuf};
+    let (_music, artist, artist_path) = rescan_library(&pool).await;
+    sqlx::query("UPDATE music_naming_config SET rename_tracks = true WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let album_folder = artist_path.join("First (2001)");
+    std::fs::create_dir_all(&album_folder).unwrap();
+    let old: Vec<PathBuf> = ["01 One.flac", "02 Two.flac"]
+        .iter()
+        .map(|name| album_folder.join(name))
+        .collect();
+    tagged_flac(&old[0], "Made Up Band", "First", "One", 1);
+    tagged_flac(&old[1], "Made Up Band", "First", "Two", 2);
+    let named: Vec<PathBuf> = ["01 - One", "02 - Two"]
+        .iter()
+        .map(|name| album_folder.join(format!("Made Up Band - First - {name}.flac")))
+        .collect();
+    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    registry
+        .get("RescanFolders")
+        .unwrap()
+        .start(command("RescanFolders", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+    let recorded = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (i32, String)>("SELECT id, path FROM track_files ORDER BY path")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let paths_of = |rows: &[(i32, String)]| -> Vec<String> {
+        rows.iter().map(|(_, path)| path.clone()).collect()
+    };
+    let shown = |paths: &[PathBuf]| -> Vec<String> {
+        paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect()
+    };
+    let before = recorded().await;
+    assert_eq!(paths_of(&before), shown(&old), "the album's files");
+    let download = |parent: &Path| {
+        let folder = parent.join("Made Up Band - First (2001) [FLAC]");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (title, number) in [("One", 1), ("Two", 2)] {
+            let path = folder.join(format!("0{number} {title}.flac"));
+            tagged_flac(&path, "Made Up Band", "First", title, number);
+        }
+        folder
+    };
+    let scan = |folder: PathBuf| {
+        let pool = pool.clone();
+        async move {
+            let body = json!({"path": folder.display().to_string()});
+            run_downloaded_albums_scan(&pool, &command("DownloadedAlbumsScan", body)).await
+        }
+    };
+
+    // Files no one recorded at both new names: neither track can be
+    // placed, and the album's files stay, records and all.
+    for path in &named {
+        std::fs::write(path, b"not ours").unwrap();
+    }
+    let outside = tempfile::tempdir().unwrap();
+    let first = download(outside.path());
+    let failed = scan(first.clone()).await.unwrap_err().message;
+    assert!(failed.contains("A file already exists"), "{failed}");
+    assert_eq!(recorded().await, before, "the records stay: {failed}");
+    for path in &old {
+        assert!(path.is_file(), "{} kept: {failed}", path.display());
+    }
+    for path in &named {
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            b"not ours",
+            "{} untouched",
+            path.display()
+        );
+    }
+
+    // Placed: each new file replaces its track's old one, recycled once
+    // the new one is in.
+    for path in &named {
+        std::fs::remove_file(path).unwrap();
+    }
+    let bin = tempfile::tempdir().unwrap();
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"recycleBin": bin.path().to_string_lossy()}),
+    )
+    .await
+    .unwrap();
+    let recycled = bin
+        .path()
+        .join(artist_path.file_name().unwrap())
+        .join("First (2001)");
+    let done = scan(first).await.unwrap();
+    assert_eq!(
+        done.as_deref(),
+        Some("Imported 2 track file(s)"),
+        "{done:?}"
+    );
+    let placed = recorded().await;
+    assert_eq!(paths_of(&placed), shown(&named), "only the new files");
+    for (path, name) in old.iter().zip(["01 One.flac", "02 Two.flac"]) {
+        assert!(!path.exists(), "{} replaced", path.display());
+        assert!(recycled.join(name).is_file(), "{name} recycled");
+    }
+
+    // Again, onto the same names, with a file of the album holding none
+    // of the download's tracks: the files at the names are set aside and
+    // recycled after each commit, the other file once all are in.
+    let bonus = album_folder.join("bonus.flac");
+    std::fs::write(&bonus, b"bonus").unwrap();
+    sqlx::query(
+        "INSERT INTO track_files (album_id, path, size, modified, quality_id)
+         SELECT album_id, $1, 5, now(), quality_id FROM track_files LIMIT 1",
+    )
+    .bind(bonus.display().to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let again = tempfile::tempdir().unwrap();
+    let done = scan(download(again.path())).await.unwrap();
+    assert_eq!(
+        done.as_deref(),
+        Some("Imported 2 track file(s)"),
+        "{done:?}"
+    );
+    let replaced = recorded().await;
+    assert_eq!(paths_of(&replaced), shown(&named), "only the new files");
+    assert!(
+        replaced.iter().all(|row| !placed.contains(row)),
+        "new records: {replaced:?} after {placed:?}"
+    );
+    for name in [
+        "Made Up Band - First - 01 - One.flac",
+        "Made Up Band - First - 02 - Two.flac",
+        "bonus.flac",
+    ] {
+        assert!(recycled.join(name).is_file(), "{name} recycled");
+    }
+    for path in &named {
+        assert!(path.is_file(), "{} placed", path.display());
+    }
+    assert!(!bonus.exists(), "the album's other file recycled");
+    assert!(
+        !album_folder.join(".replaced~").exists(),
+        "nothing left set aside"
+    );
+
+    // A manual import of the album's own file, replacing the album's
+    // files: the file stays and is recorded again, the album's other
+    // file goes (Lidarr's "replace existing files").
+    let (album, release, track) = sqlx::query_as::<_, (i32, i32, i32)>(
+        "SELECT al.id, r.id, t.id FROM tracks t
+         JOIN album_releases r ON r.id = t.album_release_id AND r.monitored
+         JOIN albums al ON al.id = r.album_id
+         WHERE al.title = 'First' AND t.title = 'One'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let files = json!([{"path": named[0].display().to_string(), "artistId": artist,
+                        "albumId": album, "albumReleaseId": release, "trackIds": [track]}]);
+    let imported = registry
+        .get("ManualImport")
+        .unwrap()
+        .start(command(
+            "ManualImport",
+            json!({"files": files, "importMode": "auto", "replaceExistingFiles": true}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        imported.as_deref(),
+        Some("Imported 1 track file(s)"),
+        "{imported:?}"
+    );
+    assert!(named[0].is_file(), "the album's own file is kept");
+    assert_eq!(
+        paths_of(&recorded().await),
+        shown(&named[..1]),
+        "recorded again, the album's only file"
+    );
+    assert!(!named[1].exists(), "the album's other file replaced");
+}
+
 /// D181: a music import's leftover folder check (no audio left) never
 /// deletes another library's folder, which holds no audio either.
 /// A single-file album with its cue sheet (D191, 21e): the image cut
