@@ -581,7 +581,7 @@ pub(crate) async fn remove_folders_left_empty(
 /// Upstream's `CopyUsingHardlinks`: a usenet download's files are moved;
 /// a torrent's keep seeding from a hardlink, else a copy (D54).
 pub(crate) fn download_mode(tracked: &TrackedDownload, copy_using_hardlinks: bool) -> Mode {
-    if tracked.protocol == "usenet" {
+    if tracked.protocol == denkeeper_profiles::DownloadProtocol::Usenet {
         Mode::Move
     } else if copy_using_hardlinks {
         Mode::HardlinkOrCopy

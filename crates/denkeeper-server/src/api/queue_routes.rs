@@ -151,7 +151,7 @@ async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingIte
             id: pending_queue_id(pending.id),
             download_client_id: 0,
             download_client_name: client_name,
-            protocol: protocol.to_owned(),
+            protocol: release.protocol,
             view: downloads::ClientView {
                 download_id: String::new(),
                 title: pending.title.clone(),
@@ -443,7 +443,7 @@ async fn resources(
             status_messages: messages,
             error_message: row.view.client_message.clone(),
             download_id: tracked(&row.view.download_id),
-            protocol: row.protocol.clone(),
+            protocol: row.protocol.as_str().to_owned(),
             download_client: Some(row.download_client_name.clone()).filter(|name| !name.is_empty()),
             download_client_has_post_import_category: row.view.has_post_import_category,
             indexer: row.indexer.clone(),
@@ -495,7 +495,7 @@ pub async fn list(
         let row = &entry.row;
         let keep = (include_unknown || row.series_id.is_some())
             && (series_ids.is_empty() || row.series_id.is_some_and(|id| series_ids.contains(&id)))
-            && protocol.is_none_or(|protocol| protocol.eq_ignore_ascii_case(&row.protocol))
+            && protocol.is_none_or(|protocol| protocol.eq_ignore_ascii_case(row.protocol.as_str()))
             && (languages.is_empty()
                 || entry
                     .languages
@@ -542,7 +542,7 @@ fn compare(key: &str, a: &Entry, b: &Entry) -> Ordering {
             (None, None) => Ordering::Equal,
         },
         "added" => a.row.added.cmp(&b.row.added),
-        "protocol" => a.row.protocol.cmp(&b.row.protocol),
+        "protocol" => a.row.protocol.as_str().cmp(b.row.protocol.as_str()),
         "indexer" => text(a.row.indexer.as_deref(), b.row.indexer.as_deref()),
         "downloadClient" => text(
             Some(&a.row.download_client_name),

@@ -226,7 +226,7 @@ async fn record(
             &MovieGrab {
                 download_client_id: client.id,
                 download_id: download_id.to_owned(),
-                protocol: release.protocol.as_str().to_owned(),
+                protocol: release.protocol,
                 title: release.title.clone(),
                 indexer: decision.source.name.clone(),
                 movie_id: request.movie_id,

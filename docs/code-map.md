@@ -674,7 +674,9 @@ file updates its line here. Decision numbers (`D186`) point into
   (`UpgradableSpecification`), `src/custom_format.rs` (conditions,
   matching, stored shape, presets; D27), `src/release_profile.rs` (term
   matching and the release profile rules; D40), `src/regex_cache.rs`
-  (users' patterns compiled once per process; D179).
+  (users' patterns compiled once per process; D179),
+  `src/download_protocol.rs` (`DownloadProtocol`, usenet or torrent: the
+  releases', clients' and tracked downloads' one type).
 - `crates/denkeeper-organizer/`: naming (D42): `src/naming_config.rs`
   (settings and their enums), `src/file_name_builder.rs` (upstream's
   `FileNameBuilder`), `src/title_forms.rs` (title forms and name

@@ -14,6 +14,7 @@ use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
 use denkeeper_db::history::{HistoryEntry, NewHistory};
 use denkeeper_db::library::{self, EpisodeFilter};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
+use denkeeper_profiles::DownloadProtocol;
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
@@ -58,7 +59,9 @@ pub fn blocklist_row(failed: &FailedDownload<'_>, episode_ids: &[i32]) -> Option
     let data = first.data.as_object().unwrap_or(&empty);
     let protocol = protocol(data);
     let torrent_info_hash = match failed.tracked {
-        Some(tracked) if tracked.protocol == "torrent" => Some(tracked.view.download_id.clone()),
+        Some(tracked) if tracked.protocol == DownloadProtocol::Torrent => {
+            Some(tracked.view.download_id.clone())
+        }
         _ => text(data, "torrentInfoHash").map(str::to_owned),
     };
     Some(NewBlocklist {

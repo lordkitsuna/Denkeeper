@@ -4445,7 +4445,7 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         &denkeeper_db::downloads::MusicGrab {
             download_client_id: client,
             download_id: "SABnzbd_nzo_1".to_owned(),
-            protocol: "usenet".to_owned(),
+            protocol: denkeeper_profiles::DownloadProtocol::Usenet,
             title: "Made Up Band - Discography".to_owned(),
             indexer: "Usenet music".to_owned(),
             artist_id: i32::try_from(artist).unwrap(),

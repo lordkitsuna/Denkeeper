@@ -4,6 +4,7 @@
 use chrono::DateTime;
 use chrono::Utc;
 use denkeeper_parser::language::Language;
+use denkeeper_profiles::DownloadProtocol;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReleaseInfo {
@@ -31,23 +32,6 @@ pub struct ReleaseInfo {
     pub magnet_url: Option<String>,
     pub seeders: Option<i32>,
     pub peers: Option<i32>,
-}
-
-/// Upstream's `DownloadProtocol` for releases.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DownloadProtocol {
-    Usenet,
-    Torrent,
-}
-
-impl DownloadProtocol {
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Usenet => "usenet",
-            Self::Torrent => "torrent",
-        }
-    }
 }
 
 /// Upstream's `IndexerFlags` bit set; the API sends the number.

@@ -162,7 +162,7 @@ async fn entries(api: &ApiState) -> Result<(Vec<Entry>, RecordedMovies), ApiErro
             messages: Some(row.status_messages),
             error_message: view.client_message,
             download_id: Some(view.download_id),
-            protocol: row.protocol,
+            protocol: row.protocol.as_str().to_owned(),
             download_client: Some(row.download_client_name),
             post_import_category: view.has_post_import_category,
             indexer: row.indexer,

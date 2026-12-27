@@ -11,6 +11,7 @@ use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload, TrackedS
 use denkeeper_db::movies::{self, MovieHistoryRow, NewMovieBlocklist, NewMovieHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_parser::movie_title_parser::parse_movie_title;
+use denkeeper_profiles::DownloadProtocol;
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
@@ -70,7 +71,7 @@ pub fn movie_blocklist_row(failed: &FailedMovieDownload<'_>) -> NewMovieBlocklis
         indexer_flags: text(data, "indexerFlags").map_or(0, flag_bits),
         message: Some(failed.message.clone()),
         torrent_info_hash: match failed.tracked {
-            Some(tracked) if tracked.protocol == "torrent" => {
+            Some(tracked) if tracked.protocol == DownloadProtocol::Torrent => {
                 Some(tracked.view.download_id.clone())
             }
             _ => text(data, "torrentInfoHash").map(str::to_owned),

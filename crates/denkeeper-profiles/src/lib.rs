@@ -4,6 +4,7 @@
 //! Sonarr (GPLv3, Copyright Team Sonarr).
 
 pub mod custom_format;
+pub mod download_protocol;
 pub mod movie_profiles;
 pub mod music_profiles;
 pub mod music_upgradable;
@@ -14,6 +15,7 @@ mod regex_cache;
 pub mod release_profile;
 pub mod upgradable;
 
+pub use download_protocol::{DownloadProtocol, UnknownProtocol};
 pub use quality_definition::{
     DefaultDefinition, SIZE_LIMIT_MAX, SIZE_LIMIT_MIN, default_definitions,
 };

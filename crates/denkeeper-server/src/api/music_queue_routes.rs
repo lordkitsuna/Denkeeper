@@ -189,7 +189,7 @@ async fn music_queue(api: &ApiState) -> Result<MusicQueue, ApiError> {
                 messages: Some(row.status_messages.clone()),
                 error_message: view.client_message.clone(),
                 download_id: Some(view.download_id.clone()),
-                protocol: row.protocol.clone(),
+                protocol: row.protocol.as_str().to_owned(),
                 download_client: Some(row.download_client_name.clone()),
                 post_import_category: view.has_post_import_category,
                 indexer: row.indexer.clone(),

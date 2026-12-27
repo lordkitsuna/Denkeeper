@@ -30,13 +30,14 @@ pub use rtorrent::RTorrent;
 pub use sabnzbd::Sabnzbd;
 pub use transmission::Transmission;
 
+pub use denkeeper_profiles::DownloadProtocol;
 pub use download_client::{AddRequest, DownloadClient, DownloadSource, RemoveData, SeedGoal};
 pub use download_client_error::DownloadClientError;
 pub use download_client_item::{
     ClientFolders, DownloadClientItem, DownloadItemStatus, UnknownItemStatus,
 };
 pub use fetch_error::FetchError;
-pub use implementation::{DownloadProtocol, Implementation, find_implementation, implementations};
+pub use implementation::{Implementation, find_implementation, implementations};
 pub use movie_settings::{
     LIBRARY_SETTINGS, SERIES_ONLY_SETTINGS, is_library_setting, movie_failures, series_settings,
 };

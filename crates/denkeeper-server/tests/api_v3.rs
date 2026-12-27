@@ -5020,7 +5020,7 @@ async fn a_movie_download_grabbed_again_is_imported_again(pool: PgPool) {
         &denkeeper_db::downloads::MovieGrab {
             download_client_id: client_id,
             download_id,
-            protocol: "usenet".to_owned(),
+            protocol: denkeeper_profiles::DownloadProtocol::Usenet,
             title: web.to_owned(),
             indexer: "Usenet films".to_owned(),
             movie_id,
@@ -7392,7 +7392,7 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
         &denkeeper_db::downloads::MovieGrab {
             download_client_id: client_id,
             download_id: "remux-dl".to_owned(),
-            protocol: "usenet".to_owned(),
+            protocol: denkeeper_profiles::DownloadProtocol::Usenet,
             title: versioned.to_owned(),
             indexer: "Usenet films".to_owned(),
             movie_id: movie,
@@ -7748,7 +7748,7 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
                 &denkeeper_db::downloads::MovieGrab {
                     download_client_id: client,
                     download_id: download.to_owned(),
-                    protocol: "usenet".to_owned(),
+                    protocol: denkeeper_profiles::DownloadProtocol::Usenet,
                     title: "Possible.Heist.2021.2160p.BluRay.x265-UHD".to_owned(),
                     indexer: "Usenet films".to_owned(),
                     movie_id: id,

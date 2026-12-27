@@ -749,7 +749,7 @@ async fn a_movie_grab_is_tracked_outside_the_shows_queue(pool: PgPool) {
         &downloads::MovieGrab {
             download_client_id: client,
             download_id: "MOVIEHASH".to_owned(),
-            protocol: "torrent".to_owned(),
+            protocol: denkeeper_profiles::DownloadProtocol::Torrent,
             title: "The.Movie.2020.1080p.BluRay.x264-GRP".to_owned(),
             indexer: "Films".to_owned(),
             movie_id,
@@ -933,7 +933,7 @@ async fn the_stall_clock_counts_only_what_could_move(pool: PgPool) {
         &downloads::Grab {
             download_client_id: client,
             download_id: "AAA".to_owned(),
-            protocol: "torrent".to_owned(),
+            protocol: denkeeper_profiles::DownloadProtocol::Torrent,
             title: "Droned.S01E01".to_owned(),
             indexer: "Shows".to_owned(),
             series_id,
@@ -1043,7 +1043,7 @@ async fn a_grab_again_starts_the_download_over(pool: PgPool) {
     let grab = downloads::Grab {
         download_client_id: client,
         download_id: "AAA".to_owned(),
-        protocol: "torrent".to_owned(),
+        protocol: denkeeper_profiles::DownloadProtocol::Torrent,
         title: "Droned.S01E01".to_owned(),
         indexer: "Shows".to_owned(),
         series_id,
@@ -1166,7 +1166,7 @@ async fn a_grab_again_starts_the_download_over(pool: PgPool) {
     let movie_grab = downloads::MovieGrab {
         download_client_id: movie_client,
         download_id: "MOVIEHASH".to_owned(),
-        protocol: "torrent".to_owned(),
+        protocol: denkeeper_profiles::DownloadProtocol::Torrent,
         title: "The.Movie.2020.1080p.BluRay.x264-GRP".to_owned(),
         indexer: "Films".to_owned(),
         movie_id,

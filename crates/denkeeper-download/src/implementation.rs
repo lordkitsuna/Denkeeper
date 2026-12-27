@@ -1,5 +1,6 @@
 //! [`Implementation`]: the download client kinds this build has.
 
+use denkeeper_profiles::DownloadProtocol;
 use denkeeper_profiles::Library;
 use denkeeper_provider::FieldDefinition;
 use denkeeper_provider::SettingsFailure;
@@ -15,23 +16,6 @@ use crate::qbittorrent;
 use crate::rtorrent;
 use crate::sabnzbd;
 use crate::transmission;
-
-/// Upstream's `DownloadProtocol`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DownloadProtocol {
-    Usenet,
-    Torrent,
-}
-
-impl DownloadProtocol {
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Usenet => "usenet",
-            Self::Torrent => "torrent",
-        }
-    }
-}
 
 /// One implementation: what the `schema` route lists and how its settings
 /// are declared and validated.

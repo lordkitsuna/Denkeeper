@@ -3,6 +3,7 @@
 
 use chrono::DateTime;
 use chrono::Utc;
+use denkeeper_profiles::DownloadProtocol;
 use denkeeper_profiles::Library;
 use serde::Deserialize;
 use serde::Serialize;
@@ -17,7 +18,7 @@ pub struct TrackedDownload {
     pub id: i32,
     pub download_client_id: i32,
     pub download_client_name: String,
-    pub protocol: String,
+    pub protocol: DownloadProtocol,
     pub view: ClientView,
     pub state: TrackedState,
     /// API v5's `TrackedDownloadStatus`.
@@ -178,13 +179,20 @@ struct Row {
     gone_at: Option<DateTime<Utc>>,
 }
 
-impl From<Row> for TrackedDownload {
-    fn from(row: Row) -> Self {
-        Self {
+impl TryFrom<Row> for TrackedDownload {
+    type Error = sqlx::Error;
+
+    /// Fails only on a protocol the column's CHECK keeps out.
+    fn try_from(row: Row) -> Result<Self, Self::Error> {
+        let protocol = row
+            .protocol
+            .parse::<DownloadProtocol>()
+            .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+        Ok(Self {
             id: row.id,
             download_client_id: row.download_client_id,
             download_client_name: row.download_client_name,
-            protocol: row.protocol,
+            protocol,
             view: ClientView {
                 download_id: row.download_id,
                 title: row.title,
@@ -217,7 +225,7 @@ impl From<Row> for TrackedDownload {
             first_seen: row.first_seen,
             last_seen: row.last_seen,
             gone_at: row.gone_at,
-        }
+        })
     }
 }
 
@@ -251,7 +259,7 @@ pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+    rows.into_iter().map(TrackedDownload::try_from).collect()
 }
 
 /// The movies' queue: as [`queue_downloads`], the movie clients' (D138).
@@ -282,7 +290,7 @@ pub async fn movie_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+    rows.into_iter().map(TrackedDownload::try_from).collect()
 }
 
 /// The music's queue: as [`queue_downloads`], the music clients' (D177).
@@ -313,7 +321,7 @@ pub async fn music_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+    rows.into_iter().map(TrackedDownload::try_from).collect()
 }
 
 /// Every row of one client, gone ones included (a download can come back).
@@ -347,7 +355,7 @@ pub async fn tracked_downloads_of_client(
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+    rows.into_iter().map(TrackedDownload::try_from).collect()
 }
 
 /// What a poll of one client compares its items with: the client's rows
@@ -386,7 +394,7 @@ pub async fn tracked_downloads_for_poll(
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+    rows.into_iter().map(TrackedDownload::try_from).collect()
 }
 
 /// One client's downloads still in it in `state` (`importPending`,
@@ -424,7 +432,7 @@ pub async fn tracked_downloads_in_state(
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+    rows.into_iter().map(TrackedDownload::try_from).collect()
 }
 
 /// One client's blocked downloads not announced yet: what the manual
@@ -461,7 +469,7 @@ pub async fn blocked_downloads_to_announce(
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+    rows.into_iter().map(TrackedDownload::try_from).collect()
 }
 
 /// Forgets downloads gone from their client since before `before` (their
@@ -508,7 +516,7 @@ pub async fn tracked_download(
     )
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(TrackedDownload::from))
+    row.map(TrackedDownload::try_from).transpose()
 }
 
 /// The download one of `library`'s clients knows by `download_id`
@@ -547,7 +555,7 @@ pub async fn tracked_download_by_download_id(
     )
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(TrackedDownload::from))
+    row.map(TrackedDownload::try_from).transpose()
 }
 
 /// Writes one poll of one client in a transaction: every listed download is
@@ -798,7 +806,7 @@ pub async fn stop_tracking(pool: &PgPool, id: i32) -> Result<bool, sqlx::Error> 
 pub struct Grab {
     pub download_client_id: i32,
     pub download_id: String,
-    pub protocol: String,
+    pub protocol: DownloadProtocol,
     pub title: String,
     pub indexer: String,
     pub series_id: i32,
@@ -837,7 +845,7 @@ pub async fn record_grab(
         "#,
         grab.download_client_id,
         grab.download_id,
-        grab.protocol,
+        grab.protocol.as_str(),
         grab.title,
         grab.series_id,
         grab.ambiguous,
@@ -885,7 +893,7 @@ async fn start_over(connection: &mut sqlx::PgConnection, id: i32) -> Result<(), 
 pub struct MovieGrab {
     pub download_client_id: i32,
     pub download_id: String,
-    pub protocol: String,
+    pub protocol: DownloadProtocol,
     pub title: String,
     pub indexer: String,
     pub movie_id: i32,
@@ -915,7 +923,7 @@ pub async fn record_movie_grab(
         "#,
         grab.download_client_id,
         grab.download_id,
-        grab.protocol,
+        grab.protocol.as_str(),
         grab.title,
         grab.movie_id,
         grab.indexer,
@@ -937,7 +945,7 @@ pub async fn record_movie_grab(
 pub struct MusicGrab {
     pub download_client_id: i32,
     pub download_id: String,
-    pub protocol: String,
+    pub protocol: DownloadProtocol,
     pub title: String,
     pub indexer: String,
     pub artist_id: i32,
@@ -969,7 +977,7 @@ pub async fn record_music_grab(
         "#,
         grab.download_client_id,
         grab.download_id,
-        grab.protocol,
+        grab.protocol.as_str(),
         grab.title,
         grab.artist_id,
         grab.indexer,

@@ -15,6 +15,7 @@ use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
 use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_parser::music_title_parser::parse_album_title;
+use denkeeper_profiles::DownloadProtocol;
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
@@ -102,7 +103,9 @@ pub fn music_blocklist_row(failed: &FailedMusicDownload<'_>) -> Option<NewMusicB
         indexer_flags: text(data, "indexerFlags").map_or(0, music_flag_bits),
         message: Some(failed.message.clone()),
         torrent_info_hash: match failed.tracked {
-            Some(tracked) if protocol == "torrent" && tracked.protocol == "torrent" => {
+            Some(tracked)
+                if protocol == "torrent" && tracked.protocol == DownloadProtocol::Torrent =>
+            {
                 Some(tracked.view.download_id.clone())
             }
             _ if protocol == "torrent" => text(data, "torrentInfoHash").map(str::to_owned),
