@@ -7416,6 +7416,76 @@ async fn health_warns_while_completed_download_handling_is_off(pool: PgPool) {
     }
 }
 
+/// A listener on a free local port, with the port.
+async fn local_listener() -> (tokio::net::TcpListener, u16) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (listener, port)
+}
+
+/// General settings with an HTTP proxy at 127.0.0.1:`port` turned on.
+fn local_proxy(port: u16) -> Value {
+    json!({
+        "proxyEnabled": true,
+        "proxyType": "http",
+        "proxyHostname": "127.0.0.1",
+        "proxyPort": port
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn health_tests_the_proxy_the_settings_turn_on(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    // Saved straight to the table: the settings route would put the proxy
+    // in use for every test in this process (D97). Each step names another
+    // port, so no answer kept for earlier settings is read.
+    let closed = local_listener().await.1;
+    denkeeper_db::client_settings::save_general_settings(&pool, &local_proxy(closed))
+        .await
+        .unwrap();
+    let health = send(&app, "GET", "/api/v5/health", None).await;
+    spec.check("get", "/api/v5/health", health.status, &health.body);
+    let issue = health_issue(&health.body, "ProxyCheck")
+        .unwrap_or_else(|| panic!("nothing listens there: {}", health.body));
+    assert_eq!(issue["type"], "error", "{issue}");
+    assert_eq!(issue["reason"], "proxyFailed", "{issue}");
+    assert_eq!(
+        issue["message"],
+        format!("Failed to test proxy: http://127.0.0.1:{closed}"),
+        "upstream's message, with the proxy's address"
+    );
+    assert_eq!(
+        issue["wikiUrl"], "https://wiki.servarr.com/sonarr/system#proxy-failed-test",
+        "upstream's wiki link"
+    );
+
+    let (_listening, open) = local_listener().await;
+    denkeeper_db::client_settings::save_general_settings(&pool, &local_proxy(open))
+        .await
+        .unwrap();
+    for path in ["/api/v5/health", "/api/v3/health", "/api/v1/health"] {
+        let health = send(&app, "GET", path, None).await;
+        assert!(
+            health_issue(&health.body, "ProxyCheck").is_none(),
+            "{path}: the proxy answers: {}",
+            health.body
+        );
+    }
+
+    let mut off = local_proxy(closed);
+    off["proxyEnabled"] = json!(false);
+    denkeeper_db::client_settings::save_general_settings(&pool, &off)
+        .await
+        .unwrap();
+    let health = send(&app, "GET", "/api/v5/health", None).await;
+    assert!(
+        health_issue(&health.body, "ProxyCheck").is_none(),
+        "no proxy, nothing to test: {}",
+        health.body
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn system_and_calendar_reads_match_the_spec(pool: PgPool) {
     let spec = Spec::load();

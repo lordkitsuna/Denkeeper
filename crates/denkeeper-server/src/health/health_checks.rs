@@ -1,9 +1,10 @@
 //! Upstream's health checks (`NzbDrone.Core/HealthCheck/Checks`), the ones
 //! whose data Denkeeper has. Upstream keeps results in memory and reruns
-//! checks on events and every six hours; here every check reads stored
+//! checks on events and every six hours; here the checks read stored
 //! state (the last download poll, indexer back-off, the root folders on
 //! disk), so `GET /api/v5/health` runs them all on each request and is
-//! never stale. The movies' report (`GET /api/v3/health`) runs them over
+//! never stale. The proxy check alone reaches out, to the proxy itself,
+//! and keeps its answer five minutes (`proxy_probe`). The movies' report (`GET /api/v3/health`) runs them over
 //! the movies' root folders, clients and indexers, with Radarr's own
 //! checks (D168); the music's (`GET /api/v1/health`) over the music's,
 //! with Lidarr's (D177).
@@ -15,6 +16,8 @@ use denkeeper_profiles::Library;
 use serde_json::{Value, json};
 
 use crate::disk;
+use crate::health::proxy_probe;
+use crate::health::proxy_probe::ProxyProblem;
 
 /// Upstream's `ApiKeyValidationCheck.MinimumLength`.
 const MINIMUM_API_KEY_LENGTH: usize = 20;
@@ -204,6 +207,9 @@ pub struct HealthInput {
     /// Finished downloads are imported on their own (upstream's
     /// `EnableCompletedDownloadHandling`, one setting for every library).
     pub completed_download_handling: bool,
+    /// Why the proxy the general settings turn on can't be used
+    /// ([`proxy_probe`]); `None` when it can or none is on.
+    pub proxy_problem: Option<ProxyProblem>,
 }
 
 /// Every failing check, in upstream's order.
@@ -216,6 +222,7 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
         indexer_rss_check(input),
         indexer_search_check(input),
         indexer_status_check(input),
+        proxy_check(input),
         recycling_bin_check(input),
         root_folder_check(input),
         collection_root_folder_check(input),
@@ -390,6 +397,28 @@ fn indexer_status_check(input: &HealthInput) -> Option<HealthIssue> {
             ),
             "#indexers-are-unavailable-due-to-failures",
         )
+    })
+}
+
+/// Upstream's `ProxyCheck`, over what [`proxy_probe`] finds. Its bad
+/// request error (the test request answered 400) needs that request,
+/// which the probe doesn't make.
+fn proxy_check(input: &HealthInput) -> Option<HealthIssue> {
+    input.proxy_problem.as_ref().map(|problem| match problem {
+        ProxyProblem::Unresolved { host } => HealthIssue::new(
+            "ProxyCheck",
+            IssueKind::Error,
+            "proxyResolveIp",
+            format!("Failed to resolve the IP Address for the Configured Proxy Host {host}"),
+            "#proxy-failed-resolve-ip",
+        ),
+        ProxyProblem::Unreachable { address } => HealthIssue::new(
+            "ProxyCheck",
+            IssueKind::Error,
+            "proxyFailed",
+            format!("Failed to test proxy: {address}"),
+            "#proxy-failed-test",
+        ),
     })
 }
 
@@ -837,6 +866,10 @@ pub async fn health_report(
         })
         .collect();
     let client_settings = denkeeper_db::client_settings::download_client_settings(pool).await?;
+    let proxy_problem = match crate::outbound_proxy::stored(pool).await? {
+        Some(proxy) => proxy_probe::proxy_problem(&proxy).await,
+        None => None,
+    };
     let mut issues = run_checks(&HealthInput {
         library,
         now: Utc::now(),
@@ -854,6 +887,7 @@ pub async fn health_report(
         recycle_bin,
         recycle_bin_unwritable,
         completed_download_handling: client_settings.enable_completed_download_handling,
+        proxy_problem,
     });
     let wiki_app = match library {
         Library::Series => "sonarr",
@@ -1066,6 +1100,7 @@ mod tests {
             recycle_bin: String::new(),
             recycle_bin_unwritable: false,
             completed_download_handling: true,
+            proxy_problem: None,
         }
     }
 
@@ -1183,6 +1218,46 @@ mod tests {
                 "{library:?}: upstream's wiki link"
             );
         }
+    }
+
+    #[test]
+    fn a_proxy_that_cant_be_used_is_an_error() {
+        let mut input = healthy();
+        input.proxy_problem = Some(ProxyProblem::Unresolved {
+            host: "proxy.lan".to_owned(),
+        });
+        let issues = run_checks(&input);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(
+            (issues[0].source, issues[0].kind, issues[0].reason),
+            ("ProxyCheck", IssueKind::Error, "proxyResolveIp"),
+            "upstream's error"
+        );
+        assert_eq!(
+            issues[0].message,
+            "Failed to resolve the IP Address for the Configured Proxy Host proxy.lan",
+            "upstream's message"
+        );
+        assert_eq!(
+            issues[0].resource().wiki_url,
+            "https://wiki.servarr.com/sonarr/system#proxy-failed-resolve-ip",
+            "upstream's wiki link"
+        );
+        input.proxy_problem = Some(ProxyProblem::Unreachable {
+            address: "http://proxy.lan:3128".to_owned(),
+        });
+        let issues = run_checks(&input);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].reason, "proxyFailed", "{issues:?}");
+        assert_eq!(
+            issues[0].message, "Failed to test proxy: http://proxy.lan:3128",
+            "upstream's message"
+        );
+        assert_eq!(
+            issues[0].resource().wiki_url,
+            "https://wiki.servarr.com/sonarr/system#proxy-failed-test",
+            "upstream's wiki link"
+        );
     }
 
     #[test]

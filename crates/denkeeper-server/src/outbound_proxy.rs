@@ -57,14 +57,30 @@ pub fn apply(settings: &GeneralSettingsResource) {
 /// # Errors
 /// The database's.
 pub async fn apply_stored(pool: &PgPool) -> Result<(), sqlx::Error> {
+    apply(&stored_settings(pool).await?);
+    Ok(())
+}
+
+/// The proxy the stored settings ask for (`None`: off), as
+/// [`apply_stored`] reads it. The health check reads this rather than
+/// the proxy in use (upstream's `ProxyCheck` reads the settings too).
+///
+/// # Errors
+/// The database's.
+pub async fn stored(pool: &PgPool) -> Result<Option<ProxySettings>, sqlx::Error> {
+    Ok(from_settings(&stored_settings(pool).await?))
+}
+
+/// The stored general settings; ones that don't read are the defaults
+/// (no proxy), logged.
+async fn stored_settings(pool: &PgPool) -> Result<GeneralSettingsResource, sqlx::Error> {
     let stored = client_settings::general_settings(pool).await?;
     let settings: GeneralSettingsResource = denkeeper_api::case_insensitive::from_value(stored)
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "general settings unreadable; no outbound proxy");
             GeneralSettingsResource::default()
         });
-    apply(&settings);
-    Ok(())
+    Ok(settings)
 }
 
 #[cfg(test)]
