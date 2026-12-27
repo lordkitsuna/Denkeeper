@@ -468,7 +468,7 @@ pub(crate) async fn queue_deleted_downloads(
             })
         })
         .collect();
-    let command = crate::movie_collections::queued(
+    let command = crate::command_queue::queued(
         "RemoveDeletedDownloads",
         serde_json::json!({ "downloads": listed, "files": files }),
     );

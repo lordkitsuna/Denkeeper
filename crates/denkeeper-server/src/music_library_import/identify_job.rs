@@ -68,7 +68,7 @@ pub fn command_body(root_folder_id: i32) -> Value {
 /// `IdentifyMusicFolders` for the root folder, to queue.
 #[must_use]
 pub fn queued(root_folder_id: i32) -> NewCommand {
-    crate::movie_collections::queued(COMMAND, command_body(root_folder_id))
+    crate::command_queue::queued(COMMAND, command_body(root_folder_id))
 }
 
 /// Registers `IdentifyMusicFolders`: long running, so exclusive commands

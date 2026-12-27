@@ -11,8 +11,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{TimeDelta, Utc};
 
 use crate::client_info::ClientInfo;
+use crate::credentials;
 use crate::ui::appearance::Appearance;
-use crate::ui::credentials;
 use crate::ui::ui_state::UiState;
 
 pub const SESSION_COOKIE: &str = "denkeeper-session";

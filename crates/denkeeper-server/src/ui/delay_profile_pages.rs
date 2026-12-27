@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
+use crate::ui::form::{field, number, posted};
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::profile_pages::{Library, MOVIES, MUSIC, SHOWS};
@@ -323,23 +324,6 @@ async fn edit_in(ui: &UiState, viewer: &Viewer, library: &Library, id: i32) -> R
         .collect::<Vec<_>>()
         .join(", ");
     form(ui, viewer, library, &profile, tags, Vec::new()).await
-}
-
-pub(crate) fn posted(body: &Bytes) -> Vec<(String, String)> {
-    form_urlencoded::parse(body).into_owned().collect()
-}
-
-pub(crate) fn field<'a>(posted: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    posted
-        .iter()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value.as_str())
-}
-
-pub(crate) fn number(posted: &[(String, String)], name: &str) -> i64 {
-    field(posted, name)
-        .and_then(|text| text.trim().parse().ok())
-        .unwrap_or_default()
 }
 
 /// The ids of comma-separated tag labels, new ones created; the errors to

@@ -15,10 +15,10 @@ use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
+use crate::ui::format::format_bytes;
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::series_custom_filter;
 use crate::ui::series_edit_page::{self, Choice};
-use crate::ui::series_index_page::format_bytes;
 use crate::ui::series_summary::{self, NamedItem};
 use crate::ui::ui_access::{self, Viewer};
 use crate::ui::ui_state::UiState;
@@ -577,7 +577,7 @@ fn file_row(file: &Value) -> FileRow {
         languages: names(&file["languages"]),
         release_group: file["releaseGroup"].as_str().unwrap_or_default().to_owned(),
         formats: names(&file["customFormats"]),
-        size: crate::ui::series_index_page::format_bytes(file["size"].as_i64().unwrap_or_default()),
+        size: crate::ui::format::format_bytes(file["size"].as_i64().unwrap_or_default()),
     }
 }
 
@@ -1319,7 +1319,7 @@ async fn settings_page(
                 accessible: folder.accessible,
                 free_space: folder
                     .free_space
-                    .map(crate::ui::series_index_page::format_bytes)
+                    .map(crate::ui::format::format_bytes)
                     .unwrap_or_default(),
                 unmapped: folder.unmapped_folders.len(),
                 path: folder.path,

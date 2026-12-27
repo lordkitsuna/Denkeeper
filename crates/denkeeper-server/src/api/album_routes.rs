@@ -24,9 +24,9 @@ use crate::api::artist_routes::{
     ArtistContext, ArtistRequest, Covers, add_choices, add_failure, album_artist_failures,
     lookup_resource, musicbrainz, resource as artist_json,
 };
+use crate::api::body::read_body;
 use crate::api::query::Query;
 use crate::api::series_add::{Failures, text_value};
-use crate::api::series_edit::read_body;
 use crate::music_artists::ArtistAddError;
 use crate::music_artists::{AlbumAddChoices, AlbumAddError, add_album};
 use crate::music_import::track_file_deletion::recycle_album_files;

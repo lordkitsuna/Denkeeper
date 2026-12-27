@@ -430,7 +430,7 @@ async fn add_series(
     // `SeriesAddedHandler` queues it and the Radarr and Lidarr imports
     // do; queued once its episodes and files are in, so the worker's
     // refresh and scan can't race the matching above.
-    let refresh = crate::movie_collections::queued(
+    let refresh = crate::command_queue::queued(
         "RefreshSeries",
         serde_json::json!({"seriesIds": [series_id], "isNewSeries": true}),
     );

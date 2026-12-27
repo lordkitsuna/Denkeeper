@@ -15,9 +15,10 @@ use serde_json::json;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::body::read_body;
 use crate::api::editor_common::{self, ApplyTags};
 use crate::api::series_add::delete_series;
-use crate::api::series_edit::{queue_move_series, read_body};
+use crate::api::series_edit::queue_move_series;
 use crate::api::series_routes::series_resources;
 use crate::disk;
 use crate::naming_inputs;

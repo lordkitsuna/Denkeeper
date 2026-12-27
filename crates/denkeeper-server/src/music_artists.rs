@@ -767,7 +767,7 @@ async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sql
     if options.search_for_missing_albums {
         commands::push(
             pool,
-            &crate::movie_collections::queued(
+            &crate::command_queue::queued(
                 "MissingAlbumSearch",
                 serde_json::json!({"artistId": artist.id}),
             ),
@@ -1046,7 +1046,7 @@ async fn search_after_refresh(
     );
     commands::push(
         pool,
-        &crate::movie_collections::queued("AlbumSearch", json!({"albumIds": ids})),
+        &crate::command_queue::queued("AlbumSearch", json!({"albumIds": ids})),
     )
     .await?;
     Ok(())

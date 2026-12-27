@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::body::read_body;
 use crate::api::history_routes::season_history;
 use crate::api::query::Query;
-use crate::api::series_edit::read_body;
 use crate::search::grab::{GrabError, GrabRequest, ReleaseSource, grab};
 use crate::search::profile_specs::file_quality;
 use crate::search::release_comparer::{HistoryRecord, release_grab};

@@ -16,14 +16,15 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use denkeeper_api::MAX_FILTER_ROWS;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
-use crate::ui::delay_profile_pages::posted;
+use crate::ui::form::posted;
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_custom_filter::{self, MAX_FILTER_ROWS, SERIES_TYPE};
+use crate::ui::series_custom_filter::{self, SERIES_TYPE};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -720,7 +721,7 @@ async fn edit_filter(ui: &UiState, viewer: &Viewer, scope: &Scope, id: i32) -> R
 }
 
 /// The posted form's fields by name, the first of a repeated name
-/// winning as `delay_profile_pages::field`'s does. One map, so each row
+/// winning as `form::field`'s does. One map, so each row
 /// costs a lookup rather than a scan of the whole form (D192).
 fn form_fields(posted: &[(String, String)]) -> HashMap<&str, &str> {
     let mut fields = HashMap::with_capacity(posted.len());

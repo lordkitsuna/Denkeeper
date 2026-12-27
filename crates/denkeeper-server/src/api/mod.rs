@@ -13,6 +13,7 @@ mod artist_routes;
 mod auto_tagging_routes;
 pub(crate) mod backup_routes;
 mod blocklist_routes;
+mod body;
 mod calendar_feed;
 mod calendar_routes;
 mod client_settings_routes;

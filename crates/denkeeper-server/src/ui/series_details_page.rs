@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
+use crate::ui::format::format_bytes;
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_index_page::format_bytes;
 use crate::ui::series_summary::{self, EpisodeSummary, NamedItem, SeriesSummary};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;

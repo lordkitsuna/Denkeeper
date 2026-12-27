@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::series_edit::read_body;
+use crate::api::body::read_body;
 
 async fn all(api: &ApiState, library: Library) -> Result<Vec<DelayProfile>, ApiError> {
     Ok(match library {

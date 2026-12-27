@@ -87,7 +87,7 @@ pub(crate) struct BulkRequest {
 impl BulkRequest {
     /// The JSON body, read as upstream's binder reads it.
     pub(crate) fn read(headers: &HeaderMap, body: &Bytes) -> Result<Self, ApiError> {
-        crate::api::series_edit::read_body(headers, body, "queue items")
+        crate::api::body::read_body(headers, body, "queue items")
     }
 }
 

@@ -15,10 +15,10 @@ use denkeeper_db::movies::{
 use crate::api::api_error::ApiError;
 use crate::client_info::ClientInfo;
 use crate::import::movie_rename::rename_version_file;
-use crate::ui::delay_profile_pages::{field, posted};
+use crate::ui::form::{field, posted};
+use crate::ui::format::format_bytes;
 use crate::ui::movie_pages::movie_by_slug;
 use crate::ui::page_frame;
-use crate::ui::series_index_page::format_bytes;
 use crate::ui::ui_state::UiState;
 
 /// A version as the movie's page lists it.

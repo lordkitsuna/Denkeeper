@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::artist_routes::MonitorNewItems;
-use crate::api::series_edit::read_body;
+use crate::api::body::read_body;
 use crate::music_artists::{MonitoringOptions, set_album_monitored_status};
 
 /// Lidarr's `AlbumStudioResource`.

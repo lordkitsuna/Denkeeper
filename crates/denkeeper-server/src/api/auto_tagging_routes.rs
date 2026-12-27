@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::series_edit::read_body;
+use crate::api::body::read_body;
 use crate::auto_tagging::rules::{StoredCondition, fields_of, implementations};
 
 /// One condition in upstream's schema shape.

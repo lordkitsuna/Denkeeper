@@ -14,10 +14,10 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::body::read_body;
 use crate::api::movie_settings_routes::{
     Kind, Own, Section, Shape, radarr_view, save, split, view,
 };
-use crate::api::series_edit::read_body;
 
 /// Sonarr's media management fields Lidarr's resource doesn't have.
 const SONARR_MEDIA: &[&str] = &[

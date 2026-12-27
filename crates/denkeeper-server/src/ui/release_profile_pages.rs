@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
-use crate::ui::delay_profile_pages::{field, number, posted, tag_ids_for, tag_labels};
+use crate::ui::delay_profile_pages::{tag_ids_for, tag_labels};
+use crate::ui::form::{field, number, posted};
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::profile_pages::{Library, MOVIES, MUSIC, SHOWS};

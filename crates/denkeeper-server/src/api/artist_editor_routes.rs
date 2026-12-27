@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::artist_routes::{MonitorNewItems, queue_artist_move, remove_artist, resources};
+use crate::api::body::read_body;
 use crate::api::editor_common::{self, ApplyTags};
-use crate::api::series_edit::read_body;
 use crate::disk;
 
 /// Lidarr's `ArtistEditorResource`; anything `None` stays as it is.

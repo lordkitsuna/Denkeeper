@@ -350,7 +350,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
                 return Ok(Ending::Stopped);
             }
             Mode::ResetPassword => {
-                match denkeeper_server::ui::credentials::reset_password(database.pool())
+                match denkeeper_server::credentials::reset_password(database.pool())
                     .await
                     .context("resetting the password")?
                 {
@@ -765,9 +765,9 @@ fn log_folder(
 /// A generated password is logged once, as upstream does: it is how the user
 /// gets in.
 async fn initial_user(pool: &denkeeper_db::sqlx::PgPool, config: &Config) -> anyhow::Result<()> {
-    use denkeeper_server::ui::credentials::InitialUser;
+    use denkeeper_server::credentials::InitialUser;
 
-    let created = denkeeper_server::ui::credentials::ensure_initial_user(
+    let created = denkeeper_server::credentials::ensure_initial_user(
         pool,
         config.auth.initial_username.as_deref(),
         config.auth.initial_password.as_ref(),

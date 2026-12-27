@@ -24,9 +24,9 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::body::read_body;
 use crate::api::lidarr_routes::{self, metadata_profile_resource, music_formats, profile_resource};
 use crate::api::radarr_routes::{int, read_item};
-use crate::api::series_edit::read_body;
 
 // ---- Quality definitions ----
 

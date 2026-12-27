@@ -26,10 +26,10 @@ use serde_json::json;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::series_edit::read_body;
+use crate::api::body::read_body;
 use crate::config::normalize_url_base;
 use crate::config_file::{self, GeneralChange, RunningGeneral, SaveError};
-use crate::ui::credentials;
+use crate::credentials;
 
 /// Upstream's log levels, as Denkeeper's `log.level` takes them.
 const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];

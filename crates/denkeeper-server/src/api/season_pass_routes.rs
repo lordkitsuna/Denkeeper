@@ -11,7 +11,7 @@ use denkeeper_db::library::{self, SeasonChoice};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::series_edit::read_body;
+use crate::api::body::read_body;
 
 /// Answers 204. Every series changes in one transaction; an unknown series id
 /// changes nothing and is a 404 (upstream fails on it too). Without

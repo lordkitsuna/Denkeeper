@@ -72,7 +72,7 @@ pub fn command_body() -> Value {
 /// `AddMusicFolders`, to queue.
 #[must_use]
 pub fn queued() -> NewCommand {
-    crate::movie_collections::queued(COMMAND, command_body())
+    crate::command_queue::queued(COMMAND, command_body())
 }
 
 /// Registers `AddMusicFolders` without a Cover Art Archive client: a
@@ -455,7 +455,7 @@ async fn musicbrainz_album(
                     "searchForMissingAlbums": false,
                 })),
             };
-            let refresh = crate::movie_collections::queued("RefreshArtist", Value::Null);
+            let refresh = crate::command_queue::queued("RefreshArtist", Value::Null);
             match music_artists::add_artist(pool, client, &artist_foreign, &choices, refresh).await
             {
                 Ok(id) => id,

@@ -14,9 +14,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
-use crate::ui::delay_profile_pages::{field, posted};
+use crate::ui::form::{field, posted};
+use crate::ui::format::format_bytes;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_index_page::format_bytes;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 

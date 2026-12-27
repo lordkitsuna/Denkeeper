@@ -12,8 +12,8 @@ use denkeeper_db::blocklist::{self, BlocklistFilter, BlocklistSort};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::body::read_body;
 use crate::api::query::{self, Query, SortDirection};
-use crate::api::series_edit::read_body;
 use crate::api::series_routes::series_resources;
 
 /// Upstream's sort keys (case ignored); anything else sorts by date.

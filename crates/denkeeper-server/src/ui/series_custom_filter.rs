@@ -22,12 +22,6 @@ pub const SERIES_TYPE: &str = "series";
 /// section; D189).
 pub const MOVIE_TYPE: &str = "movieIndex";
 
-/// The most rows a custom filter takes, in the builder and through
-/// `/customfilter` (D192). The list pages test every row against every
-/// item, so an unbounded list would make one slow page; upstream has no
-/// limit, but its builder adds a row at a time.
-pub const MAX_FILTER_ROWS: usize = 100;
-
 /// What a custom filter is applied to: each has its own special keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subject {

@@ -16,8 +16,8 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::backup::{self, BackupKind};
 use crate::backup_restore::{self, Staged};
 use crate::client_info::ClientInfo;
+use crate::ui::format::format_bytes;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_index_page::format_bytes;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 

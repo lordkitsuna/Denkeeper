@@ -15,8 +15,8 @@ use serde::Deserialize;
 
 use crate::downloads::cleanup::{self, CleanupItem, CleanupReason};
 use crate::ui::activity_pages::Pager;
+use crate::ui::format::format_bytes;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_index_page::format_bytes;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 

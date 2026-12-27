@@ -523,7 +523,7 @@ pub async fn queue_rescan(
         "addNewArtists": add_new_artists,
         "artistIds": artist_ids,
     });
-    let mut command = crate::movie_collections::queued("RescanFolders", body);
+    let mut command = crate::command_queue::queued("RescanFolders", body);
     command.flags.requires_disk_access = true;
     denkeeper_db::commands::push_in(connection, &command).await?;
     Ok(())

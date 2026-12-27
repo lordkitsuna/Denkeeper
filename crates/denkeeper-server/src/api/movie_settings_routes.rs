@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::series_edit::read_body;
+use crate::api::body::read_body;
 use crate::api::{general_settings_routes, media_management_routes, ui_settings_routes};
 
 /// What a Radarr (or Lidarr) resource adds or leaves out.

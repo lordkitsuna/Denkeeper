@@ -13,9 +13,9 @@ use denkeeper_db::Secret;
 use serde::Deserialize;
 
 use crate::client_info::ClientInfo;
+use crate::credentials;
 use crate::ui::appearance::Appearance;
 use crate::ui::assets;
-use crate::ui::credentials;
 use crate::ui::page_frame;
 use crate::ui::ui_access::{self, CookieLife, Viewer};
 use crate::ui::ui_state::UiState;

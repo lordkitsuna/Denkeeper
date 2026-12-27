@@ -80,7 +80,7 @@ pub fn command_body(run_id: i32) -> Value {
 /// `ImportLibrary` for the run, to queue.
 #[must_use]
 pub fn queued(run_id: i32) -> commands::NewCommand {
-    crate::movie_collections::queued(COMMAND, command_body(run_id))
+    crate::command_queue::queued(COMMAND, command_body(run_id))
 }
 
 /// Registers `ImportLibrary`: long running, so exclusive commands wait.

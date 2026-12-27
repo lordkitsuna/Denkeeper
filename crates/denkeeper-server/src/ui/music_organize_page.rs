@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
-use crate::ui::delay_profile_pages::posted;
+use crate::ui::form::posted;
 use crate::ui::music_pages::artist_by_mbid;
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};

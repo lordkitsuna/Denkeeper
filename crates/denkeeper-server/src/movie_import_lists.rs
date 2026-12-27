@@ -19,9 +19,9 @@ use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
 use denkeeper_provider::SettingsFailure;
 use serde_json::{Value, json};
 
+use crate::command_queue::queued;
 use crate::import_lists::list_fetch;
 use crate::movie_adding::{self, MovieAddChoices, MovieAddError, MovieFolder};
-use crate::movie_collections::queued;
 
 /// How long a listed movie's details stand before the sync fetches them
 /// again (D162).

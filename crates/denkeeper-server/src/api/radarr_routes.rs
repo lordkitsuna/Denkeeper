@@ -20,8 +20,8 @@ use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::body::read_body;
 use crate::api::query::Query;
-use crate::api::series_edit::read_body;
 use crate::api::{command_routes, root_folder_routes, system_routes, tag_routes};
 use crate::disk::{self, DETAILS_TIMEOUT, FolderDetails};
 

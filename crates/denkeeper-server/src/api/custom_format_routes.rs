@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::series_edit::read_body;
+use crate::api::body::read_body;
 
 const INFO_LINK: &str = "https://wiki.servarr.com/sonarr/settings#custom-formats-2";
 const MOVIE_INFO_LINK: &str = "https://wiki.servarr.com/radarr/settings#custom-formats-2";

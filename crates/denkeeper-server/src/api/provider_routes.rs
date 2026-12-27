@@ -23,9 +23,9 @@ use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::body::read_body;
 use crate::api::query::Query;
 use crate::api::series_add::{Failures, text_value};
-use crate::api::series_edit::read_body;
 
 /// An implementation's settings validator; empty when valid.
 pub(crate) type SettingsValidator =

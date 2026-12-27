@@ -14,32 +14,16 @@ use denkeeper_api::{
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library::{self, EpisodeFilter, SeasonEdit, SeriesEdit};
 use denkeeper_db::profiles;
-use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::command_routes::is_json;
+use crate::api::body::read_body;
 use crate::api::editor_common;
 use crate::api::query::Query;
 use crate::api::series_add::{Failures, blank, path_failure, text_value};
 use crate::api::series_routes::series_resources;
 use crate::disk;
-
-/// A JSON body read case-insensitively, as upstream's binder.
-pub(crate) fn read_body<T: DeserializeOwned>(
-    headers: &HeaderMap,
-    body: &Bytes,
-    what: &str,
-) -> Result<T, ApiError> {
-    if !is_json(headers) {
-        return Err(ApiError::UnsupportedMediaType);
-    }
-    let value = serde_json::from_slice::<Value>(body)
-        .map_err(|error| ApiError::BadRequest(format!("Invalid JSON: {error}")))?;
-    denkeeper_api::case_insensitive::from_value(value)
-        .map_err(|error| ApiError::BadRequest(format!("Invalid {what}: {error}")))
-}
 
 /// 202 with the updated series. Everything changes in one transaction; a
 /// season whose flag changes carries it to its episodes.

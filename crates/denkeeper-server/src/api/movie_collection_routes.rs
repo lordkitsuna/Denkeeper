@@ -19,10 +19,10 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::body::read_body;
 use crate::api::editor_common;
 use crate::api::movie_routes::profile_exists;
 use crate::api::query::Query;
-use crate::api::series_edit::read_body;
 
 /// A collection without its movies, as Radarr's `ToResource` gives one.
 fn bare_resource(row: MovieCollectionRow) -> CollectionResource {

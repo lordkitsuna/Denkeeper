@@ -6,14 +6,15 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use denkeeper_api::{CustomFilterRequest, CustomFilterResource, ValidationFailure};
+use denkeeper_api::{
+    CustomFilterRequest, CustomFilterResource, MAX_FILTER_ROWS, ValidationFailure,
+};
 use denkeeper_db::custom_filter::{self, CustomFilterRow};
 use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::series_edit::read_body;
-use crate::ui::series_custom_filter::MAX_FILTER_ROWS;
+use crate::api::body::read_body;
 
 /// A validation failure when the request has more than
 /// [`MAX_FILTER_ROWS`] rows.

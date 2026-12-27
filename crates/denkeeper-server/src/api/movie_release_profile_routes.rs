@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::series_edit::read_body;
+use crate::api::body::read_body;
 
 fn resource(profile: MovieReleaseProfile) -> MovieReleaseProfileResource {
     MovieReleaseProfileResource {

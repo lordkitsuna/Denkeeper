@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::body::read_body;
 use crate::api::editor_common::{self, ApplyTags};
 use crate::api::movie_routes::{profile_exists, remove_movie, resources};
-use crate::api::series_edit::read_body;
 use crate::disk;
 use crate::import::movie_import_download::naming_movie_of;
 

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
 use crate::ui::activity_pages::{Pager, SortHeader, sort_headers};
-use crate::ui::delay_profile_pages::{field, posted};
+use crate::ui::form::{field, posted};
 use crate::ui::movie_wanted_pages;
 use crate::ui::music_wanted_pages;
 use crate::ui::page_frame::{self, PageFrame};

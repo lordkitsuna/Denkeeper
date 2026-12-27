@@ -1136,9 +1136,7 @@ pub async fn album(
                 id: file["id"].as_i64().unwrap_or(0),
                 path: file["path"].as_str().unwrap_or_default().to_owned(),
                 quality: quality_of(file),
-                size: crate::ui::series_index_page::format_bytes(
-                    file["size"].as_i64().unwrap_or(0),
-                ),
+                size: crate::ui::format::format_bytes(file["size"].as_i64().unwrap_or(0)),
             })
             .collect(),
         import_link: format!(
@@ -1981,7 +1979,7 @@ async fn settings_page(
             accessible: folder.accessible,
             free_space: folder
                 .free_space
-                .map(crate::ui::series_index_page::format_bytes)
+                .map(crate::ui::format::format_bytes)
                 .unwrap_or_default(),
             quality_profile: profile_name(&qualities, folder.default_quality_profile_id),
             metadata_profile: profile_name(&metadatas, folder.default_metadata_profile_id),

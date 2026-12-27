@@ -3,9 +3,7 @@
 //! and monitored collections adding their missing movies (D158).
 
 use chrono::{DateTime, TimeDelta, Utc};
-use denkeeper_db::commands::{
-    self, Command, CommandError, CommandFlags, HandlerResult, NewCommand, Priority, Trigger,
-};
+use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, CollectionSettings, MovieCollectionRow, MovieRow};
 use denkeeper_db::sqlx::{self, PgPool};
@@ -13,6 +11,7 @@ use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::command_queue::queued;
 use crate::disk;
 use crate::movie_adding::{self, MovieAddChoices, MovieFolder};
 
@@ -87,26 +86,6 @@ pub async fn ensure_movie_collection(
         }
     }
     Ok(added)
-}
-
-/// A command queued after a handler's own work, as upstream's event
-/// handlers push one.
-pub(crate) fn queued(name: &str, body: Value) -> NewCommand {
-    NewCommand {
-        name: name.to_owned(),
-        body,
-        priority: Priority::Normal,
-        trigger: Trigger::Unspecified,
-        flags: CommandFlags {
-            is_long_running: true,
-            ..CommandFlags::default()
-        },
-        send_updates_to_client: false,
-        update_scheduled_task: true,
-        client_user_agent: None,
-        max_attempts: 2,
-        suppress_messages: false,
-    }
 }
 
 /// Radarr's `SyncCollectionMovies`: a monitored collection's movies in

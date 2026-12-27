@@ -15,12 +15,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
+use crate::credentials;
 use crate::ui::api_client::ApiCallError;
-use crate::ui::credentials;
+use crate::ui::format::format_bytes;
 use crate::ui::naming_form::{self, NamingForm};
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::series_edit_page::{Choice, choices};
-use crate::ui::series_index_page::format_bytes;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 

@@ -28,10 +28,10 @@ use crate::search::release_search::{
 };
 use crate::search::release_specs::Mode;
 use crate::ui::api_client::ApiCallError;
-use crate::ui::delay_profile_pages::{field, number, posted};
+use crate::ui::form::{field, number, posted};
+use crate::ui::format::format_bytes;
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_index_page::format_bytes;
 use crate::ui::series_summary;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;

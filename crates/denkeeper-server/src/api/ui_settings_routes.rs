@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::series_edit::read_body;
+use crate::api::body::read_body;
 
 pub async fn get(State(api): State<ApiState>) -> Result<Json<UiSettingsResource>, ApiError> {
     get_by_id(State(api), Path(1)).await

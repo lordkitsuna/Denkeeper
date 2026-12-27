@@ -17,8 +17,8 @@ use denkeeper_metadata::{search_albums_by, search_artists, series_albums};
 use denkeeper_provider::SettingsFailure;
 use serde_json::{Value, json};
 
+use crate::command_queue::queued;
 use crate::import_lists::list_fetch;
-use crate::movie_collections::queued;
 use crate::music_artists::{self, AlbumAddError, ArtistAddChoices, ArtistAddError, ArtistFolder};
 
 /// What a sync found and added, for the command's message.

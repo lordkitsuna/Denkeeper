@@ -11,6 +11,9 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/config.rs`: TOML file plus `DENKEEPER_*` environment overrides.
   - `src/config_file.rs`: the config file in use, what it holds now, and
     rewriting it for `/settings/general`, one save at a time (D56, D206).
+  - `src/credentials.rs`: passwords (argon2id), session tokens, the first
+    account and the password reset (D29), for the UI's sign-in and the
+    general settings' API.
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
   - `src/app.rs`: the router, URL base handling.
@@ -77,6 +80,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `RemoveDeletedDownloads` (D188), `ProcessPendingReleases` (D192),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
+  - `src/command_queue.rs`: `queued`, a command the server's own work
+    queues (as upstream's event handlers push one).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/refresh_rules.rs`: which series and movies a scheduled refresh
     fetches (upstream's should-refresh rules; D156).
@@ -265,8 +270,7 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/ui/`: the web UI (D29): `ui_state.rs` (`UiState`, what the
     handlers share), `ui_router.rs` (routes and which need a
     viewer), `ui_access.rs` (sessions, local addresses and allowed hosts,
-    external sign-in through a trusted proxy, same-origin POSTs, cookies; D180), `credentials.rs` (argon2id, session tokens,
-    the first account, password reset), `login_lockout.rs`,
+    external sign-in through a trusted proxy, same-origin POSTs, cookies; D180), `login_lockout.rs`,
     `sign_in_pages.rs` (`/login`, `/logout`), `page_frame.rs` (layout data,
     sidebar, rendering with security headers), `assets.rs` (compiled-in
     static files), `api_client.rs` (the API v5 router in process, D30),
@@ -340,7 +344,9 @@ file updates its line here. Decision numbers (`D186`) point into
     `dry_run_page.rs` (System > Dry Run and Settings > General's switch;
     D178),
     `field_form.rs` (controls from API field lists and reading them back,
-    shared by provider and condition forms), `system_pages.rs` (status
+    shared by provider and condition forms), `form.rs` (posted form
+    bodies: the pairs, a field, a number), `format.rs` (values formatted
+    for pages: sizes as upstream's `formatBytes`), `system_pages.rs` (status
     with every library's health and hiding issues, D190; tasks, paused or
     cancelled, D191; log files), `calendar_page.rs` (the calendar's views; D117; movies, D175; albums, D177), `events_page.rs` (System > Events; D124),
     `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
@@ -405,7 +411,8 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/api/`: `/api` routes: `api_state.rs` (`ApiState`, what the
     handlers share), `api_info.rs` (`GET /api`), `router.rs` (route table, key check),
     `api_key.rs` (the key check, full or limited), `limited_key.rs` (what
-    the limited key may do, D199), `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
+    the limited key may do, D199), `api_error.rs` (Sonarr error shapes), `body.rs` (JSON
+    bodies read case-insensitively, as upstream's binder), `query.rs` (ASP.NET-style
     query strings; paging, sort keys and directions, protocols),
     `editor_common.rs` (the bulk editors' tags, root folder and tag checks,
     rehoming; D200), `queue_common.rs` (the three queues' RSS schedule,
@@ -554,7 +561,7 @@ file updates its line here. Decision numbers (`D186`) point into
     (with field lists), `queue_resource.rs`, `paging_resource.rs`,
     `release_resource.rs`, `history_resource.rs`, `system_resource.rs`, `health_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`, `custom_format_resource.rs`,
     `episode_file_resource.rs`, `tag_resource.rs`, `auto_tagging_resource.rs`,
-    `custom_filter_resource.rs`, `delay_profile_resource.rs`,
+    `custom_filter_resource.rs` (with the most rows a filter takes, D192), `delay_profile_resource.rs`,
     `release_profile_resource.rs`, `remote_path_mapping_resource.rs`,
     `rename_episode_resource.rs`, `naming_settings_resource.rs`,
     `media_management_settings_resource.rs`, `general_settings_resource.rs`,

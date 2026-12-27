@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
-use crate::ui::delay_profile_pages::{field, number, posted};
+use crate::ui::form::{field, number, posted};
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::ui_access::Viewer;

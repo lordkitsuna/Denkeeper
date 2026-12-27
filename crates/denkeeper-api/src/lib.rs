@@ -61,7 +61,7 @@ pub use client_settings_resource::{
 pub use command_resource::{
     CommandRequest, CommandRequestError, CommandResource, sort_for_listing,
 };
-pub use custom_filter_resource::{CustomFilterRequest, CustomFilterResource};
+pub use custom_filter_resource::{CustomFilterRequest, CustomFilterResource, MAX_FILTER_ROWS};
 pub use custom_format_resource::{
     CustomFormatBulkResource, CustomFormatRequest, CustomFormatResource,
     CustomFormatSpecificationSchema, FieldInput, SpecificationInput,
