@@ -302,8 +302,8 @@ pub(crate) async fn mark_imported(
 }
 
 /// Upstream's `RemoveCompletedDownloads`: an imported download goes from
-/// the client once the client allows it (seed goal reached); the next
-/// poll finds it gone.
+/// the client once the client allows it (seed goal reached) and holds it
+/// whole ([`finished_in_client`]); the next poll finds it gone.
 pub(crate) async fn remove_imported(
     pool: &PgPool,
     library: denkeeper_profiles::Library,
@@ -312,6 +312,7 @@ pub(crate) async fn remove_imported(
 ) -> Result<(), PollError> {
     for row in downloads::tracked_downloads_in_state(pool, client_id, "imported").await? {
         if row.view.can_be_removed
+            && finished_in_client(&row.view)
             && !crate::dry_run::instead(
                 pool,
                 &crate::dry_run::Planned {
@@ -334,6 +335,20 @@ pub(crate) async fn remove_imported(
         }
     }
     Ok(())
+}
+
+/// Whether the client has the whole download: upstream's guard (not
+/// `Downloading`) widened to queued and paused items and to any with bytes
+/// left. A manual import can make a download `imported` before the client
+/// finished it, and a client may call such a download removable (a
+/// stopped torrent under Transmission's global idle limit, a paused
+/// SABnzbd job): removing it would delete its data half downloaded.
+fn finished_in_client(view: &ClientView) -> bool {
+    view.remaining_size <= 0
+        && !matches!(
+            view.client_status.as_str(),
+            "downloading" | "queued" | "paused"
+        )
 }
 
 /// How often the poll re-reads a client's folders for the health checks.

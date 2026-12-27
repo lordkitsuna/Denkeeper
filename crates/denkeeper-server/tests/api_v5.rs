@@ -4936,6 +4936,63 @@ async fn blocklisting_from_the_queue_fails_and_replaces_the_release(pool: PgPool
     assert_eq!(listed.body["totalRecords"], 0);
 }
 
+/// An imported download goes from the client only once the client holds
+/// it whole: a manual import can finish a download mid-way, and a stopped,
+/// partly downloaded torrent reads removable under Transmission's global
+/// idle limit.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_imported_download_still_downloading_stays_in_the_client(pool: PgPool) {
+    let (_show, _app, transmission, fake) = automatic_setup(&pool).await;
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 6)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let hash = format!("{:040x}", 6);
+    let mut stopped = torrent(&hash, name, "tv-sonarr", 400);
+    stopped["status"] = json!(0);
+    transmission.with(|state| {
+        state
+            .config
+            .insert("idle-seeding-limit-enabled".to_owned(), json!(true));
+        state.torrents = vec![stopped];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    // As a manual import of all its episodes leaves it.
+    sqlx::query("UPDATE tracked_downloads SET state = 'imported'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let removable: bool = sqlx::query_scalar("SELECT can_be_removed FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(removable, "the client calls the stopped torrent removable");
+    assert!(
+        transmission.calls("torrent-remove").is_empty(),
+        "a partly downloaded torrent isn't removed: {:?}",
+        transmission.calls("torrent-remove")
+    );
+
+    // Finished, it goes.
+    let mut finished = torrent(&hash, name, "tv-sonarr", 0);
+    finished["status"] = json!(0);
+    transmission.with(|state| state.torrents = vec![finished]);
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        transmission.calls("torrent-remove").len(),
+        1,
+        "the finished download is removed"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn failed_downloads_from_the_client_and_from_history(pool: PgPool) {
     let spec = Spec::load();
