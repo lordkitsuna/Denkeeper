@@ -443,7 +443,7 @@ pub async fn tracked_download_by_download_id(
 /// state the poll read ([`TrackedUpdate::read_state`]). A row
 /// the poll changes nothing in isn't written (so `last_seen` is when it
 /// last changed or came back), which spares a new row version per item per
-/// poll.
+/// poll; a new match is written apart ([`write_match`]).
 pub async fn apply_poll(
     pool: &PgPool,
     download_client_id: i32,
@@ -455,18 +455,15 @@ pub async fn apply_poll(
     for update in updates {
         let view = &update.view;
         let messages = messages_json(&update.status_messages);
-        let matched = update.matched.as_ref();
-        let grabbed = matched.and_then(|matched| matched.grabbed.as_ref());
-        let id = sqlx::query_scalar!(
+        sqlx::query!(
             r#"
             INSERT INTO tracked_downloads (
                 download_client_id, download_id, protocol, title, category, output_path,
                 total_size, remaining_size, remaining_ms, seed_ratio, client_status,
                 client_message, can_be_removed, can_move_files, has_post_import_category,
-                state, status, status_messages, series_id, matched_title, match_ambiguous,
-                movie_id, artist_id, client_on_hold, added, indexer)
+                client_on_hold, state, status, status_messages)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                    $18, $20, $21, coalesce($22, false), $23, $24, $25, $26, $27)
+                    $18, $19)
             ON CONFLICT (download_client_id, download_id) DO UPDATE SET
                 title = excluded.title, category = excluded.category,
                 output_path = excluded.output_path, total_size = excluded.total_size,
@@ -479,30 +476,15 @@ pub async fn apply_poll(
                 client_on_hold = excluded.client_on_hold,
                 -- Only from the state the poll read: what changed it
                 -- since stands.
-                state = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $28
+                state = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $20
                              THEN excluded.state ELSE tracked_downloads.state END,
-                status = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $28
+                status = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $20
                               THEN excluded.status ELSE tracked_downloads.status END,
-                status_messages = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $28
+                status_messages = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $20
                                        THEN excluded.status_messages
                                        ELSE tracked_downloads.status_messages END,
-                series_id = CASE WHEN $19 THEN excluded.series_id
-                                 ELSE tracked_downloads.series_id END,
-                movie_id = CASE WHEN $19 THEN excluded.movie_id
-                                ELSE tracked_downloads.movie_id END,
-                artist_id = CASE WHEN $19 THEN excluded.artist_id
-                                 ELSE tracked_downloads.artist_id END,
-                matched_title = CASE WHEN $19 THEN excluded.matched_title
-                                     ELSE tracked_downloads.matched_title END,
-                match_ambiguous = CASE WHEN $19 THEN excluded.match_ambiguous
-                                       ELSE tracked_downloads.match_ambiguous END,
-                -- Only a match read from a grab brings them; a grab's own
-                -- stay.
-                added = coalesce(tracked_downloads.added, excluded.added),
-                indexer = coalesce(tracked_downloads.indexer, excluded.indexer),
                 last_seen = now(), gone_at = NULL
-            WHERE $19
-               OR tracked_downloads.gone_at IS NOT NULL
+            WHERE tracked_downloads.gone_at IS NOT NULL
                OR (tracked_downloads.title, tracked_downloads.category,
                    tracked_downloads.output_path, tracked_downloads.total_size,
                    tracked_downloads.remaining_size, tracked_downloads.remaining_ms,
@@ -519,11 +501,12 @@ pub async fn apply_poll(
                    excluded.can_be_removed, excluded.can_move_files,
                    excluded.has_post_import_category, excluded.state, excluded.status,
                    excluded.status_messages, excluded.client_on_hold)
-            RETURNING id
             "#,
+            // $1 to $3: the row's key and protocol.
             download_client_id,
             view.download_id,
             protocol,
+            // $4 to $15: the client's view.
             view.title,
             view.category,
             view.output_path,
@@ -536,96 +519,25 @@ pub async fn apply_poll(
             view.can_be_removed,
             view.can_move_files,
             view.has_post_import_category,
+            // $16: held by the client on purpose (D192).
+            update.on_hold,
+            // $17 to $19: what the poll made of it.
             update.state.as_str(),
             update.status,
             messages,
-            matched.is_some(),
-            matched.and_then(|matched| matched.series_id),
-            matched.map(|matched| matched.title.as_str()),
-            matched.map(|matched| matched.ambiguous),
-            matched.and_then(|matched| matched.movie_id),
-            matched.and_then(|matched| matched.artist_id),
-            update.on_hold,
-            grabbed.map(|grabbed| grabbed.added),
-            grabbed.and_then(|grabbed| grabbed.indexer.as_deref()),
+            // $20: the state it was read in.
             update.read_state.map(TrackedState::as_str),
         )
-        .fetch_optional(&mut *transaction)
+        .execute(&mut *transaction)
         .await?;
-        // A new match always writes its row, so `id` is there with one.
-        if let (Some(matched), Some(id)) = (matched, id) {
-            sqlx::query!(
-                "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
-                id
+        if let Some(matched) = &update.matched {
+            write_match(
+                &mut transaction,
+                download_client_id,
+                &view.download_id,
+                matched,
             )
-            .execute(&mut *transaction)
             .await?;
-            sqlx::query!(
-                r#"
-                INSERT INTO tracked_download_episodes (tracked_download_id, episode_id, position)
-                SELECT $1, episode, position::int4
-                FROM unnest($2::int4[]) WITH ORDINALITY AS listed (episode, position)
-                ON CONFLICT DO NOTHING
-                "#,
-                id,
-                &matched.episode_ids,
-            )
-            .execute(&mut *transaction)
-            .await?;
-            sqlx::query!(
-                "DELETE FROM tracked_download_albums WHERE tracked_download_id = $1",
-                id
-            )
-            .execute(&mut *transaction)
-            .await?;
-            sqlx::query!(
-                r#"
-                INSERT INTO tracked_download_albums (tracked_download_id, album_id, position)
-                SELECT $1, album, position::int4
-                FROM unnest($2::int4[]) WITH ORDINALITY AS listed (album, position)
-                ON CONFLICT DO NOTHING
-                "#,
-                id,
-                &matched.album_ids,
-            )
-            .execute(&mut *transaction)
-            .await?;
-            // The grab's version (D186), so its download imports into
-            // the version and not the main one. A version deleted since
-            // links nothing.
-            match grabbed.and_then(|grabbed| grabbed.version) {
-                Some(GrabbedVersion::Series(version_id)) => {
-                    sqlx::query!(
-                        r#"
-                        INSERT INTO tracked_download_series_versions
-                            (tracked_download_id, version_id)
-                        SELECT $1, id FROM series_versions WHERE id = $2
-                        ON CONFLICT (tracked_download_id)
-                            DO UPDATE SET version_id = excluded.version_id
-                        "#,
-                        id,
-                        version_id,
-                    )
-                    .execute(&mut *transaction)
-                    .await?;
-                }
-                Some(GrabbedVersion::Movie(version_id)) => {
-                    sqlx::query!(
-                        r#"
-                        INSERT INTO tracked_download_versions
-                            (tracked_download_id, version_id)
-                        SELECT $1, id FROM movie_versions WHERE id = $2
-                        ON CONFLICT (tracked_download_id)
-                            DO UPDATE SET version_id = excluded.version_id
-                        "#,
-                        id,
-                        version_id,
-                    )
-                    .execute(&mut *transaction)
-                    .await?;
-                }
-                None => {}
-            }
         }
         seen.push(view.download_id.clone());
     }
@@ -640,6 +552,113 @@ pub async fn apply_poll(
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await
+}
+
+/// [`apply_poll`]'s new match for a download its upsert just wrote or
+/// left as it was: the match's columns and `last_seen`, then its episode,
+/// album and version links in place of the old.
+async fn write_match(
+    connection: &mut sqlx::PgConnection,
+    download_client_id: i32,
+    download_id: &str,
+    matched: &MatchUpdate,
+) -> Result<(), sqlx::Error> {
+    let grabbed = matched.grabbed.as_ref();
+    let id = sqlx::query_scalar!(
+        r#"
+        UPDATE tracked_downloads SET
+            series_id = $3, movie_id = $4, artist_id = $5,
+            matched_title = $6, match_ambiguous = $7,
+            -- Only a match read from a grab brings them; a grab's own
+            -- stay.
+            added = coalesce(added, $8), indexer = coalesce(indexer, $9),
+            last_seen = now()
+        WHERE download_client_id = $1 AND download_id = $2
+        RETURNING id
+        "#,
+        download_client_id,
+        download_id,
+        // $3 to $5: at most one of them (`tracked_downloads_one_library`).
+        matched.series_id,
+        matched.movie_id,
+        matched.artist_id,
+        // $6, $7: the title it was made from, and whether it is sure.
+        matched.title,
+        matched.ambiguous,
+        // $8, $9: the grab's, read back from the history.
+        grabbed.map(|grabbed| grabbed.added),
+        grabbed.and_then(|grabbed| grabbed.indexer.as_deref()),
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
+        id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        INSERT INTO tracked_download_episodes (tracked_download_id, episode_id, position)
+        SELECT $1, episode, position::int4
+        FROM unnest($2::int4[]) WITH ORDINALITY AS listed (episode, position)
+        ON CONFLICT DO NOTHING
+        "#,
+        id,
+        &matched.episode_ids,
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM tracked_download_albums WHERE tracked_download_id = $1",
+        id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        INSERT INTO tracked_download_albums (tracked_download_id, album_id, position)
+        SELECT $1, album, position::int4
+        FROM unnest($2::int4[]) WITH ORDINALITY AS listed (album, position)
+        ON CONFLICT DO NOTHING
+        "#,
+        id,
+        &matched.album_ids,
+    )
+    .execute(&mut *connection)
+    .await?;
+    // The grab's version (D186), so its download imports into the version
+    // and not the main one. A version deleted since links nothing.
+    match grabbed.and_then(|grabbed| grabbed.version) {
+        Some(GrabbedVersion::Series(version_id)) => {
+            sqlx::query!(
+                r#"
+                INSERT INTO tracked_download_series_versions (tracked_download_id, version_id)
+                SELECT $1, id FROM series_versions WHERE id = $2
+                ON CONFLICT (tracked_download_id) DO UPDATE SET version_id = excluded.version_id
+                "#,
+                id,
+                version_id,
+            )
+            .execute(&mut *connection)
+            .await?;
+        }
+        Some(GrabbedVersion::Movie(version_id)) => {
+            sqlx::query!(
+                r#"
+                INSERT INTO tracked_download_versions (tracked_download_id, version_id)
+                SELECT $1, id FROM movie_versions WHERE id = $2
+                ON CONFLICT (tracked_download_id) DO UPDATE SET version_id = excluded.version_id
+                "#,
+                id,
+                version_id,
+            )
+            .execute(&mut *connection)
+            .await?;
+        }
+        None => {}
+    }
+    Ok(())
 }
 
 fn messages_json(messages: &[StatusMessage]) -> Value {

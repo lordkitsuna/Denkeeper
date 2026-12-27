@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT t.download_id, t.state,\n               num_nonnulls(t.series_id, t.movie_id, t.artist_id) > 0 AS \"has_item!\",\n               count(*) FILTER (WHERE f.state = 'imported') AS \"imported!\",\n               count(*) FILTER (WHERE f.state = 'imported'\n                                  AND num_nonnulls(f.episode_file_id, f.movie_file_id,\n                                                   f.track_file_id, f.episode_version_file_id,\n                                                   f.movie_version_file_id) > 0)\n                   AS \"in_library!\"\n        FROM tracked_downloads t\n        LEFT JOIN download_files f ON f.tracked_download_id = t.id\n        WHERE t.download_client_id = $1 AND t.gone_at IS NULL\n        GROUP BY t.id\n        ",
+  "query": "\n        SELECT t.download_id, t.state AS \"state: TrackedState\",\n               num_nonnulls(t.series_id, t.movie_id, t.artist_id) > 0 AS \"has_item!\",\n               count(*) FILTER (WHERE f.state = 'imported') AS \"imported!\",\n               count(*) FILTER (WHERE f.state = 'imported'\n                                  AND num_nonnulls(f.episode_file_id, f.movie_file_id,\n                                                   f.track_file_id, f.episode_version_file_id,\n                                                   f.movie_version_file_id) > 0)\n                   AS \"in_library!\"\n        FROM tracked_downloads t\n        LEFT JOIN download_files f ON f.tracked_download_id = t.id\n        WHERE t.download_client_id = $1 AND t.gone_at IS NULL\n        GROUP BY t.id\n        ",
   "describe": {
     "columns": [
       {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "state",
+        "name": "state: TrackedState",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -57,5 +57,5 @@
       null
     ]
   },
-  "hash": "8c5688d5ed9105ef11561f862ef9a784299ed4f6467c4a1d7035372ad81a17af"
+  "hash": "30c931a9b3c5085ef6c186f3ff439aa1486dc2a6922efaffd053b5e52a66053c"
 }

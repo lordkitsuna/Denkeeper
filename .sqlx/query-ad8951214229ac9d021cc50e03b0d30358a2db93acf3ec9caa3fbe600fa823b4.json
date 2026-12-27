@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO tracked_download_series_versions (tracked_download_id, version_id)\n                SELECT $1, id FROM series_versions WHERE id = $2\n                ON CONFLICT (tracked_download_id) DO UPDATE SET version_id = excluded.version_id\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ad8951214229ac9d021cc50e03b0d30358a2db93acf3ec9caa3fbe600fa823b4"
+}

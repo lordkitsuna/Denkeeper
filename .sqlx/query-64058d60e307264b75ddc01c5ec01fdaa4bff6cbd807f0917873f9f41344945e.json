@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO tracked_downloads (\n                download_client_id, download_id, protocol, title, category, output_path,\n                total_size, remaining_size, remaining_ms, seed_ratio, client_status,\n                client_message, can_be_removed, can_move_files, has_post_import_category,\n                client_on_hold, state, status, status_messages)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,\n                    $18, $19)\n            ON CONFLICT (download_client_id, download_id) DO UPDATE SET\n                title = excluded.title, category = excluded.category,\n                output_path = excluded.output_path, total_size = excluded.total_size,\n                remaining_size = excluded.remaining_size, remaining_ms = excluded.remaining_ms,\n                seed_ratio = excluded.seed_ratio, client_status = excluded.client_status,\n                client_message = excluded.client_message,\n                can_be_removed = excluded.can_be_removed,\n                can_move_files = excluded.can_move_files,\n                has_post_import_category = excluded.has_post_import_category,\n                client_on_hold = excluded.client_on_hold,\n                -- Only from the state the poll read: what changed it\n                -- since stands.\n                state = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $20\n                             THEN excluded.state ELSE tracked_downloads.state END,\n                status = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $20\n                              THEN excluded.status ELSE tracked_downloads.status END,\n                status_messages = CASE WHEN tracked_downloads.state IS NOT DISTINCT FROM $20\n                                       THEN excluded.status_messages\n                                       ELSE tracked_downloads.status_messages END,\n                last_seen = now(), gone_at = NULL\n            WHERE tracked_downloads.gone_at IS NOT NULL\n               OR (tracked_downloads.title, tracked_downloads.category,\n                   tracked_downloads.output_path, tracked_downloads.total_size,\n                   tracked_downloads.remaining_size, tracked_downloads.remaining_ms,\n                   tracked_downloads.seed_ratio, tracked_downloads.client_status,\n                   tracked_downloads.client_message, tracked_downloads.can_be_removed,\n                   tracked_downloads.can_move_files,\n                   tracked_downloads.has_post_import_category, tracked_downloads.state,\n                   tracked_downloads.status, tracked_downloads.status_messages,\n                   tracked_downloads.client_on_hold)\n                  IS DISTINCT FROM\n                  (excluded.title, excluded.category, excluded.output_path,\n                   excluded.total_size, excluded.remaining_size, excluded.remaining_ms,\n                   excluded.seed_ratio, excluded.client_status, excluded.client_message,\n                   excluded.can_be_removed, excluded.can_move_files,\n                   excluded.has_post_import_category, excluded.state, excluded.status,\n                   excluded.status_messages, excluded.client_on_hold)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Float8",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "64058d60e307264b75ddc01c5ec01fdaa4bff6cbd807f0917873f9f41344945e"
+}

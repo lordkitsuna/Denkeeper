@@ -510,6 +510,96 @@ async fn a_poll_that_changes_nothing_writes_nothing(pool: PgPool) {
     assert_ne!(version().await, written, "a change is written");
 }
 
+/// A new match on a row the client's view leaves as it was is still
+/// written, with a grab's time and indexer read back from the history;
+/// a later grab's don't replace them.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_new_match_is_written_without_a_change_in_the_client(pool: PgPool) {
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let (series_id, episodes) = series_with_episodes(&pool).await;
+    let unmatched = update("AAA", "Droned.S01E01", None);
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&unmatched))
+        .await
+        .unwrap();
+    let grabbed_at = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+    let matched = MatchUpdate {
+        title: "Droned.S01E01".to_owned(),
+        series_id: Some(series_id),
+        episode_ids: vec![episodes[0]],
+        movie_id: None,
+        artist_id: None,
+        album_ids: Vec::new(),
+        ambiguous: true,
+        grabbed: Some(downloads::GrabbedFrom {
+            added: grabbed_at,
+            indexer: Some("Indexer".to_owned()),
+            version: None,
+        }),
+    };
+    let again = update("AAA", "Droned.S01E01", Some(matched.clone()));
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&again))
+        .await
+        .unwrap();
+    let row = downloads::tracked_downloads_of_client(&pool, client)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(
+        (
+            row.series_id,
+            row.episode_ids.clone(),
+            row.matched_title.as_deref(),
+            row.match_ambiguous
+        ),
+        (
+            Some(series_id),
+            vec![episodes[0]],
+            Some("Droned.S01E01"),
+            true
+        ),
+        "the match written: {row:?}"
+    );
+    assert_eq!(
+        (row.added, row.indexer.as_deref()),
+        (Some(grabbed_at), Some("Indexer")),
+        "the grab's time and indexer"
+    );
+
+    let later = MatchUpdate {
+        grabbed: Some(downloads::GrabbedFrom {
+            added: grabbed_at + chrono::TimeDelta::days(1),
+            indexer: Some("Other".to_owned()),
+            version: None,
+        }),
+        ..matched
+    };
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        &[update("AAA", "Droned.S01E01", Some(later))],
+    )
+    .await
+    .unwrap();
+    let row = downloads::tracked_download(&pool, row.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (row.added, row.indexer.as_deref()),
+        (Some(grabbed_at), Some("Indexer")),
+        "a grab's own stay"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn deleting_a_client_deletes_its_tracked_downloads(pool: PgPool) {
     let client = downloads::insert_download_client(

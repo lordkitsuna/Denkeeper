@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE tracked_downloads SET\n            series_id = $3, movie_id = $4, artist_id = $5,\n            matched_title = $6, match_ambiguous = $7,\n            -- Only a match read from a grab brings them; a grab's own\n            -- stay.\n            added = coalesce(added, $8), indexer = coalesce(indexer, $9),\n            last_seen = now()\n        WHERE download_client_id = $1 AND download_id = $2\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Text",
+        "Bool",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b1798014cd6b501ec80fec01d996cc20ca438a12cb96923b7c1b6ce9e727f2ab"
+}
