@@ -128,7 +128,10 @@ async fn requests_go_through_the_proxy_in_use() {
     );
 
     // Bypassed hosts go direct (and here don't resolve).
-    assert!(client.get("http://skip.invalid/").send().await.is_err());
+    assert!(
+        client.get("http://skip.invalid/").send().await.is_err(),
+        "a bypassed host goes direct, where it does not resolve"
+    );
 
     let (port, seen) = socks5_proxy().await;
     set_proxy(Some(settings(ProxyKind::Socks5, port)));
@@ -140,5 +143,8 @@ async fn requests_go_through_the_proxy_in_use() {
     assert!(head.starts_with("GET /feed HTTP/1.1\r\n"), "{head}");
 
     set_proxy(None);
-    assert!(client.get("http://tv.invalid/").send().await.is_err());
+    assert!(
+        client.get("http://tv.invalid/").send().await.is_err(),
+        "with the proxy removed, requests go direct and fail to resolve"
+    );
 }

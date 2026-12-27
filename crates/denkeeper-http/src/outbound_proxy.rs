@@ -271,18 +271,42 @@ mod tests {
         let mut strict = proxied;
         strict.bypass_local_addresses = false;
         strict.bypass_filter = String::new();
-        assert!(!strict.bypassed(&url("http://localhost/")));
+        assert!(
+            !strict.bypassed(&url("http://localhost/")),
+            "without the local bypass, localhost goes through the proxy"
+        );
     }
 
     #[test]
     fn wildcards_and_ranges() {
-        assert!(wildcard_match("*.a.com", "x.y.a.com"));
-        assert!(wildcard_match("a*c", "abbbc"));
-        assert!(!wildcard_match("a*c", "abbbd"));
-        assert!(wildcard_match("*", ""));
-        assert!(in_range("fd00::/8", "fd12::1".parse().unwrap()));
-        assert!(!in_range("10.0.0.0/8", "fd12::1".parse().unwrap()));
-        assert!(in_range("0.0.0.0/0", "8.8.8.8".parse().unwrap()));
-        assert!(!in_range("10.0.0.0/33", "10.0.0.1".parse().unwrap()));
+        assert!(
+            wildcard_match("*.a.com", "x.y.a.com"),
+            "a star matches several labels"
+        );
+        assert!(
+            wildcard_match("a*c", "abbbc"),
+            "a star matches a run of characters"
+        );
+        assert!(
+            !wildcard_match("a*c", "abbbd"),
+            "the text after a star still has to match"
+        );
+        assert!(wildcard_match("*", ""), "a lone star matches an empty host");
+        assert!(
+            in_range("fd00::/8", "fd12::1".parse().unwrap()),
+            "an IPv6 address falls in its prefix"
+        );
+        assert!(
+            !in_range("10.0.0.0/8", "fd12::1".parse().unwrap()),
+            "an IPv6 address is outside an IPv4 range"
+        );
+        assert!(
+            in_range("0.0.0.0/0", "8.8.8.8".parse().unwrap()),
+            "a zero-length prefix covers every IPv4 address"
+        );
+        assert!(
+            !in_range("10.0.0.0/33", "10.0.0.1".parse().unwrap()),
+            "a prefix longer than 32 bits covers nothing"
+        );
     }
 }
