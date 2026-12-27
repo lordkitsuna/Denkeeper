@@ -310,15 +310,23 @@ impl<const KIND: u8> ProviderKind for ConnectionKind<KIND> {
     }
 
     /// Sends the implementation's test message (Radarr's for a movie copy, D166;
-    /// Lidarr's for a music copy, D177).
+    /// Lidarr's for a music copy, D177), with the general settings'
+    /// Application URL as upstream's `BuildTestPayload` has it.
     async fn test(
-        _api: &ApiState,
+        api: &ApiState,
         definition: &Definition<ConnectionOptions>,
     ) -> Vec<SettingsFailure> {
+        let url = match crate::import::script_import::application_url(&api.pool).await {
+            Ok(url) => url,
+            Err(error) => {
+                tracing::warn!(%error, "application URL not read; the test sends none");
+                String::new()
+            }
+        };
         match Connection::new(&definition.implementation, &definition.settings) {
-            Ok(connection) if KIND == LIB_MOVIES => connection.test_movies().await,
-            Ok(connection) if KIND == LIB_MUSIC => connection.test_music().await,
-            Ok(connection) => connection.test().await,
+            Ok(connection) if KIND == LIB_MOVIES => connection.test_movies(&url).await,
+            Ok(connection) if KIND == LIB_MUSIC => connection.test_music(&url).await,
+            Ok(connection) => connection.test(&url).await,
             Err(error) => vec![SettingsFailure::new(
                 "",
                 format!("Unknown exception: {error}"),

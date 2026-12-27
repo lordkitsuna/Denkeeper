@@ -84,7 +84,7 @@ fn text<'a>(settings: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
 }
 
 /// Upstream's `BuildTestPayload`: a grab of a made-up episode.
-pub(crate) fn test_payload(instance_name: &str) -> Value {
+pub(crate) fn test_payload(instance_name: &str, application_url: &str) -> Value {
     json!({
         "series": {
             "id": 1,
@@ -107,12 +107,12 @@ pub(crate) fn test_payload(instance_name: &str) -> Value {
         }],
         "eventType": "Test",
         "instanceName": instance_name,
-        "applicationUrl": ""
+        "applicationUrl": application_url
     })
 }
 
 /// Radarr's `BuildTestPayload` (D166), nulls left out.
-pub(crate) fn movie_test_payload(instance_name: &str) -> Value {
+pub(crate) fn movie_test_payload(instance_name: &str, application_url: &str) -> Value {
     json!({
         "movie": {
             "id": 1,
@@ -140,13 +140,13 @@ pub(crate) fn movie_test_payload(instance_name: &str) -> Value {
         },
         "eventType": "Test",
         "instanceName": instance_name,
-        "applicationUrl": ""
+        "applicationUrl": application_url
     })
 }
 
 /// Lidarr's `BuildTestPayload` (D177): an artist and an album, nulls
 /// left out as its serializer does.
-pub(crate) fn music_test_payload(instance_name: &str) -> Value {
+pub(crate) fn music_test_payload(instance_name: &str, application_url: &str) -> Value {
     json!({
         "artist": {
             "id": 1,
@@ -158,7 +158,7 @@ pub(crate) fn music_test_payload(instance_name: &str) -> Value {
         "albums": [{"id": 123, "title": "Test title"}],
         "eventType": "Test",
         "instanceName": instance_name,
-        "applicationUrl": ""
+        "applicationUrl": application_url
     })
 }
 
@@ -224,5 +224,21 @@ mod tests {
         assert_eq!(validate(&settings)[0].message, "Invalid Url: ''");
         settings.insert("url".to_owned(), json!("http://10.0.0.2:5000/hook"));
         assert!(validate(&settings).is_empty());
+    }
+
+    #[test]
+    fn test_payloads_carry_the_application_url() {
+        let url = "https://media.example/arr";
+        for payload in [
+            test_payload("Denkeeper", url),
+            movie_test_payload("Denkeeper", url),
+            music_test_payload("Denkeeper", url),
+        ] {
+            assert_eq!(
+                payload["applicationUrl"], url,
+                "upstream's BuildTestPayload: {payload}"
+            );
+            assert_eq!(payload["instanceName"], "Denkeeper", "{payload}");
+        }
     }
 }

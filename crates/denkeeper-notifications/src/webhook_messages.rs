@@ -268,11 +268,16 @@ fn movie_message(notice: &Notice, found: &NoticeMovie, mut payload: Value) -> Op
 }
 
 /// The payload for `notice`, or `None` for an event this port doesn't send
-/// yet.
-pub(crate) fn message(notice: &Notice, instance_name: &str) -> Option<Value> {
+/// yet. `application_url` is the general settings' Application URL
+/// (upstream's `ConfigService.ApplicationUrl`, empty when unset).
+pub(crate) fn message(
+    notice: &Notice,
+    instance_name: &str,
+    application_url: &str,
+) -> Option<Value> {
     let mut payload = json!({
         "instanceName": instance_name,
-        "applicationUrl": "",
+        "applicationUrl": application_url,
     });
     if let Some(found) = &notice.movie {
         return movie_message(notice, found, payload);
@@ -450,9 +455,13 @@ mod tests {
             quality_version: 1,
             ..NoticeRelease::default()
         });
-        let payload = message(&notice, "Denkeeper").unwrap();
+        let payload = message(&notice, "Denkeeper", "https://media.example/sonarr").unwrap();
         assert_eq!(payload["eventType"], "Grab");
         assert_eq!(payload["instanceName"], "Denkeeper");
+        assert_eq!(
+            payload["applicationUrl"], "https://media.example/sonarr",
+            "the configured Application URL, as WebhookBase sends it"
+        );
         assert_eq!(payload["series"]["type"], "standard");
         assert!(payload["series"].get("imdbId").is_none(), "nulls left out");
         assert_eq!(payload["episodes"][0]["episodeNumber"], 2);
@@ -472,7 +481,7 @@ mod tests {
             previous_path: Some("/tv/Show/Season 1/Old.mkv".to_owned()),
             ..NoticeFile::default()
         }];
-        let payload = message(&notice, "Denkeeper").unwrap();
+        let payload = message(&notice, "Denkeeper", "").unwrap();
         assert_eq!(payload["eventType"], "Rename");
         let renamed = &payload["renamedEpisodeFiles"][0];
         assert_eq!(renamed["relativePath"], "Season 1/New.mkv");
@@ -489,7 +498,7 @@ mod tests {
             message: "All indexers are unavailable due to failures".to_owned(),
             wiki_url: Some("https://wiki.servarr.com/sonarr/system#x".to_owned()),
         });
-        let payload = message(&notice, "Denkeeper").unwrap();
+        let payload = message(&notice, "Denkeeper", "").unwrap();
         assert_eq!(payload["eventType"], "HealthRestored");
         assert_eq!(payload["level"], "error");
         assert_eq!(payload["type"], "IndexerStatusCheck");
@@ -501,7 +510,7 @@ mod tests {
         let mut notice = Notice::new(Event::EpisodeFileDelete);
         notice.series = Some(NoticeSeries::default());
         notice.delete_reason = Some("MissingFromDisk".to_owned());
-        let payload = message(&notice, "x").unwrap();
+        let payload = message(&notice, "x", "").unwrap();
         assert_eq!(payload["eventType"], "EpisodeFileDelete");
         assert_eq!(payload["deleteReason"], "missingFromDisk");
     }
@@ -530,7 +539,7 @@ mod tests {
             quality_version: 1,
             ..NoticeRelease::default()
         });
-        let payload = message(&grab, "Denkeeper").unwrap();
+        let payload = message(&grab, "Denkeeper", "").unwrap();
         assert_eq!(payload["eventType"], "Grab");
         assert_eq!(
             payload["movie"]["folderPath"],
@@ -553,7 +562,7 @@ mod tests {
             recycle_bin_path: Some("/recycle/old.mkv".to_owned()),
             ..NoticeFile::default()
         }];
-        let payload = message(&import, "Denkeeper").unwrap();
+        let payload = message(&import, "Denkeeper", "").unwrap();
         assert_eq!(payload["eventType"], "Download");
         assert_eq!(payload["isUpgrade"], true);
         assert_eq!(payload["movieFile"]["indexerFlags"], "0");
@@ -566,7 +575,7 @@ mod tests {
         let mut added = Notice::new(Event::MovieAdded);
         added.movie = Some(heist());
         added.add_method = Some("List".to_owned());
-        let payload = message(&added, "x").unwrap();
+        let payload = message(&added, "x", "").unwrap();
         assert_eq!(payload["eventType"], "MovieAdded");
         assert_eq!(payload["addMethod"], "list");
 
@@ -574,13 +583,13 @@ mod tests {
         deleted.movie = Some(heist());
         deleted.deleted_files = true;
         deleted.movie_folder_size = Some(42);
-        let payload = message(&deleted, "x").unwrap();
+        let payload = message(&deleted, "x", "").unwrap();
         assert_eq!(payload["movieFolderSize"], 42);
 
         let mut removed = Notice::new(Event::MovieFileDeleteForUpgrade);
         removed.movie = Some(heist());
         removed.delete_reason = Some("Upgrade".to_owned());
-        let payload = message(&removed, "x").unwrap();
+        let payload = message(&removed, "x", "").unwrap();
         assert_eq!(payload["eventType"], "MovieFileDelete");
         assert_eq!(payload["deleteReason"], "upgrade");
     }
@@ -593,7 +602,7 @@ mod tests {
             quality: "FLAC".to_owned(),
             ..NoticeRelease::default()
         });
-        let payload = message(&failed, "x").unwrap();
+        let payload = message(&failed, "x", "").unwrap();
         assert_eq!(payload["eventType"], "DownloadFailure", "{payload}");
         assert_eq!(payload["releaseTitle"], "Band - Album (2001) [FLAC]");
         assert!(
@@ -605,7 +614,7 @@ mod tests {
     #[test]
     fn events_not_ported_yet_send_nothing() {
         assert!(
-            message(&Notice::new(Event::Rename), "x").is_none(),
+            message(&Notice::new(Event::Rename), "x", "").is_none(),
             "no series"
         );
     }

@@ -20,7 +20,7 @@ async fn discord_test_posts_a_message_as_the_set_name() {
         &settings(json!({"webHookUrl": fake.url("/api/webhooks/1/x"), "username": "Sonarr", "avatar": ""})),
     )
     .unwrap();
-    assert!(connection.test().await.is_empty());
+    assert!(connection.test("").await.is_empty());
     let received = fake.received();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].method, "POST");
@@ -49,7 +49,7 @@ async fn a_refusal_is_a_test_failure() {
         &settings(json!({"webHookUrl": fake.url("/gone")})),
     )
     .unwrap();
-    let failures = connection.test().await;
+    let failures = connection.test("").await;
     assert_eq!(failures.len(), 1);
     assert!(
         failures[0]
@@ -74,7 +74,7 @@ async fn webhook_puts_with_basic_auth_and_headers() {
         })),
     )
     .unwrap();
-    assert!(connection.test().await.is_empty());
+    assert!(connection.test("").await.is_empty());
     let received = &fake.received()[0];
     assert_eq!(received.method, "PUT");
     assert_eq!(received.headers["x-token"], "abc");
@@ -90,7 +90,7 @@ async fn an_unreachable_service_fails_the_webhook_test_on_its_url() {
         &settings(json!({"url": "http://127.0.0.1:1/hook"})),
     )
     .unwrap();
-    let failures = connection.test().await;
+    let failures = connection.test("").await;
     assert_eq!(failures[0].property_name, "Url");
 }
 
@@ -102,7 +102,7 @@ async fn telegram_test_sends_the_bot_an_html_message() {
         &settings(json!({"botToken": "123:abc", "chatId": "-100", "sendSilently": true})),
         &fake.url(""),
     );
-    assert!(connection.test().await.is_empty());
+    assert!(connection.test("").await.is_empty());
     let received = fake.received();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].method, "POST");
@@ -118,7 +118,7 @@ async fn telegram_test_sends_the_bot_an_html_message() {
     );
 
     fake.answer(StatusCode::BAD_REQUEST);
-    let failures = connection.test().await;
+    let failures = connection.test("").await;
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].property_name, "BotToken");
     assert!(
@@ -152,7 +152,7 @@ async fn emby_notifies_then_updates_the_mapped_series_folder() {
     });
     assert!(
         media_browser(&fake, true)
-            .send_notice(&notice, "Denkeeper")
+            .send_notice(&notice, "Denkeeper", "")
             .await
             .unwrap()
     );
@@ -183,7 +183,7 @@ async fn emby_notifies_then_updates_the_mapped_series_folder() {
     notice.event = Event::Grab;
     assert!(
         !media_browser(&fake, false)
-            .send_notice(&notice, "Denkeeper")
+            .send_notice(&notice, "Denkeeper", "")
             .await
             .unwrap(),
         "a grab with notifications off does nothing"
@@ -200,7 +200,7 @@ async fn emby_updates_the_music_folders_for_lidarrs_events() {
     });
     let emby = media_browser(&fake, true);
     // No music folder: the whole library is refreshed.
-    assert!(emby.send_notice(&notice, "Denkeeper").await.unwrap());
+    assert!(emby.send_notice(&notice, "Denkeeper", "").await.unwrap());
     fake.reply(
         "/Library/MediaFolders",
         json!({"Items": [
@@ -209,7 +209,7 @@ async fn emby_updates_the_music_folders_for_lidarrs_events() {
         ]}),
     );
     notice.event = Event::Rename;
-    assert!(emby.send_notice(&notice, "Denkeeper").await.unwrap());
+    assert!(emby.send_notice(&notice, "Denkeeper", "").await.unwrap());
     let received = fake.received();
     let calls: Vec<(&str, &str)> = received
         .iter()
@@ -235,7 +235,7 @@ async fn emby_updates_the_music_folders_for_lidarrs_events() {
     );
     notice.event = Event::DownloadFailure;
     assert!(
-        !emby.send_notice(&notice, "Denkeeper").await.unwrap(),
+        !emby.send_notice(&notice, "Denkeeper", "").await.unwrap(),
         "Lidarr's Emby skips failed downloads"
     );
 }
@@ -243,11 +243,11 @@ async fn emby_updates_the_music_folders_for_lidarrs_events() {
 #[tokio::test]
 async fn an_emby_test_names_the_api_key_when_refused() {
     let fake = FakeReceiver::start().await;
-    assert!(media_browser(&fake, true).test().await.is_empty());
+    assert!(media_browser(&fake, true).test("").await.is_empty());
     let paths: Vec<String> = fake.received().into_iter().map(|r| r.path).collect();
     assert_eq!(paths, ["/System/Configuration", "/Notifications/Admin"]);
     fake.answer(StatusCode::UNAUTHORIZED);
-    let failures = media_browser(&fake, false).test().await;
+    let failures = media_browser(&fake, false).test("").await;
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].property_name, "ApiKey");
     assert_eq!(failures[0].message, "API Key is invalid");

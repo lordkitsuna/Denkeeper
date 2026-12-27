@@ -53,6 +53,12 @@ pub async fn run(pool: PgPool, stopped: impl Future<Output = ()>) {
 /// (D181).
 pub async fn deliver_due(pool: &PgPool) -> Result<usize, sqlx::Error> {
     let due = connections::claim_due_deliveries(pool, 20, LEASE_SECONDS).await?;
+    if due.is_empty() {
+        return Ok(0);
+    }
+    // Upstream's `ConfigService.ApplicationUrl`, which Webhook payloads
+    // carry; read once for the batch.
+    let application_url = crate::import::script_import::application_url(pool).await?;
     let mut by_connection: Vec<(i32, Vec<DueDelivery>)> = Vec::new();
     for delivery in due {
         match by_connection
@@ -66,10 +72,11 @@ pub async fn deliver_due(pool: &PgPool) -> Result<usize, sqlx::Error> {
     let mut tasks = tokio::task::JoinSet::new();
     for (_, deliveries) in by_connection {
         let pool = pool.clone();
+        let application_url = application_url.clone();
         tasks.spawn(async move {
             let mut sent = 0;
             for delivery in deliveries {
-                if deliver(&pool, &delivery).await? {
+                if deliver(&pool, &delivery, &application_url).await? {
                     sent += 1;
                 }
             }
@@ -91,8 +98,12 @@ pub async fn deliver_due(pool: &PgPool) -> Result<usize, sqlx::Error> {
 }
 
 /// Sends one delivery and records how it went; whether it was sent.
-async fn deliver(pool: &PgPool, delivery: &DueDelivery) -> Result<bool, sqlx::Error> {
-    match send(delivery).await {
+async fn deliver(
+    pool: &PgPool,
+    delivery: &DueDelivery,
+    application_url: &str,
+) -> Result<bool, sqlx::Error> {
+    match send(delivery, application_url).await {
         Ok(()) => {
             connections::delivery_sent(pool, delivery.event_id, delivery.connection_id).await?;
             Ok(true)
@@ -122,13 +133,13 @@ async fn deliver(pool: &PgPool, delivery: &DueDelivery) -> Result<bool, sqlx::Er
 
 /// One delivery. An event the implementation has no message for counts as
 /// sent: there is nothing to retry.
-async fn send(delivery: &DueDelivery) -> Result<(), String> {
+async fn send(delivery: &DueDelivery, application_url: &str) -> Result<(), String> {
     let notice: Notice = serde_json::from_value(delivery.notice.clone())
         .map_err(|error| format!("unreadable notice: {error}"))?;
     let connection = Connection::new(&delivery.implementation, &delivery.settings)
         .map_err(|error| error.to_string())?;
     connection
-        .send_notice(&notice, INSTANCE_NAME)
+        .send_notice(&notice, INSTANCE_NAME, application_url)
         .await
         .map(|_| ())
         .map_err(|error| error.to_string())

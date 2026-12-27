@@ -61,8 +61,10 @@ impl Connection {
     }
 
     /// Upstream's `Test()`: sends a test message. Empty when it went
-    /// through; otherwise upstream's "Unable to send test message".
-    pub async fn test(&self) -> Vec<SettingsFailure> {
+    /// through; otherwise upstream's "Unable to send test message". The
+    /// Webhook's payload carries `application_url` (the general
+    /// settings' Application URL).
+    pub async fn test(&self, application_url: &str) -> Vec<SettingsFailure> {
         let (property, sent) = match self {
             Self::Discord(settings) => {
                 let message = format!(
@@ -98,7 +100,11 @@ impl Connection {
             }
             Self::Webhook(settings) => (
                 "Url",
-                webhook::send(settings, &webhook::test_payload("Denkeeper")).await,
+                webhook::send(
+                    settings,
+                    &webhook::test_payload("Denkeeper", application_url),
+                )
+                .await,
             ),
         };
         match sent {
@@ -114,11 +120,12 @@ impl Connection {
 
     /// Radarr's `Test()` for a movie copy (D166): the Webhook sends
     /// Radarr's test payload; the others' test messages are the same.
-    pub async fn test_movies(&self) -> Vec<SettingsFailure> {
+    pub async fn test_movies(&self, application_url: &str) -> Vec<SettingsFailure> {
         let Self::Webhook(settings) = self else {
-            return self.test().await;
+            return self.test(application_url).await;
         };
-        match webhook::send(settings, &webhook::movie_test_payload("Denkeeper")).await {
+        let payload = webhook::movie_test_payload("Denkeeper", application_url);
+        match webhook::send(settings, &payload).await {
             Ok(()) => Vec::new(),
             Err(error) => vec![SettingsFailure::new(
                 "Url",
@@ -131,11 +138,12 @@ impl Connection {
 
     /// Lidarr's `Test()` for a music copy (D177): the Webhook sends
     /// Lidarr's test payload; the others' test messages are the same.
-    pub async fn test_music(&self) -> Vec<SettingsFailure> {
+    pub async fn test_music(&self, application_url: &str) -> Vec<SettingsFailure> {
         let Self::Webhook(settings) = self else {
-            return self.test().await;
+            return self.test(application_url).await;
         };
-        match webhook::send(settings, &webhook::music_test_payload("Denkeeper")).await {
+        let payload = webhook::music_test_payload("Denkeeper", application_url);
+        match webhook::send(settings, &payload).await {
             Ok(()) => Vec::new(),
             Err(error) => vec![SettingsFailure::new(
                 "Url",
@@ -148,6 +156,8 @@ impl Connection {
 
     /// Tells the service about `notice`. `Ok(false)` when this
     /// implementation has no message for the event (nothing is sent).
+    /// The Webhook's payload carries `application_url` (the general
+    /// settings' Application URL, upstream's `WebhookBase`).
     ///
     /// # Errors
     /// The service couldn't be reached or refused it.
@@ -155,6 +165,7 @@ impl Connection {
         &self,
         notice: &Notice,
         instance_name: &str,
+        application_url: &str,
     ) -> Result<bool, ConnectionError> {
         let (payload, connection) = match self {
             Self::Discord(settings) => (
@@ -167,7 +178,10 @@ impl Connection {
             Self::Telegram(settings, _) => {
                 (telegram::message(settings, notice, instance_name), self)
             }
-            Self::Webhook(_) => (webhook_messages::message(notice, instance_name), self),
+            Self::Webhook(_) => (
+                webhook_messages::message(notice, instance_name, application_url),
+                self,
+            ),
         };
         let Some(payload) = payload else {
             return Ok(false);

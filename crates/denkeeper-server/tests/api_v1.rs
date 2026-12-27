@@ -1887,7 +1887,19 @@ async fn an_album_a_refresh_removes_is_told_as_lidarrs(pool: PgPool) {
         None,
     );
     let app = app_with(pool.clone(), Some(client));
+    // Lidarr's WebhookBase sends the configured Application URL.
+    sqlx::query(
+        r#"UPDATE general_config SET settings = '{"applicationUrl": "https://music.example"}'"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let hook = music_hook(&app).await;
+    assert_eq!(
+        hook.received()[0].body["applicationUrl"],
+        "https://music.example",
+        "the save test's payload, as Lidarr's BuildTestPayload"
+    );
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -1956,6 +1968,11 @@ async fn an_album_a_refresh_removes_is_told_as_lidarrs(pool: PgPool) {
     assert_eq!(
         deleted[0]["deletedFiles"], true,
         "Lidarr's DeleteAlbum(id, true)"
+    );
+    assert_eq!(
+        deleted[0]["applicationUrl"], "https://music.example",
+        "{}",
+        deleted[0]
     );
 }
 
