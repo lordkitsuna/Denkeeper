@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE tracked_downloads SET remove_when = $2, remove_after = $3\n        WHERE id = $1 AND state = 'awaitingRemoval' AND gone_at IS NULL\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "af3db2a3a2172220a3641d3c7caf383c04e3c6fabeb1f51f0dd907d9d2662dbe"
+}

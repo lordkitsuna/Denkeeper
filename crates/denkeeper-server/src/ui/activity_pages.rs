@@ -113,6 +113,54 @@ struct QueuePage {
     /// The list's state for forms that come back to it.
     back: String,
     notice: Option<&'static str>,
+    /// Every library's downloads waiting for removal, with their actions.
+    waiting: Vec<WaitingRow>,
+}
+
+/// A download waiting for removal as the queue page lists it, above the
+/// queue: the movies' too, which the shows' queue doesn't hold.
+struct WaitingRow {
+    id: i32,
+    library: &'static str,
+    /// The series' or movie's title.
+    item: String,
+    title: String,
+    client: String,
+    since: String,
+    /// The later removal chosen, in words.
+    removal: String,
+    messages: Vec<String>,
+}
+
+impl WaitingRow {
+    fn new(waiting: &denkeeper_db::downloads::AwaitingRemoval) -> Self {
+        use denkeeper_db::downloads::RemoveLater;
+        let mut messages = Vec::new();
+        // The first message explains the state, which the section does.
+        for message in waiting.status_messages.iter().skip(1) {
+            for text in &message.messages {
+                messages.push(format!("{}: {text}", message.title));
+            }
+        }
+        Self {
+            id: waiting.id,
+            library: match waiting.library {
+                denkeeper_profiles::Library::Series => "Series",
+                denkeeper_profiles::Library::Movies => "Movies",
+                denkeeper_profiles::Library::Music => "Music",
+            },
+            item: waiting.item_title.clone().unwrap_or_default(),
+            title: waiting.title.clone(),
+            client: waiting.client_name.clone(),
+            since: local_time(waiting.since),
+            removal: match waiting.remove_later {
+                None => "Waits until you act".to_owned(),
+                Some(RemoveLater::SeedGoal) => "When the client's seed goal is met".to_owned(),
+                Some(RemoveLater::After(at)) => format!("After {}", local_time(at)),
+            },
+            messages,
+        }
+    }
 }
 
 /// A list's column header; `href` sorts by it when not empty.
@@ -341,10 +389,23 @@ pub async fn queue(
         Ok(paged) => paged,
         Err(error) => return page_frame::server_error(&error),
     };
+    let waiting = match denkeeper_db::downloads::awaiting_removals(&ui.pool).await {
+        Ok(waiting) => waiting,
+        Err(error) => return page_frame::server_error(&error),
+    };
     let rows = paged
         .records
         .iter()
-        .map(|item| queue_row(&ui, item))
+        .map(|item| {
+            let mut row = queue_row(&ui, item);
+            // Shown as blocked to the API's clients; its actions are in
+            // the section above.
+            if waiting.iter().any(|waiting| waiting.id == row.id) {
+                row.status = "Waiting for removal";
+                row.status_kind = "warning";
+            }
+            row
+        })
         .collect();
     let base = &ui.url_base;
     let here = query.link(base, &sort, descending, unknown);
@@ -372,10 +433,111 @@ pub async fn queue(
             Some("removed") => Some("Selected items removed."),
             Some("grabbed") => Some("Selected releases sent to the download client."),
             Some("noneSelected") => Some("Check at least one item first."),
+            Some("importedAnyway") => Some("Imported anyway."),
+            Some("importBlocked") => {
+                Some("Import anyway was refused for a file: see its messages in the queue.")
+            }
+            Some("planned") => Some("Dry run: kept on System > Dry Run, not done."),
+            Some("removedNow") => Some("Removed from the download client."),
+            Some("removeLater") => Some("The removal is set."),
+            Some("notWaiting") => Some("That download no longer waits for removal."),
             _ => None,
         },
+        waiting: waiting.iter().map(WaitingRow::new).collect(),
     };
     page_frame::render(&page, StatusCode::OK)
+}
+
+/// A waiting download's action refused or failed, as the queue's forms
+/// answer: back to the list when it no longer waits, else the reason.
+fn waiting_failure(
+    ui: &UiState,
+    back: Option<&str>,
+    error: &crate::downloads::awaiting_removal::WaitingActionError,
+) -> Response {
+    use crate::downloads::awaiting_removal::WaitingActionError;
+    match error {
+        WaitingActionError::NotWaiting => queue_back(ui, back, "notWaiting"),
+        WaitingActionError::Database(error) => page_frame::server_error(error),
+        WaitingActionError::ClientGone | WaitingActionError::Client(_) => {
+            (StatusCode::BAD_GATEWAY, error.to_string()).into_response()
+        }
+    }
+}
+
+/// `POST /activity/queue/{id}/importanyway`: a download waiting for
+/// removal imported without the not-an-upgrade checks (Denkeeper's own).
+pub async fn import_anyway(
+    State(ui): State<UiState>,
+    Path(id): Path<i32>,
+    body: Bytes,
+) -> Response {
+    let posted = posted(&body);
+    let back = field(&posted, "back");
+    match crate::downloads::awaiting_removal::import_anyway(&ui.pool, ui.folders(), id).await {
+        Ok(denkeeper_db::downloads::TrackedState::Imported) => {
+            queue_back(&ui, back, "importedAnyway")
+        }
+        Ok(denkeeper_db::downloads::TrackedState::AwaitingRemoval) => {
+            queue_back(&ui, back, "planned")
+        }
+        Ok(_) => queue_back(&ui, back, "importBlocked"),
+        Err(error) => waiting_failure(&ui, back, &error),
+    }
+}
+
+/// `POST /activity/queue/{id}/removenow`: a download waiting for removal
+/// removed from its client, `data=delete` with its data, `keep` without.
+pub async fn remove_now(State(ui): State<UiState>, Path(id): Path<i32>, body: Bytes) -> Response {
+    use crate::downloads::awaiting_removal::WaitingActionOutcome;
+    let posted = posted(&body);
+    let back = field(&posted, "back");
+    let data = match field(&posted, "data") {
+        Some("delete") => denkeeper_download::RemoveData::Delete,
+        Some("keep") => denkeeper_download::RemoveData::Keep,
+        _ => return (StatusCode::BAD_REQUEST, "Unknown removal choice").into_response(),
+    };
+    match crate::downloads::awaiting_removal::remove_now(&ui.pool, id, data).await {
+        Ok(WaitingActionOutcome::Done) => queue_back(&ui, back, "removedNow"),
+        Ok(WaitingActionOutcome::Planned) => queue_back(&ui, back, "planned"),
+        Err(error) => waiting_failure(&ui, back, &error),
+    }
+}
+
+/// The longest "after N days" a removal can be set to: ten years.
+const MAX_REMOVE_AFTER_DAYS: i64 = 3650;
+
+/// `POST /activity/queue/{id}/removelater`: when a download waiting for
+/// removal leaves its client: `when=seedGoal` once the client's seed goal
+/// is met, `days` after `days` days (1 to [`MAX_REMOVE_AFTER_DAYS`]),
+/// `never` to keep it waiting until the user acts.
+pub async fn remove_later(State(ui): State<UiState>, Path(id): Path<i32>, body: Bytes) -> Response {
+    use denkeeper_db::downloads::RemoveLater;
+    let posted = posted(&body);
+    let back = field(&posted, "back");
+    let later = match field(&posted, "when") {
+        Some("seedGoal") => Some(RemoveLater::SeedGoal),
+        Some("never") => None,
+        Some("days") => {
+            match field(&posted, "days").and_then(|days| days.trim().parse::<i64>().ok()) {
+                Some(days) if (1..=MAX_REMOVE_AFTER_DAYS).contains(&days) => Some(
+                    RemoveLater::After(Utc::now() + chrono::Duration::days(days)),
+                ),
+                _ => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        format!("Days must be a whole number from 1 to {MAX_REMOVE_AFTER_DAYS}"),
+                    )
+                        .into_response();
+                }
+            }
+        }
+        _ => return (StatusCode::BAD_REQUEST, "Unknown removal choice").into_response(),
+    };
+    match crate::downloads::awaiting_removal::remove_later(&ui.pool, id, later).await {
+        Ok(()) => queue_back(&ui, back, "removeLater"),
+        Err(error) => waiting_failure(&ui, back, &error),
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -1288,3 +1288,117 @@ async fn a_grab_again_starts_the_download_over(pool: PgPool) {
         "the movie's earlier outcomes no longer count: {files:?}"
     );
 }
+
+/// A download waiting for removal (migration 138): out of the searches'
+/// queue, in the API's listing; its later removal kept while it waits and
+/// cleared, with its waiting time, once it leaves the state.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_download_waiting_for_removal_keeps_its_removal_while_it_waits(pool: PgPool) {
+    use denkeeper_db::downloads::RemoveLater;
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        &[update("AAA", "Droned.S01E01.720p.HDTV", None)],
+    )
+    .await
+    .unwrap();
+    let id = downloads::queue_downloads(&pool).await.unwrap()[0].id;
+    assert!(
+        !downloads::set_remove_later(&pool, id, Some(RemoveLater::SeedGoal))
+            .await
+            .unwrap(),
+        "only a waiting download takes a later removal"
+    );
+
+    let messages = [StatusMessage {
+        title: "Droned.S01E01.720p.HDTV.mkv".to_owned(),
+        messages: vec!["Not an upgrade for existing episode file(s)".to_owned()],
+    }];
+    downloads::set_awaiting_removal(&pool, id, &messages)
+        .await
+        .unwrap();
+    let waiting = downloads::awaiting_removal(&pool, id)
+        .await
+        .unwrap()
+        .expect("it waits");
+    assert_eq!(waiting.remove_later, None, "waits until the user acts");
+    assert_eq!(waiting.status_messages, messages);
+    assert_eq!(waiting.client_name, "Transmission");
+    assert!(
+        downloads::queue_downloads(&pool).await.unwrap().is_empty(),
+        "the searches treat it as done"
+    );
+    let listed = downloads::queue_listing(&pool).await.unwrap();
+    assert_eq!(listed.len(), 1, "the API's queue shows it");
+    assert_eq!(listed[0].state, TrackedState::AwaitingRemoval);
+
+    let at = chrono::DateTime::from_timestamp(2_000_000_000, 0).unwrap();
+    assert!(
+        downloads::set_remove_later(&pool, id, Some(RemoveLater::After(at)))
+            .await
+            .unwrap(),
+        "set while it waits"
+    );
+    // Waiting again (an import anyway in dry run, say) keeps the choice
+    // and the time it started waiting.
+    downloads::set_awaiting_removal(&pool, id, &messages)
+        .await
+        .unwrap();
+    let again = downloads::awaiting_removal(&pool, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.remove_later, Some(RemoveLater::After(at)));
+    assert_eq!(again.since, waiting.since);
+    let refused = sqlx::query("UPDATE tracked_downloads SET remove_after = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await;
+    assert!(refused.is_err(), "a date removal needs its date");
+
+    // Out of the state, its waiting columns go.
+    downloads::set_import_outcome(&pool, id, TrackedState::Imported, "ok", &[])
+        .await
+        .unwrap();
+    let cleared: (Option<String>, bool, bool) = sqlx::query_as(
+        "SELECT remove_when, remove_after IS NULL, awaiting_since IS NULL
+         FROM tracked_downloads WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(cleared, (None, true, true));
+    assert_eq!(downloads::awaiting_removal(&pool, id).await.unwrap(), None);
+
+    // The setting: a download that starts waiting goes on its seed goal.
+    assert!(
+        !downloads::remove_awaiting_on_seed_goal(&pool)
+            .await
+            .unwrap(),
+        "off by default"
+    );
+    downloads::save_remove_awaiting_on_seed_goal(&pool, true)
+        .await
+        .unwrap();
+    downloads::set_awaiting_removal(&pool, id, &messages)
+        .await
+        .unwrap();
+    assert_eq!(
+        downloads::awaiting_removal(&pool, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .remove_later,
+        Some(RemoveLater::SeedGoal)
+    );
+}

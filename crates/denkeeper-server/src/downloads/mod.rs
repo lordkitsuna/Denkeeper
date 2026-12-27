@@ -2,6 +2,7 @@
 //! tracked download states, and the poll that keeps the rows current,
 //! the movies' too (D138).
 
+pub mod awaiting_removal;
 pub mod cleanup;
 pub mod failed;
 pub(crate) mod failed_common;

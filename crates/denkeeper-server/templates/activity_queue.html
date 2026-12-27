@@ -14,6 +14,72 @@
   {% if let Some(notice) = notice %}
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
+  {% if !waiting.is_empty() %}
+  <section class="settings-section" id="waiting">
+    <h2>Waiting for removal</h2>
+    <p class="muted">Nothing of these downloads was imported: no file is an upgrade of the library's. They stay in the download client until you import them anyway or remove them, now or later.</p>
+    <div class="table-scroll">
+    <table class="list">
+      <thead>
+        <tr><th>Library</th><th>Item</th><th>Release</th><th class="hide-small">Client</th><th class="hide-small">Waiting since</th><th>Removal</th><th class="narrow"></th></tr>
+      </thead>
+      <tbody>
+        {% for row in waiting %}
+        <tr>
+          <td>{{ row.library }}</td>
+          <td>{{ row.item }}</td>
+          <td class="release-title">{{ row.title }}
+            {% for message in row.messages %}<div class="row-message">{{ message }}</div>{% endfor %}
+          </td>
+          <td class="hide-small">{{ row.client }}</td>
+          <td class="hide-small">{{ row.since }}</td>
+          <td>{{ row.removal }}</td>
+          <td class="narrow">
+            <form class="inline" action="{{ action }}/{{ row.id }}/importanyway" method="post">
+              <input type="hidden" name="back" value="{{ back }}">
+              <button class="tool-button" type="submit" title="Import its files, replacing the library's, though they are no upgrade">Import anyway</button>
+            </form>
+            <details class="row-menu">
+              <summary class="tool-button" aria-label="Remove {{ row.title }} now">Remove now</summary>
+              <form action="{{ action }}/{{ row.id }}/removenow" method="post" class="popover">
+                <input type="hidden" name="back" value="{{ back }}">
+                <div class="field">
+                  <label>Data</label>
+                  <select name="data">
+                    <option value="delete" selected>Remove with its data</option>
+                    <option value="keep">Remove from the client, keep its data</option>
+                  </select>
+                </div>
+                <button class="button danger" type="submit">Remove now</button>
+              </form>
+            </details>
+            <details class="row-menu">
+              <summary class="tool-button" aria-label="Remove {{ row.title }} later">Remove later</summary>
+              <form action="{{ action }}/{{ row.id }}/removelater" method="post" class="popover">
+                <input type="hidden" name="back" value="{{ back }}">
+                <div class="field">
+                  <label>When</label>
+                  <select name="when">
+                    <option value="seedGoal" selected>When the client's seed goal is met</option>
+                    <option value="days">After the days below</option>
+                    <option value="never">Never: keep waiting</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Days</label>
+                  <input type="number" name="days" min="1" max="3650" value="14">
+                </div>
+                <button class="button" type="submit">Set</button>
+              </form>
+            </details>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {% endif %}
   {% if rows.is_empty() %}
   <div class="empty"><h2>Queue is empty</h2></div>
   {% else %}

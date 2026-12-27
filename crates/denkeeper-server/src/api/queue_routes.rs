@@ -251,12 +251,11 @@ impl Entry {
 
 /// The queue with everything its resources need, in no particular order.
 async fn entries(api: &ApiState) -> Result<Vec<Entry>, ApiError> {
-    let mut rows: Vec<(TrackedDownload, Option<PendingItem>)> =
-        downloads::queue_downloads(&api.pool)
-            .await?
-            .into_iter()
-            .map(|row| (row, None))
-            .collect();
+    let mut rows: Vec<(TrackedDownload, Option<PendingItem>)> = downloads::queue_listing(&api.pool)
+        .await?
+        .into_iter()
+        .map(|row| (row, None))
+        .collect();
     rows.extend(
         pending_rows(api)
             .await?
@@ -437,7 +436,7 @@ async fn resources(
             added: row.added,
             status: row.view.client_status.clone(),
             tracked_download_status: tracked(&row.status),
-            tracked_download_state: (!pending).then(|| row.state.as_str().to_owned()),
+            tracked_download_state: (!pending).then(|| row.state.api_str().to_owned()),
             status_messages: messages,
             error_message: row.view.client_message.clone(),
             download_id: tracked(&row.view.download_id),
@@ -578,7 +577,7 @@ fn compare(key: &str, a: &Entry, b: &Entry) -> Ordering {
 
 /// Counts for the UI's badge, as upstream's `QueueStatusResource`.
 pub async fn status(State(api): State<ApiState>) -> Result<Json<QueueStatusResource>, ApiError> {
-    let mut rows = downloads::queue_downloads(&api.pool).await?;
+    let mut rows = downloads::queue_listing(&api.pool).await?;
     // Upstream counts pending releases too (D38).
     rows.extend(pending_rows(&api).await?.into_iter().map(|(row, _)| row));
     let known = |row: &&TrackedDownload| row.series_id.is_some();
@@ -727,7 +726,7 @@ pub async fn delete(
         remove_pending(&api, item.id, &removal).await?;
         return Ok(StatusCode::NO_CONTENT);
     }
-    let in_queue = downloads::queue_downloads(&api.pool).await?;
+    let in_queue = downloads::queue_listing(&api.pool).await?;
     let row = in_queue
         .iter()
         .find(|row| row.id == id)
@@ -826,7 +825,7 @@ pub async fn bulk_delete(
     {
         remove_pending(&api, item.id, &removal).await?;
     }
-    let in_queue = downloads::queue_downloads(&api.pool).await?;
+    let in_queue = downloads::queue_listing(&api.pool).await?;
     for row in in_queue.iter().filter(|row| request.ids.contains(&row.id)) {
         remove(&api, row, &removal).await?;
     }

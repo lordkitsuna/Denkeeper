@@ -12,7 +12,7 @@
         <td class="narrow"><span class="badge {{ row.kind }}">{% if row.kind == "danger" %}Error{% else %}Warning{% endif %}</span></td>
         <td class="narrow">{{ row.library_label }}</td>
         <td>{{ row.message }}</td>
-        <td class="narrow"><a href="{{ row.wiki }}" rel="noreferrer" target="_blank">Wiki</a></td>
+        <td class="narrow">{% if let Some(settle) = row.settle %}<a href="{{ settle }}">Queue</a>{% else %}<a href="{{ row.wiki }}" rel="noreferrer" target="_blank">Wiki</a>{% endif %}</td>
         <td class="narrow">
           <form action="{{ action }}/dismiss" method="post" class="inline-form">
             <input type="hidden" name="library" value="{{ row.library }}">

@@ -26,7 +26,7 @@ use denkeeper_parser::upstream_regex::{Options, UpstreamRegex};
 use denkeeper_profiles::custom_format::FormatInput;
 use denkeeper_profiles::upgradable::ProperDownloadTypes;
 
-use crate::import::import_decision::{Outcome, unpacking};
+use crate::import::import_decision::{Outcome, UpgradeCheck, unpacking};
 use crate::import::media_files::{FoundFile, is_sample};
 use crate::movie_search::movie_decision::{MovieJudge, file_formats};
 use crate::search::series_judge::formats_of;
@@ -428,7 +428,18 @@ pub struct ChosenMovieFile {
 /// Judges one file. `file.path` is where it is now.
 #[must_use]
 pub fn decide_movie_file(context: &MovieImportContext<'_>, file: FoundFile) -> MovieFileDecision {
-    decide(context, file, None)
+    decide(context, file, None, UpgradeCheck::Required)
+}
+
+/// [`decide_movie_file`] with `upgrades` saying whether the file must be
+/// an upgrade of the movie's (a download imported anyway: it needn't).
+#[must_use]
+pub fn decide_movie_file_with(
+    context: &MovieImportContext<'_>,
+    file: FoundFile,
+    upgrades: UpgradeCheck,
+) -> MovieFileDecision {
+    decide(context, file, None, upgrades)
 }
 
 /// Manual import's judging (Radarr's `ReprocessItem`): the file read,
@@ -441,13 +452,14 @@ pub fn decide_chosen_movie_file(
     file: FoundFile,
     chosen: &ChosenMovieFile,
 ) -> MovieFileDecision {
-    decide(context, file, Some(chosen))
+    decide(context, file, Some(chosen), UpgradeCheck::Required)
 }
 
 fn decide(
     context: &MovieImportContext<'_>,
     file: FoundFile,
     chosen: Option<&ChosenMovieFile>,
+    upgrades: UpgradeCheck,
 ) -> MovieFileDecision {
     let judge = context.judge;
     let path_text = file.path.to_string_lossy().into_owned();
@@ -555,12 +567,16 @@ fn decide(
     if !existing_file && unpacking(&decision.file.path, context.working_folders) {
         reasons.push("File is still being unpacked".to_owned());
     }
-    if let Some(reason) = not_an_upgrade(
-        context,
-        &decision.quality,
-        (&after.0, after.1),
-        (&original.0, original.1),
-    ) {
+    // Imported anyway: the file replaces the movie's whatever its quality
+    // and score.
+    if upgrades == UpgradeCheck::Required
+        && let Some(reason) = not_an_upgrade(
+            context,
+            &decision.quality,
+            (&after.0, after.1),
+            (&original.0, original.1),
+        )
+    {
         reasons.push(reason);
     }
     decision.outcome = if reasons.is_empty() {

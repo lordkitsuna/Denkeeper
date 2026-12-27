@@ -325,7 +325,7 @@ fn lidarr_state(state: TrackedState) -> &'static str {
     match state {
         TrackedState::FailedPending => "downloadFailedPending",
         TrackedState::Failed => "downloadFailed",
-        other => other.as_str(),
+        other => other.api_str(),
     }
 }
 

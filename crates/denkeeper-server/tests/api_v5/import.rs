@@ -1,13 +1,17 @@
 //! Completed download handling: imports, upgrades, scripts and rejections.
 
 use axum::http::StatusCode;
+use denkeeper_fakes::transmission::FakeTransmission;
 use denkeeper_test_support::app::TestFolders;
+use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use crate::SPEC;
 use crate::common::{
     app, automatic_setup, episode_has_file, episode_id, finished_torrent, hear_everything,
-    import_folders, library_with_show, magnet_item, queued_notices, send, torznab_feed, write_file,
+    import_folders, library_with_show, magnet_item, queued_notices, send, torznab_feed, ui_page,
+    write_file,
 };
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -976,4 +980,458 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
             .contains("Script output media file doesn't exist: "),
         "{messages}"
     );
+}
+
+/// The release grabbed for S01E03 before a better file reached the
+/// library: its download is no upgrade when it finishes.
+const WORSE: &str = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+
+/// A download waiting for removal, and what the tests act on it with.
+struct Waiting {
+    show: crate::common::Library,
+    app: axum::Router,
+    transmission: FakeTransmission,
+    folders: crate::common::ImportFolders,
+    server_folders: TestFolders,
+    /// The tracked download's id.
+    id: i32,
+    hash: String,
+    /// The library's better file of S01E03.
+    library_file: std::path::PathBuf,
+}
+
+impl Waiting {
+    async fn poll(&self, pool: &PgPool) {
+        denkeeper_server::downloads::monitor::refresh_monitored_downloads(
+            pool,
+            &self.server_folders,
+        )
+        .await
+        .unwrap();
+    }
+
+    /// The client holds the download whole, its seed goal met
+    /// (Transmission's global idle limit on a stopped torrent).
+    fn seed_goal_met(&self) {
+        let mut stopped =
+            finished_torrent(&self.hash, &format!("{WORSE}.mkv"), &self.folders.downloads);
+        stopped["status"] = json!(0);
+        self.transmission.with(|state| {
+            state
+                .config
+                .insert("idle-seeding-limit-enabled".to_owned(), json!(true));
+            state.torrents = vec![stopped];
+        });
+    }
+
+    fn removals(&self) -> Vec<Value> {
+        self.transmission.calls("torrent-remove")
+    }
+
+    /// Its state, its later removal and whether it is still tracked.
+    async fn row(&self, pool: &PgPool) -> (String, Option<String>, bool) {
+        sqlx::query_as(
+            "SELECT state, remove_when, gone_at IS NOT NULL FROM tracked_downloads WHERE id = $1",
+        )
+        .bind(self.id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+}
+
+/// [`WORSE`] grabbed, a WEB-DL of S01E03 put in the library meanwhile,
+/// then the torrent finished (its seed goal met when `seed_goal_met`) and
+/// polled: nothing imported, it waits for removal.
+async fn waiting_download(pool: &PgPool, seed_goal_met: bool) -> Waiting {
+    let server_folders = TestFolders::new();
+    let (show, app, transmission, fake) = automatic_setup(pool).await;
+    let folders = import_folders(pool, show.series).await;
+    sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
+        .execute(pool)
+        .await
+        .unwrap();
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("hdtv", WORSE, 6)]));
+    denkeeper_server::search::rss_sync::rss_sync(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "grabbed while the episode had no file"
+    );
+    let library_file = folders
+        .series
+        .join("Season 1/Possible.Agents.S01E03.1080p.WEB-DL-GRP.mkv");
+    write_file(&library_file, 1024);
+    let scanned = denkeeper_server::series_commands::rescan_series(pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(scanned.added, 1, "the scan records the library file");
+    write_file(&folders.downloads.join(format!("{WORSE}.mkv")), 2048);
+    let mut waiting = Waiting {
+        show,
+        app,
+        transmission,
+        folders,
+        server_folders,
+        id: 0,
+        hash: format!("{:040x}", 6),
+        library_file,
+    };
+    if seed_goal_met {
+        waiting.seed_goal_met();
+    } else {
+        let seeding = finished_torrent(
+            &waiting.hash,
+            &format!("{WORSE}.mkv"),
+            &waiting.folders.downloads,
+        );
+        waiting
+            .transmission
+            .with(|state| state.torrents = vec![seeding]);
+    }
+    waiting.poll(pool).await;
+    waiting.id = sqlx::query_scalar("SELECT id FROM tracked_downloads")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    waiting
+}
+
+/// The external sign-in the UI forms of these tests go through.
+async fn ui_sign_in(pool: &PgPool) {
+    denkeeper_db::host_settings::api_key(pool).await.unwrap();
+    denkeeper_db::auth::set_auth_settings(
+        pool,
+        &denkeeper_db::auth::AuthSettings {
+            method: "external".to_owned(),
+            required: "enabled".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+}
+
+/// Denkeeper's own: a download nothing of which was imported because no
+/// file is an upgrade waits for removal. It isn't removed, though the
+/// client removes completed downloads and calls it removable, and the API
+/// shows it blocked, with the reasons (upstream marks it imported and the
+/// client removes it with its data).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_download_of_no_upgrade_waits_for_removal(pool: PgPool) {
+    let spec: &Spec = &SPEC;
+    let waiting = waiting_download(&pool, true).await;
+    let (state, remove_when, gone) = waiting.row(&pool).await;
+    assert_eq!(
+        (state.as_str(), remove_when, gone),
+        ("awaitingRemoval", None, false),
+        "it waits, with no removal chosen (the default)"
+    );
+    let removable: bool = sqlx::query_scalar("SELECT can_be_removed FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(removable, "the client calls it removable");
+    waiting.poll(&pool).await;
+    assert!(
+        waiting.removals().is_empty(),
+        "never removed on its own: {:?}",
+        waiting.removals()
+    );
+    assert_eq!(
+        std::fs::metadata(&waiting.library_file).unwrap().len(),
+        1024,
+        "the library's file stays"
+    );
+
+    let queue = send(&waiting.app, "GET", "/api/v5/queue", None).await;
+    spec.check("get", "/api/v5/queue", queue.status, &queue.body);
+    assert_eq!(queue.body["totalRecords"], 1, "{}", queue.body);
+    let item = &queue.body["records"][0];
+    assert_eq!(item["trackedDownloadState"], "importBlocked", "{item}");
+    assert_eq!(item["trackedDownloadStatus"], "warning", "{item}");
+    assert!(
+        item["statusMessages"][0]["title"]
+            .as_str()
+            .unwrap()
+            .starts_with("Not imported: no file is an upgrade"),
+        "{item}"
+    );
+    assert_eq!(item["statusMessages"][1]["title"], format!("{WORSE}.mkv"));
+    assert_eq!(
+        item["statusMessages"][1]["messages"],
+        json!([
+            "Not an upgrade for existing episode file(s). Existing quality: WEBDL-1080p. New Quality HDTV-720p."
+        ])
+    );
+
+    // Activity > Queue lists it with its actions.
+    ui_sign_in(&pool).await;
+    let (_, page) = ui_page(&waiting.app, "GET", "/activity/queue", None).await;
+    let import_anyway = format!("/activity/queue/{}/importanyway", waiting.id);
+    for text in [
+        "Waiting for removal",
+        WORSE,
+        "Import anyway",
+        "Remove now",
+        "Remove later",
+        "Waits until you act",
+        import_anyway.as_str(),
+    ] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    assert!(
+        episode_has_file(&waiting.app, waiting.show.series, 1, 3).await,
+        "S01E03 keeps the library's file"
+    );
+}
+
+/// Import anyway: the not-an-upgrade checks passed over, the download's
+/// file replaces the library's as an upgrade would, the old one in the
+/// recycle bin.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_waiting_download_imported_anyway_replaces_the_library_file(pool: PgPool) {
+    let waiting = waiting_download(&pool, false).await;
+    let bin = waiting.folders.downloads.parent().unwrap().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let mut media = send(
+        &waiting.app,
+        "GET",
+        "/api/v5/settings/mediamanagement",
+        None,
+    )
+    .await
+    .body;
+    media["recycleBin"] = json!(bin.to_string_lossy());
+    let saved = send(
+        &waiting.app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(media),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    ui_sign_in(&pool).await;
+    let (status, _) = ui_page(
+        &waiting.app,
+        "POST",
+        &format!("/activity/queue/{}/importanyway", waiting.id),
+        Some(""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(waiting.row(&pool).await.0, "imported");
+    assert!(!waiting.library_file.exists(), "the old file is replaced");
+    assert_eq!(
+        std::fs::metadata(
+            bin.join("Possible Agents/Season 1/Possible.Agents.S01E03.1080p.WEB-DL-GRP.mkv")
+        )
+        .map(|file| file.len())
+        .ok(),
+        Some(1024),
+        "the old file is in the recycle bin"
+    );
+    let files = send(
+        &waiting.app,
+        "GET",
+        &format!("/api/v5/episodefile?seriesId={}", waiting.show.series),
+        None,
+    )
+    .await;
+    let files = files.body.as_array().unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0]["quality"]["quality"]["name"], "HDTV-720p");
+    let reason: String = sqlx::query_scalar(
+        "SELECT data->>'reason' FROM history WHERE event_type = 'episodeFileDeleted'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reason, "Upgrade");
+
+    // It no longer waits: the form goes back to the queue, saying so.
+    let (status, _) = ui_page(
+        &waiting.app,
+        "POST",
+        &format!("/activity/queue/{}/importanyway", waiting.id),
+        Some(""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "back to the queue");
+}
+
+/// Remove now: from the client, keeping its data or not, and no longer
+/// tracked.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_waiting_download_removed_now_leaves_the_client(pool: PgPool) {
+    let waiting = waiting_download(&pool, false).await;
+    ui_sign_in(&pool).await;
+    let uri = format!("/activity/queue/{}/removenow", waiting.id);
+    let (status, _) = ui_page(&waiting.app, "POST", &uri, Some("data=sometimes")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "only the two choices");
+    assert!(waiting.removals().is_empty(), "{:?}", waiting.removals());
+    let (status, _) = ui_page(&waiting.app, "POST", &uri, Some("data=keep")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let removals = waiting.removals();
+    assert_eq!(removals.len(), 1, "{removals:?}");
+    assert_eq!(removals[0]["ids"][0], waiting.hash);
+    assert_eq!(removals[0]["delete-local-data"], false, "its data kept");
+    assert!(waiting.row(&pool).await.2, "no longer tracked");
+    let queue = send(&waiting.app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 0, "{}", queue.body);
+}
+
+/// Remove later: on the client's seed goal, or after a number of days;
+/// carried out by the poll.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_later_removal_goes_on_the_seed_goal_or_the_date(pool: PgPool) {
+    let waiting = waiting_download(&pool, false).await;
+    ui_sign_in(&pool).await;
+    let uri = format!("/activity/queue/{}/removelater", waiting.id);
+    let remove_later = |form: &'static str| {
+        let app = waiting.app.clone();
+        let uri = uri.clone();
+        async move { ui_page(&app, "POST", &uri, Some(form)).await.0 }
+    };
+    assert_eq!(
+        remove_later("when=days&days=0").await,
+        StatusCode::BAD_REQUEST,
+        "at least a day"
+    );
+
+    // After a number of days: not before.
+    assert_eq!(
+        remove_later("when=days&days=3").await,
+        StatusCode::SEE_OTHER
+    );
+    let after: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT remove_after FROM tracked_downloads WHERE id = $1")
+            .bind(waiting.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        after > chrono::Utc::now() + chrono::Duration::days(2),
+        "three days from now: {after}"
+    );
+    waiting.poll(&pool).await;
+    assert!(waiting.removals().is_empty(), "{:?}", waiting.removals());
+    // The date passed: removed with its data, though still seeding.
+    sqlx::query("UPDATE tracked_downloads SET remove_after = now() - interval '1 day'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    waiting.poll(&pool).await;
+    let removals = waiting.removals();
+    assert_eq!(removals.len(), 1, "{removals:?}");
+    assert_eq!(removals[0]["ids"][0], waiting.hash);
+    assert_eq!(removals[0]["delete-local-data"], true, "with its data");
+
+    // Back to waiting until the user acts: nothing more.
+    assert_eq!(remove_later("when=never").await, StatusCode::SEE_OTHER);
+    assert_eq!(waiting.row(&pool).await.1, None);
+    waiting.poll(&pool).await;
+    assert_eq!(waiting.removals().len(), 1, "kept waiting");
+
+    // On the seed goal: not while seeding, then once it is met.
+    assert_eq!(remove_later("when=seedGoal").await, StatusCode::SEE_OTHER);
+    assert_eq!(waiting.row(&pool).await.1.as_deref(), Some("seedGoal"));
+    waiting.poll(&pool).await;
+    assert_eq!(waiting.removals().len(), 1, "still seeding");
+    waiting.seed_goal_met();
+    waiting.poll(&pool).await;
+    let removals = waiting.removals();
+    assert_eq!(removals.len(), 2, "{removals:?}");
+    assert_eq!(removals[1]["delete-local-data"], true, "with its data");
+}
+
+/// Settings > Download Clients: with the seed goal removal on, a new
+/// waiting download is removed once its seed goal is met.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_setting_removes_new_waiting_downloads_on_the_seed_goal(pool: PgPool) {
+    denkeeper_db::downloads::save_remove_awaiting_on_seed_goal(&pool, true)
+        .await
+        .unwrap();
+    let waiting = waiting_download(&pool, false).await;
+    assert_eq!(
+        waiting.row(&pool).await,
+        (
+            "awaitingRemoval".to_owned(),
+            Some("seedGoal".to_owned()),
+            false
+        )
+    );
+    waiting.poll(&pool).await;
+    assert!(waiting.removals().is_empty(), "still seeding");
+    waiting.seed_goal_met();
+    waiting.poll(&pool).await;
+    assert_eq!(waiting.removals().len(), 1, "{:?}", waiting.removals());
+}
+
+/// D8 kept: a pack that imported some files, the others no upgrade, is
+/// done (imported), not waiting.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_pack_partly_imported_with_the_rest_no_upgrade_is_done(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let name = "Possible.Agents.S02.720p.HDTV.x264-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("pack", name, 7)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 1, "the pack");
+    let library_file = folders
+        .series
+        .join("Season 2/Possible.Agents.S02E02.1080p.WEB-DL-GRP.mkv");
+    write_file(&library_file, 1024);
+    denkeeper_server::series_commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    let pack = folders.downloads.join(name);
+    write_file(
+        &pack.join("Possible.Agents.S02E01.720p.HDTV.x264-GRP.mkv"),
+        2048,
+    );
+    write_file(
+        &pack.join("Possible.Agents.S02E02.720p.HDTV.x264-GRP.mkv"),
+        2048,
+    );
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(
+            &format!("{:040x}", 7),
+            name,
+            &folders.downloads,
+        )];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "imported");
+    assert!(
+        episode_has_file(&app, show.series, 2, 1).await,
+        "S02E01 is imported"
+    );
+    assert_eq!(
+        std::fs::metadata(&library_file).unwrap().len(),
+        1024,
+        "S02E02's better file stays"
+    );
+    let skipped: Vec<String> = sqlx::query_scalar(
+        "SELECT relative_path FROM download_files WHERE state = 'skipped' ORDER BY relative_path",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(skipped, ["Possible.Agents.S02E02.720p.HDTV.x264-GRP.mkv"]);
 }

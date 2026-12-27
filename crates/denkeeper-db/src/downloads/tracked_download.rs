@@ -261,10 +261,29 @@ macro_rules! select_tracked {
     };
 }
 
-/// The shows' queue: downloads the shows' clients still hold that aren't
-/// finished with (D8: imported, failed and ignored ones leave it; a movie
-/// client's are the movies', D135).
+/// The shows' queue as the searches and judges read it: downloads the
+/// shows' clients still hold that aren't finished with (D8: imported,
+/// failed and ignored ones leave it; a movie client's are the movies',
+/// D135). One waiting for removal is finished with too: it holds nothing
+/// the library wants, as an imported one, so it never stands in a
+/// search's way. The queue the APIs list is [`queue_listing`].
 pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
+    let rows = select_tracked!(
+        r#"
+        WHERE d.gone_at IS NULL
+          AND d.state NOT IN ('imported', 'failed', 'ignored', 'awaitingRemoval')
+          AND c.library = 'series'
+        ORDER BY d.remaining_ms NULLS LAST, d.id
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter().map(TrackedDownload::try_from).collect()
+}
+
+/// The shows' queue as `/api/v5/queue` lists it: [`queue_downloads`] with
+/// the downloads waiting for removal, which wait for the user there.
+pub async fn queue_listing(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
     let rows = select_tracked!(
         r#"
         WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')
@@ -277,8 +296,25 @@ pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx
     rows.into_iter().map(TrackedDownload::try_from).collect()
 }
 
-/// The movies' queue: as [`queue_downloads`], the movie clients' (D138).
+/// The movies' queue as the searches and judges read it: as
+/// [`queue_downloads`], the movie clients' (D138).
 pub async fn movie_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
+    let rows = select_tracked!(
+        r#"
+        WHERE d.gone_at IS NULL
+          AND d.state NOT IN ('imported', 'failed', 'ignored', 'awaitingRemoval')
+          AND c.library = 'movies'
+        ORDER BY d.remaining_ms NULLS LAST, d.id
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter().map(TrackedDownload::try_from).collect()
+}
+
+/// The movies' queue as Radarr's `/api/v3/queue` lists it: as
+/// [`queue_listing`], the movie clients'.
+pub async fn movie_queue_listing(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
     let rows = select_tracked!(
         r#"
         WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')

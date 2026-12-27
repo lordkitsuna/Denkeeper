@@ -275,6 +275,48 @@ would be. Queued and paused downloads don't count, and the clock
 starts again when they resume. 0 (the default) leaves stalled
 downloads alone.
 
+## Downloads waiting for removal
+
+Sometimes a show or movie download finishes and none of its files is an
+upgrade of what the library has. Its quality might be lower, it might be
+an older revision, or its custom format score might be lower. Sonarr and
+Radarr call such a download imported, and with Remove Completed on the
+client then deletes it with its data. That can be a release you grabbed
+yourself, or a torrent a private tracker still wants seeded. Denkeeper
+imports nothing from it and keeps it in the client, waiting for removal.
+It is never removed on its own unless you choose a removal for it.
+Samples and extras don't count. A pack that imported some of its files
+is done as before, even if the rest weren't upgrades. Music downloads
+never wait.
+
+The APIs' queues show such a download as `importBlocked`, with each
+file's reason in its status messages. Activity > Queue lists every
+library's waiting downloads in their own section above the queue, and
+each has three actions:
+
+- **Import anyway** imports its files without the not-an-upgrade
+  checks. Every other check still applies. Each file replaces the
+  library's file as an upgrade would: the old one goes to the recycle
+  bin, and history and connections hear of it.
+- **Remove now** removes it from the client, with its data or without.
+- **Remove later** removes it, with its data, at the first poll after
+  one of these:
+  - its client's seed goal is met;
+  - a number of days has passed.
+
+  "Never" goes back to waiting until you act. The seed goal is the one
+  the client reports for removing completed downloads, so it is known
+  only for a client with Remove Completed on. A later removal happens
+  whether or not Remove Completed is on.
+
+Settings > Download Clients > Options > "Downloads not imported as
+upgrades: remove after the client's seed goal" gives every new waiting
+download the seed goal removal. It is off by default.
+
+A download that has waited more than 7 days shows on System > Status as
+a health warning that names it. The warning's Queue link opens
+Activity > Queue.
+
 ## Deleting a series, movie or artist
 
 Deleting one also removes its downloads from the download client, with

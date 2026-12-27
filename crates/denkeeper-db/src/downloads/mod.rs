@@ -1,6 +1,7 @@
 //! Download clients, tracked downloads and remote path mappings
 //! (docs/DECISIONS.md D8, D22, D41).
 
+mod awaiting_removal;
 mod cleanup;
 mod deleted_downloads;
 mod download_client;
@@ -11,6 +12,11 @@ mod stalled;
 mod tracked_download;
 mod tracked_state;
 
+pub use awaiting_removal::{
+    AwaitingRemoval, RemoveLater, awaiting_removal, awaiting_removals, awaiting_removals_of_client,
+    remove_awaiting_on_seed_goal, save_remove_awaiting_on_seed_goal, set_awaiting_removal,
+    set_remove_later,
+};
 pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
 pub use deleted_downloads::{
     ItemDownload, item_download_ids, item_downloads, item_file_paths, remove_deleted_downloads,
@@ -38,9 +44,9 @@ pub use tracked_download::{
     ClientView, Grab, GrabbedFrom, GrabbedVersion, ImportedMark, MatchUpdate, MovieGrab, MusicGrab,
     StatusMessage, TrackedDownload, TrackedUpdate, apply_poll, blocked_downloads_to_announce,
     claim_imported_marks, claim_manual_interaction_notice, delete_gone_tracked_downloads,
-    movie_queue_downloads, music_queue_downloads, queue_downloads, record_grab, record_movie_grab,
-    record_music_grab, set_import_outcome, set_tracked_state, stop_tracking, tracked_download,
-    tracked_download_by_download_id, tracked_downloads_for_poll, tracked_downloads_in_state,
-    tracked_downloads_of_client,
+    movie_queue_downloads, movie_queue_listing, music_queue_downloads, queue_downloads,
+    queue_listing, record_grab, record_movie_grab, record_music_grab, set_import_outcome,
+    set_tracked_state, stop_tracking, tracked_download, tracked_download_by_download_id,
+    tracked_downloads_for_poll, tracked_downloads_in_state, tracked_downloads_of_client,
 };
 pub use tracked_state::TrackedState;

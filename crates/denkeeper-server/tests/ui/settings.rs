@@ -793,6 +793,75 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     assert!(login.body.contains(styled), "{}", login.body);
 }
 
+/// Denkeeper's own: downloads waiting for removal go on the client's seed
+/// goal, off by default and kept out of Sonarr's resource.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_seed_goal_removal_of_waiting_downloads_is_a_setting(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    assert!(
+        !denkeeper_db::downloads::remove_awaiting_on_seed_goal(&pool)
+            .await
+            .expect("the setting"),
+        "off by default"
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/downloadclients/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body
+            .contains("Downloads not imported as upgrades: remove after the client")
+            && page.body.contains(r#"name="removeAwaitingOnSeedGoal""#),
+        "{}",
+        page.body
+    );
+
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/downloadclients/options",
+        &cookie,
+        Some("downloadClientWorkingFolders=_UNPACK_&removeAwaitingOnSeedGoal=on"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/downloadclients/options?notice=saved")
+    );
+    assert!(
+        denkeeper_db::downloads::remove_awaiting_on_seed_goal(&pool)
+            .await
+            .expect("the setting"),
+        "ticked"
+    );
+    let stored = api_json(&app, "/api/v5/settings/downloadclient").await;
+    assert!(
+        stored.get("removeAwaitingOnSeedGoal").is_none(),
+        "Denkeeper's own setting stays out of Sonarr's resource"
+    );
+
+    signed_in(
+        &app,
+        "POST",
+        "/settings/downloadclients/options",
+        &cookie,
+        Some("downloadClientWorkingFolders=_UNPACK_"),
+    )
+    .await;
+    assert!(
+        !denkeeper_db::downloads::remove_awaiting_on_seed_goal(&pool)
+            .await
+            .expect("the setting"),
+        "unticked"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn media_management_options_save_the_movies_and_the_musics_own(pool: PgPool) {
     setup(&pool).await;

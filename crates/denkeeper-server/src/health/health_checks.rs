@@ -210,6 +210,10 @@ pub struct HealthInput {
     /// Why the proxy the general settings turn on can't be used
     /// ([`proxy_probe`]); `None` when it can or none is on.
     pub proxy_problem: Option<ProxyProblem>,
+    /// The library's downloads waiting for removal longer than
+    /// [`WAITING_TOO_LONG`](crate::downloads::awaiting_removal::WAITING_TOO_LONG),
+    /// by title.
+    pub waiting_for_removal: Vec<String>,
 }
 
 /// Every failing check, in upstream's order.
@@ -235,6 +239,7 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
         backup_dump_check(input),
         backup_restore_check(input),
         tasks_paused_check(input),
+        waiting_for_removal_check(input),
     ]
     .into_iter()
     .flatten()
@@ -719,6 +724,30 @@ fn tasks_paused_check(input: &HealthInput) -> Option<HealthIssue> {
     })
 }
 
+/// The source of [`waiting_for_removal_check`]'s issue: System > Status
+/// links it to the queue.
+pub const WAITING_FOR_REMOVAL_SOURCE: &str = "DownloadsWaitingForRemovalCheck";
+
+/// Denkeeper's own: downloads not imported because no file was an
+/// upgrade wait for the user on Activity > Queue, never removed on their
+/// own; after a week the report names them, so they aren't forgotten
+/// in the client.
+fn waiting_for_removal_check(input: &HealthInput) -> Option<HealthIssue> {
+    (!input.waiting_for_removal.is_empty()).then(|| {
+        HealthIssue::new(
+            WAITING_FOR_REMOVAL_SOURCE,
+            IssueKind::Warning,
+            "serverNotification",
+            format!(
+                "Downloads not imported as no file was an upgrade have waited for removal for more than {} days: {}. Import or remove them on Activity > Queue",
+                crate::downloads::awaiting_removal::WAITING_TOO_LONG.num_days(),
+                input.waiting_for_removal.join(", ")
+            ),
+            "",
+        )
+    })
+}
+
 fn backup_dump_check(input: &HealthInput) -> Option<HealthIssue> {
     input.backup_dump_problem.as_ref().map(|problem| {
         HealthIssue::new(
@@ -870,9 +899,17 @@ pub async fn health_report(
         Some(proxy) => proxy_probe::proxy_problem(&proxy).await,
         None => None,
     };
+    let now = Utc::now();
+    let waiting_since = now - crate::downloads::awaiting_removal::WAITING_TOO_LONG;
+    let waiting_for_removal = denkeeper_db::downloads::awaiting_removals(pool)
+        .await?
+        .into_iter()
+        .filter(|waiting| waiting.library == library && waiting.since < waiting_since)
+        .map(|waiting| waiting.title)
+        .collect();
     let mut issues = run_checks(&HealthInput {
         library,
-        now: Utc::now(),
+        now,
         api_key_length,
         root_folders,
         stored_root_folders: roots,
@@ -888,6 +925,7 @@ pub async fn health_report(
         recycle_bin_unwritable,
         completed_download_handling: client_settings.enable_completed_download_handling,
         proxy_problem,
+        waiting_for_removal,
     });
     let wiki_app = match library {
         Library::Series => "sonarr",
@@ -1101,6 +1139,7 @@ mod tests {
             recycle_bin_unwritable: false,
             completed_download_handling: true,
             proxy_problem: None,
+            waiting_for_removal: Vec::new(),
         }
     }
 
@@ -1142,6 +1181,24 @@ mod tests {
         assert_eq!(
             issues[0].message,
             "Restoring the database from the backup failed, the database is unchanged: psql failed (exit status: 3)"
+        );
+    }
+
+    #[test]
+    fn downloads_waiting_for_removal_too_long_are_named() {
+        let mut input = healthy();
+        assert!(run_checks(&input).is_empty(), "none waiting");
+        input.waiting_for_removal = vec![
+            "Show.S01E01.720p.HDTV-GRP".to_owned(),
+            "Show.S01E02.720p.HDTV-GRP".to_owned(),
+        ];
+        let issues = run_checks(&input);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].source, WAITING_FOR_REMOVAL_SOURCE);
+        assert_eq!(issues[0].kind, IssueKind::Warning);
+        assert_eq!(
+            issues[0].message,
+            "Downloads not imported as no file was an upgrade have waited for removal for more than 7 days: Show.S01E01.720p.HDTV-GRP, Show.S01E02.720p.HDTV-GRP. Import or remove them on Activity > Queue"
         );
     }
 

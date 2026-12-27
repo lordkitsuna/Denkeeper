@@ -251,8 +251,12 @@ file updates its line here. Decision numbers (`D186`) point into
     own category, Library Import leftovers checked again and recycled,
     D204; a deleted
     item's downloads removed by `RemoveDeletedDownloads`, D188), `stalled.rs`
-    (stalled downloads failed after each poll; D187), `path_mappings.rs`
-    (the stored remote path mappings for the clients; D41).
+    (stalled downloads failed after each poll; D187), `awaiting_removal.rs`
+    (downloads nothing of which was imported as no file was an upgrade:
+    waiting for removal, their later removal after each poll, and the
+    queue's import anyway, remove now and remove later),
+    `path_mappings.rs` (the stored remote path mappings for the clients;
+    D41).
   - `src/notifications/`: `notice_builder.rs` (a `Notice` from the
     library, queued with upstream's rules; movies' too, to the movies'
     connections, D167; artists' to the music's, D177), `delivery.rs` (the outbox
@@ -974,7 +978,9 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/commands/scheduled_task.rs`: scheduled task rows and claiming due ones.
   - `src/downloads/`: download client rows (one copy per library, linked;
     D130), stalled downloads and their setting (`stalled.rs`, D187), a deleted
-    item's downloads (`deleted_downloads.rs`, D188), and tracked downloads (one poll per
+    item's downloads (`deleted_downloads.rs`, D188), downloads waiting for
+    removal, their later removal and its setting (`awaiting_removal.rs`),
+    and tracked downloads (one poll per
     transaction, the queue read, state changes, grabs), remote path
     mappings (D41); by file: `tracked_download.rs`, `tracked_state.rs`
     (`TrackedState`, the stored and API state), `download_file.rs` (a

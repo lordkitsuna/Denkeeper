@@ -795,6 +795,29 @@ $$;
 
 
 --
+-- Name: tracked_download_awaiting(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tracked_download_awaiting() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.state = 'awaitingRemoval' THEN
+        IF TG_OP = 'INSERT' OR OLD.state IS DISTINCT FROM 'awaitingRemoval'
+           OR NEW.awaiting_since IS NULL THEN
+            NEW.awaiting_since := now();
+        END IF;
+    ELSE
+        NEW.awaiting_since := NULL;
+        NEW.remove_when := NULL;
+        NEW.remove_after := NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: tracked_download_progress(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1395,6 +1418,7 @@ CREATE TABLE public.download_client_config (
     auto_redownload_failed_from_interactive_search boolean DEFAULT true CONSTRAINT download_client_config_auto_redownload_failed_from_int_not_null NOT NULL,
     stalled_download_minutes integer DEFAULT 0 NOT NULL,
     remove_deleted_downloads boolean DEFAULT true NOT NULL,
+    remove_awaiting_on_seed_goal boolean DEFAULT false NOT NULL,
     CONSTRAINT download_client_config_id_check CHECK ((id = 1)),
     CONSTRAINT download_client_config_stalled_download_minutes_check CHECK (((stalled_download_minutes >= 0) AND (stalled_download_minutes <= 10080)))
 );
@@ -4369,12 +4393,17 @@ CREATE TABLE public.tracked_downloads (
     progress_at timestamp with time zone DEFAULT now() NOT NULL,
     client_on_hold boolean DEFAULT false NOT NULL,
     client_marked_imported boolean DEFAULT false NOT NULL,
+    awaiting_since timestamp with time zone,
+    remove_when text,
+    remove_after timestamp with time zone,
+    CONSTRAINT tracked_downloads_awaiting_since CHECK (((state = 'awaitingRemoval'::text) = (awaiting_since IS NOT NULL))),
     CONSTRAINT tracked_downloads_client_status_check CHECK ((client_status = ANY (ARRAY['queued'::text, 'paused'::text, 'downloading'::text, 'completed'::text, 'failed'::text, 'warning'::text]))),
     CONSTRAINT tracked_downloads_download_id_check CHECK ((download_id <> ''::text)),
     CONSTRAINT tracked_downloads_one_library CHECK ((num_nonnulls(series_id, movie_id, artist_id) <= 1)),
     CONSTRAINT tracked_downloads_protocol_check CHECK ((protocol = ANY (ARRAY['usenet'::text, 'torrent'::text]))),
     CONSTRAINT tracked_downloads_remaining_ms_check CHECK ((remaining_ms >= 0)),
-    CONSTRAINT tracked_downloads_state_check CHECK ((state = ANY (ARRAY['downloading'::text, 'importBlocked'::text, 'importPending'::text, 'importing'::text, 'imported'::text, 'importFailed'::text, 'failedPending'::text, 'failed'::text, 'ignored'::text]))),
+    CONSTRAINT tracked_downloads_remove_later CHECK ((((remove_when IS NULL) AND (remove_after IS NULL)) OR ((state = 'awaitingRemoval'::text) AND (((remove_when = 'seedGoal'::text) AND (remove_after IS NULL)) OR ((remove_when = 'date'::text) AND (remove_after IS NOT NULL)))))),
+    CONSTRAINT tracked_downloads_state_check CHECK ((state = ANY (ARRAY['downloading'::text, 'importBlocked'::text, 'importPending'::text, 'importing'::text, 'imported'::text, 'importFailed'::text, 'failedPending'::text, 'failed'::text, 'ignored'::text, 'awaitingRemoval'::text]))),
     CONSTRAINT tracked_downloads_status_check CHECK ((status = ANY (ARRAY['ok'::text, 'warning'::text, 'error'::text]))),
     CONSTRAINT tracked_downloads_status_messages_check CHECK ((jsonb_typeof(status_messages) = 'array'::text))
 );
@@ -7334,6 +7363,13 @@ CREATE TRIGGER season_statistics_episodes_update_old AFTER UPDATE ON public.epis
 --
 
 CREATE TRIGGER season_statistics_files_update AFTER UPDATE ON public.episode_files REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.season_statistics_by_files();
+
+
+--
+-- Name: tracked_downloads tracked_download_awaiting; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tracked_download_awaiting BEFORE INSERT OR UPDATE OF state, awaiting_since, remove_when, remove_after ON public.tracked_downloads FOR EACH ROW EXECUTE FUNCTION public.tracked_download_awaiting();
 
 
 --

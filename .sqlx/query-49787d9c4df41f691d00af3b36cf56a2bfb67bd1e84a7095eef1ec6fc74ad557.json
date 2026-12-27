@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE download_client_config SET remove_awaiting_on_seed_goal = $1 WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "49787d9c4df41f691d00af3b36cf56a2bfb67bd1e84a7095eef1ec6fc74ad557"
+}

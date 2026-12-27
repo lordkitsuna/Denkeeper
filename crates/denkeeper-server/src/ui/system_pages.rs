@@ -62,6 +62,9 @@ struct HealthRow {
     source: String,
     message: String,
     wiki: String,
+    /// Where the issue is settled in Denkeeper, when it is (the queue for
+    /// downloads waiting for removal); else the wiki link shows.
+    settle: Option<String>,
 }
 
 struct DismissedRow {
@@ -102,17 +105,22 @@ pub async fn status(State(ui): State<UiState>, Extension(viewer): Extension<View
             Ok(checks) => checks,
             Err(error) => return page_frame::server_error(&error),
         };
-        health.extend(checks.iter().map(|check| HealthRow {
-            kind: if check["type"] == "error" {
-                "danger"
-            } else {
-                "warning"
-            },
-            library,
-            library_label: label,
-            source: text(&check["source"]),
-            message: text(&check["message"]),
-            wiki: text(&check["wikiUrl"]),
+        health.extend(checks.iter().map(|check| {
+            HealthRow {
+                kind: if check["type"] == "error" {
+                    "danger"
+                } else {
+                    "warning"
+                },
+                library,
+                library_label: label,
+                settle: (check["source"]
+                    == crate::health::health_checks::WAITING_FOR_REMOVAL_SOURCE)
+                    .then(|| format!("{}/activity/queue#waiting", ui.url_base)),
+                source: text(&check["source"]),
+                message: text(&check["message"]),
+                wiki: text(&check["wikiUrl"]),
+            }
         }));
     }
     let dismissed = match denkeeper_db::health_dismissals::health_dismissals(&ui.pool).await {

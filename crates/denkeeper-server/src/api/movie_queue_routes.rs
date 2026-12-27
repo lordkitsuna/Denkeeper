@@ -101,7 +101,7 @@ impl Entry {
 
 /// The queue, downloads first, and the movies they name.
 async fn entries(api: &ApiState) -> Result<(Vec<Entry>, RecordedMovies), ApiError> {
-    let downloads = downloads::movie_queue_downloads(&api.pool).await?;
+    let downloads = downloads::movie_queue_listing(&api.pool).await?;
     let pending = movies::movie_pending_releases(&api.pool).await?;
     let mut ids: Vec<i32> = downloads.iter().filter_map(|row| row.movie_id).collect();
     ids.extend(pending.iter().map(|release| release.movie_id));
@@ -328,7 +328,7 @@ fn resources(
             added: entry.added,
             status: entry.status.clone(),
             tracked_download_status: entry.tracked_status.clone(),
-            tracked_download_state: entry.tracked_state.as_str().to_owned(),
+            tracked_download_state: entry.tracked_state.api_str().to_owned(),
             status_messages: entry.messages.as_ref().map(|messages| {
                 messages
                     .iter()
@@ -590,7 +590,7 @@ async fn find(api: &ApiState, entries: &[Entry], id: i32) -> Result<Found, ApiEr
             .map(Found::Pending)
             .ok_or(ApiError::NotFound);
     }
-    downloads::movie_queue_downloads(&api.pool)
+    downloads::movie_queue_listing(&api.pool)
         .await?
         .into_iter()
         .find(|row| row.id == id)

@@ -364,8 +364,16 @@ pub(crate) async fn remove_imported(
 /// SABnzbd job): removing it would delete its data half downloaded. A
 /// stored status no [`DownloadItemStatus`] spells counts as finished.
 fn finished_in_client(view: &ClientView) -> bool {
-    let status = view.client_status.parse::<DownloadItemStatus>();
-    view.remaining_size <= 0
+    finished(view.remaining_size, &view.client_status)
+}
+
+/// [`finished_in_client`] over a download's bytes left and its stored
+/// client status: also what a download waiting for removal needs before
+/// it goes.
+#[must_use]
+pub(crate) fn finished(remaining_size: i64, client_status: &str) -> bool {
+    let status = client_status.parse::<DownloadItemStatus>();
+    remaining_size <= 0
         && !matches!(
             status,
             Ok(DownloadItemStatus::Downloading

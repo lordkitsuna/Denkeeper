@@ -33,6 +33,40 @@ pub enum Outcome {
     Rejected(Vec<String>),
 }
 
+/// Whether a file must be an upgrade of the library's file to be
+/// imported: always, but for a download waiting for removal that the
+/// user imports anyway, for shows and movies alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpgradeCheck {
+    Required,
+    /// The not-an-upgrade checks (quality, revision, custom format score)
+    /// are passed over; every other check still applies, and the file
+    /// replaces the library's as an upgrade would.
+    Overridden,
+}
+
+/// The messages a not-an-upgrade skip gives, shows' and movies' alike
+/// (upstream's `UpgradeSpecification` reasons): a skip whose reasons are
+/// all these is lifted by [`UpgradeCheck::Overridden`].
+const NOT_AN_UPGRADE: [&str; 3] = [
+    "Not an upgrade for existing ",
+    "Not a quality revision upgrade",
+    "Not a Custom Format upgrade",
+];
+
+/// Whether `reasons`, a skipped file's, are all "not an upgrade" ones
+/// (not a sample, an extra or a file already imported): what makes a
+/// download that imported nothing wait for removal.
+#[must_use]
+pub fn not_an_upgrade(reasons: &[String]) -> bool {
+    !reasons.is_empty()
+        && reasons.iter().all(|reason| {
+            NOT_AN_UPGRADE
+                .iter()
+                .any(|prefix| reason.starts_with(prefix))
+        })
+}
+
 /// What is known of the file after judging it.
 #[derive(Debug, Clone)]
 pub struct FileDecision {
@@ -123,6 +157,17 @@ fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> F
 /// Judges one file. `file.path` is where it is now.
 #[must_use]
 pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision {
+    decide_file_with(context, file, UpgradeCheck::Required)
+}
+
+/// [`decide_file`] with `upgrades` saying whether the file must be an
+/// upgrade of the library's (a download imported anyway: it needn't).
+#[must_use]
+pub fn decide_file_with(
+    context: &ImportContext<'_>,
+    file: FoundFile,
+    upgrades: UpgradeCheck,
+) -> FileDecision {
     let judge = context.judge;
     if unpacking(&file.path, context.working_folders) {
         return reject(file, None, "File is still being unpacked");
@@ -207,6 +252,7 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
             format_score,
             special,
             chosen: false,
+            upgrades,
         },
     );
     FileDecision {
@@ -273,6 +319,7 @@ pub fn decide_chosen(
             format_score,
             special,
             chosen: true,
+            upgrades: UpgradeCheck::Required,
         },
     );
     FileDecision {
@@ -398,6 +445,7 @@ struct Candidate<'a> {
     /// The user picked the episodes: no multi-season check (upstream's
     /// `ReprocessItem` drops the `MultiSeason` rejections).
     chosen: bool,
+    upgrades: UpgradeCheck,
 }
 
 /// The specifications in upstream's order; the first failure decides.
@@ -410,6 +458,7 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
         format_score,
         special,
         chosen,
+        upgrades,
     } = *candidate;
     let judge = context.judge;
     let rejected = |reason: String| Outcome::Rejected(vec![reason]);
@@ -481,7 +530,13 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
     if let Some(reason) = unverified_scene_numbering(&episodes) {
         return rejected(reason);
     }
-    for stored in &existing {
+    // Imported anyway: the file replaces the library's whatever its
+    // quality and score.
+    let compared: &[&StoredFile] = match upgrades {
+        UpgradeCheck::Required => &existing,
+        UpgradeCheck::Overridden => &[],
+    };
+    for stored in compared {
         let Some(current) = judge.file_quality(stored.id) else {
             continue;
         };
@@ -1186,6 +1241,37 @@ mod tests {
             !unpacking(&path("/downloads/_UNPACK_x/show.mkv"), &[String::new()]),
             "an empty working-folder name matches nothing"
         );
+    }
+
+    #[test]
+    fn only_not_an_upgrade_skips_make_a_download_wait() {
+        let reasons = |list: &[&str]| {
+            list.iter()
+                .map(|text| (*text).to_owned())
+                .collect::<Vec<_>>()
+        };
+        for skip in [
+            "Not an upgrade for existing episode file(s). Existing quality: HDTV-720p. New Quality SDTV.",
+            "Not an upgrade for existing movie file. Existing quality: Bluray-1080p. New Quality HDTV-1080p.",
+            "Not a quality revision upgrade for existing episode file(s)",
+            "Not a quality revision upgrade for existing movie file(s)",
+            "Not a Custom Format upgrade for existing episode file(s). New: (0) do not improve on Existing: (10)",
+        ] {
+            assert!(not_an_upgrade(&reasons(&[skip])), "{skip}");
+        }
+        let others: [&[&str]; 5] = [
+            &["Sample"],
+            &["Movie file already imported at 2026-12-01 10:00:00"],
+            &["Episode already imported from another file of this download"],
+            &[
+                "Sample",
+                "Not a quality revision upgrade for existing movie file(s)",
+            ],
+            &[],
+        ];
+        for other in others {
+            assert!(!not_an_upgrade(&reasons(other)), "{other:?}");
+        }
     }
 
     #[test]

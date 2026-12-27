@@ -24,14 +24,14 @@ use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
 use crate::folders::Folders;
-use crate::import::import_decision::Outcome;
+use crate::import::import_decision::{Outcome, UpgradeCheck, not_an_upgrade};
 use crate::import::import_download::{
     block, cleaned_folder_name, display_name, download_mode, handle_rejected_files_of,
 };
 use crate::import::media_files::{FoundFile, list_downloaded_video_files};
 use crate::import::movie_extras;
 use crate::import::movie_import_decision::{
-    MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
+    MovieFileDecision, MovieImportContext, decide_movie_file_with, is_movie_sample,
 };
 use crate::import::script_import::{self, ScriptDecision, ScriptOutput};
 use crate::import::transfer::{self, Staged};
@@ -165,6 +165,24 @@ pub async fn import_movie_download(
     folders: &Folders,
     tracked: &TrackedDownload,
 ) -> Result<bool, sqlx::Error> {
+    import_movie_download_with(pool, folders, tracked, UpgradeCheck::Required).await
+}
+
+/// [`import_movie_download`], `upgrades` saying whether a file must be an
+/// upgrade of the movie's (or its version's, D186). Overridden (a
+/// download waiting for removal imported anyway), the files skipped as no
+/// upgrade are judged again without that check. A download nothing of
+/// which was imported, its files skipped as no upgrade, waits for removal
+/// ([`crate::downloads::awaiting_removal`]).
+///
+/// # Errors
+/// A database error.
+pub(crate) async fn import_movie_download_with(
+    pool: &PgPool,
+    folders: &Folders,
+    tracked: &TrackedDownload,
+    upgrades: UpgradeCheck,
+) -> Result<bool, sqlx::Error> {
     let unparsed = || {
         message(
             tracked,
@@ -236,6 +254,7 @@ pub async fn import_movie_download(
 
     let known = downloads::download_files(pool, tracked.id).await?;
     // Files already settled from this download stay settled (D8).
+    // Imported anyway, the ones skipped as no upgrade are judged again.
     let pending: Vec<FoundFile> = found
         .iter()
         .filter(|file| {
@@ -243,6 +262,9 @@ pub async fn import_movie_download(
                 row.relative_path == file.relative_path
                     && row.size == file.size
                     && row.state != "rejected"
+                    && !(upgrades == UpgradeCheck::Overridden
+                        && row.state == "skipped"
+                        && not_an_upgrade(&row.reasons))
             })
         })
         .cloned()
@@ -269,7 +291,13 @@ pub async fn import_movie_download(
         copy_using_hardlinks: media.copy_using_hardlinks,
         folders,
     };
-    let decisions = decide_files(pool, tracked, &found, pending, is_folder, grab, &place).await?;
+    let read = DownloadRead {
+        found: &found,
+        is_folder,
+        grab,
+        upgrades,
+    };
+    let decisions = decide_files(pool, tracked, read, pending, &place).await?;
     let mut planned = false;
     for decision in decisions {
         let (state, file_id, reasons) = match decision.outcome.clone() {
@@ -327,6 +355,13 @@ pub async fn import_movie_download(
             }),
         }
     }
+    if !imported_one
+        && messages.is_empty()
+        && let Some(waiting) = crate::downloads::awaiting_removal::waiting_messages(&rows, &found)
+    {
+        crate::downloads::awaiting_removal::wait_for_removal(pool, tracked, &waiting).await?;
+        return Ok(false);
+    }
     if imported_one || messages.is_empty() {
         downloads::set_import_outcome(pool, tracked.id, TrackedState::Imported, "ok", &[]).await?;
         tracing::info!(title = %tracked.view.title, "movie download imported");
@@ -343,17 +378,33 @@ pub async fn import_movie_download(
     block(pool, tracked, messages).await
 }
 
+/// What [`decide_files`] reads of the download.
+struct DownloadRead<'a> {
+    /// Every video file the download holds.
+    found: &'a [FoundFile],
+    /// The download is a folder, not a single file.
+    is_folder: bool,
+    /// Its grab in the history, if any.
+    grab: Option<movies::MovieHistoryRow>,
+    /// Whether a file must be an upgrade of the movie's.
+    upgrades: UpgradeCheck,
+}
+
 /// Judges the pending files, in Radarr's import order: biggest first,
 /// then the better quality.
 async fn decide_files(
     pool: &PgPool,
     tracked: &TrackedDownload,
-    found: &[FoundFile],
+    read: DownloadRead<'_>,
     pending: Vec<FoundFile>,
-    is_folder: bool,
-    grab: Option<movies::MovieHistoryRow>,
     naming: &Placement<'_>,
 ) -> Result<Vec<MovieFileDecision>, sqlx::Error> {
+    let DownloadRead {
+        found,
+        is_folder,
+        grab,
+        upgrades,
+    } = read;
     let loaded = naming.loaded;
     let download: Option<ParsedMovieInfo> = parse_movie_title(
         tracked
@@ -407,7 +458,7 @@ async fn decide_files(
     };
     let mut decisions: Vec<MovieFileDecision> = pending
         .into_iter()
-        .map(|file| decide_movie_file(&context, file))
+        .map(|file| decide_movie_file_with(&context, file, upgrades))
         .collect();
     let profile = &loaded.judge.profile;
     decisions.sort_by(|a, b| {

@@ -22,7 +22,9 @@ use denkeeper_parser::title_parser::parse_title;
 use serde_json::{Map, Value, json};
 
 use crate::folders::Folders;
-use crate::import::import_decision::{FileDecision, ImportContext, Outcome, decide_file};
+use crate::import::import_decision::{
+    FileDecision, ImportContext, Outcome, UpgradeCheck, decide_file_with, not_an_upgrade,
+};
 use crate::import::media_files::{FoundFile, list_downloaded_video_files, list_other_files};
 use crate::import::scene_name;
 use crate::import::script_import::{self, ScriptDecision, ScriptOutput};
@@ -214,6 +216,24 @@ pub async fn import_download(
     folders: &Folders,
     tracked: &TrackedDownload,
 ) -> Result<bool, sqlx::Error> {
+    import_download_with(pool, folders, tracked, UpgradeCheck::Required).await
+}
+
+/// [`import_download`], `upgrades` saying whether a file must be an
+/// upgrade of the library's. Overridden (a download waiting for removal
+/// imported anyway), the files skipped as no upgrade are judged again
+/// without that check. A download nothing of which was imported, its
+/// files skipped as no upgrade, waits for removal
+/// ([`crate::downloads::awaiting_removal`]).
+///
+/// # Errors
+/// A database error.
+pub(crate) async fn import_download_with(
+    pool: &PgPool,
+    folders: &Folders,
+    tracked: &TrackedDownload,
+    upgrades: UpgradeCheck,
+) -> Result<bool, sqlx::Error> {
     let Some(series_id) = tracked.series_id else {
         return Ok(false);
     };
@@ -316,13 +336,17 @@ pub async fn import_download(
     let single_file = found.len() == 1;
 
     // Files already settled from this download stay settled (D8): never
-    // rejected again as "already imported".
+    // rejected again as "already imported". Imported anyway, the ones
+    // skipped as no upgrade are judged again.
     let mut pending = Vec::new();
     for file in found.iter().cloned() {
         let settled = known.iter().any(|row| {
             row.relative_path == file.relative_path
                 && row.size == file.size
                 && row.state != "rejected"
+                && !(upgrades == UpgradeCheck::Overridden
+                    && row.state == "skipped"
+                    && not_an_upgrade(&row.reasons))
         });
         if !settled {
             pending.push(file);
@@ -358,7 +382,7 @@ pub async fn import_download(
         };
         pending
             .into_iter()
-            .map(|file| decide_file(&context, file))
+            .map(|file| decide_file_with(&context, file, upgrades))
             .collect()
     };
     // Upstream's order: files holding more episodes first, then bigger ones.
@@ -463,6 +487,12 @@ pub async fn import_download(
                 messages: vec!["Not processed".to_owned()],
             }),
         }
+    }
+    if messages.is_empty()
+        && let Some(waiting) = crate::downloads::awaiting_removal::waiting_messages(&rows, &found)
+    {
+        crate::downloads::awaiting_removal::wait_for_removal(pool, tracked, &waiting).await?;
+        return Ok(false);
     }
     if messages.is_empty() {
         let imported_ids: HashSet<i32> = rows

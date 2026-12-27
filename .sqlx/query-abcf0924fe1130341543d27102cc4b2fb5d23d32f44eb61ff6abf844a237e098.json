@@ -1,0 +1,204 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT d.id, d.download_client_id, c.name AS client_name, c.library,\n               d.download_id, d.title, d.series_id, d.movie_id,\n               coalesce(s.title, m.title) AS \"item_title?\",\n               d.awaiting_since AS \"since!\", d.remove_when, d.remove_after,\n               d.status_messages, d.can_be_removed, d.remaining_size, d.client_status\n        FROM tracked_downloads d\n        JOIN download_clients c ON c.id = d.download_client_id\n        LEFT JOIN series s ON s.id = d.series_id\n        LEFT JOIN movies m ON m.id = d.movie_id\n        WHERE d.gone_at IS NULL AND d.state = 'awaitingRemoval'\n          AND ($1::integer IS NULL OR d.id = $1)\n          AND ($2::integer IS NULL OR d.download_client_id = $2)\n        ORDER BY d.awaiting_since, d.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "download_client_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "client_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "download_clients",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "library",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "download_clients",
+            "name": "library"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "series_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "item_title?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "since!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "awaiting_since"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "remove_when",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "remove_when"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "remove_after",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "remove_after"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "status_messages",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "status_messages"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "can_be_removed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "can_be_removed"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "remaining_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "remaining_size"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "client_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "client_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "abcf0924fe1130341543d27102cc4b2fb5d23d32f44eb61ff6abf844a237e098"
+}

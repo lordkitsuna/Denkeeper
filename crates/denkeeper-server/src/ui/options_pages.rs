@@ -235,6 +235,15 @@ const DOWNLOAD_CLIENT_OPTIONS: Section = Section {
                 Kind::Toggle,
             )],
         },
+        Group {
+            title: "Downloads Waiting for Removal",
+            settings: &[setting(
+                REMOVE_AWAITING_ON_SEED_GOAL,
+                "Downloads not imported as upgrades: remove after the client's seed goal",
+                "A show or movie download none of whose files was an upgrade isn't imported and waits on Activity > Queue, never removed on its own. Turn on to have each new one removed, with its data, once its client's seed goal is met. You can still import it anyway or remove it yourself.",
+                Kind::Toggle,
+            )],
+        },
     ],
     also: &[],
 };
@@ -243,6 +252,9 @@ const DOWNLOAD_CLIENT_OPTIONS: Section = Section {
 /// D188): not in Sonarr's resource, so read and saved beside it.
 const STALLED_MINUTES: &str = "stalledDownloadMinutes";
 const REMOVE_DELETED: &str = "removeDeletedDownloads";
+/// Denkeeper's own too: a download that starts waiting for removal goes
+/// once its client's seed goal is met.
+const REMOVE_AWAITING_ON_SEED_GOAL: &str = "removeAwaitingOnSeedGoal";
 
 /// Denkeeper's own media management option (D191), stored beside
 /// upstream's in their JSON.
@@ -253,7 +265,8 @@ fn holds_hardlinks_only(part: &Part) -> bool {
     part.api == MEDIA_MANAGEMENT_OPTIONS.api
 }
 
-/// Whether `part` holds [`STALLED_MINUTES`] and [`REMOVE_DELETED`].
+/// Whether `part` holds [`STALLED_MINUTES`], [`REMOVE_DELETED`] and
+/// [`REMOVE_AWAITING_ON_SEED_GOAL`].
 fn holds_stalled(part: &Part) -> bool {
     part.api == DOWNLOAD_CLIENT_OPTIONS.api
 }
@@ -807,6 +820,10 @@ async fn show(ui: &UiState, viewer: &Viewer, section: &Section, query: &OptionsQ
                 Ok(remove) => saved[REMOVE_DELETED] = json!(remove),
                 Err(error) => return page_frame::server_error(&error),
             }
+            match denkeeper_db::downloads::remove_awaiting_on_seed_goal(&ui.pool).await {
+                Ok(remove) => saved[REMOVE_AWAITING_ON_SEED_GOAL] = json!(remove),
+                Err(error) => return page_frame::server_error(&error),
+            }
         }
         if holds_hardlinks_only(&part) {
             match crate::media_settings::hardlinks_only(&ui.pool).await {
@@ -919,6 +936,13 @@ async fn save_part(
     } else {
         None
     };
+    let remove_awaiting = if holds_stalled(part) {
+        sent.as_object_mut()
+            .and_then(|object| object.remove(REMOVE_AWAITING_ON_SEED_GOAL))
+            .and_then(|value| value.as_bool())
+    } else {
+        None
+    };
     let stalled = if holds_stalled(part) {
         let value = sent
             .as_object_mut()
@@ -962,6 +986,13 @@ async fn save_part(
             if let Some(remove) = remove_deleted
                 && let Err(error) =
                     denkeeper_db::downloads::save_remove_deleted_downloads(&ui.pool, remove).await
+            {
+                return Some(page_frame::server_error(&error));
+            }
+            if let Some(remove) = remove_awaiting
+                && let Err(error) =
+                    denkeeper_db::downloads::save_remove_awaiting_on_seed_goal(&ui.pool, remove)
+                        .await
             {
                 return Some(page_frame::server_error(&error));
             }

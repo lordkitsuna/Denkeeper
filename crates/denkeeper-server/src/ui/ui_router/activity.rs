@@ -41,6 +41,18 @@ fn activity() -> Router<UiState> {
             "/activity/queue/{id}/grab",
             routing::post(activity_pages::grab_from_queue),
         )
+        .route(
+            "/activity/queue/{id}/importanyway",
+            routing::post(activity_pages::import_anyway),
+        )
+        .route(
+            "/activity/queue/{id}/removenow",
+            routing::post(activity_pages::remove_now),
+        )
+        .route(
+            "/activity/queue/{id}/removelater",
+            routing::post(activity_pages::remove_later),
+        )
         .route("/activity/history", routing::get(activity_pages::history))
         .route(
             "/activity/history/{id}/failed",

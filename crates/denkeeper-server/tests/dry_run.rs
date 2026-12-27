@@ -533,3 +533,87 @@ async fn a_versions_removal_is_planned_and_it_stays(pool: PgPool) {
         .collect();
     assert_eq!(actions, ["Delete file"]);
 }
+
+/// A download waiting for removal whose later removal is due is planned,
+/// not removed: the client keeps it and it still waits.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_later_removal_of_a_waiting_download_is_planned(pool: PgPool) {
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    show_in(&pool, disk.path()).await;
+    let app = app(&pool);
+    let folders = denkeeper_test_support::app::TestFolders::new();
+    let transmission = FakeTransmission::start().await;
+    let client = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(json!({
+            "name": "Transmission",
+            "implementation": "Transmission",
+            "configContract": "TransmissionSettings",
+            "enable": true,
+            "priority": 1,
+            "removeCompletedDownloads": true,
+            "removeFailedDownloads": true,
+            "tags": [],
+            "fields": [
+                {"name": "host", "value": "127.0.0.1"},
+                {"name": "port", "value": transmission.port},
+                {"name": "urlBase", "value": "/transmission/"},
+                {"name": "tvCategory", "value": "tv-sonarr"}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(client.status, StatusCode::CREATED, "{}", client.body);
+    let title = "Possible.Agents.S01E01.720p.HDTV.x264-GRP";
+    let torrent = |left: i64| {
+        json!({
+            "hashString": format!("{:040x}", 9),
+            "name": title,
+            "downloadDir": "/downloads",
+            "totalSize": 1000,
+            "leftUntilDone": left,
+            "isFinished": left == 0,
+            "status": if left == 0 { 6 } else { 4 },
+            "labels": ["tv-sonarr"],
+            "eta": if left == 0 { -1 } else { 600 },
+        })
+    };
+    transmission.with(|state| state.torrents = vec![torrent(500)]);
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &folders)
+        .await
+        .unwrap();
+    // As an import that found no upgrade leaves it, its removal chosen for
+    // a day that has passed.
+    sqlx::query(
+        "UPDATE tracked_downloads SET state = 'awaitingRemoval', remove_when = 'date',
+                remove_after = now() - interval '1 day'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    transmission.with(|state| state.torrents = vec![torrent(0)]);
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &folders)
+        .await
+        .unwrap();
+    assert!(
+        transmission.calls("torrent-remove").is_empty(),
+        "nothing reaches the client"
+    );
+    assert_eq!(
+        planned(&pool).await,
+        [(
+            "Remove download".to_owned(),
+            title.to_owned(),
+            String::new(),
+            String::new()
+        )]
+    );
+    let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "awaitingRemoval", "it still waits");
+}

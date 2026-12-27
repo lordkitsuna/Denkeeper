@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE tracked_downloads\n        SET state = 'awaitingRemoval', status = 'warning', status_messages = $2,\n            remove_when = CASE\n                WHEN state = 'awaitingRemoval' THEN remove_when\n                WHEN (SELECT remove_awaiting_on_seed_goal FROM download_client_config\n                      WHERE id = 1) THEN 'seedGoal'\n            END,\n            remove_after = CASE WHEN state = 'awaitingRemoval' THEN remove_after END\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "58d5c825db559db9d54cb2cc50a4f2890e72d527977cdab96aa076a600286a3a"
+}

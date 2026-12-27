@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT remove_awaiting_on_seed_goal FROM download_client_config WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "remove_awaiting_on_seed_goal",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "download_client_config",
+            "name": "remove_awaiting_on_seed_goal"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9ee4fdfc6b546bb3d97ad372842a7b63b206ed2c9344508fb484fc4a8db66a48"
+}

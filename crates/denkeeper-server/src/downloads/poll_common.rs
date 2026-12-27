@@ -144,7 +144,8 @@ pub(crate) struct PollHooks {
 /// the failed, import the finished (off with completed download handling,
 /// D53, leaving them for a manual import), announce the blocked, mark the
 /// imported in the client, remove those it is done with when the client
-/// removes completed downloads, and record its folders. `connection` is
+/// removes completed downloads, remove the downloads waiting for removal
+/// whose later removal is due, and record its folders. `connection` is
 /// the library's copy of the client, so its own categories are used; the
 /// imports take covers from `folders`.
 pub(crate) async fn after_poll(
@@ -172,6 +173,8 @@ pub(crate) async fn after_poll(
     if definition.remove_completed_downloads {
         monitor::remove_imported(pool, library, client.id, connection).await?;
     }
+    // Chosen for each download, so whatever Remove Completed says.
+    crate::downloads::awaiting_removal::remove_due(pool, library, client.id, connection).await?;
     monitor::record_folders(pool, client.id, connection).await?;
     Ok(())
 }
