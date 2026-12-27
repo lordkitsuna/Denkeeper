@@ -1,7 +1,9 @@
 //! A tracked download's state after a poll: upstream's `TrackDownload`
 //! warnings with `FailedDownloadService.Check` and
-//! `CompletedDownloadService.Check`, before any import (that is step 7d);
-//! Radarr's for movie downloads (D138).
+//! `CompletedDownloadService.Check`, the checks that come before an
+//! import; Radarr's for movie downloads (D138) and Lidarr's for music
+//! (D177); and the state a download whose row was lost comes back in,
+//! from its history.
 
 use chrono::DateTime;
 use chrono::Utc;

@@ -104,11 +104,13 @@ pub fn registry(
             crate::movie_collections::refresh_collections(&pool, tmdb.as_deref(), &command).await
         }
     });
-    // D35: importing a Sonarr database; the report is the message.
+    // `ImportListSync` (D47) without MusicBrainz; the server's start
+    // registers it again with its client, for the music lists (D177).
     register_import_list_sync(&mut registry, pool.clone(), tmdb.clone(), None);
     let rescan_tmdb = tmdb.clone();
     let radarr_tmdb = tmdb.clone();
     let import_pool = pool.clone();
+    // D35: importing a Sonarr database; the report is the message.
     registry.register("ImportSonarr", refresh_flags, move |command| {
         let pool = import_pool.clone();
         let tmdb = tmdb.clone();

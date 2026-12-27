@@ -1,6 +1,6 @@
 //! Upstream's `UpgradableSpecification`: whether a release would upgrade a
-//! file or a queued download under a profile. Custom format scores are
-//! parameters so formats can slot in later; callers pass 0 for now (D24).
+//! file or a queued download under a profile. Each quality comes with its
+//! custom format score under the profile ([`Scored`]).
 
 use std::cmp::Ordering;
 
