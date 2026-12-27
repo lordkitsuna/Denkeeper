@@ -854,19 +854,8 @@ impl Placement<'_> {
             )));
         };
         let relative_path = relative.to_string_lossy().into_owned();
-        // A script that said it placed the file but left none: nothing to
-        // record.
-        let exists = {
-            let script_file = script_file.clone();
-            tokio::task::spawn_blocking(move || script_file.is_file())
-                .await
-                .unwrap_or(false)
-        };
-        if !exists {
-            return Ok(Err(format!(
-                "Script output media file doesn't exist: {}",
-                script_file.display()
-            )));
+        if let Err(error) = script_import::check_placed(&script_file).await {
+            return Ok(Err(error));
         }
         let media = crate::media_settings::media_management(pool).await?;
         let old = scripted.old;

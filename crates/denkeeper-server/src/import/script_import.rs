@@ -211,6 +211,29 @@ pub async fn run_in_background(
         .unwrap_or_else(|error| Err(error.to_string()))
 }
 
+/// A script that said it placed the file (`MoveComplete` or
+/// `RenameRequested`) must have left one at `placed`, the `[MediaFile]`
+/// it named or else the destination: nothing else is recorded. Upstream
+/// records an unnamed destination unchecked. Looked at on the blocking
+/// pool.
+///
+/// # Errors
+/// No file is at `placed`.
+pub async fn check_placed(placed: &Path) -> Result<(), String> {
+    let check = placed.to_path_buf();
+    let exists = tokio::task::spawn_blocking(move || check.is_file())
+        .await
+        .unwrap_or(false);
+    if exists {
+        Ok(())
+    } else {
+        Err(format!(
+            "Script output media file doesn't exist: {}",
+            placed.display()
+        ))
+    }
+}
+
 /// Lidarr's `TryImport`: the exit code is the decision (0 the file is in
 /// place, 2 in place and to be named again, 3 left to Denkeeper); the
 /// output is only logged. Blocking.

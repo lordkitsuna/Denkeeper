@@ -15614,7 +15614,8 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\ncase \"$1\" in *S02E01*) echo refused; exit 3;; esac\n\
+            "#!/bin/sh\ncase \"$1\" in *S02E01*) echo refused; exit 3;; \
+             *S02E02*) exit 0;; esac\n\
              env | grep ^Sonarr_ | sort > '{seen}'\n\
              placed=\"$(dirname \"$2\")/scripted.mkv\"\n\
              mkdir -p \"$(dirname \"$2\")\" && cp \"$1\" \"$placed\"\n\
@@ -15645,17 +15646,19 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
     .unwrap();
     let scripted = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
     let refused = "Possible.Agents.S02E01.720p.HDTV.x264-GRP";
+    let unplaced = "Possible.Agents.S02E02.720p.HDTV.x264-GRP";
     fake.with(|state| {
         state.feed = torznab_feed(&[
             magnet_item("one", scripted, 7),
             magnet_item("two", refused, 8),
+            magnet_item("three", unplaced, 9),
         ]);
     });
     denkeeper_server::search::rss_sync::rss_sync(&pool)
         .await
         .unwrap();
-    assert_eq!(transmission.calls("torrent-add").len(), 2);
-    for name in [scripted, refused] {
+    assert_eq!(transmission.calls("torrent-add").len(), 3);
+    for name in [scripted, refused, unplaced] {
         write_file(
             &folders.downloads.join(name).join(format!("{name}.mkv")),
             2048,
@@ -15665,6 +15668,7 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
         state.torrents = vec![
             finished_torrent(&format!("{:040x}", 7), scripted, &folders.downloads),
             finished_torrent(&format!("{:040x}", 8), refused, &folders.downloads),
+            finished_torrent(&format!("{:040x}", 9), unplaced, &folders.downloads),
         ];
     });
     denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
@@ -15708,6 +15712,26 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
         messages
             .to_string()
             .contains("Script exited with non-zero exit code: 3"),
+        "{messages}"
+    );
+
+    // A script that says it placed the file (MoveComplete by default) but
+    // left none at the destination: nothing is recorded, as for movies.
+    assert!(
+        !episode_has_file(&app, show.series, 2, 2).await,
+        "a script that placed no file records none"
+    );
+    let (state, messages): (String, Value) =
+        sqlx::query_as("SELECT state, status_messages FROM tracked_downloads WHERE title = $1")
+            .bind(unplaced)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(state, "importBlocked", "{messages}");
+    assert!(
+        messages
+            .to_string()
+            .contains("Script output media file doesn't exist: "),
         "{messages}"
     );
 }

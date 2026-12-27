@@ -871,6 +871,9 @@ impl Placement<'_> {
             )));
         };
         let relative_path = relative.to_string_lossy().into_owned();
+        if let Err(error) = script_import::check_placed(&scripted).await {
+            return Ok(Err(error));
+        }
         let media = crate::media_settings::media_management(pool).await?;
         let replaced_ids: Vec<i32> = replaced.iter().map(|file| file.id).collect();
         let old_extras = if replaced_ids.is_empty() {
