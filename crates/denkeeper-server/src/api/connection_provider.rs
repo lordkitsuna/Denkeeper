@@ -284,6 +284,24 @@ impl<const KIND: u8> ProviderKind for ConnectionKind<KIND> {
             .map(|row| to_definition(row.definition)))
     }
 
+    /// A linked copy is enabled when it has events of its own (D131).
+    async fn linked_enabled(pool: &PgPool, id: i32) -> Result<bool, ApiError> {
+        let Some(saved) = connections::connection(pool, Self::LIBRARY, id).await? else {
+            return Ok(false);
+        };
+        for other in [Library::Series, Library::Movies, Library::Music] {
+            if other == Self::LIBRARY {
+                continue;
+            }
+            for row in connections::connections(pool, other).await? {
+                if row.link_id == saved.link_id && !row.definition.events.is_empty() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     async fn insert(
         pool: &PgPool,
         definition: &Definition<ConnectionOptions>,

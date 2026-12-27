@@ -1546,6 +1546,102 @@ async fn indexers_are_each_librarys_copy_linked(pool: PgPool) {
     assert_eq!(none.body, json!([]));
 }
 
+/// A copy saved disabled still brings its shared fields to its linked
+/// copies (D129): while one of those is enabled, the settings are
+/// validated, so a partial `fields` body can't write defaults (no URL, no
+/// API key) into it unchecked. A valid save that turns both off isn't
+/// tested, as a disabled copy's isn't.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_disabled_indexer_copy_is_validated_for_its_enabled_link(pool: PgPool) {
+    let app = app(pool.clone(), None);
+    let movies = send(
+        &app,
+        "POST",
+        "/api/v3/indexer",
+        Some(torznab("Tracker", json!([2000]))),
+    )
+    .await;
+    assert_eq!(movies.status, StatusCode::CREATED, "{}", movies.body);
+    let movie_id = movies.body["id"].as_i64().unwrap();
+    let show = send(
+        &app,
+        "POST",
+        "/api/v5/indexer",
+        Some(torznab("Tracker", json!([5030]))),
+    )
+    .await;
+    assert_eq!(show.status, StatusCode::CREATED, "{}", show.body);
+    let show_id = i32::try_from(show.body["id"].as_i64().unwrap()).unwrap();
+    // The shows' copy is on, the movies' off (as separate adds leave them).
+    sqlx::query("UPDATE indexers SET enable_rss = true WHERE id = $1")
+        .bind(show_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stored = |id: i32| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<String>, Option<String>, bool)>(
+                "SELECT settings->>'baseUrl', settings->>'apiKey', enable_rss
+                 FROM indexers WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    let mut partial = movies.body.clone();
+    partial["fields"] = json!([{"name": "categories", "value": [2000]}]);
+    let refused = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/indexer/{movie_id}"),
+        Some(partial),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(
+        refused.body[0]["propertyName"], "BaseUrl",
+        "{}",
+        refused.body
+    );
+    assert_eq!(
+        stored(show_id).await,
+        (
+            Some("http://127.0.0.1:1/7/".to_owned()),
+            Some("abc123".to_owned()),
+            true
+        ),
+        "the shows' copy keeps its settings"
+    );
+
+    // A whole, valid body saves without a test (the port is closed) and
+    // turns the linked copy off with it, the switches being shared.
+    let mut whole = movies.body.clone();
+    whole["priority"] = json!(30);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/indexer/{movie_id}"),
+        Some(whole),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let show = send(&app, "GET", &format!("/api/v5/indexer/{show_id}"), None).await;
+    assert_eq!(show.body["priority"], 30, "{}", show.body);
+    assert_eq!(
+        stored(show_id).await,
+        (
+            Some("http://127.0.0.1:1/7/".to_owned()),
+            Some("abc123".to_owned()),
+            false
+        ),
+        "the shows' copy is off, its settings kept"
+    );
+}
+
 /// A disabled Transmission (so saving doesn't test it) on a closed port.
 fn transmission(name: &str, category: (&str, &str)) -> Value {
     json!({

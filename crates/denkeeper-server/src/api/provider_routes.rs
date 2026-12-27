@@ -192,6 +192,16 @@ pub(crate) trait ProviderKind: Send + Sync + 'static {
     fn saved(_api: &ApiState, _id: i32) -> impl Future<Output = Result<(), ApiError>> + Send {
         async { Ok(()) }
     }
+
+    /// Whether a copy linked to `id` in another library (D129–D131), which
+    /// a save of `id` brings its shared fields to, is enabled; `false` for
+    /// kinds without links.
+    fn linked_enabled(
+        _pool: &PgPool,
+        _id: i32,
+    ) -> impl Future<Output = Result<bool, ApiError>> + Send {
+        async { Ok(false) }
+    }
 }
 
 /// Which failures stop a save or a test (upstream's `SkipValidation` in
@@ -372,7 +382,8 @@ pub async fn create<K: ProviderKind>(
 }
 
 /// 202 with the provider. A changed, enabled provider is tested unless
-/// `skipTesting`; an unchanged one isn't saved again. v3 and v1 fall back to the
+/// `skipTesting` (a disabled one as its linked copies need:
+/// [`update_check`]); an unchanged one isn't saved again. v3 and v1 fall back to the
 /// body's id when the path's is unknown, as Radarr.
 pub async fn update<K: ProviderKind>(
     State(api): State<ApiState>,
@@ -396,7 +407,8 @@ pub async fn update<K: ProviderKind>(
     let definition =
         definition::<K>(&api, &request, &body, Some((id, &existing)), Method::Put).await?;
     if definition != existing {
-        check::<K>(&api, &definition, &options, Check::WhenEnabled).await?;
+        let when = update_check::<K>(&api.pool, id, &definition, &existing).await?;
+        check::<K>(&api, &definition, &options, when).await?;
         let updated = K::update(&api.pool, id, &definition)
             .await
             .map_err(|error| save_error(error, &definition.name))?;
@@ -688,6 +700,31 @@ enum Check {
     WhenEnabled,
     /// The test route: always.
     Always,
+    /// The settings are validated, not tested: a disabled copy's update
+    /// that brings its shared fields to an enabled linked copy.
+    Settings,
+}
+
+/// What a `PUT` checks. A copy saved disabled still brings its shared
+/// fields to its linked copies (D129–D131): while one of those is enabled,
+/// the settings are validated (a partial `fields` body would otherwise
+/// write defaults, such as no URL or API key, into it unchecked) but not
+/// tested, so a broken provider can still be turned off. A changed
+/// implementation leaves the link, so nothing spreads.
+async fn update_check<K: ProviderKind>(
+    pool: &PgPool,
+    id: i32,
+    definition: &Definition<K::Options>,
+    existing: &Definition<K::Options>,
+) -> Result<Check, ApiError> {
+    let spreads_to_enabled = !K::is_enabled(&definition.options)
+        && definition.implementation == existing.implementation
+        && K::linked_enabled(pool, id).await?;
+    Ok(if spreads_to_enabled {
+        Check::Settings
+    } else {
+        Check::WhenEnabled
+    })
 }
 
 /// Upstream's `Validate` then `Test`, each stopping on what the options
@@ -711,7 +748,8 @@ async fn check<K: ProviderKind>(
             return Err(refuse(failures));
         }
     }
-    if let Some(blocking) = options.testing
+    if when != Check::Settings
+        && let Some(blocking) = options.testing
         && let Some(failures) = blocking.blocked(&K::test(api, definition).await)
     {
         return Err(refuse(failures));

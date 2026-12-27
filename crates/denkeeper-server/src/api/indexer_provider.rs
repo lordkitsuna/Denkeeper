@@ -321,6 +321,28 @@ impl<const KIND: u8> ProviderKind for IndexerKind<KIND> {
             .map(|row| to_definition(row.definition)))
     }
 
+    async fn linked_enabled(pool: &PgPool, id: i32) -> Result<bool, ApiError> {
+        let Some(saved) = indexers::indexer(pool, Self::LIBRARY, id).await? else {
+            return Ok(false);
+        };
+        for other in [Library::Series, Library::Movies, Library::Music] {
+            if other == Self::LIBRARY {
+                continue;
+            }
+            for row in indexers::indexers(pool, other).await? {
+                let copy = &row.definition;
+                if row.link_id == saved.link_id
+                    && (copy.enable_rss
+                        || copy.enable_automatic_search
+                        || copy.enable_interactive_search)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     async fn insert(
         pool: &PgPool,
         definition: &Definition<IndexerOptions>,

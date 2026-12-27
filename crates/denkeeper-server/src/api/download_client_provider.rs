@@ -273,6 +273,26 @@ impl<const KIND: u8> ProviderKind for ClientKind<KIND> {
             .map(|row| to_definition(row.definition)))
     }
 
+    async fn linked_enabled(pool: &PgPool, id: i32) -> Result<bool, ApiError> {
+        let Some(saved) = downloads::download_client(pool, id)
+            .await?
+            .filter(|row| row.library == Self::LIBRARY)
+        else {
+            return Ok(false);
+        };
+        for other in [Library::Series, Library::Movies, Library::Music] {
+            if other == Self::LIBRARY {
+                continue;
+            }
+            for row in downloads::download_clients(pool, other).await? {
+                if row.link_id == saved.link_id && row.definition.enable {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     async fn insert(
         pool: &PgPool,
         definition: &Definition<ClientOptions>,
