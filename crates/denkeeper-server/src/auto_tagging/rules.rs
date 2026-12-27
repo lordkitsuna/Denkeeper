@@ -760,59 +760,92 @@ mod tests {
     fn conditions_match_as_upstreams() {
         let series = drama();
         let matches = |c: StoredCondition| rule(&[c], &[1], false).matches(&series);
-        assert!(matches(condition(
-            "GenreSpecification",
-            json!({"value": ["drama"]})
-        )));
-        assert!(!matches(condition(
-            "GenreSpecification",
-            json!({"value": ["Comedy"]})
-        )));
-        assert!(matches(condition(
-            "NetworkSpecification",
-            json!({"value": ["hbo", "AMC"]})
-        )));
-        assert!(matches(condition(
-            "OriginalCountrySpecification",
-            json!({"value": ["usa"]})
-        )));
-        assert!(matches(condition(
-            "OriginalLanguageSpecification",
-            json!({"value": 1})
-        )));
-        assert!(matches(condition(
-            "QualityProfileSpecification",
-            json!({"value": 4})
-        )));
-        assert!(matches(condition(
-            "RootFolderSpecification",
-            json!({"value": "/tv/"})
-        )));
-        assert!(matches(condition(
-            "SeriesTypeSpecification",
-            json!({"value": 0})
-        )));
-        assert!(matches(condition(
-            "StatusSpecification",
-            json!({"status": 1})
-        )));
-        assert!(!matches(condition(
-            "StatusSpecification",
-            json!({"status": 0})
-        )));
-        assert!(matches(condition("TagSpecification", json!({"value": 7}))));
-        assert!(matches(condition(
-            "YearSpecification",
-            json!({"min": 2000, "max": 2008})
-        )));
-        assert!(!matches(condition(
-            "YearSpecification",
-            json!({"min": 2009, "max": 2020})
-        )));
-        assert!(matches(condition("MonitoredSpecification", json!({}))));
+        assert!(
+            matches(condition("GenreSpecification", json!({"value": ["drama"]}))),
+            "the genre matches with its case ignored"
+        );
+        assert!(
+            !matches(condition(
+                "GenreSpecification",
+                json!({"value": ["Comedy"]})
+            )),
+            "a drama and crime series isn't a comedy"
+        );
+        assert!(
+            matches(condition(
+                "NetworkSpecification",
+                json!({"value": ["hbo", "AMC"]})
+            )),
+            "one of the listed networks is enough, case ignored"
+        );
+        assert!(
+            matches(condition(
+                "OriginalCountrySpecification",
+                json!({"value": ["usa"]})
+            )),
+            "the country matches by its alpha-3 code, case ignored"
+        );
+        assert!(
+            matches(condition(
+                "OriginalLanguageSpecification",
+                json!({"value": 1})
+            )),
+            "the language matches by its id"
+        );
+        assert!(
+            matches(condition(
+                "QualityProfileSpecification",
+                json!({"value": 4})
+            )),
+            "the quality profile matches by its id"
+        );
+        assert!(
+            matches(condition(
+                "RootFolderSpecification",
+                json!({"value": "/tv/"})
+            )),
+            "the root folder matches with a trailing slash"
+        );
+        assert!(
+            matches(condition("SeriesTypeSpecification", json!({"value": 0}))),
+            "the series type matches by its number"
+        );
+        assert!(
+            matches(condition("StatusSpecification", json!({"status": 1}))),
+            "the status matches by its number"
+        );
+        assert!(
+            !matches(condition("StatusSpecification", json!({"status": 0}))),
+            "another status doesn't match"
+        );
+        assert!(
+            matches(condition("TagSpecification", json!({"value": 7}))),
+            "the series carries tag 7"
+        );
+        assert!(
+            matches(condition(
+                "YearSpecification",
+                json!({"min": 2000, "max": 2008})
+            )),
+            "2008 falls in the year range 2000 to 2008, both ends included"
+        );
+        assert!(
+            !matches(condition(
+                "YearSpecification",
+                json!({"min": 2009, "max": 2020})
+            )),
+            "2008 falls outside 2009 to 2020"
+        );
+        assert!(
+            matches(condition("MonitoredSpecification", json!({}))),
+            "a monitored series matches the monitored condition"
+        );
         let mut negated = condition("MonitoredSpecification", json!({}));
         negated.negate = true;
-        assert!(!matches(negated));
+        assert!(
+            !matches(negated),
+            "a negated condition turns the match around"
+        );
     }
 
     #[test]
@@ -822,13 +855,22 @@ mod tests {
         let crime = condition("GenreSpecification", json!({"value": ["Crime"]}));
         let amc = condition("NetworkSpecification", json!({"value": ["AMC"]}));
         // One of a kind is enough...
-        assert!(rule(&[comedy.clone(), crime.clone()], &[1], false).matches(&series));
+        assert!(
+            rule(&[comedy.clone(), crime.clone()], &[1], false).matches(&series),
+            "Crime matches though Comedy doesn't: one condition of a kind is enough"
+        );
         // ...unless a required one fails...
         let mut required = comedy;
         required.required = true;
-        assert!(!rule(&[required, crime.clone()], &[1], false).matches(&series));
+        assert!(
+            !rule(&[required, crime.clone()], &[1], false).matches(&series),
+            "a required condition that fails fails the rule"
+        );
         // ...and every kind must match.
-        assert!(!rule(&[crime, amc], &[1], false).matches(&series));
+        assert!(
+            !rule(&[crime, amc], &[1], false).matches(&series),
+            "the genre matches but the network doesn't: every kind must match"
+        );
     }
 
     #[test]
@@ -867,30 +909,45 @@ mod tests {
             .unwrap()
             .matches(&movie)
         };
-        assert!(matches(condition(
-            "KeywordSpecification",
-            json!({"value": ["LAS VEGAS"]})
-        )));
-        assert!(!matches(condition(
-            "KeywordSpecification",
-            json!({"value": ["vegas"]})
-        )));
-        assert!(matches(condition(
-            "StudioSpecification",
-            json!({"value": ["fictional pictures"]})
-        )));
-        assert!(matches(condition(
-            "RuntimeSpecification",
-            json!({"min": 90, "max": 120})
-        )));
-        assert!(!matches(condition(
-            "RuntimeSpecification",
-            json!({"min": 120, "max": 180})
-        )));
-        assert!(matches(condition(
-            "StatusSpecification",
-            json!({"status": 3})
-        )));
+        assert!(
+            matches(condition(
+                "KeywordSpecification",
+                json!({"value": ["LAS VEGAS"]})
+            )),
+            "the keyword matches whole, case ignored"
+        );
+        assert!(
+            !matches(condition(
+                "KeywordSpecification",
+                json!({"value": ["vegas"]})
+            )),
+            "part of a keyword doesn't match"
+        );
+        assert!(
+            matches(condition(
+                "StudioSpecification",
+                json!({"value": ["fictional pictures"]})
+            )),
+            "the studio matches with its case ignored"
+        );
+        assert!(
+            matches(condition(
+                "RuntimeSpecification",
+                json!({"min": 90, "max": 120})
+            )),
+            "a runtime of 118 falls in 90 to 120"
+        );
+        assert!(
+            !matches(condition(
+                "RuntimeSpecification",
+                json!({"min": 120, "max": 180})
+            )),
+            "a runtime of 118 falls outside 120 to 180"
+        );
+        assert!(
+            matches(condition("StatusSpecification", json!({"status": 3}))),
+            "the movie's status matches by its number"
+        );
 
         let movies = |c: StoredCondition| c.failures(Library::Movies);
         assert_eq!(
@@ -974,7 +1031,10 @@ mod tests {
             failures(condition("Nope", json!({})))[0].0,
             "Implementation"
         );
-        assert!(failures(condition("StatusSpecification", json!({"status": 2}))).is_empty());
+        assert!(
+            failures(condition("StatusSpecification", json!({"status": 2}))).is_empty(),
+            "a known series status passes validation"
+        );
     }
 
     #[test]

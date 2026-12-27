@@ -566,17 +566,38 @@ mod tests {
             )
         };
         assert!(keeps("tmdbRating", "greaterThan", json!([70])), "×10");
-        assert!(!keeps("imdbRating", "greaterThan", json!([7.5])));
-        assert!(keeps("imdbRating", "greaterThanOrEqual", json!([7.5])));
-        assert!(keeps("collection", "contains", json!(["films"])));
-        assert!(keeps("releaseGroups", "contains", json!(["GRP"])));
-        assert!(keeps("sizeOnDisk", "lessThan", json!([6000])));
-        assert!(keeps("qualityCutoffNotMet", "equal", json!([true])));
+        assert!(
+            !keeps("imdbRating", "greaterThan", json!([7.5])),
+            "an IMDb rating of 7.5 isn't greater than 7.5"
+        );
+        assert!(
+            keeps("imdbRating", "greaterThanOrEqual", json!([7.5])),
+            "an IMDb rating of 7.5 passes greaterThanOrEqual 7.5"
+        );
+        assert!(
+            keeps("collection", "contains", json!(["films"])),
+            "the collection matches by part of its title, case ignored"
+        );
+        assert!(
+            keeps("releaseGroups", "contains", json!(["GRP"])),
+            "the movie's release groups come from its statistics"
+        );
+        assert!(
+            keeps("sizeOnDisk", "lessThan", json!([6000])),
+            "the size on disk comes from the movie's statistics"
+        );
+        assert!(
+            keeps("qualityCutoffNotMet", "equal", json!([true])),
+            "the cutoff flag comes from the movie file"
+        );
         assert!(
             !keeps("qualityCutoffNotMet", "equal", json!([false])),
             "compared, unlike Radarr"
         );
-        assert!(keeps("added", "greaterThan", json!("2025-06-01")));
+        assert!(
+            keeps("added", "greaterThan", json!("2025-06-01")),
+            "a movie added in 2026 passes a date filter after 2025-06-01"
+        );
         assert!(!keeps("traktRating", "greaterThan", json!([0])), "none: 0");
         assert!(!keeps("studio", "equal", json!(["X"])), "a key it lacks");
     }
@@ -596,7 +617,10 @@ mod tests {
         let itv = row("network", json!(["ITV"]), None);
         let monitored = row("monitored", json!([true]), None);
         assert!(keeps(&[], &show, now), "no rows: all");
-        assert!(keeps(&[bbc, monitored.clone()], &show, now));
+        assert!(
+            keeps(&[bbc, monitored.clone()], &show, now),
+            "a BBC series that is monitored passes both rows of group 0"
+        );
         assert!(!keeps(&[itv.clone(), monitored.clone()], &show, now), "and");
         let itv_or_bbc = [itv.clone(), row("network", json!(["BBC"]), Some(1))];
         assert!(keeps(&itv_or_bbc, &show, now), "or");
@@ -607,7 +631,10 @@ mod tests {
             row("network", json!(["BBC"]), Some(2)),
             row("monitored", json!([false]), Some(2)),
         ];
-        assert!(!keeps(&neither, &show, now));
+        assert!(
+            !keeps(&neither, &show, now),
+            "a series failing one row in each group passes no group"
+        );
     }
 
     #[test]
@@ -623,7 +650,10 @@ mod tests {
         let groups = Groups::new(&rows);
         assert_eq!(groups.groups.len(), 2, "{groups:?}");
         assert_eq!(groups.groups[1].len(), 2, "{groups:?}");
-        assert!(!groups.keeps(Subject::Series, &show, now));
+        assert!(
+            !groups.keeps(Subject::Series, &show, now),
+            "group 0 (ITV) and group 1 (ITV, monitored) both fail on the BBC series"
+        );
         let rows = [
             json!({"key": "network", "value": ["ITV"]}),
             json!({"key": "network", "value": ["BBC"], "group": 3}),
@@ -677,33 +707,40 @@ mod tests {
 
     #[test]
     fn plain_keys_use_the_type_predicates() {
-        assert!(keeps_one(
-            json!({"key": "monitored", "value": [true], "type": "equal"})
-        ));
-        assert!(!keeps_one(
-            json!({"key": "monitored", "value": [false], "type": "equal"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "status", "value": ["ended", "continuing"]})
-        ));
-        assert!(keeps_one(
-            json!({"key": "title", "value": ["SHOW"], "type": "contains"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "title", "value": ["the"], "type": "startsWith"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "genres", "value": ["Drama"], "type": "contains"})
-        ));
+        assert!(
+            keeps_one(json!({"key": "monitored", "value": [true], "type": "equal"})),
+            "a monitored series passes monitored equal true"
+        );
+        assert!(
+            !keeps_one(json!({"key": "monitored", "value": [false], "type": "equal"})),
+            "a monitored series fails monitored equal false"
+        );
+        assert!(
+            keeps_one(json!({"key": "status", "value": ["ended", "continuing"]})),
+            "a filter without a type matches any of its values"
+        );
+        assert!(
+            keeps_one(json!({"key": "title", "value": ["SHOW"], "type": "contains"})),
+            "contains matches part of the title, case ignored"
+        );
+        assert!(
+            keeps_one(json!({"key": "title", "value": ["the"], "type": "startsWith"})),
+            "startsWith matches the title's start, case ignored"
+        );
+        assert!(
+            keeps_one(json!({"key": "genres", "value": ["Drama"], "type": "contains"})),
+            "contains on a list matches one of its entries"
+        );
         assert!(
             !keeps_one(
                 json!({"key": "genres", "value": ["Drama", "Horror"], "type": "notContains"})
             ),
             "the negations need every value"
         );
-        assert!(keeps_one(
-            json!({"key": "qualityProfileId", "value": [2], "type": "notEqual"})
-        ));
+        assert!(
+            keeps_one(json!({"key": "qualityProfileId", "value": [2], "type": "notEqual"})),
+            "profile 1 passes notEqual 2"
+        );
         assert!(
             !keeps_one(json!({"key": "qualityProfileId", "value": ["1"], "type": "equal"})),
             "=== keeps a string from matching a number"
@@ -712,41 +749,58 @@ mod tests {
             !keeps_one(json!({"key": "nothing", "value": [1]})),
             "unknown keys reject"
         );
-        assert!(keeps_one(
-            json!({"key": "tags", "value": [3], "type": "contains"})
-        ));
+        assert!(
+            keeps_one(json!({"key": "tags", "value": [3], "type": "contains"})),
+            "contains on the tag ids finds tag 3"
+        );
     }
 
     #[test]
     fn the_series_predicates() {
-        assert!(keeps_one(json!({"key": "missing", "value": true})));
-        assert!(keeps_one(
-            json!({"key": "episodeProgress", "value": 50, "type": "greaterThan"})
-        ));
-        assert!(!keeps_one(
-            json!({"key": "episodeProgress", "value": 60, "type": "greaterThan"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "ratings", "value": 75, "type": "equal"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "ratingVotes", "value": 100, "type": "greaterThan"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "averageSizePerEpisode", "value": 1000, "type": "equal"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "releaseGroups", "value": ["GRP"], "type": "contains"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "hasMissingSeason", "value": [true], "type": "equal"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "seasonsMonitoredStatus", "value": ["partial"], "type": "equal"})
-        ));
-        assert!(keeps_one(
-            json!({"key": "episodesMonitoredStatus", "value": ["partial"], "type": "equal"})
-        ));
+        assert!(
+            keeps_one(json!({"key": "missing", "value": true})),
+            "8 of the 18 episodes have no file, so the series is missing some"
+        );
+        assert!(
+            keeps_one(json!({"key": "episodeProgress", "value": 50, "type": "greaterThan"})),
+            "10 of 18 episodes on file is a progress above 50%"
+        );
+        assert!(
+            !keeps_one(json!({"key": "episodeProgress", "value": 60, "type": "greaterThan"})),
+            "10 of 18 episodes on file is a progress below 60%"
+        );
+        assert!(
+            keeps_one(json!({"key": "ratings", "value": 75, "type": "equal"})),
+            "a rating of 7.5 compares as 75"
+        );
+        assert!(
+            keeps_one(json!({"key": "ratingVotes", "value": 100, "type": "greaterThan"})),
+            "120 votes is more than 100"
+        );
+        assert!(
+            keeps_one(json!({"key": "averageSizePerEpisode", "value": 1000, "type": "equal"})),
+            "10000 bytes over 10 files is 1000 per episode"
+        );
+        assert!(
+            keeps_one(json!({"key": "releaseGroups", "value": ["GRP"], "type": "contains"})),
+            "the series' release groups come from its statistics"
+        );
+        assert!(
+            keeps_one(json!({"key": "hasMissingSeason", "value": [true], "type": "equal"})),
+            "season 2 has no files, so a season is missing"
+        );
+        assert!(
+            keeps_one(
+                json!({"key": "seasonsMonitoredStatus", "value": ["partial"], "type": "equal"})
+            ),
+            "one of seasons 1 and 2 monitored is partial; specials don't count"
+        );
+        assert!(
+            keeps_one(
+                json!({"key": "episodesMonitoredStatus", "value": ["partial"], "type": "equal"})
+            ),
+            "10 of 20 episodes monitored is partial"
+        );
     }
 
     #[test]
@@ -754,14 +808,32 @@ mod tests {
         let next = |value: Value, kind: &str| {
             keeps_one(json!({"key": "nextAiring", "value": value, "type": kind}))
         };
-        assert!(next(json!({"time": "days", "value": 7}), "inNext"));
-        assert!(!next(json!({"time": "days", "value": 2}), "inNext"));
-        assert!(next(json!({"time": "days", "value": 2}), "notInNext"));
-        assert!(next(json!("2026-12-01"), "greaterThan"));
-        assert!(next(json!("2027-01-01"), "lessThan"));
-        assert!(keeps_one(
-            json!({"key": "added", "value": {"time": "months", "value": 12}, "type": "inLast"})
-        ));
+        assert!(
+            next(json!({"time": "days", "value": 7}), "inNext"),
+            "the next airing, four days ahead, is within the next 7 days"
+        );
+        assert!(
+            !next(json!({"time": "days", "value": 2}), "inNext"),
+            "the next airing, four days ahead, is not within the next 2 days"
+        );
+        assert!(
+            next(json!({"time": "days", "value": 2}), "notInNext"),
+            "the next airing, four days ahead, passes notInNext 2 days"
+        );
+        assert!(
+            next(json!("2026-12-01"), "greaterThan"),
+            "a day given as a date compares with the next airing"
+        );
+        assert!(
+            next(json!("2027-01-01"), "lessThan"),
+            "the next airing falls before 2027-01-01"
+        );
+        assert!(
+            keeps_one(
+                json!({"key": "added", "value": {"time": "months", "value": 12}, "type": "inLast"})
+            ),
+            "a series added in January is within the last 12 months"
+        );
         assert!(
             !keeps_one(
                 json!({"key": "previousAiring", "value": {"time": "weeks", "value": 1}, "type": "notInLast"})
@@ -776,8 +848,14 @@ mod tests {
             json!({"key": "monitored", "value": [true]}),
             json!({"key": "network", "value": ["ITV"], "type": "contains"}),
         ];
-        assert!(!keeps(&filters, &series(), now()));
-        assert!(keeps(&filters[..1], &series(), now()));
-        assert!(keeps(&[], &series(), now()));
+        assert!(
+            !keeps(&filters, &series(), now()),
+            "the series is monitored but not on ITV, so both filters don't pass"
+        );
+        assert!(
+            keeps(&filters[..1], &series(), now()),
+            "the monitored filter alone passes"
+        );
+        assert!(keeps(&[], &series(), now()), "no filters keep every series");
     }
 }

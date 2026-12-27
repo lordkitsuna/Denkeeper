@@ -1053,27 +1053,51 @@ mod tests {
 
     #[test]
     fn bad_arguments_are_errors() {
-        assert!(args(&["--config"]).is_err());
-        assert!(args(&["--port", "1"]).is_err());
-        assert!(matches!(args(&["--help"]), Ok(Command::Help)));
-        assert!(matches!(args(&["-V"]), Ok(Command::Version)));
-        assert!(matches!(
-            args(&["--print-api-key"]),
-            Ok(Command::Run {
-                mode: Mode::PrintApiKey,
-                ..
-            })
-        ));
-        assert!(matches!(
-            args(&["--reset-password"]),
-            Ok(Command::Run {
-                mode: Mode::ResetPassword,
-                ..
-            })
-        ));
-        assert!(args(&["--import-sonarr"]).is_err());
+        assert!(
+            args(&["--config"]).is_err(),
+            "--config needs a path after it"
+        );
+        assert!(
+            args(&["--port", "1"]).is_err(),
+            "--port is no argument this program takes"
+        );
+        assert!(
+            matches!(args(&["--help"]), Ok(Command::Help)),
+            "--help asks for the help text"
+        );
+        assert!(
+            matches!(args(&["-V"]), Ok(Command::Version)),
+            "-V asks for the version"
+        );
+        assert!(
+            matches!(
+                args(&["--print-api-key"]),
+                Ok(Command::Run {
+                    mode: Mode::PrintApiKey,
+                    ..
+                })
+            ),
+            "--print-api-key is a run that prints the key"
+        );
+        assert!(
+            matches!(
+                args(&["--reset-password"]),
+                Ok(Command::Run {
+                    mode: Mode::ResetPassword,
+                    ..
+                })
+            ),
+            "--reset-password is a run that resets the password"
+        );
+        assert!(
+            args(&["--import-sonarr"]).is_err(),
+            "--import-sonarr needs a database path"
+        );
         assert!(args(&["--dry-run"]).is_err(), "a dry run of nothing");
-        assert!(args(&["--import-sonarr", "/a.db", "--print-api-key"]).is_err());
+        assert!(
+            args(&["--import-sonarr", "/a.db", "--print-api-key"]).is_err(),
+            "an import and printing the key are two runs, not one"
+        );
     }
 
     #[test]
@@ -1089,39 +1113,69 @@ mod tests {
                 ..
             }) => {
                 assert_eq!(database, PathBuf::from("/var/lib/sonarr/sonarr.db"));
-                assert!(dry_run);
+                assert!(
+                    dry_run,
+                    "--dry-run before or after the path makes the import a dry run"
+                );
                 assert_eq!(sqlite, "sqlite3");
             }
             _ => panic!("should parse"),
         }
-        assert!(matches!(
-            args(&["--import-sonarr", "/a.db", "--sqlite", "/opt/sqlite3"]),
-            Ok(Command::Run { mode: Mode::ImportSonarr { dry_run: false, ref sqlite, .. }, .. })
-                if sqlite == "/opt/sqlite3"
-        ));
+        assert!(
+            matches!(
+                args(&["--import-sonarr", "/a.db", "--sqlite", "/opt/sqlite3"]),
+                Ok(Command::Run { mode: Mode::ImportSonarr { dry_run: false, ref sqlite, .. }, .. })
+                    if sqlite == "/opt/sqlite3"
+            ),
+            "--sqlite names the sqlite3 program the import runs"
+        );
     }
 
     #[test]
     fn radarr_import_is_its_own_run() {
-        assert!(matches!(
-            args(&["--import-radarr", "/var/lib/radarr/radarr.db", "--dry-run"]),
-            Ok(Command::Run { mode: Mode::ImportRadarr { dry_run: true, ref database, .. }, .. })
-                if database.as_path() == std::path::Path::new("/var/lib/radarr/radarr.db")
-        ));
-        assert!(args(&["--import-radarr"]).is_err());
-        assert!(args(&["--import-radarr", "/a.db", "--import-sonarr", "/b.db"]).is_err());
-        assert!(args(&["--import-radarr", "/a.db", "--reset-password"]).is_err());
+        assert!(
+            matches!(
+                args(&["--import-radarr", "/var/lib/radarr/radarr.db", "--dry-run"]),
+                Ok(Command::Run { mode: Mode::ImportRadarr { dry_run: true, ref database, .. }, .. })
+                    if database.as_path() == std::path::Path::new("/var/lib/radarr/radarr.db")
+            ),
+            "--import-radarr takes its database and --dry-run"
+        );
+        assert!(
+            args(&["--import-radarr"]).is_err(),
+            "--import-radarr needs a database path"
+        );
+        assert!(
+            args(&["--import-radarr", "/a.db", "--import-sonarr", "/b.db"]).is_err(),
+            "a run imports from one program, not two"
+        );
+        assert!(
+            args(&["--import-radarr", "/a.db", "--reset-password"]).is_err(),
+            "an import and a password reset are two runs, not one"
+        );
     }
 
     #[test]
     fn lidarr_import_is_its_own_run() {
-        assert!(matches!(
-            args(&["--import-lidarr", "/var/lib/lidarr/lidarr.db", "--dry-run"]),
-            Ok(Command::Run { mode: Mode::ImportLidarr { dry_run: true, ref database, .. }, .. })
-                if database.as_path() == std::path::Path::new("/var/lib/lidarr/lidarr.db")
-        ));
-        assert!(args(&["--import-lidarr"]).is_err());
-        assert!(args(&["--import-lidarr", "/a.db", "--import-radarr", "/b.db"]).is_err());
-        assert!(args(&["--import-lidarr", "/a.db", "--print-api-key"]).is_err());
+        assert!(
+            matches!(
+                args(&["--import-lidarr", "/var/lib/lidarr/lidarr.db", "--dry-run"]),
+                Ok(Command::Run { mode: Mode::ImportLidarr { dry_run: true, ref database, .. }, .. })
+                    if database.as_path() == std::path::Path::new("/var/lib/lidarr/lidarr.db")
+            ),
+            "--import-lidarr takes its database and --dry-run"
+        );
+        assert!(
+            args(&["--import-lidarr"]).is_err(),
+            "--import-lidarr needs a database path"
+        );
+        assert!(
+            args(&["--import-lidarr", "/a.db", "--import-radarr", "/b.db"]).is_err(),
+            "a run imports from one program, not two"
+        );
+        assert!(
+            args(&["--import-lidarr", "/a.db", "--print-api-key"]).is_err(),
+            "an import and printing the key are two runs, not one"
+        );
     }
 }

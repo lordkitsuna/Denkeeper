@@ -482,16 +482,22 @@ mod tests {
             unix_socket: false,
             named_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
         };
-        assert!(hosts_allowed(&client(&["127.0.0.1:8989"]), &allowed));
-        assert!(hosts_allowed(
-            &client(&["localhost", "denkeeper.lan"]),
-            &allowed
-        ));
+        assert!(
+            hosts_allowed(&client(&["127.0.0.1:8989"]), &allowed),
+            "a host that is allowed, with its port, passes"
+        );
+        assert!(
+            hosts_allowed(&client(&["localhost", "denkeeper.lan"]), &allowed),
+            "every host the request names is allowed"
+        );
         assert!(
             !hosts_allowed(&client(&["rebind.example:8989", "localhost"]), &allowed),
             "a script's X-Forwarded-Host doesn't hide its Host"
         );
-        assert!(!hosts_allowed(&client(&[]), &allowed));
+        assert!(
+            !hosts_allowed(&client(&[]), &allowed),
+            "a request that names no host is refused"
+        );
     }
 
     #[test]
@@ -516,7 +522,10 @@ mod tests {
         ] {
             assert!(!host_allowed(Some(host), &allowed), "{host}");
         }
-        assert!(!host_allowed(None, &allowed));
+        assert!(
+            !host_allowed(None, &allowed),
+            "a request without a Host is refused"
+        );
     }
 
     #[test]
@@ -529,31 +538,34 @@ mod tests {
         assert_eq!(authority("null"), None);
         assert_eq!(host_name("sonarr.example:8443"), "sonarr.example");
         assert_eq!(host_name("[::1]:8989"), "[::1]");
-        assert!(same_authority(
-            "http://sonarr.example:8443/x",
-            "sonarr.example"
-        ));
-        assert!(same_authority(
-            "http://sonarr.example:8989/x",
-            "Sonarr.Example:8989"
-        ));
-        assert!(same_authority(
-            "https://sonarr.example/x",
-            "sonarr.example:443"
-        ));
-        assert!(same_authority("http://[::1]:8989/", "[::1]:8989"));
+        assert!(
+            same_authority("http://sonarr.example:8443/x", "sonarr.example"),
+            "an origin's port is ignored when the host names none"
+        );
+        assert!(
+            same_authority("http://sonarr.example:8989/x", "Sonarr.Example:8989"),
+            "host names compare with their case ignored"
+        );
+        assert!(
+            same_authority("https://sonarr.example/x", "sonarr.example:443"),
+            "https without a port is port 443"
+        );
+        assert!(
+            same_authority("http://[::1]:8989/", "[::1]:8989"),
+            "an IPv6 origin compares with its brackets"
+        );
         assert!(
             !same_authority("http://sonarr.example:8080/x", "sonarr.example:8989"),
             "another port's page"
         );
-        assert!(!same_authority(
-            "http://sonarr.example/x",
-            "sonarr.example:8989"
-        ));
-        assert!(!same_authority(
-            "http://other.example:8989/",
-            "sonarr.example:8989"
-        ));
+        assert!(
+            !same_authority("http://sonarr.example/x", "sonarr.example:8989"),
+            "http without a port is port 80, not 8989"
+        );
+        assert!(
+            !same_authority("http://other.example:8989/", "sonarr.example:8989"),
+            "another host's page is another origin"
+        );
         assert_eq!(percent_encode("/series?a=b c"), "/series%3Fa%3Db%20c");
     }
 
@@ -571,36 +583,39 @@ mod tests {
             navigation_allowed(&headers(&[]), host),
             "a typed address or old browser"
         );
-        assert!(navigation_allowed(
-            &headers(&[("sec-fetch-site", "none")]),
-            host
-        ));
-        assert!(navigation_allowed(
-            &headers(&[
-                ("sec-fetch-site", "same-origin"),
-                ("referer", "http://denkeeper.lan:8989/series/show")
-            ]),
-            host
-        ));
-        assert!(!navigation_allowed(
-            &headers(&[("sec-fetch-site", "cross-site")]),
-            host
-        ));
-        assert!(!navigation_allowed(
-            &headers(&[("sec-fetch-site", "same-site")]),
-            host
-        ));
+        assert!(
+            navigation_allowed(&headers(&[("sec-fetch-site", "none")]), host),
+            "an address typed by the user opens the page"
+        );
+        assert!(
+            navigation_allowed(
+                &headers(&[
+                    ("sec-fetch-site", "same-origin"),
+                    ("referer", "http://denkeeper.lan:8989/series/show")
+                ]),
+                host
+            ),
+            "a link from one of our own pages opens the page"
+        );
+        assert!(
+            !navigation_allowed(&headers(&[("sec-fetch-site", "cross-site")]), host),
+            "a link from another site is refused"
+        );
+        assert!(
+            !navigation_allowed(&headers(&[("sec-fetch-site", "same-site")]), host),
+            "a link from a sibling site is refused"
+        );
         assert!(
             !navigation_allowed(&headers(&[("referer", "http://evil.example/page")]), host),
             "an old browser's Referer from elsewhere"
         );
-        assert!(!navigation_allowed(
-            &headers(&[("origin", "http://evil.example")]),
-            host
-        ));
-        assert!(!navigation_allowed(
-            &headers(&[("referer", "http://denkeeper.lan:8989/")]),
-            None
-        ));
+        assert!(
+            !navigation_allowed(&headers(&[("origin", "http://evil.example")]), host),
+            "an old browser's Origin from elsewhere is refused"
+        );
+        assert!(
+            !navigation_allowed(&headers(&[("referer", "http://denkeeper.lan:8989/")]), None),
+            "a Referer can't be checked without a Host, so it is refused"
+        );
     }
 }
