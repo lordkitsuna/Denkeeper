@@ -131,14 +131,6 @@ pub async fn resume(pool: &PgPool) -> Result<bool, sqlx::Error> {
     Ok(true)
 }
 
-/// [`add_queued_with`] with MusicBrainz and no Cover Art Archive.
-///
-/// # Errors
-/// As [`add_queued_with`].
-pub async fn add_queued(pool: &PgPool, client: &MusicBrainzClient) -> Result<String, sqlx::Error> {
-    add_queued_with(pool, Some(client), None).await
-}
-
 /// Adds every queued album, one claim after another; each claim's groups
 /// end added or failed with why, and one failing doesn't stop the rest.
 /// Without `musicbrainz`, MusicBrainz albums fail and local ones are

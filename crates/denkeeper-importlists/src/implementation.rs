@@ -129,17 +129,6 @@ impl Implementation {
             self.implementation.to_lowercase()
         )
     }
-
-    /// The `listOrder` the API gives: Sonarr's, Radarr's or Lidarr's
-    /// numbering.
-    #[must_use]
-    pub fn list_order(&self) -> i32 {
-        match self.app {
-            App::Sonarr => self.list_type.order(),
-            App::Radarr => self.list_type.movie_order(),
-            App::Lidarr => self.list_type.music_order(),
-        }
-    }
 }
 
 const IMPLEMENTATIONS: &[Implementation] = &[
