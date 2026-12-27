@@ -8573,6 +8573,18 @@ async fn a_held_movie_release_stays_while_its_indexer_fails_and_goes_once_gone(p
         ["delay"],
         "a failed fetch keeps the release held"
     );
+    // Radarr's `DownloadReport` records the failed fetch: the indexer
+    // backs off.
+    let resting: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM indexer_status WHERE disabled_till > now()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(resting, 1, "the indexer backs off after the 503");
+    sqlx::query("DELETE FROM indexer_status")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // The indexer no longer has the NZB (404): the held release goes.
     fake.with(|state| state.download_status = None);

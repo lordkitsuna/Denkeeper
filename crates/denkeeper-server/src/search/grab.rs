@@ -121,7 +121,14 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         )
         .await);
     }
-    let (source, hash, file_name) = release_source(release, &clients, Library::Series).await?;
+    let (source, hash, file_name) = release_source(
+        pool,
+        request.decision.indexer_id,
+        release,
+        &clients,
+        Library::Series,
+    )
+    .await?;
     ensure_hash_not_blocklisted(
         pool,
         release,
@@ -209,12 +216,17 @@ pub(crate) fn connect(
 /// `TorrentClientBase.Download`): the NZB, checked; or the torrent's
 /// magnet or file, by the first client's `PreferTorrentFile` (the torrent
 /// blackhole; D82), with its info hash. Also the file name
-/// (`{CleanFileName(title)}.torrent` or `.nzb`).
+/// (`{CleanFileName(title)}.torrent` or `.nzb`). A fetch from the
+/// release's indexer `indexer_id` is recorded on its status, a failure as
+/// a back-off (`indexer_health::record_fetch`).
 pub(crate) async fn release_source(
+    pool: &PgPool,
+    indexer_id: i32,
     release: &ReleaseInfo,
     clients: &[DownloadClientRow],
     library: Library,
 ) -> Result<(DownloadSource, String, String), GrabError> {
+    let fetched = Fetched { pool, indexer_id };
     let title = crate::naming::clean_file_name(&release.title);
     if release.protocol == denkeeper_indexers::DownloadProtocol::Usenet {
         let file_name = format!("{title}.nzb");
@@ -223,14 +235,14 @@ pub(crate) async fn release_source(
             .as_deref()
             .filter(|url| !url.trim().is_empty())
             .ok_or_else(|| GrabError::Release("the release has no download URL".to_owned()))?;
-        let data = fetch_nzb(url).await.map_err(fetch_failure)?;
+        let data = fetched.record(fetch_nzb(url).await).await?;
         validate_nzb(&file_name, &data).map_err(GrabError::Release)?;
         return Ok((DownloadSource::Nzb(data), String::new(), file_name));
     }
     let prefer_file = clients.first().is_some_and(|client| {
         connect(client, library).is_ok_and(|connection| connection.prefers_torrent_file())
     });
-    let source = fetch_source(release, prefer_file).await?;
+    let source = fetch_source(fetched, release, prefer_file).await?;
     let hash = match &source {
         DownloadSource::Magnet(url) => info_hash_from_magnet(url),
         DownloadSource::TorrentFile(data) => info_hash_from_torrent(data),
@@ -604,6 +616,7 @@ fn seed_goal_of(settings: &NewznabSettings, full_season: bool) -> SeedGoal {
 /// when there is one, else the torrent file (following redirects, which
 /// may end at a magnet); with it the file first, the magnet if that fails.
 async fn fetch_source(
+    fetched: Fetched<'_>,
     release: &ReleaseInfo,
     prefer_file: bool,
 ) -> Result<DownloadSource, GrabError> {
@@ -618,11 +631,11 @@ async fn fetch_source(
     let file_url = download_url.filter(|url| !url.starts_with("magnet:"));
     if prefer_file && let Some(url) = file_url {
         match fetch_torrent(url).await {
-            Ok(source) => return Ok(source),
+            Ok(source) => return fetched.record(Ok(source)).await,
             Err(error) if magnet.is_some() => {
                 tracing::debug!(%error, "torrent file unavailable; using the magnet");
             }
-            Err(error) => return Err(fetch_failure(error)),
+            Err(error) => return fetched.record(Err(error)).await,
         }
     }
     if let Some(magnet) = magnet {
@@ -633,14 +646,37 @@ async fn fetch_source(
             "the release has no download URL".to_owned(),
         ));
     };
-    fetch_torrent(url).await.map_err(fetch_failure)
+    fetched.record(fetch_torrent(url).await).await
+}
+
+/// Where a grab's fetches from the indexer are recorded.
+#[derive(Clone, Copy)]
+struct Fetched<'a> {
+    pool: &'a PgPool,
+    indexer_id: i32,
+}
+
+impl Fetched<'_> {
+    /// Records a fetch's outcome on the indexer's status and gives it as
+    /// the grab's.
+    async fn record<T>(self, outcome: Result<T, FetchError>) -> Result<T, GrabError> {
+        crate::search::indexer_health::record_fetch(
+            self.pool,
+            self.indexer_id,
+            outcome.as_ref().map(|_| ()),
+        )
+        .await;
+        outcome.map_err(fetch_failure)
+    }
 }
 
 /// A failed fetch as a grab's failure: gone for good, or perhaps not.
 fn fetch_failure(error: FetchError) -> GrabError {
     match error {
         FetchError::Gone(message) => GrabError::Gone(message),
-        FetchError::Failed(message) => GrabError::Release(message),
+        FetchError::TooManyRequests { message, .. } | FetchError::Failed(message) => {
+            GrabError::Release(message)
+        }
     }
 }
 

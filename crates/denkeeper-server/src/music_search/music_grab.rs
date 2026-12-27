@@ -128,7 +128,14 @@ pub async fn grab_music(pool: &PgPool, request: &MusicGrabRequest) -> Result<Str
         )
         .await);
     }
-    let (source, hash, file_name) = release_source(release, &clients, Library::Music).await?;
+    let (source, hash, file_name) = release_source(
+        pool,
+        request.decision.source.id,
+        release,
+        &clients,
+        Library::Music,
+    )
+    .await?;
     ensure_hash_not_blocklisted(
         pool,
         release,

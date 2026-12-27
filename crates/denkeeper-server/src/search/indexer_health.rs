@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::indexers::{self, Failure, IndexerRow};
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_download::FetchError;
 use denkeeper_indexers::IndexerError;
 
 /// Upstream's `MinimumTimeSinceStartup`.
@@ -132,9 +133,95 @@ pub async fn record<T>(
     }
 }
 
+/// How a failed fetch of a grabbed release's torrent or NZB counts
+/// (upstream's `DownloadService.DownloadReport`): a release the indexer
+/// says is gone (404, 410) isn't the indexer's failure; a 429 rests at
+/// least the `Retry-After` it gave (upstream's `RecordFailure` with it).
+fn fetch_failure_of(error: &FetchError, now: DateTime<Utc>) -> Option<Failure> {
+    let minimum_back_off = match error {
+        FetchError::Gone(_) => return None,
+        FetchError::TooManyRequests {
+            retry_after: Some(wait),
+            ..
+        } => Duration::from_std(*wait).unwrap_or(Duration::MAX),
+        FetchError::TooManyRequests { .. } | FetchError::Failed(_) => Duration::zero(),
+    };
+    Some(Failure {
+        minimum_back_off,
+        escalate: true,
+        startup_grace: in_startup_grace(now),
+    })
+}
+
+/// Records how fetching a grabbed release's torrent or NZB from the
+/// indexer `indexer_id` went, as upstream's `DownloadReport` does: a
+/// failure puts the indexer in back-off ([`fetch_failure_of`]), a success
+/// counts as one. Nothing for a release of no indexer (id 0, a pushed
+/// one); database errors are logged, never fatal.
+pub async fn record_fetch(pool: &PgPool, indexer_id: i32, outcome: Result<(), &FetchError>) {
+    if indexer_id <= 0 {
+        return;
+    }
+    let recorded = match outcome {
+        Ok(()) => indexers::record_indexer_success(pool, indexer_id).await,
+        Err(error) => match fetch_failure_of(error, Utc::now()) {
+            Some(failure) => {
+                let reason = denkeeper_indexers::cleanse_message(&error.to_string(), &[]);
+                indexers::record_indexer_failure(pool, indexer_id, failure, &reason)
+                    .await
+                    .map(|status| {
+                        if let Some(till) = status.and_then(|status| status.disabled_till) {
+                            tracing::warn!(indexer_id, %till, "indexer backing off after a grab's fetch failed");
+                        }
+                    })
+            }
+            None => Ok(()),
+        },
+    };
+    if let Err(error) = recorded {
+        tracing::warn!(indexer_id, %error, "indexer status not recorded");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grabs_fetch_failure_counts_unless_the_release_is_gone() {
+        let now = Utc::now();
+        assert_eq!(
+            fetch_failure_of(&FetchError::Gone("HTTP 404".to_owned()), now),
+            None,
+            "a release gone isn't the indexer's failure"
+        );
+        let failed = fetch_failure_of(&FetchError::Failed("HTTP 503".to_owned()), now)
+            .expect("a 5xx counts");
+        assert_eq!(failed.minimum_back_off, Duration::zero());
+        assert!(failed.escalate, "escalates as upstream's RecordFailure");
+        let limited = fetch_failure_of(
+            &FetchError::TooManyRequests {
+                message: "HTTP 429".to_owned(),
+                retry_after: Some(std::time::Duration::from_secs(600)),
+            },
+            now,
+        )
+        .expect("a 429 counts");
+        assert_eq!(limited.minimum_back_off, Duration::minutes(10));
+        let unsaid = fetch_failure_of(
+            &FetchError::TooManyRequests {
+                message: "HTTP 429".to_owned(),
+                retry_after: None,
+            },
+            now,
+        )
+        .expect("a 429 counts");
+        assert_eq!(
+            unsaid.minimum_back_off,
+            Duration::zero(),
+            "no wait asked for: the usual back-off"
+        );
+    }
 
     #[test]
     fn limits_rest_longer_and_settings_dont_count() {

@@ -24,7 +24,11 @@ pub async fn fetch_nzb(url: &str) -> Result<Vec<u8>, FetchError> {
         .map_err(|error| FetchError::Failed(error.without_url().to_string()))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(FetchError::from_status("nzb", status.as_u16()));
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok());
+        return Err(FetchError::from_status("nzb", status.as_u16(), retry_after));
     }
     Ok(response
         .bytes()

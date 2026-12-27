@@ -71,7 +71,15 @@ pub async fn fetch_torrent(url: &str) -> Result<DownloadSource, FetchError> {
             continue;
         }
         if !status.is_success() {
-            return Err(FetchError::from_status("torrent", status.as_u16()));
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok());
+            return Err(FetchError::from_status(
+                "torrent",
+                status.as_u16(),
+                retry_after,
+            ));
         }
         let mut response = response;
         let mut bytes = Vec::new();

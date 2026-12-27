@@ -9511,6 +9511,26 @@ async fn a_held_release_stays_while_its_indexer_fails_and_goes_once_gone(pool: P
         held,
         "a failed fetch keeps the release held"
     );
+    // Upstream's `DownloadReport` records the failed fetch: the indexer
+    // backs off, and its held releases wait for it.
+    let resting: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM indexer_status WHERE disabled_till > now()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(resting, 1, "the indexer backs off after the 503");
+    let message = denkeeper_server::search::rss_sync::process_pending_releases(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("Pending releases: 0, grabbed: 0, still pending: 0"),
+        "a backed-off indexer's held release isn't tried"
+    );
+    sqlx::query("DELETE FROM indexer_status")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // The indexer no longer has the torrent (404): the held release goes.
     fake.with(|state| state.download_status = None);
