@@ -543,7 +543,10 @@ pub(crate) fn add_choices(request: &ArtistRequest) -> ArtistAddChoices {
         quality_profile_id: request.quality_profile_id.unwrap_or(0),
         metadata_profile_id: request.metadata_profile_id.unwrap_or(0),
         tags: request.tags.clone().unwrap_or_default(),
-        add_options: request.add_options.clone(),
+        add_options: request
+            .add_options
+            .as_ref()
+            .map(crate::music_artists::normalized_add_options),
     }
 }
 

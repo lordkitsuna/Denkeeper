@@ -1560,7 +1560,9 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
             "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
             "qualityProfileId": quality, "metadataProfileId": metadata, "monitored": true,
             "monitorNewItems": "new",
-            "addOptions": {"monitor": "latest", "searchForMissingAlbums": false},
+            // Lidarr reads names in any case and the enum by number
+            // (4 is Latest).
+            "addOptions": {"Monitor": 4, "searchForMissingAlbums": false},
         })),
     )
     .await;

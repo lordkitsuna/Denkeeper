@@ -237,11 +237,12 @@ pub async fn add_artist(
         }
     };
     // Upstream: monitoring no albums adds the artist unmonitored.
-    let monitor_none = choices
-        .add_options
-        .as_ref()
-        .and_then(|options| options["monitor"].as_str())
-        .is_some_and(|monitor| monitor.eq_ignore_ascii_case("none"));
+    let monitor_none = choices.add_options.as_ref().is_some_and(|options| {
+        MonitoringOptions::from_stored(options, foreign_artist_id)
+            .monitor
+            .as_deref()
+            == Some("none")
+    });
     let new = NewArtist {
         metadata: metadata_input(&artist),
         clean_name: clean_artist_name(&artist.name),
@@ -393,12 +394,9 @@ pub async fn add_album(
         None => {
             // Adding the artist and searching its missing albums: no search
             // for this one besides.
-            if choices
-                .artist
-                .add_options
-                .as_ref()
-                .is_some_and(|options| options["searchForMissingAlbums"] == json!(true))
-            {
+            if choices.artist.add_options.as_ref().is_some_and(|options| {
+                MonitoringOptions::from_stored(options, &artist_foreign).search_for_missing_albums
+            }) {
                 search = false;
             }
             let id = add_artist(
@@ -500,6 +498,99 @@ pub(crate) struct MonitoringOptions {
     albums_to_monitor: Vec<String>,
     /// `AddArtistOptions.SearchForMissingAlbums`.
     search_for_missing_albums: bool,
+}
+
+/// An `addOptions` body as Lidarr stores and answers it: its fields under
+/// their own names (`monitor`, `albumsToMonitor`, `monitored`,
+/// `searchForMissingAlbums`), whatever letter case they came in, and
+/// `monitor` by name. Other fields are left out, as Lidarr's binding
+/// drops them; a body that isn't an object is kept as sent.
+pub(crate) fn normalized_add_options(sent: &Value) -> Value {
+    const NAMES: [&str; 4] = [
+        "monitor",
+        "albumsToMonitor",
+        "monitored",
+        "searchForMissingAlbums",
+    ];
+    let Value::Object(fields) = sent else {
+        return sent.clone();
+    };
+    let mut normalized = serde_json::Map::new();
+    for (key, value) in fields {
+        let Some(name) = NAMES.iter().find(|name| name.eq_ignore_ascii_case(key)) else {
+            continue;
+        };
+        let value = if *name == "monitor" {
+            lidarr_enum(value, &MONITOR_TYPES).map_or_else(|| value.clone(), Value::from)
+        } else {
+            value.clone()
+        };
+        normalized.insert((*name).to_owned(), value);
+    }
+    Value::Object(normalized)
+}
+
+/// Lidarr's `MonitorTypes`, by number.
+const MONITOR_TYPES: [&str; 8] = [
+    "all", "future", "missing", "existing", "latest", "first", "none", "unknown",
+];
+
+impl MonitoringOptions {
+    /// An artist's stored `AddArtistOptions`, read field by field as
+    /// Lidarr's STJson reads them: names in any letter case, `monitor` by
+    /// name or number ([`lidarr_enum`]). A field that can't be read is
+    /// logged and left at its default, so the others still apply.
+    pub(crate) fn from_stored(stored: &Value, foreign_artist_id: &str) -> Self {
+        let mut options = Self::default();
+        let Value::Object(fields) = stored else {
+            if !stored.is_null() {
+                tracing::warn!(
+                    foreign_artist_id,
+                    options = %stored,
+                    "artist add options aren't an object; ignored"
+                );
+            }
+            return options;
+        };
+        for (key, value) in fields {
+            let unread = if key.eq_ignore_ascii_case("monitor") {
+                options.monitor = lidarr_enum(value, &MONITOR_TYPES).map(str::to_owned);
+                options.monitor.is_none()
+            } else if key.eq_ignore_ascii_case("albumsToMonitor") {
+                match value {
+                    Value::Array(items) => {
+                        let ids: Vec<String> = items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_owned))
+                            .collect();
+                        let all_read = ids.len() == items.len();
+                        options.albums_to_monitor = ids;
+                        !all_read
+                    }
+                    _ => true,
+                }
+            } else if key.eq_ignore_ascii_case("searchForMissingAlbums") {
+                match value.as_bool() {
+                    Some(search) => {
+                        options.search_for_missing_albums = search;
+                        false
+                    }
+                    None => true,
+                }
+            } else {
+                false
+            };
+            if unread && !value.is_null() {
+                tracing::warn!(
+                    foreign_artist_id,
+                    option = %key,
+                    value = %value,
+                    "artist add option not understood; ignored"
+                );
+            }
+        }
+        options
+    }
 }
 
 /// Lidarr's `SetAlbumMonitoredStatus` over an artist's albums: the
@@ -619,7 +710,7 @@ async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sql
     let Some(stored) = &artist.add_options else {
         return Ok(());
     };
-    let options: MonitoringOptions = serde_json::from_value(stored.clone()).unwrap_or_default();
+    let options = MonitoringOptions::from_stored(stored, &artist.foreign_artist_id);
     let albums = music::artist_albums(pool, artist.artist_metadata_id).await?;
     if let Some((monitor, unmonitor)) =
         monitoring_changes(&options, &albums, Utc::now().date_naive(), &[])
@@ -1022,6 +1113,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn add_options_are_answered_under_lidarrs_names() {
+        assert_eq!(
+            normalized_add_options(
+                &json!({"Monitor": 4, "SEARCHFORMISSINGALBUMS": true, "other": 1})
+            ),
+            json!({"monitor": "latest", "searchForMissingAlbums": true}),
+            "names in their case, the monitor type by name, unknown fields dropped"
+        );
+        assert_eq!(
+            normalized_add_options(&json!({"monitor": "future", "albumsToMonitor": ["a1"]})),
+            json!({"monitor": "future", "albumsToMonitor": ["a1"]}),
+            "Lidarr's own form is kept"
+        );
+    }
+
+    #[test]
     fn lidarr_enums_read_by_name_or_number() {
         let names = &NEW_ITEM_MONITOR_TYPES;
         assert_eq!(lidarr_enum(&json!("NEW"), names), Some("new"), "any case");
@@ -1031,6 +1138,35 @@ mod tests {
         assert_eq!(lidarr_enum(&json!(3), names), None, "past the enum");
         assert_eq!(lidarr_enum(&json!(-1), names), None, "negative");
         assert_eq!(lidarr_enum(&json!(true), names), None, "not a name");
+    }
+
+    #[test]
+    fn stored_add_options_are_read_field_by_field() {
+        let pascal = MonitoringOptions::from_stored(
+            &json!({"Monitor": "Latest", "SearchForMissingAlbums": true}),
+            "a",
+        );
+        assert_eq!(pascal.monitor.as_deref(), Some("latest"), "any case");
+        assert!(pascal.search_for_missing_albums, "PascalCase name read");
+        let number = MonitoringOptions::from_stored(&json!({"monitor": 6}), "a");
+        assert_eq!(number.monitor.as_deref(), Some("none"), "6 is None");
+        let partly = MonitoringOptions::from_stored(
+            &json!({"monitor": "sometimes", "albumsToMonitor": ["x", 3],
+                    "searchForMissingAlbums": true}),
+            "a",
+        );
+        assert_eq!(partly.monitor, None, "an unknown monitor is dropped");
+        assert_eq!(
+            partly.albums_to_monitor,
+            vec!["x".to_owned()],
+            "the ids that are text"
+        );
+        assert!(
+            partly.search_for_missing_albums,
+            "a bad field doesn't spoil the others"
+        );
+        let other = MonitoringOptions::from_stored(&json!("all"), "a");
+        assert_eq!(other.monitor, None, "not an object");
     }
 
     #[test]
