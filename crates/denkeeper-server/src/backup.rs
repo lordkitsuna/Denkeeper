@@ -626,16 +626,30 @@ mod tests {
 
     #[test]
     fn names_match_upstreams_pattern() {
-        assert!(is_backup_name(
-            "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip"
-        ));
-        assert!(is_backup_name("Sonarr_Backup_2024.01.01_00.00.00.zip"));
-        assert!(is_backup_name("nzbdrone_backup_2019.01.01.zip"));
-        assert!(!is_backup_name(
-            "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip.partial~"
-        ));
-        assert!(!is_backup_name("sonarr_backup_vX_2026.zip"));
-        assert!(!is_backup_name("notes.zip"));
+        assert!(
+            is_backup_name("sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip"),
+            "Sonarr's own backup name is a backup"
+        );
+        assert!(
+            is_backup_name("Sonarr_Backup_2024.01.01_00.00.00.zip"),
+            "an older name without a version, in another case, is a backup"
+        );
+        assert!(
+            is_backup_name("nzbdrone_backup_2019.01.01.zip"),
+            "NzbDrone's backup name, with a date only, is a backup"
+        );
+        assert!(
+            !is_backup_name("sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip.partial~"),
+            "a partial download of a backup is not one"
+        );
+        assert!(
+            !is_backup_name("sonarr_backup_vX_2026.zip"),
+            "a version that isn't numbers is not a backup"
+        );
+        assert!(
+            !is_backup_name("notes.zip"),
+            "any other zip is not a backup"
+        );
     }
 
     #[test]
@@ -650,7 +664,11 @@ mod tests {
         let hash = Sha1::digest(b"backup-Manual-sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip");
         let expected = i32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]]) & 0x7fff_ffff;
         assert_eq!(backup.id(), expected);
-        assert!(backup.id() >= 0);
+        assert!(
+            backup.id() >= 0,
+            "the id is never negative: {}",
+            backup.id()
+        );
     }
 
     #[test]
@@ -691,9 +709,18 @@ mod tests {
             .set_modified(later)
             .unwrap();
         clean_up(folder.path(), 7, later, DumpBackups::AgeOut);
-        assert!(!old.exists());
-        assert!(new.exists());
-        assert!(other.exists());
+        assert!(
+            !old.exists(),
+            "a backup older than the 7 days kept is removed: {old:?}"
+        );
+        assert!(
+            new.exists(),
+            "a backup within the 7 days kept stays: {new:?}"
+        );
+        assert!(
+            other.exists(),
+            "a file that isn't a backup stays: {other:?}"
+        );
     }
 
     fn zip_with(path: &Path, entries: &[&str]) {
@@ -926,7 +953,11 @@ mod tests {
         };
         let created = create(&root, BackupKind::Manual, 7, now, &sources).unwrap();
         assert_eq!(created.dump_failure, None);
-        assert!(created.path.starts_with(root.join("manual")));
+        assert!(
+            created.path.starts_with(root.join("manual")),
+            "a manual backup goes to the manual folder: {:?}",
+            created.path
+        );
         assert_eq!(unzip_names(&created.path), [DUMP_NAME, "denkeeper.toml"]);
         let mode = fs::metadata(&created.path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
@@ -952,11 +983,17 @@ mod tests {
             &failing,
         )
         .unwrap();
-        assert!(created.dump_failure.unwrap().contains("can't run"));
+        assert!(
+            created.dump_failure.unwrap().contains("can't run"),
+            "the failure says the dump program can't run"
+        );
         assert_eq!(unzip_names(&created.path), ["denkeeper.toml"]);
         assert_eq!(fs::read_dir(root.join("scheduled")).unwrap().count(), 1);
 
         let nothing = create(&root, BackupKind::Manual, 7, now, &Sources::default());
-        assert!(matches!(nothing, Err(BackupError::Nothing)));
+        assert!(
+            matches!(nothing, Err(BackupError::Nothing)),
+            "a backup with nothing to hold is refused"
+        );
     }
 }

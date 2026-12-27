@@ -246,17 +246,26 @@ mod tests {
             .arg(sql)
             .status()
             .unwrap();
-        assert!(status.success());
+        assert!(
+            status.success(),
+            "sqlite3 builds the test database: {status}"
+        );
         (folder, path)
     }
 
     #[test]
     fn versions_compare_by_major_then_minor() {
-        assert!(version_at_least("3.45.1", (3, 33)));
-        assert!(version_at_least("3.33.0", (3, 33)));
-        assert!(!version_at_least("3.32.3", (3, 33)));
-        assert!(version_at_least("4.0", (3, 33)));
-        assert!(!version_at_least("", (3, 33)));
+        assert!(version_at_least("3.45.1", (3, 33)), "3.45 is at least 3.33");
+        assert!(
+            version_at_least("3.33.0", (3, 33)),
+            "3.33.0 is at least 3.33"
+        );
+        assert!(!version_at_least("3.32.3", (3, 33)), "3.32 is below 3.33");
+        assert!(
+            version_at_least("4.0", (3, 33)),
+            "a newer major version is at least 3.33"
+        );
+        assert!(!version_at_least("", (3, 33)), "no version is never enough");
     }
 
     #[test]
@@ -292,13 +301,17 @@ mod tests {
                 .query("SELECT * FROM Series WHERE Id = 9")
                 .await
                 .unwrap()
-                .is_empty()
+                .is_empty(),
+            "a query matching no row returns none"
         );
         assert_eq!(
             database.columns("Series").await.unwrap(),
             ["Id", "Title", "Monitored", "Tags"]
         );
-        assert!(database.columns("NoSuchTable").await.unwrap().is_empty());
+        assert!(
+            database.columns("NoSuchTable").await.unwrap().is_empty(),
+            "a table that doesn't exist has no columns"
+        );
         assert_eq!(database.schema_version().await.unwrap(), Some(241));
     }
 
@@ -319,7 +332,8 @@ mod tests {
                 .query("SELECT * FROM Tags")
                 .await
                 .unwrap()
-                .is_empty()
+                .is_empty(),
+            "the refused insert left the table empty"
         );
     }
 
@@ -327,15 +341,21 @@ mod tests {
     async fn missing_files_and_programs_say_what_to_do() {
         let folder = tempfile::tempdir().unwrap();
         let missing = folder.path().join("sonarr.db");
-        assert!(matches!(
-            UpstreamDatabase::open(&missing, "sqlite3").await,
-            Err(ReadError::NoDatabase(_))
-        ));
+        assert!(
+            matches!(
+                UpstreamDatabase::open(&missing, "sqlite3").await,
+                Err(ReadError::NoDatabase(_))
+            ),
+            "a database file that doesn't exist says so"
+        );
         std::fs::write(&missing, b"").unwrap();
         let error = UpstreamDatabase::open(&missing, "no-such-sqlite3-program")
             .await
             .unwrap_err();
-        assert!(matches!(error, ReadError::NoSqlite { .. }));
+        assert!(
+            matches!(error, ReadError::NoSqlite { .. }),
+            "a missing sqlite3 program says so: {error}"
+        );
         assert!(
             error.to_string().contains("install sqlite3 3.33"),
             "{error}"

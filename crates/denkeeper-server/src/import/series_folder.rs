@@ -610,11 +610,26 @@ mod tests {
         let others = vec!["/tv/Show B".to_owned(), "/tv/Group/Show C".to_owned()];
         let roots = vec!["/tv".to_owned(), "/anime".to_owned()];
         assert_eq!(kept_because("/tv/Show A", &others, &roots), None);
-        assert!(kept_because("/tv/Show B", &others, &roots).is_some());
-        assert!(kept_because("/tv/Group", &others, &roots).is_some());
-        assert!(kept_because("/tv", &others, &roots).is_some());
-        assert!(kept_because("/", &others, &roots).is_some());
-        assert!(kept_because("/anime/", &others, &roots).is_some());
+        assert!(
+            kept_because("/tv/Show B", &others, &roots).is_some(),
+            "another series' folder stays"
+        );
+        assert!(
+            kept_because("/tv/Group", &others, &roots).is_some(),
+            "a folder holding another series stays"
+        );
+        assert!(
+            kept_because("/tv", &others, &roots).is_some(),
+            "a root folder stays"
+        );
+        assert!(
+            kept_because("/", &others, &roots).is_some(),
+            "the system's root stays"
+        );
+        assert!(
+            kept_because("/anime/", &others, &roots).is_some(),
+            "a root folder with a trailing slash stays"
+        );
     }
 
     #[test]
@@ -638,8 +653,14 @@ mod tests {
         fs::write(source.join("Season 2/s02e01.mkv"), b"more").expect("written");
         fs::write(source.join("debug.log"), b"log").expect("written");
         move_folder(&source, &destination).expect("moved by files");
-        assert!(destination.join("Season 2/s02e01.mkv").is_file());
-        assert!(destination.join("Season 1/s01e01.mkv").is_file());
+        assert!(
+            destination.join("Season 2/s02e01.mkv").is_file(),
+            "a move into a folder that exists brings the new season"
+        );
+        assert!(
+            destination.join("Season 1/s01e01.mkv").is_file(),
+            "the files already there stay"
+        );
         assert!(
             !destination.join("debug.log").exists(),
             "ignored, not moved"
@@ -762,13 +783,19 @@ mod tests {
             ),
             (3, "/tv/A", "/tv/B")
         );
-        assert!(move_request(&serde_json::json!({"seriesId": 3}), "seriesId").is_none());
+        assert!(
+            move_request(&serde_json::json!({"seriesId": 3}), "seriesId").is_none(),
+            "a body without the paths is no move"
+        );
         let movie =
             serde_json::json!({"movieId": 4, "sourcePath": "/m/A", "destinationPath": "/m/B"});
         assert_eq!(
             move_request(&movie, "movieId").map(|request| request.id),
             Some(4)
         );
-        assert!(move_request(&movie, "seriesId").is_none());
+        assert!(
+            move_request(&movie, "seriesId").is_none(),
+            "a body naming a movie is no series move"
+        );
     }
 }

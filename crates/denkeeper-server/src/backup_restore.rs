@@ -876,23 +876,32 @@ mod tests {
         let refused = stage(&zip, &staging, Some(&config), &setup).unwrap_err();
         assert!(matches!(refused, RestoreError::Programs(_)), "{refused}");
         assert_eq!(fs::read_to_string(&config).unwrap(), "old");
-        assert!(!staging.exists());
+        assert!(
+            !staging.exists(),
+            "a refused restore leaves no staging folder"
+        );
 
         let other = backup_zip(folder.path(), &[("notes.txt", b"hi")]);
-        assert!(matches!(
-            stage(&other, &staging, Some(&config), &setup),
-            Err(RestoreError::NotBackup(_))
-        ));
-        fs::write(folder.path().join("plain.zip"), b"not a zip").unwrap();
-        assert!(matches!(
-            stage(
-                &folder.path().join("plain.zip"),
-                &staging,
-                Some(&config),
-                &setup
+        assert!(
+            matches!(
+                stage(&other, &staging, Some(&config), &setup),
+                Err(RestoreError::NotBackup(_))
             ),
-            Err(RestoreError::NotBackup(_))
-        ));
+            "a zip without a dump or config is no backup"
+        );
+        fs::write(folder.path().join("plain.zip"), b"not a zip").unwrap();
+        assert!(
+            matches!(
+                stage(
+                    &folder.path().join("plain.zip"),
+                    &staging,
+                    Some(&config),
+                    &setup
+                ),
+                Err(RestoreError::NotBackup(_))
+            ),
+            "a file that isn't a zip is no backup"
+        );
     }
 
     #[test]
@@ -1275,8 +1284,14 @@ mod tests {
         };
         let failure = apply_from(&staging, &failing).unwrap_err();
         assert!(failure.contains("ERROR: boom"), "{failure}");
-        assert!(!staging.join(DUMP_NAME).exists());
-        assert!(staging.join(format!("{DUMP_NAME}.failed")).exists());
+        assert!(
+            !staging.join(DUMP_NAME).exists(),
+            "a failed dump no longer waits to be restored"
+        );
+        assert!(
+            staging.join(format!("{DUMP_NAME}.failed")).exists(),
+            "a failed dump is kept aside, renamed, for a look"
+        );
     }
 
     #[test]
@@ -1460,13 +1475,34 @@ mod tests {
                 &format!("echo 'pg_restore (PostgreSQL) {text}'"),
             )
         };
-        assert!(restricts_scripts(&version("old17", "17.5")).is_err());
-        assert!(restricts_scripts(&version("old16", "16.9")).is_err());
-        assert!(restricts_scripts(&version("old12", "12.22")).is_err());
-        assert!(restricts_scripts(&version("fixed17", "17.6")).is_ok());
-        assert!(restricts_scripts(&version("fixed13", "13.22")).is_ok());
-        assert!(restricts_scripts(&version("new", "18.0")).is_ok());
-        assert!(restricts_scripts(&script(folder.path(), "mute", "exit 0")).is_err());
+        assert!(
+            restricts_scripts(&version("old17", "17.5")).is_err(),
+            "pg_restore 17.5 lacks the restrict fix"
+        );
+        assert!(
+            restricts_scripts(&version("old16", "16.9")).is_err(),
+            "pg_restore 16.9 lacks the restrict fix"
+        );
+        assert!(
+            restricts_scripts(&version("old12", "12.22")).is_err(),
+            "pg_restore 12.22 lacks the restrict fix"
+        );
+        assert!(
+            restricts_scripts(&version("fixed17", "17.6")).is_ok(),
+            "pg_restore 17.6 has the restrict fix"
+        );
+        assert!(
+            restricts_scripts(&version("fixed13", "13.22")).is_ok(),
+            "pg_restore 13.22 has the restrict fix"
+        );
+        assert!(
+            restricts_scripts(&version("new", "18.0")).is_ok(),
+            "a major version after 17 has the restrict fix"
+        );
+        assert!(
+            restricts_scripts(&script(folder.path(), "mute", "exit 0")).is_err(),
+            "a pg_restore that prints no version is refused"
+        );
     }
 
     #[test]

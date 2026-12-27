@@ -399,16 +399,31 @@ mod tests {
 
     #[test]
     fn paths() {
-        assert!(is_valid_path("/tv"));
-        assert!(!is_valid_path("tv"));
-        assert!(!is_valid_path("/tv/../etc"));
-        assert!(!is_valid_path(""));
+        assert!(is_valid_path("/tv"), "an absolute path is valid");
+        assert!(!is_valid_path("tv"), "a relative path is not valid");
+        assert!(
+            !is_valid_path("/tv/../etc"),
+            "a path that climbs up is not valid"
+        );
+        assert!(!is_valid_path(""), "an empty path is not valid");
         assert_eq!(clean_path("/tv//shows/./"), "/tv/shows");
         assert_eq!(clean_path("/"), "/");
-        assert!(is_parent_path("/tv", "/tv/a"));
-        assert!(!is_parent_path("/tv", "/tvx/a"));
-        assert!(!is_parent_path("/tv", "/tv"));
-        assert!(is_parent_path("/", "/tv"));
+        assert!(
+            is_parent_path("/tv", "/tv/a"),
+            "a folder is the parent of what it holds"
+        );
+        assert!(
+            !is_parent_path("/tv", "/tvx/a"),
+            "a folder whose name starts the same is no child"
+        );
+        assert!(
+            !is_parent_path("/tv", "/tv"),
+            "a folder is not its own parent"
+        );
+        assert!(
+            is_parent_path("/", "/tv"),
+            "the root is the parent of every folder"
+        );
         assert_eq!(system_folder("/usr/bin/x"), Some(("child of", "/usr/bin")));
         assert_eq!(system_folder("/boot"), Some(("set to", "/boot")));
         assert_eq!(system_folder("/usr"), None);
@@ -423,11 +438,23 @@ mod tests {
         }
         std::fs::write(root.path().join("file.txt"), "x").unwrap();
         let details = folder_details(&path, &[format!("{path}/b show")]);
-        assert!(details.accessible);
-        assert!(!details.is_empty);
+        assert!(
+            details.accessible,
+            "a temporary folder can be read: {details:?}"
+        );
+        assert!(
+            !details.is_empty,
+            "a folder holding folders and a file is not empty: {details:?}"
+        );
         assert_eq!(details.unmapped, vec!["A show".to_owned()]);
-        assert!(details.total_space.unwrap() >= details.free_space.unwrap());
-        assert!(folder_writable(&path));
+        assert!(
+            details.total_space.unwrap() >= details.free_space.unwrap(),
+            "the free space is part of the total: {details:?}"
+        );
+        assert!(
+            folder_writable(&path),
+            "a temporary folder can be written to"
+        );
         assert_eq!(
             std::fs::read_dir(root.path()).unwrap().count(),
             5,

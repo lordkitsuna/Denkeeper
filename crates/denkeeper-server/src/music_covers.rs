@@ -328,12 +328,24 @@ mod tests {
 
     #[test]
     fn names_and_extensions_follow_lidarr() {
-        assert!(is_cover_name("poster.jpg"));
-        assert!(is_cover_name("cover-250.jpg"));
-        assert!(is_cover_name("clearlogo.png"));
-        assert!(!is_cover_name("poster.gif"));
-        assert!(!is_cover_name("../poster.jpg"));
-        assert!(!is_cover_name("cover-x.jpg"));
+        assert!(
+            is_cover_name("poster.jpg"),
+            "poster.jpg is one of Lidarr's cover names"
+        );
+        assert!(
+            is_cover_name("cover-250.jpg"),
+            "a sized cover name is a cover"
+        );
+        assert!(is_cover_name("clearlogo.png"), "a PNG logo is a cover");
+        assert!(!is_cover_name("poster.gif"), "a GIF is no cover");
+        assert!(
+            !is_cover_name("../poster.jpg"),
+            "a name that climbs out of the folder is no cover"
+        );
+        assert!(
+            !is_cover_name("cover-x.jpg"),
+            "a size that isn't a number is no cover"
+        );
         assert_eq!(
             file_name(&json!({"coverType": "clearlogo", "remoteUrl": "https://x.invalid/l.jpg"})),
             Some("clearlogo.png".to_owned())
@@ -363,8 +375,17 @@ mod tests {
         fs::create_dir_all(root.path().join("8")).unwrap();
         fs::create_dir_all(root.path().join("other")).unwrap();
         remove_gone(root.path(), &[7]);
-        assert!(folder.exists());
-        assert!(!root.path().join("8").exists());
-        assert!(root.path().join("other").exists());
+        assert!(
+            folder.exists(),
+            "artist 7 is still in the library, so its covers stay"
+        );
+        assert!(
+            !root.path().join("8").exists(),
+            "artist 8 is gone, so its covers go"
+        );
+        assert!(
+            root.path().join("other").exists(),
+            "a folder not named by an id stays"
+        );
     }
 }

@@ -786,7 +786,10 @@ FILE "An Album.wav" WAVE
             names,
             ["01 - One - Begin.flac", "02 - Two.flac", "03 - Three.flac"]
         );
-        assert!(paths.iter().all(|path| path.parent() == Some(&*staging)));
+        assert!(
+            paths.iter().all(|path| path.parent() == Some(&*staging)),
+            "every track is cut into the staging folder: {paths:?}"
+        );
 
         let mut joined = Vec::new();
         let mut lengths = Vec::new();
@@ -860,14 +863,20 @@ FILE "An Album.wav" WAVE
         assert_eq!(images[0].image.path, flac);
         assert_eq!(images[0].tracks.len(), 3);
         let mp3 = folder.path().join("An Album.mp3");
-        assert!(find_cue_images(std::slice::from_ref(&cue), &[found(&mp3)]).is_empty());
+        assert!(
+            find_cue_images(std::slice::from_ref(&cue), &[found(&mp3)]).is_empty(),
+            "an image of a lossy format is never cut"
+        );
         let single = folder.path().join("single.cue");
         fs::write(
             &single,
             "FILE \"An Album.flac\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
         )
         .unwrap();
-        assert!(find_cue_images(&[single], &[found(&flac)]).is_empty());
+        assert!(
+            find_cue_images(&[single], &[found(&flac)]).is_empty(),
+            "a sheet of one track is no image to cut"
+        );
     }
 
     /// A track the image ends before fails the split and leaves nothing.
@@ -911,11 +920,20 @@ FILE "An Album.wav" WAVE
         assert_eq!(two, first.join("An Album/CD2"));
         assert_eq!(create_image_folder(&first, Path::new("")).unwrap(), first);
         std::os::unix::fs::symlink(outside.path(), second.join("Linked")).unwrap();
-        assert!(create_image_folder(&second, Path::new("Linked/CD1")).is_err());
-        assert!(!outside.path().join("CD1").exists());
+        assert!(
+            create_image_folder(&second, Path::new("Linked/CD1")).is_err(),
+            "a staging folder through a link out of the download is refused"
+        );
+        assert!(
+            !outside.path().join("CD1").exists(),
+            "nothing is made where the link points"
+        );
         let escape = create_image_folder(&second, Path::new("../escape")).unwrap_err();
         assert_eq!(escape.kind(), io::ErrorKind::InvalidInput);
-        assert!(!download.path().join("escape").exists());
+        assert!(
+            !download.path().join("escape").exists(),
+            "nothing is made above the download"
+        );
         fs::remove_dir_all(&first).unwrap();
         fs::remove_dir_all(&second).unwrap();
         assert_eq!(
@@ -942,7 +960,10 @@ FILE "An Album.wav" WAVE
         };
         assert_eq!(inner.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(staging.join("02 - Two.flac")).unwrap(), b"mine");
-        assert!(!staging.join("01 - One - Begin.flac").exists());
+        assert!(
+            !staging.join("01 - One - Begin.flac").exists(),
+            "the tracks cut before the clash are removed"
+        );
     }
 
     /// A rate `flacenc` can't encode is refused before any file is made.
@@ -957,7 +978,10 @@ FILE "An Album.wav" WAVE
         let staging = create_staging_root(folder.path()).unwrap();
         let error = split_image(&images[0], &staging).unwrap_err();
         assert!(matches!(error, SplitError::Rate(192_000)), "{error}");
-        assert!(fs::read_dir(&staging).unwrap().next().is_none());
+        assert!(
+            fs::read_dir(&staging).unwrap().next().is_none(),
+            "a refused image leaves the staging folder empty"
+        );
     }
 
     /// A FLAC image whose audio doesn't match its MD5 isn't cut (D192).
@@ -989,7 +1013,10 @@ FILE "An Album.wav" WAVE
         fs::write(&image, bytes).unwrap();
         let error = split_image(&images[0], &staging).unwrap_err();
         assert!(matches!(error, SplitError::Mismatch), "{error}");
-        assert!(fs::read_dir(&staging).unwrap().next().is_none());
+        assert!(
+            fs::read_dir(&staging).unwrap().next().is_none(),
+            "an image failing its checksum leaves the staging folder empty"
+        );
     }
 
     /// Titles lose control characters and are cut to fit a file name.
@@ -1003,7 +1030,10 @@ FILE "An Album.wav" WAVE
         let long = track(&format!("{}\0end", "曲".repeat(120)));
         let name = track_file_name(&long);
         assert!(name.len() <= 255, "{} bytes", name.len());
-        assert!(!name.contains('\0'));
+        assert!(
+            !name.contains('\0'),
+            "a control character never reaches a file name: {name:?}"
+        );
         assert!(name.starts_with("07 - 曲"), "{name}");
         assert!(name.ends_with("曲.flac"), "{name}");
         assert_eq!(track_file_name(&track("\0\u{1}")), "07.flac");
@@ -1034,7 +1064,11 @@ FILE "An Album.wav" WAVE
         let huge = disc.join("huge.cue");
         let mut text = SHEET.to_owned();
         text.push_str(&"REM COMMENT padding\n".repeat(60_000));
-        assert!(text.len() as u64 > MAX_CUE_SHEET_BYTES);
+        assert!(
+            text.len() as u64 > MAX_CUE_SHEET_BYTES,
+            "the padded sheet is over the size limit: {} bytes",
+            text.len()
+        );
         fs::write(&huge, text).unwrap();
         let linked = disc.join("linked.cue");
         let elsewhere = folder.path().join("elsewhere.cue");
@@ -1053,6 +1087,9 @@ FILE "An Album.wav" WAVE
         assert_eq!(images[0].album.disc_number, Some(2));
         let escaping = disc.join("escaping.cue");
         fs::write(&escaping, SHEET.replace("\"An Album.wav\"", "\"..\"")).unwrap();
-        assert!(find_cue_images(&[escaping], &[found(&flac)]).is_empty());
+        assert!(
+            find_cue_images(&[escaping], &[found(&flac)]).is_empty(),
+            "a sheet naming a file outside its folder is no image"
+        );
     }
 }

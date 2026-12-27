@@ -715,10 +715,19 @@ mod tests {
     fn multi_part_files_need_a_sibling() {
         let one = PathBuf::from("/downloads/Movie/Movie.2021.cd1.mkv");
         let two = PathBuf::from("/downloads/Movie/Movie.2021.cd2.mkv");
-        assert!(multi_part(&one, &[one.clone(), two.clone()]));
-        assert!(!multi_part(&one, std::slice::from_ref(&one)));
+        assert!(
+            multi_part(&one, &[one.clone(), two.clone()]),
+            "a cd1 file with its cd2 is a multi-part movie"
+        );
+        assert!(
+            !multi_part(&one, std::slice::from_ref(&one)),
+            "a cd1 file alone is no multi-part movie"
+        );
         let plain = PathBuf::from("/downloads/Movie/Movie.2021.mkv");
-        assert!(!multi_part(&plain, &[plain.clone(), two]));
+        assert!(
+            !multi_part(&plain, &[plain.clone(), two]),
+            "a file without a part marker is no multi-part movie"
+        );
     }
 
     #[test]
@@ -729,18 +738,39 @@ mod tests {
             size: 1,
             modified: None,
         };
-        assert!(is_movie_sample(&found("/d/Movie.2021.sample.mkv")));
-        assert!(!is_movie_sample(&found("/d/Movie.2021.sample.m2ts")));
-        assert!(!is_movie_sample(&found("/d/Movie.2021.mkv")));
+        assert!(
+            is_movie_sample(&found("/d/Movie.2021.sample.mkv")),
+            "a file named sample is a sample"
+        );
+        assert!(
+            !is_movie_sample(&found("/d/Movie.2021.sample.m2ts")),
+            "a Blu-ray stream is never taken for a sample"
+        );
+        assert!(
+            !is_movie_sample(&found("/d/Movie.2021.mkv")),
+            "a file not named sample is no sample"
+        );
     }
 
     #[test]
     fn rejections_that_need_the_user() {
-        assert!(!blocks("Sample"));
-        assert!(!blocks(
-            "Not an upgrade for existing movie file. Existing quality: Bluray-1080p. New Quality WEBDL-1080p."
-        ));
-        assert!(blocks("File is still being unpacked"));
-        assert!(blocks("Not enough free space"));
+        assert!(
+            !blocks("Sample"),
+            "a sample is skipped, not shown to the user"
+        );
+        assert!(
+            !blocks(
+                "Not an upgrade for existing movie file. Existing quality: Bluray-1080p. New Quality WEBDL-1080p."
+            ),
+            "a file that is no upgrade is skipped, not shown to the user"
+        );
+        assert!(
+            blocks("File is still being unpacked"),
+            "a file still unpacking needs the user"
+        );
+        assert!(
+            blocks("Not enough free space"),
+            "a lack of free space needs the user"
+        );
     }
 }
