@@ -1870,6 +1870,95 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
     assert_eq!(bodies[1]["deletedFiles"], false);
 }
 
+/// Lidarr's `AlbumDeletedEvent` for an album a refresh removes (its
+/// `RefreshAlbumService.DeleteEntity`, `DeleteAlbum(id, true)`): the
+/// music's connections hear `AlbumDelete`, queued with the delete.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_album_a_refresh_removes_is_told_as_lidarrs(pool: PgPool) {
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let hook = music_hook(&app).await;
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    let folder = send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    assert_eq!(folder.status, StatusCode::CREATED, "{}", folder.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+        })),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let id = added.body["id"].as_i64().unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [id], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    // MusicBrainz no longer lists Second (a3).
+    fake.serve(
+        &format!("/release-group?artist={ARTIST}&inc=artist-credits&limit=100&offset=0"),
+        json!({"release-group-count": 1, "release-groups": [
+            {"id": "a1", "title": "First", "primary-type": "Album", "first-release-date": "2001"}
+        ]}),
+    );
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command("RefreshArtist", json!({"artistIds": [id]})))
+        .await
+        .unwrap();
+    let left: Vec<String> = sqlx::query_scalar("SELECT foreign_album_id FROM albums ORDER BY 1")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, ["a1"], "a3 is removed");
+    let bodies = delivered(&pool, &hook).await;
+    let deleted: Vec<&Value> = bodies
+        .iter()
+        .filter(|body| body["eventType"] == "AlbumDelete")
+        .collect();
+    assert_eq!(deleted.len(), 1, "one AlbumDelete: {bodies:?}");
+    assert_eq!(deleted[0]["album"]["title"], "Second", "{}", deleted[0]);
+    assert_eq!(deleted[0]["artist"]["id"], id, "{}", deleted[0]);
+    assert_eq!(
+        deleted[0]["deletedFiles"], true,
+        "Lidarr's DeleteAlbum(id, true)"
+    );
+}
+
 /// A music Webhook hearing every Lidarr event, posting to a fake
 /// receiver; its save test is the receiver's first request.
 async fn music_hook(app: &Router) -> receiver_support::FakeReceiver {

@@ -419,9 +419,12 @@ pub async fn album_for_refresh(
 }
 
 /// Deletes one album, with its releases and tracks.
-pub async fn delete_album_row(pool: &PgPool, album_id: i32) -> Result<(), sqlx::Error> {
+pub async fn delete_album_row(
+    connection: &mut PgConnection,
+    album_id: i32,
+) -> Result<(), sqlx::Error> {
     sqlx::query!("DELETE FROM albums WHERE id = $1", album_id)
-        .execute(pool)
+        .execute(connection)
         .await?;
     Ok(())
 }
@@ -441,6 +444,29 @@ pub async fn take_albums_to_search(
         artist_metadata_id
     )
     .fetch_all(pool)
+    .await
+}
+
+/// The albums [`delete_albums_except`] removes, by id: read first, in
+/// the same transaction, so what is said about them (Lidarr's
+/// `AlbumDeletedEvent`) is read while they are there.
+pub async fn removable_albums(
+    connection: &mut PgConnection,
+    artist_metadata_id: i32,
+    keep: &[String],
+) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT al.id FROM albums al
+        WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))
+          AND al.add_type = 'automatic' AND NOT al.local
+          AND NOT EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id)
+        ORDER BY al.id
+        "#,
+        artist_metadata_id,
+        keep
+    )
+    .fetch_all(connection)
     .await
 }
 

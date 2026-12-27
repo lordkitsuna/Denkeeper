@@ -10,7 +10,7 @@ use chrono::{Days, NaiveDate, Utc};
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, NewCommand, Registry};
 use denkeeper_db::library;
 use denkeeper_db::music::{self, ArtistView, NewArtist, StoredAlbum};
-use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_db::sqlx::{self, PgConnection, PgPool};
 use denkeeper_metadata::cover_art::CoverArtClient;
 use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 use denkeeper_metadata::{
@@ -742,6 +742,39 @@ async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sql
     music::clear_artist_add_options(pool, artist.id).await
 }
 
+/// Lidarr's `AlbumDeletedEvent` for the albums a refresh removes, queued
+/// in the refresh's transaction while they are still there: an
+/// `AlbumDelete` notice each. `deletedFiles` is true, as Lidarr's
+/// `RefreshAlbumService.DeleteEntity` removes them with
+/// `DeleteAlbum(id, true)` (such albums have no files).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AlbumDeleteNotices;
+
+impl denkeeper_metadata::RemovedAlbums for AlbumDeleteNotices {
+    async fn removing(
+        &self,
+        connection: &mut PgConnection,
+        artist_id: i32,
+        album_ids: &[i32],
+    ) -> Result<(), sqlx::Error> {
+        for album_id in album_ids {
+            let mut notice = crate::notifications::notice_builder::artist_notice(
+                connection,
+                denkeeper_notifications::Event::AlbumDelete,
+                artist_id,
+                std::slice::from_ref(album_id),
+            )
+            .await?;
+            if notice.albums.is_empty() {
+                continue;
+            }
+            notice.deleted_files = true;
+            crate::notifications::notice_builder::queue(connection, &notice).await?;
+        }
+        Ok(())
+    }
+}
+
 /// `RefreshArtistCommand`'s arguments, in any letter case.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -847,7 +880,9 @@ async fn refresh_artists(
     // doesn't tell a changed album from an unchanged one).
     let mut updated = false;
     for id in &ids {
-        let added = match denkeeper_metadata::refresh_artist(pool, client, *id).await {
+        let outcome =
+            denkeeper_metadata::refresh_artist(pool, client, *id, &AlbumDeleteNotices).await;
+        let added = match outcome {
             Ok(report) if report.removed => continue,
             Ok(report) => {
                 updated |= report.albums_added > 0 || report.albums_removed > 0;
@@ -1015,7 +1050,7 @@ async fn refresh_one_album(
     let Some(album_id) = arguments.album_id else {
         return Ok(None);
     };
-    let outcome = denkeeper_metadata::refresh_album(pool, client, album_id)
+    let outcome = denkeeper_metadata::refresh_album(pool, client, album_id, &AlbumDeleteNotices)
         .await
         .map_err(|error| {
             CommandError::new(format!("Refresh failed for album {album_id}: {error}"))

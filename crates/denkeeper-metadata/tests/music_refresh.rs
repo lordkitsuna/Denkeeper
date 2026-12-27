@@ -9,14 +9,15 @@
 #[path = "support/music_brainz.rs"]
 mod fake;
 
+use std::sync::Mutex;
 use std::time::Duration;
 
 use denkeeper_db::music::{self, ArtistMetadataInput, NewArtist};
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
-use denkeeper_metadata::{AlbumRefreshOutcome, refresh_album, refresh_artist};
+use denkeeper_metadata::{AlbumRefreshOutcome, RemovedAlbums, refresh_album, refresh_artist};
 use fake::FakeMusicBrainz;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// A made-up artist; nothing here is real MusicBrainz data.
 const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
@@ -56,6 +57,36 @@ fn serve(fake: &FakeMusicBrainz, name: &str, groups: &[(&str, &str)], releases: 
             body.clone(),
         );
     }
+}
+
+/// The albums each refresh was about to remove, with their artist.
+#[derive(Default)]
+struct Removals(Mutex<Vec<(i32, Vec<i32>)>>);
+
+impl Removals {
+    fn taken(&self) -> Vec<(i32, Vec<i32>)> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+impl RemovedAlbums for Removals {
+    async fn removing(
+        &self,
+        _connection: &mut PgConnection,
+        artist_id: i32,
+        album_ids: &[i32],
+    ) -> Result<(), sqlx::Error> {
+        self.0.lock().unwrap().push((artist_id, album_ids.to_vec()));
+        Ok(())
+    }
+}
+
+async fn album_id(pool: &PgPool, foreign: &str) -> i32 {
+    sqlx::query_scalar("SELECT id FROM albums WHERE foreign_album_id = $1")
+        .bind(foreign)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn add(pool: &PgPool) -> i32 {
@@ -139,8 +170,12 @@ async fn an_artist_refreshes_its_albums_releases_and_tracks(pool: PgPool) {
             ),
         ],
     );
-    let report = refresh_artist(&pool, &client, artist).await.unwrap();
+    let removals = Removals::default();
+    let report = refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
     assert_eq!((report.albums_added, report.albums_removed), (2, 0));
+    assert!(removals.taken().is_empty(), "nothing removed");
     assert_eq!(
         albums(&pool).await,
         [("a1".to_owned(), true), ("a2".to_owned(), true)],
@@ -186,7 +221,10 @@ async fn an_artist_refreshes_its_albums_releases_and_tracks(pool: PgPool) {
             json!({"release-count": 1, "releases": [release("b4", vec![track("c5", 1, ARTIST)])]}),
         )],
     );
-    let report = refresh_artist(&pool, &client, artist).await.unwrap();
+    let a2 = album_id(&pool, "a2").await;
+    let report = refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
     assert_eq!(
         (
             report.albums_added,
@@ -194,6 +232,11 @@ async fn an_artist_refreshes_its_albums_releases_and_tracks(pool: PgPool) {
             report.albums_removed
         ),
         (1, 1, 1)
+    );
+    assert_eq!(
+        removals.taken(),
+        [(artist, vec![a2])],
+        "a2's removal is told before it goes"
     );
     assert_eq!(
         albums(&pool).await,
@@ -222,7 +265,9 @@ async fn a_failed_fetch_writes_nothing(pool: PgPool) {
     let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
     let artist = add(&pool).await;
     serve(&fake, "Made Up Band", &[("a1", "2001")], &[]);
-    let error = refresh_artist(&pool, &client, artist).await.unwrap_err();
+    let error = refresh_artist(&pool, &client, artist, &Removals::default())
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("/release"), "{error}");
     assert!(albums(&pool).await.is_empty());
 }
@@ -243,7 +288,10 @@ async fn albums_added_by_hand_or_with_files_stay(pool: PgPool) {
             ("a3", one("b3", "c3")),
         ],
     );
-    refresh_artist(&pool, &client, artist).await.unwrap();
+    let removals = Removals::default();
+    refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
     // a1 was added by hand, a2 has a file; MusicBrainz now lists a3
     // alone, still has a1 (renamed, another release) and no longer a2.
     sqlx::query("UPDATE albums SET add_type = 'manual' WHERE foreign_album_id = 'a1'")
@@ -270,8 +318,11 @@ async fn albums_added_by_hand_or_with_files_stay(pool: PgPool) {
         &format!("/release?{RELEASES}&release-group=a1"),
         one("b9", "c9"),
     );
-    let report = refresh_artist(&pool, &client, artist).await.unwrap();
+    let report = refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
     assert_eq!((report.albums_added, report.albums_removed), (0, 0));
+    assert!(removals.taken().is_empty(), "none of them removed");
     let ids: Vec<String> = albums(&pool).await.into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids, ["a1", "a2", "a3"]);
     let title: String =
@@ -309,15 +360,20 @@ async fn albums_added_by_hand_or_with_files_stay(pool: PgPool) {
     };
     let (a1, a2, a3) = (id_of("a1").await, id_of("a2").await, id_of("a3").await);
     assert_eq!(
-        refresh_album(&pool, &client, a3).await.unwrap(),
+        refresh_album(&pool, &client, a3, &removals).await.unwrap(),
         AlbumRefreshOutcome::Deleted
     );
     assert_eq!(
-        refresh_album(&pool, &client, a2).await.unwrap(),
+        removals.taken(),
+        [(artist, vec![a3])],
+        "a3's removal is told before it goes"
+    );
+    assert_eq!(
+        refresh_album(&pool, &client, a2, &removals).await.unwrap(),
         AlbumRefreshOutcome::Kept
     );
     assert_eq!(
-        refresh_album(&pool, &client, a1).await.unwrap(),
+        refresh_album(&pool, &client, a1, &removals).await.unwrap(),
         AlbumRefreshOutcome::Updated
     );
     let ids: Vec<String> = albums(&pool).await.into_iter().map(|(id, _)| id).collect();
@@ -328,6 +384,9 @@ async fn albums_added_by_hand_or_with_files_stay(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(title, "Renamed Again");
-    let missing = refresh_album(&pool, &client, 999).await.unwrap_err();
+    let missing = refresh_album(&pool, &client, 999, &removals)
+        .await
+        .unwrap_err();
+    assert!(removals.taken().is_empty(), "only a3 was removed");
     assert_eq!(missing.to_string(), "Album with ID 999 does not exist");
 }

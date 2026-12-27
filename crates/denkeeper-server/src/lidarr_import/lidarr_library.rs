@@ -247,7 +247,10 @@ async fn add_artist(
             .await
             .map_err(database)?;
     }
-    if let Err(error) = denkeeper_metadata::refresh_artist(pool, client, id).await {
+    let refreshed =
+        denkeeper_metadata::refresh_artist(pool, client, id, &music_artists::AlbumDeleteNotices)
+            .await;
+    if let Err(error) = refreshed {
         return Ok(format!(
             "added; its refresh failed ({error}): its albums' monitoring and files come with a rescan after the next refresh"
         ));

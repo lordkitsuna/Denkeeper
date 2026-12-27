@@ -29,6 +29,7 @@ use denkeeper_server::api::ApiState;
 use denkeeper_server::app_state::AppState;
 use denkeeper_server::client_info::Peer;
 use denkeeper_server::config::Config;
+use denkeeper_server::music_artists::AlbumDeleteNotices;
 use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::credentials;
 use denkeeper_server::ui::ui_state::UiState;
@@ -511,7 +512,9 @@ async fn refreshes_leave_local_albums_alone(pool: PgPool) {
     };
     add_album(&pool, alpha, &bare).await;
 
-    let report = refresh_artist(&pool, &client, alpha).await.unwrap();
+    let report = refresh_artist(&pool, &client, alpha, &AlbumDeleteNotices)
+        .await
+        .unwrap();
     assert_eq!(
         (report.albums_added, report.albums_removed),
         (1, 0),
@@ -547,7 +550,9 @@ async fn refreshes_leave_local_albums_alone(pool: PgPool) {
     // `RefreshAlbum` of a local album asks nothing.
     let asked = fake.seen().len();
     assert_eq!(
-        refresh_album(&pool, &client, kept).await.unwrap(),
+        refresh_album(&pool, &client, kept, &AlbumDeleteNotices)
+            .await
+            .unwrap(),
         AlbumRefreshOutcome::Local,
         "nothing to refresh"
     );
@@ -563,7 +568,9 @@ async fn refreshes_leave_local_albums_alone(pool: PgPool) {
         with_file: false,
     };
     add_album(&pool, local, &own).await;
-    let report = refresh_artist(&pool, &client, local).await.unwrap();
+    let report = refresh_artist(&pool, &client, local, &AlbumDeleteNotices)
+        .await
+        .unwrap();
     assert_eq!(
         (
             report.albums_added,

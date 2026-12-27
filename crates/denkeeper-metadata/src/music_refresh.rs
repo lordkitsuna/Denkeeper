@@ -14,7 +14,7 @@ use chrono::{NaiveDate, Utc};
 use denkeeper_db::music::{
     self, AlbumInput, ArtistMetadataInput, ReleaseInput, StoredAlbum, TrackInput,
 };
-use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_db::sqlx::{self, PgConnection, PgPool};
 use denkeeper_parser::music_title::clean_artist_name;
 use denkeeper_profiles::music_profiles::{
     PRIMARY_ALBUM_TYPES, RELEASE_STATUSES, SECONDARY_ALBUM_TYPES, allowed_names,
@@ -47,6 +47,22 @@ pub struct AddedAlbum {
     pub id: i32,
     pub release_date: Option<NaiveDate>,
     pub monitored: bool,
+}
+
+/// What a refresh does, in its transaction, with the albums it is about
+/// to remove (Lidarr's `AlbumDeletedEvent`, which its
+/// `NotificationService` sends as `OnAlbumDelete`). The server queues
+/// the notices; this crate knows no connections.
+pub trait RemovedAlbums {
+    /// Called before `album_ids`, all the library artist `artist_id`'s,
+    /// are deleted in the same transaction; an error rolls the refresh
+    /// back.
+    fn removing(
+        &self,
+        connection: &mut PgConnection,
+        artist_id: i32,
+        album_ids: &[i32],
+    ) -> impl std::future::Future<Output = Result<(), sqlx::Error>> + Send;
 }
 
 /// What a refresh changed, for the log and the command's message.
@@ -119,15 +135,17 @@ pub fn should_monitor_new_album(
 /// releases and tracks, filtered by its metadata profile. A local artist
 /// (D198) asks MusicBrainz nothing and keeps its albums: only its last
 /// refresh time is set. A MusicBrainz artist's local albums are neither
-/// looked up nor removed.
+/// looked up nor removed. The albums it removes go through `removed`
+/// first, in its transaction.
 ///
 /// # Errors
 /// A missing artist or profile, MusicBrainz's failure (nothing is
 /// written then) or the database's.
-pub async fn refresh_artist(
+pub async fn refresh_artist<R: RemovedAlbums + Sync>(
     pool: &PgPool,
     client: &MusicBrainzClient,
     artist_id: i32,
+    removed: &R,
 ) -> Result<ArtistRefreshReport, ArtistRefreshError> {
     let artist = music::artist_for_refresh(pool, artist_id)
         .await?
@@ -237,6 +255,13 @@ pub async fn refresh_artist(
         .iter()
         .map(|album| album.foreign_album_id.clone())
         .collect();
+    let removing =
+        music::removable_albums(&mut transaction, artist.artist_metadata_id, &keep).await?;
+    if !removing.is_empty() {
+        removed
+            .removing(&mut transaction, artist_id, &removing)
+            .await?;
+    }
     let albums_removed =
         music::delete_albums_except(&mut transaction, artist.artist_metadata_id, &keep).await?;
     // Upstream counts every stored album still listed as "existing".
@@ -318,15 +343,17 @@ pub enum AlbumRefreshOutcome {
 /// as `RefreshAlbum` runs it): its releases and tracks, under the artist
 /// it's stored with (Lidarr moves an album MusicBrainz credits to
 /// another artist; here it stays). Its monitoring is kept. A local
-/// album (D198) is left as it is, with no request made.
+/// album (D198) is left as it is, with no request made. An album it
+/// deletes goes through `removed` first, in the delete's transaction.
 ///
 /// # Errors
 /// A missing album, MusicBrainz's failure (nothing is written) or the
 /// database's.
-pub async fn refresh_album(
+pub async fn refresh_album<R: RemovedAlbums + Sync>(
     pool: &PgPool,
     client: &MusicBrainzClient,
     album_id: i32,
+    removed: &R,
 ) -> Result<AlbumRefreshOutcome, ArtistRefreshError> {
     let album = music::album_for_refresh(pool, album_id)
         .await?
@@ -342,7 +369,14 @@ pub async fn refresh_album(
     let Some(found) = kept_album_details(client, &album.foreign_album_id).await? else {
         if album.deletable {
             tracing::warn!(album_id, mbid = %album.foreign_album_id, "Album not found in metadata and is being deleted");
-            music::delete_album_row(pool, album_id).await?;
+            let mut transaction = pool.begin().await?;
+            if let Some(artist_id) = album.artist_id {
+                removed
+                    .removing(&mut transaction, artist_id, &[album_id])
+                    .await?;
+            }
+            music::delete_album_row(&mut transaction, album_id).await?;
+            transaction.commit().await?;
             return Ok(AlbumRefreshOutcome::Deleted);
         }
         tracing::error!(album_id, mbid = %album.foreign_album_id, "Album was not found, it may have been removed from Metadata sources.");
