@@ -2,18 +2,17 @@
 //! `MediaCoverService`; D67, D147): each one's poster and fanart from
 //! TMDB, with the smaller sizes the clients ask for, under
 //! `MediaCover/{seriesId}/` and `MediaCover/Movies/{movieId}/` beside the
-//! config file. TMDB serves sized images, so nothing is resized here.
+//! config file ([`Folders::covers`](crate::folders::Folders::covers), the
+//! `root` each function here is given). TMDB serves sized images, so
+//! nothing is resized here.
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 use denkeeper_metadata::tmdb::TmdbClient;
 use serde_json::Value;
-
-use crate::config_file;
 
 /// The folder's name, as upstream's.
 pub(crate) const FOLDER: &str = "MediaCover";
@@ -42,27 +41,6 @@ const KINDS: [CoverKind; 2] = [
         sizes: &[("", "original"), ("-360", "w780"), ("-180", "w300")],
     },
 ];
-
-/// Set once to use another folder (tests use a temporary one).
-static ROOT: OnceLock<PathBuf> = OnceLock::new();
-
-/// Keeps covers under `root` from now on; only the first call counts.
-pub fn use_root(root: PathBuf) {
-    let _ = ROOT.set(root);
-}
-
-/// `MediaCover/` beside the config file (upstream's app data folder), or
-/// in the working directory without one.
-#[must_use]
-pub fn root_folder() -> PathBuf {
-    if let Some(root) = ROOT.get() {
-        return root.clone();
-    }
-    config_file::path()
-        .and_then(|path| path.parent().map(Path::to_path_buf))
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map_or_else(|| PathBuf::from(FOLDER), |parent| parent.join(FOLDER))
-}
 
 /// Where movies' covers go: Radarr uses `MediaCover/{movieId}/`, which
 /// series ids already take (D147).

@@ -23,6 +23,7 @@ use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
+use crate::folders::Folders;
 use crate::import::import_decision::Outcome;
 use crate::import::import_download::{
     block, cleaned_folder_name, display_name, download_mode, handle_rejected_files_of,
@@ -40,18 +41,23 @@ use crate::notifications::notice_builder;
 use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
 
 /// Each `importPending` movie download of the client, imported (Radarr's
-/// `CompletedDownloadService.Import` on every poll).
+/// `CompletedDownloadService.Import` on every poll); the metadata files
+/// take their images from `folders`' covers.
 ///
 /// # Errors
 /// A database error; the download stays pending and is tried next poll.
-pub async fn process_movie_imports(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
+pub async fn process_movie_imports(
+    pool: &PgPool,
+    folders: &Folders,
+    client_id: i32,
+) -> Result<usize, sqlx::Error> {
     // Not beside a move, rename or manual import of the same files (D181).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let mut imported = 0;
     for tracked in
         downloads::tracked_downloads_in_state(pool, client_id, TrackedState::ImportPending).await?
     {
-        match import_movie_download(pool, &tracked).await {
+        match import_movie_download(pool, folders, &tracked).await {
             Ok(true) => imported += 1,
             Ok(false) => {}
             Err(error) => {
@@ -156,6 +162,7 @@ pub(crate) async fn movie_quality_titles(
 /// A database error.
 pub async fn import_movie_download(
     pool: &PgPool,
+    folders: &Folders,
     tracked: &TrackedDownload,
 ) -> Result<bool, sqlx::Error> {
     let unparsed = || {
@@ -260,6 +267,7 @@ pub async fn import_movie_download(
             .map(|client| (client.definition.implementation, client.definition.name)),
         extras_recursive: is_folder,
         copy_using_hardlinks: media.copy_using_hardlinks,
+        folders,
     };
     let decisions = decide_files(pool, tracked, &found, pending, is_folder, grab, &place).await?;
     let mut planned = false;
@@ -435,6 +443,8 @@ pub(crate) struct Placement<'a> {
     /// The download is a folder: its extras may be in subfolders.
     pub extras_recursive: bool,
     pub copy_using_hardlinks: bool,
+    /// The covers the metadata files copy.
+    pub folders: &'a Folders,
 }
 
 /// What the import script did with a movie file, for
@@ -695,9 +705,14 @@ impl Placement<'_> {
             tracing::warn!(%error, "movie extra files not recorded");
         }
         // Radarr's `MetadataService.CreateAfterMovieImport` (D149).
-        if let Err(error) =
-            crate::metadata_files::write_imported_movie(pool, movie.id, file_id, made_movie_folder)
-                .await
+        if let Err(error) = crate::metadata_files::write_imported_movie(
+            pool,
+            self.folders,
+            movie.id,
+            file_id,
+            made_movie_folder,
+        )
+        .await
         {
             tracing::warn!(%error, "movie metadata files not written");
         }
@@ -982,9 +997,14 @@ impl Placement<'_> {
         }
         // Radarr's `MetadataService.CreateAfterMovieImport` (D149).
         let made_movie_folder = scripted.made_movie_folder;
-        if let Err(error) =
-            crate::metadata_files::write_imported_movie(pool, movie.id, file_id, made_movie_folder)
-                .await
+        if let Err(error) = crate::metadata_files::write_imported_movie(
+            pool,
+            self.folders,
+            movie.id,
+            file_id,
+            made_movie_folder,
+        )
+        .await
         {
             tracing::warn!(%error, "movie metadata files not written");
         }

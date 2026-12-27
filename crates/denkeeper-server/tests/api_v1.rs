@@ -19,7 +19,8 @@ use denkeeper_fakes::indexer::FakeIndexer;
 use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
-use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
+use denkeeper_server::folders::Folders;
+use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, TestFolders, api_router_alone};
 use denkeeper_test_support::fixtures::{self, ARTIST, FlacTags, command};
 use denkeeper_test_support::http::send;
 use denkeeper_test_support::spec::{Spec, Statuses};
@@ -284,21 +285,42 @@ fn app(pool: PgPool) -> Router {
 }
 
 fn app_with(pool: PgPool, musicbrainz: Option<Arc<MusicBrainzClient>>) -> Router {
+    app_of(TestApp::new(pool.clone()), pool, musicbrainz)
+}
+
+/// [`app_with`] keeping covers in `folders`, the test's, which it also
+/// gives the commands it runs itself: they write what the routes serve.
+fn app_with_folders(
+    pool: PgPool,
+    musicbrainz: Option<Arc<MusicBrainzClient>>,
+    folders: &Folders,
+) -> Router {
+    app_of(
+        TestApp::new(pool.clone()).with_folders(folders.clone()),
+        pool,
+        musicbrainz,
+    )
+}
+
+/// `app`'s router with the music commands, on `app`'s folders.
+fn app_of(app: TestApp, pool: PgPool, musicbrainz: Option<Arc<MusicBrainzClient>>) -> Router {
+    let folders = app.folders();
     let mut registry = Registry::new();
     denkeeper_server::music_artists::register(
         &mut registry,
         pool.clone(),
         musicbrainz.clone(),
         None,
+        folders.clone(),
     );
     denkeeper_server::commands::register_import_list_sync(
         &mut registry,
-        pool.clone(),
+        pool,
         None,
         musicbrainz.clone(),
+        folders,
     );
-    TestApp::new(pool)
-        .with_registry(registry)
+    app.with_registry(registry)
         .with_stub_commands(&["MoveArtist"])
         .with_musicbrainz(musicbrainz)
         .router()
@@ -1404,6 +1426,7 @@ fn serve_artist(fake: &FakeMusicBrainz) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -1415,8 +1438,9 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
@@ -1792,6 +1816,7 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
 /// music's connections hear `AlbumDelete`, queued with the delete.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_album_a_refresh_removes_is_told_as_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -1802,8 +1827,9 @@ async fn an_album_a_refresh_removes_is_told_as_lidarrs(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     // Lidarr's WebhookBase sends the configured Application URL.
     sqlx::query(
         r#"UPDATE general_config SET settings = '{"applicationUrl": "https://music.example"}'"#,
@@ -2021,6 +2047,7 @@ fn tagged_flac(path: &std::path::Path, artist: &str, album: &str, title: &str, t
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn albums_are_added_as_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     const OTHER: &str = "77777777-2222-3333-4444-555555555555";
     let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
@@ -2060,8 +2087,9 @@ async fn albums_are_added_as_lidarrs(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -2257,6 +2285,7 @@ async fn albums_are_added_as_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -2281,7 +2310,7 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     let client =
         Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
     // Images: the album's cover from the "archive", the artist's from
-    // "fanart.tv"; covers kept in a folder of this binary's own.
+    // "fanart.tv"; covers kept in the test's own folders.
     let images = fake.root_url();
     fake.serve_bytes("/caa/release-group/a3/front-500?", b"album jpeg");
     fake.serve(
@@ -2291,8 +2320,6 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     );
     fake.serve_bytes("/img/thumb.jpg?", b"thumb jpeg");
     fake.serve_bytes("/img/logo.png?", b"logo png");
-    let cover_root = tempfile::tempdir().unwrap().keep();
-    denkeeper_server::media_cover::use_root(cover_root);
     let covers = Arc::new(
         denkeeper_metadata::cover_art::CoverArtClient::with_bases(
             format!("{images}/caa"),
@@ -2307,8 +2334,9 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         Some(covers),
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
@@ -3855,6 +3883,7 @@ const MUSIC_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab
 /// decisions, as Lidarr's `/api/v1/release` shows them.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -3866,8 +3895,9 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
@@ -4343,7 +4373,7 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("01 - One.flac"), b"audio").unwrap();
     }
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let tracked: Vec<(String, Option<i32>, String)> = sqlx::query_as(
@@ -5058,7 +5088,7 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("01 - One.flac"), b"audio").unwrap();
     }
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let again = denkeeper_server::music_search::music_search_commands::missing_album_search(
@@ -5400,6 +5430,7 @@ async fn an_artist_folder_by_sort_name_is_not_guessed_from_the_name(pool: PgPool
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn album_studio_monitors_artists_and_albums(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -5410,8 +5441,9 @@ async fn album_studio_monitors_artists_and_albums(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -5559,6 +5591,7 @@ async fn album_studio_monitors_artists_and_albums(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -5570,8 +5603,9 @@ async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -5696,6 +5730,7 @@ async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_lists_sync_as_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     const SERIES: &str = "99999999-8888-7777-6666-555555555555";
     const KEPT: &str = "aaaaaaaa-0000-0000-0000-000000000001";
     const LISTED: &str = "aaaaaaaa-0000-0000-0000-000000000002";
@@ -5742,14 +5777,16 @@ async fn music_lists_sync_as_lidarrs(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
     denkeeper_server::commands::register_import_list_sync(
         &mut registry,
         pool.clone(),
         None,
         Some(client.clone()),
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -6130,6 +6167,7 @@ async fn music_import_lists_are_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_auto_tagging_has_lidarrs_rules(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -6141,8 +6179,9 @@ async fn music_auto_tagging_has_lidarrs_rules(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let schema = send(&app, "GET", "/api/v1/autotagging/schema", None).await;
     // Lidarr's spec documents no body here.
     assert_eq!(schema.status, StatusCode::OK);
@@ -6351,6 +6390,7 @@ async fn music_auto_tagging_has_lidarrs_rules(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_exclusions_are_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -6362,8 +6402,9 @@ async fn music_exclusions_are_lidarrs(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
 
     // The API's rules.
     let bad = send(
@@ -6558,6 +6599,7 @@ async fn music_exclusions_are_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_health_is_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -6569,8 +6611,9 @@ async fn music_health_is_lidarrs(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let music = tempfile::tempdir().unwrap();
     let root = music.path().join("Music");
     std::fs::create_dir(&root).unwrap();
@@ -6630,6 +6673,7 @@ async fn music_health_is_lidarrs(pool: PgPool) {
             MusicBrainzClient::with_base_url(gone.base_url.clone(), Duration::ZERO).unwrap(),
         )),
         None,
+        server_folders.cloned(),
     );
     refresh(&later).await.unwrap();
     let kept = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None).await;
@@ -6675,6 +6719,7 @@ async fn music_health_is_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_music_calendar_is_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -6686,8 +6731,9 @@ async fn the_music_calendar_is_lidarrs(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -7235,6 +7281,7 @@ async fn music_naming_is_lidarrs(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_profiles::upgradable::ProperDownloadTypes;
     use denkeeper_server::import::transfer::Mode;
     use denkeeper_server::music_import::music_import_approved::{
@@ -7253,8 +7300,9 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
@@ -7337,6 +7385,7 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         folder: None,
         cut_tracks: &[],
         always_rename: false,
+        folders: &server_folders,
     };
     let decide = || music_import_decisions(&pool, paths.clone(), &request, &settings, 2026);
     let results = import_approved_tracks(&pool, decide().await.unwrap(), &options)
@@ -7608,14 +7657,17 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
     assert_eq!(by_album.body, previews.body);
     let retag = |name: &str, body: Value| {
         let pool = pool.clone();
+        let server_folders = server_folders.cloned();
         let command = command(name, body);
         let name = name.to_owned();
         async move {
             use denkeeper_server::music_import::track_retag::{retag_artists, retag_files};
             if name == "RetagFiles" {
-                retag_files(&pool, &command).await.unwrap()
+                retag_files(&pool, &server_folders, &command).await.unwrap()
             } else {
-                retag_artists(&pool, &command).await.unwrap()
+                retag_artists(&pool, &server_folders, &command)
+                    .await
+                    .unwrap()
             }
         }
     };
@@ -7692,6 +7744,7 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
 /// message.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use std::os::unix::fs::PermissionsExt;
 
     use denkeeper_profiles::upgradable::ProperDownloadTypes;
@@ -7712,8 +7765,9 @@ async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -7845,6 +7899,7 @@ async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
         folder: None,
         cut_tracks: &[],
         always_rename: false,
+        folders: &server_folders,
     };
     let decide = || music_import_decisions(&pool, paths.clone(), &request, &settings, 2026);
     let results = import_approved_tracks(&pool, decide().await.unwrap(), &options)
@@ -7951,6 +8006,7 @@ async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::music_import::music_import_download::process_music_imports;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -7962,8 +8018,9 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
@@ -8034,6 +8091,7 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     // then finished.
     let finish = |title: &'static str, files: &'static [(&'static str, &'static str, u32)]| {
         let pool = pool.clone();
+        let server_folders = server_folders.cloned();
         let folder = watch_folder.path().join(title);
         async move {
             std::fs::create_dir_all(&folder).unwrap();
@@ -8042,9 +8100,12 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
                 let path = folder.join(format!("0{number} {title}.flac"));
                 tagged_flac(&path, "Made Up Band", album, title, *number);
             }
-            denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
-                .await
-                .unwrap();
+            denkeeper_server::downloads::monitor::refresh_monitored_downloads(
+                &pool,
+                &server_folders,
+            )
+            .await
+            .unwrap();
             let tracked_id: i32 = sqlx::query_scalar(
                 "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1
                  RETURNING id",
@@ -8086,7 +8147,12 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         &[("First", "One", 1), ("First", "Two", 2)],
     )
     .await;
-    assert_eq!(process_music_imports(&pool, client_id).await.unwrap(), 1);
+    assert_eq!(
+        process_music_imports(&pool, &server_folders, client_id)
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(outcome(whole).await.0, "imported");
     let album_folder = artist_path.join("First (2001)");
     for (title, number) in [("One", 1), ("Two", 2)] {
@@ -8139,7 +8205,12 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         &[("Second", "One", 1)],
     )
     .await;
-    assert_eq!(process_music_imports(&pool, client_id).await.unwrap(), 0);
+    assert_eq!(
+        process_music_imports(&pool, &server_folders, client_id)
+            .await
+            .unwrap(),
+        0
+    );
     let (state, status, messages) = outcome(half).await;
     assert_eq!(
         (state.as_str(), status.as_str()),
@@ -8178,7 +8249,12 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
 
     // No audio files: still pending, with Lidarr's warning.
     let (empty, folder) = finish("Made Up Band - First (2001) [MP3]", &[]).await;
-    assert_eq!(process_music_imports(&pool, client_id).await.unwrap(), 0);
+    assert_eq!(
+        process_music_imports(&pool, &server_folders, client_id)
+            .await
+            .unwrap(),
+        0
+    );
     let (state, status, messages) = outcome(empty).await;
     assert_eq!(
         (state.as_str(), status.as_str()),
@@ -8241,7 +8317,15 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     }
     let scan = |body: Value| {
         let pool = pool.clone();
-        async move { run_downloaded_albums_scan(&pool, &command("DownloadedAlbumsScan", body)).await }
+        let server_folders = server_folders.cloned();
+        async move {
+            run_downloaded_albums_scan(
+                &pool,
+                &server_folders,
+                &command("DownloadedAlbumsScan", body),
+            )
+            .await
+        }
     };
     let done = scan(json!({"path": scanned.display().to_string()})).await;
     assert_eq!(done.unwrap().as_deref(), Some("Imported 2 track file(s)"));
@@ -8522,7 +8606,8 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     let nobody = send(&app, "GET", "/api/v1/rename?artistId=999", None).await;
     assert_eq!(nobody.status, StatusCode::NOT_FOUND);
 
-    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
     let one = previews.body[2]["trackFileId"].clone();
     let renamed = registry
         .get("RenameFiles")
@@ -9063,7 +9148,10 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
 /// An artist's library added for the rescan tests: the fake MusicBrainz
 /// artist under a new root folder, refreshed. The root's folder, the
 /// artist's id and its folder.
-async fn rescan_library(pool: &PgPool) -> (tempfile::TempDir, i64, std::path::PathBuf) {
+async fn rescan_library(
+    pool: &PgPool,
+    server_folders: &TestFolders,
+) -> (tempfile::TempDir, i64, std::path::PathBuf) {
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
     let client =
@@ -9074,8 +9162,9 @@ async fn rescan_library(pool: &PgPool) -> (tempfile::TempDir, i64, std::path::Pa
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), server_folders);
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -9125,12 +9214,14 @@ async fn rescan_library(pool: &PgPool) -> (tempfile::TempDir, i64, std::path::Pa
 /// its files by their album's release.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_rescan_dates_the_artists_files_by_release(pool: PgPool) {
-    let (_music, artist, artist_path) = rescan_library(&pool).await;
-    let app = app_with(pool.clone(), None);
+    let server_folders = TestFolders::new();
+    let (_music, artist, artist_path) = rescan_library(&pool, &server_folders).await;
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let track = artist_path.join("First (2001)/01 One.flac");
     std::fs::create_dir_all(track.parent().unwrap()).unwrap();
     tagged_flac(&track, "Made Up Band", "First", "One", 1);
-    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
     let rescan = |body: Value| {
         let registry = &registry;
         async move {
@@ -9190,14 +9281,16 @@ async fn a_rescan_dates_the_artists_files_by_release(pool: PgPool) {
 /// folder's.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_rescan_of_artists_alone_reads_only_their_folders(pool: PgPool) {
-    let (music, artist, artist_path) = rescan_library(&pool).await;
+    let server_folders = TestFolders::new();
+    let (music, artist, artist_path) = rescan_library(&pool, &server_folders).await;
     let track = artist_path.join("First (2001)/01 One.flac");
     std::fs::create_dir_all(track.parent().unwrap()).unwrap();
     tagged_flac(&track, "Made Up Band", "First", "One", 1);
     let elsewhere = music.path().join("Elsewhere/01 One.flac");
     std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
     tagged_flac(&elsewhere, "Made Up Band", "First", "One", 1);
-    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
     let scanned = registry
         .get("RescanFolders")
         .unwrap()
@@ -9221,7 +9314,8 @@ async fn a_rescan_of_artists_alone_reads_only_their_folders(pool: PgPool) {
 /// rather than deleting it as missing from disk.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_rescan_keeps_a_track_file_behind_a_broken_link(pool: PgPool) {
-    let (_music, _artist, artist_path) = rescan_library(&pool).await;
+    let server_folders = TestFolders::new();
+    let (_music, _artist, artist_path) = rescan_library(&pool, &server_folders).await;
     let other_disk = tempfile::tempdir().unwrap();
     let target = other_disk.path().join("01 One.flac");
     tagged_flac(&target, "Made Up Band", "First", "One", 1);
@@ -9231,7 +9325,8 @@ async fn a_rescan_keeps_a_track_file_behind_a_broken_link(pool: PgPool) {
     std::os::unix::fs::symlink(&target, &linked).unwrap();
     let plain = album.join("02 Two.flac");
     tagged_flac(&plain, "Made Up Band", "First", "Two", 2);
-    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
     let rescan = || async {
         registry
             .get("RescanFolders")
@@ -9282,9 +9377,10 @@ async fn a_rescan_keeps_a_track_file_behind_a_broken_link(pool: PgPool) {
 /// import of the album's own file keeps it.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_replacing_music_import_keeps_the_album_until_the_new_files_are_in(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::music_import::downloaded_albums_scan::run_downloaded_albums_scan;
     use std::path::{Path, PathBuf};
-    let (_music, artist, artist_path) = rescan_library(&pool).await;
+    let (_music, artist, artist_path) = rescan_library(&pool, &server_folders).await;
     sqlx::query("UPDATE music_naming_config SET rename_tracks = true WHERE id = 1")
         .execute(&pool)
         .await
@@ -9301,7 +9397,8 @@ async fn a_replacing_music_import_keeps_the_album_until_the_new_files_are_in(poo
         .iter()
         .map(|name| album_folder.join(format!("Made Up Band - First - {name}.flac")))
         .collect();
-    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
     registry
         .get("RescanFolders")
         .unwrap()
@@ -9339,9 +9436,15 @@ async fn a_replacing_music_import_keeps_the_album_until_the_new_files_are_in(poo
     };
     let scan = |folder: PathBuf| {
         let pool = pool.clone();
+        let server_folders = server_folders.cloned();
         async move {
             let body = json!({"path": folder.display().to_string()});
-            run_downloaded_albums_scan(&pool, &command("DownloadedAlbumsScan", body)).await
+            run_downloaded_albums_scan(
+                &pool,
+                &server_folders,
+                &command("DownloadedAlbumsScan", body),
+            )
+            .await
         }
     };
 
@@ -9482,6 +9585,7 @@ async fn a_replacing_music_import_keeps_the_album_until_the_new_files_are_in(poo
 /// and the image left where it was.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::music_import::downloaded_albums_scan::run_downloaded_albums_scan;
     let fake = FakeMusicBrainz::start().await;
     serve_artist(&fake);
@@ -9493,8 +9597,9 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
         pool.clone(),
         Some(client.clone()),
         None,
+        server_folders.cloned(),
     );
-    let app = app_with(pool.clone(), Some(client));
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -9593,6 +9698,7 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
     std::os::unix::fs::symlink(victim.path(), scanned.join(".denkeeper-split")).unwrap();
     let done = run_downloaded_albums_scan(
         &pool,
+        &server_folders,
         &command(
             "DownloadedAlbumsScan",
             json!({"path": scanned.display().to_string()}),
@@ -9661,7 +9767,7 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
     let title = "Made Up Band - Second (2005) [FLAC]";
     let downloaded = watch_folder.path().join(title);
     image(&downloaded, "Second");
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let tracked_id: i32 = sqlx::query_scalar(
@@ -9671,7 +9777,12 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(process_music_imports(&pool, client_id).await.unwrap(), 1);
+    assert_eq!(
+        process_music_imports(&pool, &server_folders, client_id)
+            .await
+            .unwrap(),
+        1
+    );
     let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads WHERE id = $1")
         .bind(tracked_id)
         .fetch_one(&pool)

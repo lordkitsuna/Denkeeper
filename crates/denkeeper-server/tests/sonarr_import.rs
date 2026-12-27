@@ -627,7 +627,9 @@ async fn the_import_command_reports_as_its_message(pool: PgPool) {
     let Some(path) = sonarr_database(folder.path(), "") else {
         return;
     };
-    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let server_folders = denkeeper_test_support::app::TestFolders::new();
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
     let new = registry
         .new_command(
             "ImportSonarr",

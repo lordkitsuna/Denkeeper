@@ -17,6 +17,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::kodi::{self, Actor, CONSUMER, EpisodeDetails, KodiSettings, SERIES_NFO, Show, ShowIds};
+use crate::folders::Folders;
 
 /// Upstream's `MetadataType` names, as stored.
 const SERIES_METADATA: &str = "SeriesMetadata";
@@ -140,15 +141,17 @@ async fn load(pool: &PgPool, series_id: i32) -> Result<Option<Context>, sqlx::Er
 /// The database's.
 pub async fn write_series(
     pool: &PgPool,
+    folders: &Folders,
     series_id: i32,
     tmdb: Option<&TmdbClient>,
 ) -> Result<(), sqlx::Error> {
-    kodi_series(pool, series_id, tmdb).await?;
-    super::other_consumers::write_series(pool, series_id, tmdb).await
+    kodi_series(pool, folders.covers(), series_id, tmdb).await?;
+    super::other_consumers::write_series(pool, folders.covers(), series_id, tmdb).await
 }
 
 async fn kodi_series(
     pool: &PgPool,
+    covers: &Path,
     series_id: i32,
     tmdb: Option<&TmdbClient>,
 ) -> Result<(), sqlx::Error> {
@@ -156,7 +159,7 @@ async fn kodi_series(
         return Ok(());
     };
     series_metadata(pool, &mut context).await?;
-    series_images(pool, &mut context).await?;
+    series_images(pool, &mut context, covers).await?;
     if let Some(tmdb) = tmdb {
         season_images(pool, &mut context, tmdb).await?;
     }
@@ -178,15 +181,17 @@ async fn kodi_series(
 /// The database's.
 pub async fn write_imported(
     pool: &PgPool,
+    folders: &Folders,
     series_id: i32,
     episode_file_id: i32,
 ) -> Result<(), sqlx::Error> {
-    kodi_imported(pool, series_id, episode_file_id).await?;
-    super::other_consumers::write_imported(pool, series_id, episode_file_id).await
+    kodi_imported(pool, folders.covers(), series_id, episode_file_id).await?;
+    super::other_consumers::write_imported(pool, folders.covers(), series_id, episode_file_id).await
 }
 
 async fn kodi_imported(
     pool: &PgPool,
+    covers: &Path,
     series_id: i32,
     episode_file_id: i32,
 ) -> Result<(), sqlx::Error> {
@@ -200,7 +205,7 @@ async fn kodi_imported(
     {
         series_metadata(pool, &mut context).await?;
     }
-    series_images(pool, &mut context).await?;
+    series_images(pool, &mut context, covers).await?;
     let file = context
         .files
         .iter()
@@ -473,19 +478,23 @@ async fn series_metadata(pool: &PgPool, context: &mut Context) -> Result<(), sql
     Ok(())
 }
 
-/// The covers copied in as `poster.jpg` and `fanart.jpg`, when not there
-/// yet (upstream leaves an image already there alone).
-async fn series_images(pool: &PgPool, context: &mut Context) -> Result<(), sqlx::Error> {
+/// The covers kept under `covers` copied in as `poster.jpg` and
+/// `fanart.jpg`, when not there yet (upstream leaves an image already
+/// there alone).
+async fn series_images(
+    pool: &PgPool,
+    context: &mut Context,
+    covers: &Path,
+) -> Result<(), sqlx::Error> {
     if !context.settings.series_images {
         return Ok(());
     }
-    let covers = crate::media_cover::root_folder();
     for name in SERIES_IMAGES {
         let target = context.folder.join(name);
         if tokio::fs::try_exists(&target).await.unwrap_or(true) {
             continue;
         }
-        let Some(source) = crate::media_cover::cover_file(&covers, context.series.id, name) else {
+        let Some(source) = crate::media_cover::cover_file(covers, context.series.id, name) else {
             continue;
         };
         move_other_aside(pool, context, name).await?;

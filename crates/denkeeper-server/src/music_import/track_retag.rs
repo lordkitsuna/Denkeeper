@@ -5,7 +5,7 @@
 //! local album's files (D198) get no MusicBrainz ids, and lose those
 //! they had. Ported from Lidarr (GPLv3, Copyright Team Lidarr).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, Utc};
 use denkeeper_db::client_settings;
@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 
 use super::audio_tag::{AudioTag, read_audio_tag};
 use super::audio_tag_write::{TagChange, remove_all_tags, tag_diff, write_audio_tag};
+use crate::folders::Folders;
 
 /// Lidarr's `WriteAudioTagsType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -137,10 +138,10 @@ pub fn track_metadata(track: &TrackTagFacts) -> AudioTag {
     }
 }
 
-/// The album's kept cover, when there is one.
-fn cover_file(track: &TrackTagFacts) -> Option<PathBuf> {
-    let root = crate::music_covers::album_root(&crate::media_cover::root_folder());
-    crate::music_covers::kept_images(&root, track.album_id, &track.album_images)
+/// The album's kept cover under the covers' `root`, when there is one.
+fn cover_file(root: &Path, track: &TrackTagFacts) -> Option<PathBuf> {
+    let albums = crate::music_covers::album_root(root);
+    crate::music_covers::kept_images(&albums, track.album_id, &track.album_images)
         .into_iter()
         .find(|(kind, _)| kind == "cover")
         .map(|(_, path)| path)
@@ -247,12 +248,14 @@ fn rewrite_file(
 /// (a new download's under "new files", any under "all files" or
 /// "sync"; any when `force`d). A file holding several tracks is left
 /// alone. Writes the new size and a `trackFileRetagged` history row per
-/// track; returns the changes made.
+/// track; returns the changes made. The cover embedded is the album's
+/// kept in `folders`.
 ///
 /// # Errors
 /// The database's.
 pub async fn write_tags(
     pool: &PgPool,
+    folders: &Folders,
     file: &TrackFileRow,
     new_download: bool,
     force: bool,
@@ -277,11 +280,12 @@ pub async fn write_tags(
     let path = PathBuf::from(&file.path);
     let cover = settings.embed_cover.then(|| track.clone());
     let scrub = settings.scrub;
+    let root = folders.covers().to_path_buf();
     if crate::dry_run::active() {
         // Dry run (D178): only what would change is planned.
         let (checked, artist) = (path.clone(), track.track_artist.clone());
         let changes = tokio::task::spawn_blocking(move || {
-            let cover = cover.as_ref().and_then(cover_file);
+            let cover = cover.as_ref().and_then(|track| cover_file(&root, track));
             planned(&checked, new, cover, scrub).is_some()
         })
         .await
@@ -300,7 +304,7 @@ pub async fn write_tags(
         return Ok(Vec::new());
     }
     let rewritten = tokio::task::spawn_blocking(move || {
-        let cover = cover.as_ref().and_then(cover_file);
+        let cover = cover.as_ref().and_then(|track| cover_file(&root, track));
         rewrite_file(&path, new, cover, scrub)
     })
     .await
@@ -399,6 +403,7 @@ async fn record(
 /// The database's.
 pub async fn write_file_tags(
     pool: &PgPool,
+    folders: &Folders,
     track_file_id: i32,
     new_download: bool,
 ) -> Result<(), sqlx::Error> {
@@ -408,7 +413,7 @@ pub async fn write_file_tags(
     }
     let files = music::track_files(pool, &TrackFileSelection::Ids(vec![track_file_id])).await?;
     for file in &files {
-        write_tags(pool, file, new_download, false, settings).await?;
+        write_tags(pool, folders, file, new_download, false, settings).await?;
     }
     Ok(())
 }
@@ -420,13 +425,17 @@ pub async fn write_file_tags(
 ///
 /// # Errors
 /// The database's.
-pub async fn sync_tags(pool: &PgPool, selection: &TrackFileSelection) -> Result<(), sqlx::Error> {
+pub async fn sync_tags(
+    pool: &PgPool,
+    folders: &Folders,
+    selection: &TrackFileSelection,
+) -> Result<(), sqlx::Error> {
     let settings = tag_settings(pool).await?;
     if settings.write != WriteAudioTags::Sync {
         return Ok(());
     }
     for file in music::track_files(pool, selection).await? {
-        write_tags(pool, &file, false, false, settings).await?;
+        write_tags(pool, folders, &file, false, false, settings).await?;
     }
     Ok(())
 }
@@ -447,12 +456,14 @@ pub struct RetagPreview {
 
 /// Lidarr's `GetRetagPreviewsByArtist` / `ByAlbum`: the files whose
 /// tags a retag would change, by album title, medium and track. A file
-/// holding no track or several is left out.
+/// holding no track or several is left out. The cover a retag would
+/// embed is the album's kept in `folders`.
 ///
 /// # Errors
 /// The database's.
 pub async fn retag_previews(
     pool: &PgPool,
+    folders: &Folders,
     artist_id: i32,
     album_id: Option<i32>,
 ) -> Result<Vec<RetagPreview>, sqlx::Error> {
@@ -471,8 +482,9 @@ pub async fn retag_previews(
         let path = PathBuf::from(&file.path);
         let cover = settings.embed_cover.then(|| track.clone());
         let scrub = settings.scrub;
+        let root = folders.covers().to_path_buf();
         let planned = tokio::task::spawn_blocking(move || {
-            let cover = cover.as_ref().and_then(cover_file);
+            let cover = cover.as_ref().and_then(|track| cover_file(&root, track));
             planned(&path, new, cover, scrub)
         })
         .await
@@ -531,7 +543,7 @@ async fn artist_name(pool: &PgPool, id: i32) -> Result<String, CommandError> {
 ///
 /// # Errors
 /// Arguments that can't be read, or the database's.
-pub async fn retag_files(pool: &PgPool, command: &Command) -> HandlerResult {
+pub async fn retag_files(pool: &PgPool, folders: &Folders, command: &Command) -> HandlerResult {
     let arguments =
         denkeeper_api::case_insensitive::from_value::<RetagFilesArguments>(command.body.clone())
             .map_err(|error| CommandError::new(format!("Invalid RetagFiles arguments: {error}")))?;
@@ -542,7 +554,7 @@ pub async fn retag_files(pool: &PgPool, command: &Command) -> HandlerResult {
         .map_err(database)?;
     tracing::info!(files = files.len(), artist = %name, "re-tagging files");
     for file in &files {
-        write_tags(pool, file, false, true, settings)
+        write_tags(pool, folders, file, false, true, settings)
             .await
             .map_err(database)?;
     }
@@ -554,7 +566,7 @@ pub async fn retag_files(pool: &PgPool, command: &Command) -> HandlerResult {
 ///
 /// # Errors
 /// Arguments that can't be read, or the database's.
-pub async fn retag_artists(pool: &PgPool, command: &Command) -> HandlerResult {
+pub async fn retag_artists(pool: &PgPool, folders: &Folders, command: &Command) -> HandlerResult {
     let arguments =
         denkeeper_api::case_insensitive::from_value::<RetagArtistArguments>(command.body.clone())
             .map_err(|error| CommandError::new(format!("Invalid RetagArtist arguments: {error}")))?;
@@ -566,7 +578,7 @@ pub async fn retag_artists(pool: &PgPool, command: &Command) -> HandlerResult {
             .await
             .map_err(database)?;
         for file in &files {
-            write_tags(pool, file, false, true, settings)
+            write_tags(pool, folders, file, false, true, settings)
                 .await
                 .map_err(database)?;
         }

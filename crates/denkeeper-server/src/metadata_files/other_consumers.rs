@@ -739,9 +739,12 @@ async fn episode_files(
     Ok(())
 }
 
+/// `.plexmatch` and the players' series and season images: the series
+/// image from the covers kept under `covers`.
 async fn series_files(
     pool: &PgPool,
     context: &Context,
+    covers: &Path,
     tmdb: Option<&TmdbClient>,
 ) -> Result<(), sqlx::Error> {
     if let Some(plex) = context.enabled.plex
@@ -780,7 +783,6 @@ async fn series_files(
         };
         write_text(pool, context, written, &contents).await?;
     }
-    let covers = crate::media_cover::root_folder();
     let folder_names: Vec<String> = match std::fs::read_dir(&context.folder) {
         Ok(entries) => entries
             .flatten()
@@ -795,7 +797,7 @@ async fn series_files(
             // Upstream: the poster, else the first cover.
             let cover = ["poster.jpg", "fanart.jpg"]
                 .iter()
-                .find_map(|name| crate::media_cover::cover_file(&covers, context.series.id, name));
+                .find_map(|name| crate::media_cover::cover_file(covers, context.series.id, name));
             if let Some(cover) = cover {
                 let written = Written {
                     consumer: player.consumer(),
@@ -838,13 +840,14 @@ async fn series_files(
 /// The database's.
 pub(super) async fn write_series(
     pool: &PgPool,
+    covers: &Path,
     series_id: i32,
     tmdb: Option<&TmdbClient>,
 ) -> Result<(), sqlx::Error> {
     let Some(context) = load(pool, series_id).await? else {
         return Ok(());
     };
-    series_files(pool, &context, tmdb).await?;
+    series_files(pool, &context, covers, tmdb).await?;
     for file in &context.files {
         episode_files(pool, &context, file, tmdb).await?;
     }
@@ -858,13 +861,14 @@ pub(super) async fn write_series(
 /// The database's.
 pub(super) async fn write_imported(
     pool: &PgPool,
+    covers: &Path,
     series_id: i32,
     episode_file_id: i32,
 ) -> Result<(), sqlx::Error> {
     let Some(context) = load(pool, series_id).await? else {
         return Ok(());
     };
-    series_files(pool, &context, None).await?;
+    series_files(pool, &context, covers, None).await?;
     if let Some(file) = context.files.iter().find(|file| file.id == episode_file_id) {
         episode_files(pool, &context, file, None).await?;
     }

@@ -31,7 +31,8 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/media_cover.rs`: series and movie posters and fanart kept under
     `MediaCover/` (D67; movies in `MediaCover/Movies/`, D147);
     `src/music_covers.rs`: artist images and album covers in
-    `MediaCover/Artists/` and `MediaCover/Albums/` (D177).
+    `MediaCover/Artists/` and `MediaCover/Albums/` (D177). Both take the
+    covers' root from their callers (`Folders::covers`).
   - `src/metadata_files/`: the Kodi (XBMC) / Emby consumer's NFOs and
     images in series folders (`kodi.rs` renders with `nfo_xml.rs`, the
     NFOs' XML indented as upstream's `XmlWriter`; `writer.rs` writes and
@@ -77,8 +78,9 @@ file updates its line here. Decision numbers (`D186`) point into
     series, episodes and quality titles as `denkeeper-organizer` inputs, and
     the series folder by the settings (D43).
   - `src/commands.rs`: built-in command registry: `CommandContext` (the
-    pool and clients each handler gets), the flag sets, and registration
-    by area. Here: `MessagingCleanup`, `ClearLog`, `CleanUpRecycleBin`,
+    pool, clients and `Folders` each handler gets), the flag sets, and
+    registration by area. Here: `MessagingCleanup`, `ClearLog`,
+    `CleanUpRecycleBin`,
     `Backup`, `ClearBlocklist`, `RefreshMonitoredDownloads`,
     `RemoveDeletedDownloads` (D188), `RssSync` (every library, D140, D177),
     `ProcessPendingReleases` (D192), every library's search commands
@@ -838,8 +840,9 @@ file updates its line here. Decision numbers (`D186`) point into
   tests build an `AppState`: key, limited key, stub commands or a
   registry, URL base, allowed hosts, TMDB, MusicBrainz, log files,
   lifecycle, UI state, folders (by default a temporary folder of its
-  own, kept by the router); `KEY`; `api_router_alone`, which names the route
-  that answered); `src/http.rs` (API requests: `send`, `Caller` for
+  own, kept by the router); `TestFolders`, a test's own folders for the
+  commands it runs and its app; `KEY`; `api_router_alone`, which names
+  the route that answered); `src/http.rs` (API requests: `send`, `Caller` for
   another key or a `User-Agent`, `status_with`, `Reply` with the body as
   JSON); `src/page.rs` (UI requests: `Call`, `send`, `sign_in`,
   `PASSWORD`, `REMOTE`, `Reply` with the page as text); `src/spec.rs`

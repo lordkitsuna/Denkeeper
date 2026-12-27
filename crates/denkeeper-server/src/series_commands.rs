@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::commands::{CommandContext, DISK, DISK_LONG_RUNNING, LONG_RUNNING, NO_TMDB_KEY};
+use crate::folders::Folders;
 
 /// The shows' refresh, rescan, rename, move and download scan.
 pub(crate) fn register(registry: &mut Registry, context: &CommandContext) {
@@ -25,6 +26,7 @@ pub(crate) fn register(registry: &mut Registry, context: &CommandContext) {
         |context, command| async move {
             refresh(
                 &context.pool,
+                &context.folders,
                 context.tmdb.as_deref(),
                 context.xem.as_deref(),
                 &command,
@@ -38,7 +40,13 @@ pub(crate) fn register(registry: &mut Registry, context: &CommandContext) {
         command_names::RESCAN_SERIES,
         LONG_RUNNING,
         |context, command| async move {
-            rescan(&context.pool, context.tmdb.as_deref(), &command).await
+            rescan(
+                &context.pool,
+                &context.folders,
+                context.tmdb.as_deref(),
+                &command,
+            )
+            .await
         },
     );
     // Upstream's `RenameSeriesCommand` (D44).
@@ -64,8 +72,12 @@ pub(crate) fn register(registry: &mut Registry, context: &CommandContext) {
         command_names::DOWNLOADED_EPISODES_SCAN,
         DISK_LONG_RUNNING,
         |context, command| async move {
-            crate::import::manual_import::run_downloaded_episodes_scan(&context.pool, &command)
-                .await
+            crate::import::manual_import::run_downloaded_episodes_scan(
+                &context.pool,
+                &context.folders,
+                &command,
+            )
+            .await
         },
     );
 }
@@ -95,8 +107,10 @@ fn series_to_refresh(body: &Value) -> Result<Vec<i32>, CommandError> {
 
 /// Upstream's `RefreshSeriesCommand`: the series named, or those due, and
 /// what follows each refresh. One series failing doesn't stop the others.
+/// Covers are kept in `folders`.
 async fn refresh(
     pool: &PgPool,
+    folders: &Folders,
     tmdb: Option<&TmdbClient>,
     xem: Option<&XemClient>,
     command: &Command,
@@ -143,7 +157,9 @@ async fn refresh(
         }
         // Upstream's `MetadataService.CreateAfterSeriesScan` on the
         // scan's `SeriesScannedEvent` (D71), as for a refreshed series.
-        if let Err(error) = crate::metadata_files::write_series(pool, *id, Some(tmdb)).await {
+        if let Err(error) =
+            crate::metadata_files::write_series(pool, folders, *id, Some(tmdb)).await
+        {
             tracing::warn!(series_id = id, %error, "metadata files not written");
         }
     }
@@ -219,14 +235,16 @@ async fn refresh(
         match library::series_views(pool, Some(&[*id])).await {
             Ok(views) => {
                 if let Some(view) = views.first() {
-                    let root = crate::media_cover::root_folder();
-                    crate::media_cover::ensure_covers(tmdb, &root, *id, &view.images).await;
+                    crate::media_cover::ensure_covers(tmdb, folders.covers(), *id, &view.images)
+                        .await;
                 }
             }
             Err(error) => tracing::warn!(series_id = id, %error, "covers not checked"),
         }
         // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
-        if let Err(error) = crate::metadata_files::write_series(pool, *id, Some(tmdb)).await {
+        if let Err(error) =
+            crate::metadata_files::write_series(pool, folders, *id, Some(tmdb)).await
+        {
             tracing::warn!(series_id = id, %error, "metadata files not written");
         }
     }
@@ -304,8 +322,14 @@ pub async fn rescan_series(
 }
 
 /// Upstream's `RescanSeriesCommand`: the series named, or every series,
-/// each with its metadata files after the scan.
-async fn rescan(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> HandlerResult {
+/// each with its metadata files after the scan (their images from
+/// `folders`' covers).
+async fn rescan(
+    pool: &PgPool,
+    folders: &Folders,
+    tmdb: Option<&TmdbClient>,
+    command: &Command,
+) -> HandlerResult {
     // Not beside a rename or move half done (D181).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let database =
@@ -324,7 +348,7 @@ async fn rescan(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> 
         added += result.added;
         removed += result.removed;
         // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
-        crate::metadata_files::write_series(pool, id, tmdb)
+        crate::metadata_files::write_series(pool, folders, id, tmdb)
             .await
             .map_err(database)?;
     }

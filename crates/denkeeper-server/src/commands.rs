@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::downloads;
+use crate::folders::Folders;
 use crate::import_job::import_progress::ImportProgress;
 use crate::import_lists;
 use crate::logs::log_files::LogFiles;
@@ -51,12 +52,13 @@ pub(crate) const DISK_LONG_RUNNING: CommandFlags = CommandFlags {
 /// What the built-in commands' handlers are given. `tmdb` is `None` when
 /// no TMDB key is configured; refreshes then fail with a message saying
 /// so. `xem` is TheXEM for scene numbering after a refresh (D77); `None`
-/// skips it.
+/// skips it. `folders` are where the covers are kept.
 #[derive(Clone)]
 pub(crate) struct CommandContext {
     pub(crate) pool: PgPool,
     pub(crate) tmdb: Option<Arc<TmdbClient>>,
     pub(crate) xem: Option<Arc<XemClient>>,
+    pub(crate) folders: Folders,
 }
 
 impl CommandContext {
@@ -80,15 +82,22 @@ impl CommandContext {
 }
 
 /// The registry of every command this build can run; see
-/// [`CommandContext`] for `tmdb` and `xem`. The server's start adds the
-/// commands that need more (log files, MusicBrainz, the settings).
+/// [`CommandContext`] for `tmdb`, `xem` and `folders`. The server's start
+/// adds the commands that need more (log files, MusicBrainz, the
+/// settings).
 pub fn registry(
     pool: PgPool,
     tmdb: Option<Arc<TmdbClient>>,
     xem: Option<Arc<XemClient>>,
+    folders: Folders,
 ) -> Registry {
     crate::search::indexer_health::mark_started();
-    let context = CommandContext { pool, tmdb, xem };
+    let context = CommandContext {
+        pool,
+        tmdb,
+        xem,
+        folders,
+    };
     let mut registry = Registry::new();
     register_housekeeping(&mut registry, &context);
     series_commands::register(&mut registry, &context);
@@ -165,6 +174,7 @@ fn register_music(registry: &mut Registry, context: &CommandContext) {
         |context, command| async move {
             crate::music_import::downloaded_albums_scan::run_downloaded_albums_scan(
                 &context.pool,
+                &context.folders,
                 &command,
             )
             .await
@@ -177,9 +187,13 @@ fn register_music(registry: &mut Registry, context: &CommandContext) {
         command_names::RESCAN_FOLDERS,
         DISK_LONG_RUNNING,
         |context, command| async move {
-            crate::music_import::music_disk_scan::rescan_folders(&context.pool, &command)
-                .await
-                .map_err(CommandError::new)
+            crate::music_import::music_disk_scan::rescan_folders(
+                &context.pool,
+                &context.folders,
+                &command,
+            )
+            .await
+            .map_err(CommandError::new)
         },
     );
     // Lidarr's `RenameArtistCommand` (D177); its `RenameFilesCommand` is
@@ -196,7 +210,8 @@ fn register_music(registry: &mut Registry, context: &CommandContext) {
         command_names::RETAG_FILES,
         DISK,
         |context, command| async move {
-            crate::music_import::track_retag::retag_files(&context.pool, &command).await
+            crate::music_import::track_retag::retag_files(&context.pool, &context.folders, &command)
+                .await
         },
     );
     context.register(
@@ -204,7 +219,12 @@ fn register_music(registry: &mut Registry, context: &CommandContext) {
         command_names::RETAG_ARTIST,
         DISK,
         |context, command| async move {
-            crate::music_import::track_retag::retag_artists(&context.pool, &command).await
+            crate::music_import::track_retag::retag_artists(
+                &context.pool,
+                &context.folders,
+                &command,
+            )
+            .await
         },
     );
 }
@@ -225,7 +245,9 @@ fn register_any_library(registry: &mut Registry, context: &CommandContext) {
         registry,
         command_names::MANUAL_IMPORT,
         DISK,
-        |context, command| async move { manual_import(&context.pool, &command).await },
+        |context, command| async move {
+            manual_import(&context.pool, &context.folders, &command).await
+        },
     );
 }
 
@@ -242,7 +264,8 @@ fn register_downloads(registry: &mut Registry, context: &CommandContext) {
             name,
             CommandFlags::default(),
             |context, _| async move {
-                downloads::monitor::refresh_monitored_downloads(&context.pool).await
+                downloads::monitor::refresh_monitored_downloads(&context.pool, &context.folders)
+                    .await
             },
         );
     }
@@ -439,7 +462,13 @@ fn register_imports(registry: &mut Registry, context: &CommandContext) {
     );
     // `ImportListSync` (D47) without MusicBrainz; the server's start
     // registers it again with its client, for the music lists (D177).
-    register_import_list_sync(registry, context.pool.clone(), context.tmdb.clone(), None);
+    register_import_list_sync(
+        registry,
+        context.pool.clone(),
+        context.tmdb.clone(),
+        None,
+        context.folders.clone(),
+    );
 }
 
 /// Sonarr's `MessagingCleanupCommand`: finished commands past a day,
@@ -488,14 +517,15 @@ async fn clear_blocklist(pool: &PgPool, command: &Command) -> HandlerResult {
 }
 
 /// `ManualImport` for the library its files name: music, movies, or the
-/// shows.
-async fn manual_import(pool: &PgPool, command: &Command) -> HandlerResult {
+/// shows. `folders` has the covers the metadata files copy.
+async fn manual_import(pool: &PgPool, folders: &Folders, command: &Command) -> HandlerResult {
     if crate::music_import::music_manual_import::is_music_import(&command.body) {
-        crate::music_import::music_manual_import::run_music_manual_import(pool, command).await
+        crate::music_import::music_manual_import::run_music_manual_import(pool, folders, command)
+            .await
     } else if crate::import::movie_manual_import::is_movie_import(&command.body) {
-        crate::import::movie_manual_import::run_movie_manual_import(pool, command).await
+        crate::import::movie_manual_import::run_movie_manual_import(pool, folders, command).await
     } else {
-        crate::import::manual_import::run_manual_import(pool, command).await
+        crate::import::manual_import::run_manual_import(pool, folders, command).await
     }
 }
 
@@ -549,12 +579,14 @@ pub fn register_history_archive(registry: &mut Registry, pool: PgPool, archive_a
 
 /// Registers `ImportListSync` (upstream's `ImportListSyncCommand`, D47):
 /// every list due, or the one its body names. The music lists sync
-/// through `musicbrainz` (D177); none leaves them unsynced.
+/// through `musicbrainz` (D177); none leaves them unsynced. A movie the
+/// lists' clean removes loses its covers from `folders`.
 pub fn register_import_list_sync(
     registry: &mut Registry,
     pool: PgPool,
     tmdb: Option<Arc<TmdbClient>>,
     musicbrainz: Option<Arc<MusicBrainzClient>>,
+    folders: Folders,
 ) {
     registry.register(
         command_names::IMPORT_LIST_SYNC,
@@ -563,11 +595,13 @@ pub fn register_import_list_sync(
             let pool = pool.clone();
             let tmdb = tmdb.clone();
             let musicbrainz = musicbrainz.clone();
+            let folders = folders.clone();
             async move {
                 import_lists::list_sync::import_list_sync(
                     &pool,
                     tmdb.as_deref(),
                     musicbrainz.as_deref(),
+                    &folders,
                     &command,
                 )
                 .await
@@ -912,7 +946,9 @@ mod tests {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgres://127.0.0.1:1/unused")
             .unwrap();
-        let registry = registry(pool, None, None);
+        // Never touched: the command fails before any file is written.
+        let folders = crate::folders::Folders::under(std::path::Path::new("/unused"));
+        let registry = registry(pool, None, None, folders);
         let command = Command {
             id: 1,
             name: "RefreshSeries".to_owned(),

@@ -5,7 +5,10 @@
 use denkeeper_db::movies;
 use denkeeper_db::sqlx::{self, PgPool};
 
-/// Deletes a movie, its covers, and with `delete_files` its folder (in
+use crate::folders::Folders;
+
+/// Deletes a movie, its covers (from `folders`), and with `delete_files`
+/// its folder (in
 /// the background); with `exclude`, Radarr's `MoviesDeletedEvent`
 /// handler excludes it, in the same transaction (D159), as its notice is
 /// queued (D166; before the row goes, for its tags). `false` when there
@@ -15,6 +18,7 @@ use denkeeper_db::sqlx::{self, PgPool};
 /// The database's.
 pub async fn remove_movie(
     pool: &PgPool,
+    folders: &Folders,
     id: i32,
     delete_files: bool,
     exclude: bool,
@@ -52,9 +56,9 @@ pub async fn remove_movie(
     transaction.commit().await?;
     tracing::info!(movie_id = id, delete_files, exclude, "movie deleted");
     // Radarr's `MediaCoverService` on `MoviesDeletedEvent` (D147).
+    let root = crate::media_cover::movie_root(folders.covers());
     crate::blocking::run("remove movie covers", move || {
-        let root = crate::media_cover::root_folder();
-        crate::media_cover::remove_covers(&crate::media_cover::movie_root(&root), id);
+        crate::media_cover::remove_covers(&root, id);
     })
     .await;
     if delete_files {

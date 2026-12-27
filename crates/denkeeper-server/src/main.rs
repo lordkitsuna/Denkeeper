@@ -638,6 +638,7 @@ async fn serve(config: &Config, serving: Serving, stop: &StopSwitch) -> anyhow::
         pool,
         config,
         &clients,
+        &folders,
         log_files.clone(),
         keys.full.expose().len(),
     ));
@@ -743,6 +744,7 @@ fn build_registry(
     pool: &PgPool,
     config: &Config,
     clients: &Clients,
+    folders: &Folders,
     log_files: Option<LogFiles>,
     api_key_length: usize,
 ) -> Registry {
@@ -750,6 +752,7 @@ fn build_registry(
         pool.clone(),
         clients.tmdb.clone(),
         clients.xem.clone(),
+        folders.clone(),
     );
     denkeeper_server::commands::register_log_archive(&mut registry, log_files);
     denkeeper_server::commands::register_history_archive(
@@ -763,6 +766,7 @@ fn build_registry(
         pool.clone(),
         clients.musicbrainz.clone(),
         clients.covers.clone(),
+        folders.clone(),
     );
     // The Lidarr import (D177).
     denkeeper_server::lidarr_import::lidarr_run::register(
@@ -791,6 +795,7 @@ fn build_registry(
         pool.clone(),
         clients.musicbrainz.clone(),
         clients.covers.clone(),
+        folders.clone(),
     );
     // The music lists need MusicBrainz too (D177).
     denkeeper_server::commands::register_import_list_sync(
@@ -798,6 +803,7 @@ fn build_registry(
         pool.clone(),
         clients.tmdb.clone(),
         clients.musicbrainz.clone(),
+        folders.clone(),
     );
     registry
 }

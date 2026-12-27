@@ -115,7 +115,7 @@ impl Covers {
     pub(crate) fn of(api: &ApiState) -> Self {
         Self {
             url_base: api.url_base.clone(),
-            root: crate::media_cover::root_folder(),
+            root: api.folders.covers().to_path_buf(),
         }
     }
 

@@ -513,8 +513,9 @@ pub(crate) async fn delete_series(
     transaction.commit().await?;
     tracing::info!(series_id = id, delete_files, "series deleted");
     // Its covers go with it (D67).
+    let covers = api.folders.covers().to_path_buf();
     crate::blocking::run("remove series covers", move || {
-        crate::media_cover::remove_covers(&crate::media_cover::root_folder(), id);
+        crate::media_cover::remove_covers(&covers, id);
     })
     .await;
     if delete_files && let Some(path) = path {

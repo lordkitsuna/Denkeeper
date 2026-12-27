@@ -407,8 +407,8 @@ async fn resources_shown(
     }
     // Radarr's `ConvertToLocalUrls`: the covers kept on disk (D147).
     let url_base = api.url_base.clone();
+    let root = api.folders.covers().to_path_buf();
     shown = tokio::task::spawn_blocking(move || {
-        let root = crate::media_cover::root_folder();
         for movie in &mut shown {
             crate::media_cover::add_local_movie_urls(&mut movie.images, &url_base, &root, movie.id);
         }
@@ -896,7 +896,7 @@ pub async fn delete(
     let query = Query::parse(raw.as_deref())?;
     let delete_files = query.bool("deleteFiles", false)?;
     let exclude = query.bool("addImportExclusion", false)?;
-    if movie_removal::remove_movie(&api.pool, id, delete_files, exclude).await? {
+    if movie_removal::remove_movie(&api.pool, &api.folders, id, delete_files, exclude).await? {
         Ok(StatusCode::OK)
     } else {
         Err(ApiError::NotFound)

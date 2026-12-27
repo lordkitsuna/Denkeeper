@@ -26,7 +26,7 @@ use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::limited_key;
 use denkeeper_server::folders::Folders;
 use denkeeper_server::lifecycle::Lifecycle;
-use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
+use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, TestFolders, api_router_alone};
 use denkeeper_test_support::fixtures::{SHOW, command, tmdb_client};
 use denkeeper_test_support::http::{Caller, Reply, status_with};
 use denkeeper_test_support::spec::{Spec, Statuses, to_json_schema};
@@ -1443,11 +1443,11 @@ async fn a_new_series_is_searched_after_its_first_refresh(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let server_folders = TestFolders::new();
     let fake = FakeTmdb::start().await;
     serve_show(&fake);
     let tmdb = tmdb_client(&fake);
-    let app = app_with_tmdb(pool.clone(), Some(tmdb.clone()));
+    let app = app_with_folders(pool.clone(), Some(tmdb.clone()), &server_folders);
     let (_disk, root) = root_folder(&app).await;
     let added = send(
         &app,
@@ -1475,7 +1475,12 @@ async fn a_new_series_is_searched_after_its_first_refresh(pool: PgPool) {
         }
     };
     assert!(searches().await.is_empty(), "nothing before the refresh");
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(tmdb), None);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(tmdb),
+        None,
+        server_folders.cloned(),
+    );
     let refresh = || async {
         registry
             .get("RefreshSeries")
@@ -1544,9 +1549,9 @@ async fn a_skipped_series_gets_its_metadata_files_from_the_scheduled_refresh(poo
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let server_folders = TestFolders::new();
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let folder = tempfile::tempdir().unwrap();
     let library_folder = folder.path().join("tv/Possible Agents");
     std::fs::create_dir_all(&library_folder).unwrap();
@@ -1569,8 +1574,12 @@ async fn a_skipped_series_gets_its_metadata_files_from_the_scheduled_refresh(poo
             .count()
     };
     let before = fetches();
-    let registry =
-        denkeeper_server::commands::registry(pool.clone(), Some(tmdb_client(&show.fake)), None);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(tmdb_client(&show.fake)),
+        None,
+        server_folders.cloned(),
+    );
     let mut scheduled = command("RefreshSeries", json!({}));
     scheduled.trigger = denkeeper_db::commands::Trigger::Scheduled;
     registry
@@ -2889,9 +2898,10 @@ fn torrent(hash: &str, name: &str, label: &str, left: i64) -> Value {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let fake = FakeTransmission::start().await;
     fake.with(|fake| {
         fake.torrents = vec![
@@ -2920,7 +2930,7 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let client = created.body["id"].as_i64().unwrap() as i32;
 
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let queue = send(
@@ -3077,7 +3087,7 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
 
     // The client still lists both: the removed one comes back (the fake
     // didn't drop it), the ignored one stays out.
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
@@ -3097,9 +3107,10 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    let message = denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
-        .await
-        .unwrap();
+    let message =
+        denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+            .await
+            .unwrap();
     assert_eq!(message.as_deref(), Some("Unable to reach: Transmission"));
     let error = sqlx::query_scalar!(
         "SELECT poll_error FROM download_clients WHERE id = $1",
@@ -3118,8 +3129,9 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_ignored_queue_item_is_recorded_in_history(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let fake = FakeTransmission::start().await;
     fake.with(|fake| {
         fake.torrents = vec![torrent(
@@ -3137,7 +3149,7 @@ async fn an_ignored_queue_item_is_recorded_in_history(pool: PgPool) {
     )
     .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
@@ -3632,9 +3644,10 @@ const TORRENT: &[u8] =
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let transmission = FakeTransmission::start().await;
     let fake = FakeIndexer::start().await;
     let magnet = "magnet:?xt=urn:btih:9fb267cff5ae5603f07a347676ec3bf3e35f75e1&dn=x";
@@ -3864,7 +3877,7 @@ async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
             "eta": 60,
         })];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
@@ -4812,6 +4825,7 @@ async fn blocklisting_from_the_queue_fails_and_replaces_the_release(pool: PgPool
 /// idle limit.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_imported_download_still_downloading_stays_in_the_client(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (_show, _app, transmission, fake) = automatic_setup(&pool).await;
     let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
     fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 6)]));
@@ -4827,7 +4841,7 @@ async fn an_imported_download_still_downloading_stays_in_the_client(pool: PgPool
             .insert("idle-seeding-limit-enabled".to_owned(), json!(true));
         state.torrents = vec![stopped];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     // As a manual import of all its episodes leaves it.
@@ -4835,7 +4849,7 @@ async fn an_imported_download_still_downloading_stays_in_the_client(pool: PgPool
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let removable: bool = sqlx::query_scalar("SELECT can_be_removed FROM tracked_downloads")
@@ -4853,7 +4867,7 @@ async fn an_imported_download_still_downloading_stays_in_the_client(pool: PgPool
     let mut finished = torrent(&hash, name, "tv-sonarr", 0);
     finished["status"] = json!(0);
     transmission.with(|state| state.torrents = vec![finished]);
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     assert_eq!(
@@ -4865,6 +4879,7 @@ async fn an_imported_download_still_downloading_stays_in_the_client(pool: PgPool
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn failed_downloads_from_the_client_and_from_history(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| {
@@ -4893,7 +4908,7 @@ async fn failed_downloads_from_the_client_and_from_history(pool: PgPool) {
             ),
         ];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
 
@@ -4905,7 +4920,7 @@ async fn failed_downloads_from_the_client_and_from_history(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let state: String = sqlx::query_scalar(
@@ -4987,6 +5002,7 @@ async fn failed_downloads_from_the_client_and_from_history(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_client_added_again_takes_its_downloads_grabs_from_history(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let version = denkeeper_db::library::add_series_version(&pool, show.series, "2160p", 1, true)
         .await
@@ -5049,7 +5065,7 @@ async fn a_client_added_again_takes_its_downloads_grabs_from_history(pool: PgPoo
             torrent(&format!("{:040x}", 22), "Another.Name", "tv-sonarr", 500),
         ];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
 
@@ -5078,7 +5094,7 @@ async fn a_client_added_again_takes_its_downloads_grabs_from_history(pool: PgPoo
     )
     .await;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
 
@@ -5130,6 +5146,7 @@ async fn a_client_added_again_takes_its_downloads_grabs_from_history(pool: PgPoo
 /// (upstream's `GetStateFromHistory`): imported, it isn't imported again.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_client_added_again_leaves_an_imported_download_imported(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
     let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
     fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 7)]));
@@ -5171,7 +5188,7 @@ async fn a_client_added_again_leaves_an_imported_download_imported(pool: PgPool)
     )
     .await;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
 
@@ -5191,6 +5208,7 @@ async fn a_client_added_again_leaves_an_imported_download_imported(pool: PgPool)
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn stalled_downloads_are_failed_once_the_setting_allows(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| {
         state.feed = torznab_feed(&[
@@ -5222,7 +5240,9 @@ async fn stalled_downloads_are_failed_once_the_setting_allows(pool: PgPool) {
             paused,
         ];
     });
-    let poll = || denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool);
+    let poll = || {
+        denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+    };
     poll().await.unwrap();
     let state_of = |n: u128| {
         let pool = pool.clone();
@@ -5293,6 +5313,7 @@ async fn stalled_downloads_are_failed_once_the_setting_allows(pool: PgPool) {
 /// stalls, and still shows as downloading, as upstream shows it.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn only_watched_time_stalls_a_download(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| {
         state.feed = torznab_feed(&[
@@ -5326,7 +5347,9 @@ async fn only_watched_time_stalls_a_download(pool: PgPool) {
     denkeeper_db::downloads::save_stalled_download_minutes(&pool, 60)
         .await
         .unwrap();
-    let poll = || denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool);
+    let poll = || {
+        denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+    };
     poll().await.unwrap();
     let state_of = |n: u128| {
         let pool = pool.clone();
@@ -5396,6 +5419,7 @@ async fn only_watched_time_stalls_a_download(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_deleted_series_downloads_leave_the_client(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| {
         state.feed = torznab_feed(&[
@@ -5426,7 +5450,7 @@ async fn a_deleted_series_downloads_leave_the_client(pool: PgPool) {
             torrent(&hash(9), "Someone.Elses.Download", "tv-sonarr", 500),
         ];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
 
@@ -6112,6 +6136,7 @@ async fn queued_notices(pool: &PgPool) -> Vec<(String, Value)> {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let receiver = hear_everything(&app).await;
     let folders = import_folders(&pool, show.series).await;
@@ -6137,7 +6162,7 @@ async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
             &folders.downloads,
         )];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
 
@@ -6209,7 +6234,7 @@ async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
     assert_eq!(payload["downloadClientType"], "Transmission", "{payload}");
 
     // Another poll changes nothing (D8): the download stays imported.
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads")
@@ -6221,6 +6246,7 @@ async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_imported_download_moves_to_the_post_import_category_once(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let clients = send(&app, "GET", "/api/v5/downloadclient", None).await;
     let mut client = clients.body[0].clone();
@@ -6258,7 +6284,7 @@ async fn an_imported_download_moves_to_the_post_import_category_once(pool: PgPoo
             .filter(|arguments| arguments.get("labels").is_some())
             .collect::<Vec<Value>>()
     };
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads")
@@ -6274,7 +6300,7 @@ async fn an_imported_download_moves_to_the_post_import_category_once(pool: PgPoo
 
     // The fake keeps listing it in its category: the next poll doesn't
     // mark it again.
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     assert_eq!(marks().len(), 1, "marked once: {:?}", marks());
@@ -6286,6 +6312,7 @@ async fn an_imported_download_moves_to_the_post_import_category_once(pool: PgPoo
 /// import (D8) while the episode stays missing.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_download_grabbed_again_is_imported_again(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let clients = send(&app, "GET", "/api/v5/downloadclient", None).await;
     let mut client = clients.body[0].clone();
@@ -6329,7 +6356,7 @@ async fn a_download_grabbed_again_is_imported_again(pool: PgPool) {
             .await
             .unwrap()
     };
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let destination = folders.series.join("Season 1").join(format!("{name}.mkv"));
@@ -6344,7 +6371,7 @@ async fn a_download_grabbed_again_is_imported_again(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     assert!(
@@ -6376,7 +6403,7 @@ async fn a_download_grabbed_again_is_imported_again(pool: PgPool) {
         "downloading",
         "the grab starts the download over"
     );
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     assert!(
@@ -6399,6 +6426,7 @@ async fn a_download_grabbed_again_is_imported_again(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn imports_are_named_by_the_naming_settings(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;
     let mut naming = send(&app, "GET", "/api/v5/settings/naming", None)
@@ -6424,7 +6452,7 @@ async fn imports_are_named_by_the_naming_settings(pool: PgPool) {
             &folders.downloads,
         )];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let placed: Vec<String> = std::fs::read_dir(folders.series.join("S01"))
@@ -6583,6 +6611,7 @@ async fn files_are_previewed_and_renamed_to_the_naming_settings(pool: PgPool) {
 /// recycle bin rather than being overwritten (D179).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_upgrade_of_the_same_name_recycles_the_old_file(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;
     sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
@@ -6633,7 +6662,7 @@ async fn an_upgrade_of_the_same_name_recycles_the_old_file(pool: PgPool) {
             &folders.downloads,
         )];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     assert_eq!(
@@ -6654,6 +6683,7 @@ async fn an_upgrade_of_the_same_name_recycles_the_old_file(pool: PgPool) {
 /// in any import (D181), not overwritten.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_scripts_rename_onto_the_upgraded_file_recycles_it(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use std::os::unix::fs::PermissionsExt;
 
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
@@ -6718,7 +6748,7 @@ async fn a_scripts_rename_onto_the_upgraded_file_recycles_it(pool: PgPool) {
             &folders.downloads,
         )];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     assert_eq!(
@@ -6744,6 +6774,7 @@ async fn a_scripts_rename_onto_the_upgraded_file_recycles_it(pool: PgPool) {
 /// finishes, not at the next scan.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;
     sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
@@ -6786,7 +6817,7 @@ async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
             &folders.downloads,
         )];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     assert!(
@@ -6803,6 +6834,7 @@ async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let _receiver = hear_everything(&app).await;
     let folders = import_folders(&pool, show.series).await;
@@ -6852,7 +6884,7 @@ async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
             &folders.downloads,
         )];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     assert!(!old.exists(), "the replaced file is deleted");
@@ -6956,6 +6988,7 @@ async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_pack_missing_an_episode_leaves_the_queue_once_nothing_needs_the_user(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let _receiver = hear_everything(&app).await;
     let folders = import_folders(&pool, show.series).await;
@@ -6982,7 +7015,7 @@ async fn a_pack_missing_an_episode_leaves_the_queue_once_nothing_needs_the_user(
             &folders.downloads,
         )];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
@@ -6999,7 +7032,7 @@ async fn a_pack_missing_an_episode_leaves_the_queue_once_nothing_needs_the_user(
         "the good file is in"
     );
     // Blocked: connections hear it once, however many polls follow.
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let manual: Vec<Value> = queued_notices(&pool)
@@ -7017,7 +7050,7 @@ async fn a_pack_missing_an_episode_leaves_the_queue_once_nothing_needs_the_user(
     // The user deals with the odd file; S02E02 was never in the pack, which
     // doesn't keep the download in the queue (D8).
     std::fs::remove_file(pack.join("bonus.mkv")).unwrap();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
@@ -7069,6 +7102,7 @@ async fn ui_page(
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_activity_pages_show_and_act_on_downloads(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
     denkeeper_db::host_settings::api_key(&pool).await.unwrap();
     denkeeper_db::auth::set_auth_settings(
@@ -7092,7 +7126,7 @@ async fn the_activity_pages_show_and_act_on_downloads(pool: PgPool) {
     transmission.with(|state| {
         state.torrents = vec![torrent(&format!("{:040x}", 5), name, "tv-sonarr", 400)];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
 
@@ -8473,8 +8507,9 @@ async fn season_history_is_one_seasons_rows(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_poll_stores_client_folders_for_the_health_checks(pool: PgPool) {
+    let server_folders = TestFolders::new();
     library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let fake = FakeTransmission::start().await;
     // Transmission 3: the category is a subfolder of the download folder,
     // and the incomplete folder sits inside it.
@@ -8496,7 +8531,7 @@ async fn the_poll_stores_client_folders_for_the_health_checks(pool: PgPool) {
     .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
 
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let stored: Value = sqlx::query_scalar("SELECT folders FROM download_clients")
@@ -8532,7 +8567,7 @@ async fn the_poll_stores_client_folders_for_the_health_checks(pool: PgPool) {
         .unwrap()
     };
     let first = checked().await;
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     assert_eq!(checked().await, first);
@@ -10311,7 +10346,7 @@ async fn import_lists_are_providers_with_series_options(pool: PgPool) {
 }
 
 /// Runs the `ImportListSync` command `id` as the worker would.
-async fn run_list_sync(pool: &PgPool, fake: &FakeTmdb, id: i64) -> String {
+async fn run_list_sync(pool: &PgPool, folders: &Folders, fake: &FakeTmdb, id: i64) -> String {
     let command = commands::get(pool, i32::try_from(id).unwrap())
         .await
         .unwrap()
@@ -10320,6 +10355,7 @@ async fn run_list_sync(pool: &PgPool, fake: &FakeTmdb, id: i64) -> String {
         pool,
         Some(&tmdb_client(fake)),
         None,
+        folders,
         &command,
     )
     .await
@@ -10340,10 +10376,11 @@ async fn series_tags(pool: &PgPool, series: i32) -> Vec<i32> {
 /// the list loses the library's series and the clean library tags it.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn import_list_sync_adds_tags_excludes_and_cleans(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
     let fake = show.fake;
-    let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&fake)), &server_folders);
     let (_disk, root) = root_folder(&app).await;
     let new_show = 900_002;
     fake.serve(
@@ -10469,7 +10506,13 @@ async fn import_list_sync_adds_tags_excludes_and_cleans(pool: PgPool) {
     )
     .await;
     assert_eq!(queued.status, StatusCode::CREATED, "{}", queued.body);
-    let message = run_list_sync(&pool, &fake, queued.body["id"].as_i64().unwrap()).await;
+    let message = run_list_sync(
+        &pool,
+        &server_folders,
+        &fake,
+        queued.body["id"].as_i64().unwrap(),
+    )
+    .await;
     assert_eq!(
         message,
         "Import List Sync Completed. Items found: 4, Series added: 1"
@@ -10509,7 +10552,13 @@ async fn import_list_sync_adds_tags_excludes_and_cleans(pool: PgPool) {
         Some(json!({"name": "ImportListSync"})),
     )
     .await;
-    let message = run_list_sync(&pool, &fake, again.body["id"].as_i64().unwrap()).await;
+    let message = run_list_sync(
+        &pool,
+        &server_folders,
+        &fake,
+        again.body["id"].as_i64().unwrap(),
+    )
+    .await;
     assert_eq!(
         message,
         "Import List Sync Completed. Items found: 0, Series added: 0"
@@ -10542,7 +10591,7 @@ async fn import_list_sync_adds_tags_excludes_and_cleans(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let message = run_list_sync(&pool, &fake, queued_id.into()).await;
+    let message = run_list_sync(&pool, &server_folders, &fake, queued_id.into()).await;
     assert_eq!(
         message,
         "Import List Sync Completed. Items found: 2, Series added: 0"
@@ -10570,7 +10619,7 @@ async fn import_list_sync_adds_tags_excludes_and_cleans(pool: PgPool) {
 
     // A failing list backs off and keeps its items.
     fake.fail_next(&[StatusCode::INTERNAL_SERVER_ERROR]);
-    let message = run_list_sync(&pool, &fake, queued_id.into()).await;
+    let message = run_list_sync(&pool, &server_folders, &fake, queued_id.into()).await;
     assert_eq!(
         message,
         "Import List Sync Completed. Items found: 0, Series added: 0"
@@ -10591,9 +10640,10 @@ async fn import_list_sync_adds_tags_excludes_and_cleans(pool: PgPool) {
 /// asked once for an item both lists hold.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn import_lists_holding_the_same_series_each_tag_it(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let show = library_with_show(&pool).await;
     let fake = show.fake;
-    let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&fake)), &server_folders);
     let (_disk, root) = root_folder(&app).await;
     let new_show = 900_002;
     fake.serve(
@@ -10645,7 +10695,13 @@ async fn import_lists_holding_the_same_series_each_tag_it(pool: PgPool) {
         Some(json!({"name": "ImportListSync"})),
     )
     .await;
-    let message = run_list_sync(&pool, &fake, queued.body["id"].as_i64().unwrap()).await;
+    let message = run_list_sync(
+        &pool,
+        &server_folders,
+        &fake,
+        queued.body["id"].as_i64().unwrap(),
+    )
+    .await;
     assert_eq!(
         message,
         "Import List Sync Completed. Items found: 4, Series added: 1"
@@ -12867,9 +12923,10 @@ async fn manual_import_lists_and_reprocesses_files(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_lists_a_downloads_files(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     let release = "Possible.Agents.S01E02.720p.HDTV.x264-GRP";
@@ -12890,7 +12947,7 @@ async fn manual_import_lists_a_downloads_files(pool: PgPool) {
     )
     .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
 
@@ -12917,9 +12974,10 @@ async fn manual_import_lists_a_downloads_files(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_places_what_was_picked(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::import::manual_import::run_manual_import;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     let library_folder = format!("{root}/tv/Possible Agents");
@@ -12956,6 +13014,7 @@ async fn manual_import_places_what_was_picked(pool: PgPool) {
     // Copy: the chosen episode, quality and group; the source stays.
     let message = run_manual_import(
         &pool,
+        &server_folders,
         &command(
             "ManualImport",
             json!({"importMode": "copy", "files": [{
@@ -12978,7 +13037,7 @@ async fn manual_import_places_what_was_picked(pool: PgPool) {
     );
     // Auto with no download: a move.
     run_manual_import(
-        &pool,
+        &pool, &server_folders,
         &command(
             "ManualImport",
             json!({"files": [{"path": moved, "seriesId": show.series, "episodeIds": [episode_id(2, 2)]}]}),
@@ -13030,7 +13089,7 @@ async fn manual_import_places_what_was_picked(pool: PgPool) {
 
     // Nothing chosen, or a file that isn't there: the command fails.
     let failed = run_manual_import(
-        &pool,
+        &pool, &server_folders,
         &command(
             "ManualImport",
             json!({"files": [
@@ -13047,9 +13106,10 @@ async fn manual_import_places_what_was_picked(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_stores_the_chosen_release_type(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::import::manual_import::run_manual_import;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     let library_folder = format!("{root}/tv/Possible Agents");
@@ -13087,6 +13147,7 @@ async fn manual_import_stores_the_chosen_release_type(pool: PgPool) {
     // `unknown` keeps the parsed one.
     run_manual_import(
         &pool,
+        &server_folders,
         &command(
             "ManualImport",
             json!({"files": [
@@ -13155,9 +13216,10 @@ async fn manual_import_stores_the_chosen_release_type(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_records_a_file_in_the_series_folder_in_place(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::import::manual_import::run_manual_import;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let _receiver = hear_everything(&app).await;
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
@@ -13192,6 +13254,7 @@ async fn manual_import_records_a_file_in_the_series_folder_in_place(pool: PgPool
     // Upstream's `newDownload = !existingFile`: recorded where they are.
     run_manual_import(
         &pool,
+        &server_folders,
         &command(
             "ManualImport",
             json!({"files": [
@@ -13305,9 +13368,10 @@ async fn manual_import_records_a_file_in_the_series_folder_in_place(pool: PgPool
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::import::manual_import::run_manual_import;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     let library_folder = format!("{root}/tv/Possible Agents");
@@ -13335,7 +13399,7 @@ async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
     )
     .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
@@ -13345,6 +13409,7 @@ async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
 
     run_manual_import(
         &pool,
+        &server_folders,
         &command(
             "ManualImport",
             json!({"files": [{
@@ -13481,11 +13546,10 @@ async fn series_covers_are_kept_and_served(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let covers = tempfile::tempdir().unwrap().keep();
-    denkeeper_server::media_cover::use_root(covers.clone());
-    let root = denkeeper_server::media_cover::root_folder();
+    let server_folders = TestFolders::new();
+    let root = server_folders.covers().to_path_buf();
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     for (size, body) in [("original", "full"), ("w342", "mid"), ("w185", "small")] {
         show.fake
             .serve(&format!("/t/p/{size}/poster.jpg"), json!(body));
@@ -13568,9 +13632,10 @@ async fn series_covers_are_kept_and_served(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_downloads_folder_scan_imports_what_it_can(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::import::manual_import::run_downloaded_episodes_scan;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     let library_folder = format!("{root}/tv/Possible Agents");
@@ -13592,6 +13657,7 @@ async fn a_downloads_folder_scan_imports_what_it_can(pool: PgPool) {
 
     let message = run_downloaded_episodes_scan(
         &pool,
+        &server_folders,
         &command(
             "DownloadedEpisodesScan",
             json!({"path": format!("{root}/downloads")}),
@@ -13624,6 +13690,7 @@ async fn a_downloads_folder_scan_imports_what_it_can(pool: PgPool) {
     // Again: nothing left to import, and the reason is given.
     let nothing = run_downloaded_episodes_scan(
         &pool,
+        &server_folders,
         &command(
             "DownloadedEpisodesScan",
             json!({"path": format!("{root}/downloads")}),
@@ -13637,6 +13704,7 @@ async fn a_downloads_folder_scan_imports_what_it_can(pool: PgPool) {
     );
     let missing = run_downloaded_episodes_scan(
         &pool,
+        &server_folders,
         &command(
             "DownloadedEpisodesScan",
             json!({"path": format!("{root}/gone")}),
@@ -13645,18 +13713,22 @@ async fn a_downloads_folder_scan_imports_what_it_can(pool: PgPool) {
     .await
     .unwrap_err();
     assert!(missing.message.contains("doesn't exist"), "{missing:?}");
-    let no_path =
-        run_downloaded_episodes_scan(&pool, &command("DownloadedEpisodesScan", json!({})))
-            .await
-            .unwrap_err();
+    let no_path = run_downloaded_episodes_scan(
+        &pool,
+        &server_folders,
+        &command("DownloadedEpisodesScan", json!({})),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(no_path.message, "A path must be provided");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn extra_files_come_with_their_episode_and_go_with_it(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::import::manual_import::run_manual_import;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     let library_folder = format!("{root}/tv/Possible Agents");
@@ -13704,6 +13776,7 @@ async fn extra_files_come_with_their_episode_and_go_with_it(pool: PgPool) {
         .unwrap();
     run_manual_import(
         &pool,
+        &server_folders,
         &command(
             "ManualImport",
             json!({"importMode": "move", "files": [{
@@ -13768,20 +13841,19 @@ async fn extra_files_come_with_their_episode_and_go_with_it(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn kodi_metadata_is_written_kept_and_follows_renames(pool: PgPool) {
-    use denkeeper_server::import::manual_import::run_manual_import;
-    use denkeeper_server::metadata_files::{move_after_rename, write_series};
     // A series id no other test's covers use: the covers folder is shared.
     sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 71000)")
         .execute(&pool)
         .await
         .unwrap();
-    let covers = tempfile::tempdir().unwrap().keep();
-    denkeeper_server::media_cover::use_root(covers);
+    let server_folders = TestFolders::new();
+    use denkeeper_server::import::manual_import::run_manual_import;
+    use denkeeper_server::metadata_files::{move_after_rename, write_series};
     let show = library_with_show(&pool).await;
-    let cover_folder = denkeeper_server::media_cover::root_folder().join(show.series.to_string());
+    let cover_folder = server_folders.covers().join(show.series.to_string());
     std::fs::create_dir_all(&cover_folder).unwrap();
     std::fs::write(cover_folder.join("poster.jpg"), b"poster").unwrap();
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
     let library_folder = format!("{root}/tv/Possible Agents");
@@ -13825,6 +13897,7 @@ async fn kodi_metadata_is_written_kept_and_follows_renames(pool: PgPool) {
     .unwrap();
     run_manual_import(
         &pool,
+        &server_folders,
         &command(
             "ManualImport",
             json!({"importMode": "move", "files": [{
@@ -13922,7 +13995,9 @@ async fn kodi_metadata_is_written_kept_and_follows_renames(pool: PgPool) {
     show.fake
         .serve("/t/p/original/poster.jpg", json!("season poster"));
     let tmdb = tmdb_client(&show.fake);
-    write_series(&pool, show.series, Some(&tmdb)).await.unwrap();
+    write_series(&pool, &server_folders, show.series, Some(&tmdb))
+        .await
+        .unwrap();
     let rewritten = std::fs::read_to_string(format!("{library_folder}/{nfo}")).unwrap();
     assert!(
         rewritten.contains("<title>Renamed Title</title>"),
@@ -14719,6 +14794,7 @@ async fn a_disk_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_scanned_folder_goes_once_only_samples_are_left(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use denkeeper_server::import::manual_import::run_downloaded_episodes_scan;
     library_with_show(&pool).await;
     let folder = tempfile::tempdir().unwrap();
@@ -14732,10 +14808,12 @@ async fn a_scanned_folder_goes_once_only_samples_are_left(pool: PgPool) {
         .unwrap();
     let scan = |path: String, mode: &str| {
         let pool = pool.clone();
+        let server_folders = server_folders.cloned();
         let mode = mode.to_owned();
         async move {
             run_downloaded_episodes_scan(
                 &pool,
+                &server_folders,
                 &command(
                     "DownloadedEpisodesScan",
                     json!({"path": path, "importMode": mode}),
@@ -14896,16 +14974,15 @@ async fn season_and_episode_images_come_when_asked_for(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn roksbox_wdtv_and_plex_files_are_written(pool: PgPool) {
-    use denkeeper_server::metadata_files::{move_after_rename, write_series};
     // A series id no other test's covers use: the covers folder is shared.
     sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 72000)")
         .execute(&pool)
         .await
         .unwrap();
-    let covers = tempfile::tempdir().unwrap().keep();
-    denkeeper_server::media_cover::use_root(covers);
+    let server_folders = TestFolders::new();
+    use denkeeper_server::metadata_files::{move_after_rename, write_series};
     let show = library_with_show(&pool).await;
-    let cover_folder = denkeeper_server::media_cover::root_folder().join(show.series.to_string());
+    let cover_folder = server_folders.covers().join(show.series.to_string());
     std::fs::create_dir_all(&cover_folder).unwrap();
     std::fs::write(cover_folder.join("poster.jpg"), b"poster").unwrap();
     let folder = tempfile::tempdir().unwrap();
@@ -14957,7 +15034,9 @@ async fn roksbox_wdtv_and_plex_files_are_written(pool: PgPool) {
     .await
     .unwrap();
 
-    write_series(&pool, show.series, Some(&tmdb)).await.unwrap();
+    write_series(&pool, &server_folders, show.series, Some(&tmdb))
+        .await
+        .unwrap();
     let read = |relative: &str| {
         std::fs::read_to_string(series_folder.join(relative)).unwrap_or_else(|error| {
             let listing: Vec<_> = walk(&series_folder);
@@ -15007,7 +15086,9 @@ async fn roksbox_wdtv_and_plex_files_are_written(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    write_series(&pool, show.series, Some(&tmdb)).await.unwrap();
+    write_series(&pool, &server_folders, show.series, Some(&tmdb))
+        .await
+        .unwrap();
     assert_eq!(read("folder.jpg"), "poster");
     assert_eq!(read("Season 1/folder.jpg"), "\"season poster\"");
     assert_eq!(
@@ -15044,11 +15125,12 @@ fn walk(root: &std::path::Path) -> Vec<String> {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn media_management_shapes_files_and_folders(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use chrono::TimeZone;
     use denkeeper_server::import::manual_import::run_manual_import;
     use std::os::unix::fs::PermissionsExt;
     let show = library_with_show(&pool).await;
-    let app = app(pool.clone());
+    let app = app_with_folders(pool.clone(), None, &server_folders);
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().join("tv");
     let series = root.join("Possible Agents");
@@ -15101,6 +15183,7 @@ async fn media_management_shapes_files_and_folders(pool: PgPool) {
     write_file(&source, 64);
     run_manual_import(
         &pool,
+        &server_folders,
         &command(
             "ManualImport",
             json!({"importMode": "move", "files": [{
@@ -15408,6 +15491,7 @@ async fn a_blocklisted_hash_unknown_until_the_grab_is_refused_when_the_indexer_s
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn rejected_files_fail_or_block_a_download_with_nothing_to_import(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;
     let settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None).await;
@@ -15441,7 +15525,7 @@ async fn rejected_files_fail_or_block_a_download_with_nothing_to_import(pool: Pg
             finished_torrent(&format!("{:040x}", 8), notes, &folders.downloads),
         ];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let states: Vec<(String, String, Value)> = sqlx::query_as(
@@ -15472,6 +15556,7 @@ async fn rejected_files_fail_or_block_a_download_with_nothing_to_import(pool: Pg
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use std::os::unix::fs::PermissionsExt;
 
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
@@ -15539,7 +15624,7 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
             finished_torrent(&format!("{:040x}", 9), unplaced, &folders.downloads),
         ];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
 
@@ -15610,6 +15695,7 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
 /// episode a version's file holds isn't deleted by a refresh.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_versions_keep_their_files_apart(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;
     let version = denkeeper_db::library::add_series_version(&pool, show.series, "2160p", 1, true)
@@ -15876,7 +15962,7 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
             &folders.downloads,
         )];
     });
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let imported = denkeeper_db::library::episode_version_files(&pool, show.series, Some(version))

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use axum::extract::FromRef;
 use denkeeper_db::Secret;
 use denkeeper_db::commands::Registry;
 use denkeeper_db::sqlx::PgPool;
@@ -39,4 +40,11 @@ pub struct ApiState {
     pub lifecycle: Lifecycle,
     /// Where the covers are kept and restores are staged.
     pub folders: Folders,
+}
+
+/// For the handlers the API and the UI share (`media_cover_routes`).
+impl FromRef<ApiState> for Folders {
+    fn from_ref(api: &ApiState) -> Self {
+        api.folders.clone()
+    }
 }

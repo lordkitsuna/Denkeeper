@@ -4,43 +4,51 @@
 //! `/api/v3/mediacover/{movieId}/{filename}` the same for a movie (D147).
 
 use axum::body::Body;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use crate::folders::Folders;
 use crate::media_cover;
 
 /// The cover file, `image/jpeg`; 404 when there is none. Shared with the
 /// UI's `/MediaCover/{seriesId}/{filename}`, the address series resources
 /// carry.
-pub async fn cover(Path((series_id, name)): Path<(i32, String)>) -> Response {
-    serve(media_cover::root_folder(), series_id, name).await
+pub async fn cover(
+    State(folders): State<Folders>,
+    Path((series_id, name)): Path<(i32, String)>,
+) -> Response {
+    serve(folders.covers().to_path_buf(), series_id, name).await
 }
 
 /// A movie's cover, as [`cover`]. Shared with the UI's
 /// `/MediaCover/Movies/{movieId}/{filename}`, the address movie resources
 /// carry.
-pub async fn movie_cover(Path((movie_id, name)): Path<(i32, String)>) -> Response {
-    serve(
-        media_cover::movie_root(&media_cover::root_folder()),
-        movie_id,
-        name,
-    )
-    .await
+pub async fn movie_cover(
+    State(folders): State<Folders>,
+    Path((movie_id, name)): Path<(i32, String)>,
+) -> Response {
+    serve(media_cover::movie_root(folders.covers()), movie_id, name).await
 }
 
 /// Lidarr's `/api/v1/mediacover/artist/{artistId}/{filename}` (D177),
 /// shared with `/MediaCover/Artists/{artistId}/{filename}`, the address
 /// artist resources carry.
-pub async fn artist_cover(Path((artist_id, name)): Path<(i32, String)>) -> Response {
-    let root = crate::music_covers::artist_root(&media_cover::root_folder());
+pub async fn artist_cover(
+    State(folders): State<Folders>,
+    Path((artist_id, name)): Path<(i32, String)>,
+) -> Response {
+    let root = crate::music_covers::artist_root(folders.covers());
     serve_music(root, artist_id, name).await
 }
 
 /// Lidarr's `/api/v1/mediacover/album/{albumId}/{filename}`, shared with
 /// `/MediaCover/Albums/{albumId}/{filename}`.
-pub async fn album_cover(Path((album_id, name)): Path<(i32, String)>) -> Response {
-    let root = crate::music_covers::album_root(&media_cover::root_folder());
+pub async fn album_cover(
+    State(folders): State<Folders>,
+    Path((album_id, name)): Path<(i32, String)>,
+) -> Response {
+    let root = crate::music_covers::album_root(folders.covers());
     serve_music(root, album_id, name).await
 }
 

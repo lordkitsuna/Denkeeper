@@ -19,7 +19,9 @@ use denkeeper_metadata::cover_art::CoverArtClient;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
 use denkeeper_server::downloads::cleanup;
+use denkeeper_server::folders::Folders;
 use denkeeper_server::music_library_import::add_job;
+use denkeeper_test_support::app::TestFolders;
 use denkeeper_test_support::fixtures::{ARTIST, FlacTags, tagged_flac};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -115,10 +117,9 @@ fn clients(fake: &FakeMusicBrainz) -> (MusicBrainzClient, CoverArtClient) {
     (musicbrainz, covers)
 }
 
-/// Covers kept in a folder of this binary's own; album ids start at
-/// `first_album_id` so tests sharing it don't share covers.
+/// Album ids start at `first_album_id` so tests sharing a covers folder
+/// don't share covers.
 async fn isolate_covers(pool: &PgPool, first_album_id: i32) {
-    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
     sqlx::query("SELECT setval(pg_get_serial_sequence('albums', 'id'), $1, false)")
         .bind(i64::from(first_album_id))
         .execute(pool)
@@ -226,6 +227,7 @@ async fn track_file_paths(pool: &PgPool) -> Vec<String> {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_musicbrainz_album_comes_with_its_artist_files_and_cover(pool: PgPool) {
     isolate_covers(&pool, 1000).await;
+    let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let old = root.join("rips").join("First");
@@ -256,7 +258,7 @@ async fn a_musicbrainz_album_comes_with_its_artist_files_and_cover(pool: PgPool)
     )
     .await;
 
-    let summary = add_job::add_queued_with(&pool, Some(&musicbrainz), Some(&covers))
+    let summary = add_job::add_queued_with(&pool, &folders, Some(&musicbrainz), Some(&covers))
         .await
         .unwrap();
     assert!(summary.contains("Added 1 albums"), "{summary}");
@@ -344,6 +346,7 @@ async fn a_musicbrainz_album_comes_with_its_artist_files_and_cover(pool: PgPool)
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_local_album_is_made_from_its_tags_and_names(pool: PgPool) {
     isolate_covers(&pool, 2000).await;
+    let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let old = root.join("Odd Band - Demos");
@@ -379,7 +382,9 @@ async fn a_local_album_is_made_from_its_tags_and_names(pool: PgPool) {
     )
     .await;
 
-    add_job::add_queued_with(&pool, None, None).await.unwrap();
+    add_job::add_queued_with(&pool, &folders, None, None)
+        .await
+        .unwrap();
 
     let (status, message, album_id) = outcome(&pool, id).await;
     assert_eq!(status, "added", "{message:?}");
@@ -446,6 +451,7 @@ async fn a_local_album_is_made_from_its_tags_and_names(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_better_copy_is_imported_and_the_other_listed(pool: PgPool) {
     isolate_covers(&pool, 3000).await;
+    let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let old = root.join("First");
@@ -491,7 +497,7 @@ async fn the_better_copy_is_imported_and_the_other_listed(pool: PgPool) {
     )
     .await;
 
-    add_job::add_queued_with(&pool, Some(&musicbrainz), Some(&covers))
+    add_job::add_queued_with(&pool, &folders, Some(&musicbrainz), Some(&covers))
         .await
         .unwrap();
 
@@ -533,6 +539,7 @@ async fn the_better_copy_is_imported_and_the_other_listed(pool: PgPool) {
 /// tracks. The Opus files and the Opus group's id.
 async fn add_uneven_copies(
     pool: &PgPool,
+    folders: &Folders,
     root: &Path,
     fake: &FakeMusicBrainz,
 ) -> (Vec<PathBuf>, i64) {
@@ -564,7 +571,7 @@ async fn add_uneven_copies(
             .await,
         );
     }
-    add_job::add_queued_with(pool, Some(&musicbrainz), Some(&covers))
+    add_job::add_queued_with(pool, folders, Some(&musicbrainz), Some(&covers))
         .await
         .unwrap();
     (lossy, ids[0])
@@ -587,10 +594,11 @@ async fn listed_leftovers(pool: &PgPool) -> Vec<cleanup::CleanupItem> {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_track_the_better_copy_lacks_is_not_listed(pool: PgPool) {
     isolate_covers(&pool, 6000).await;
+    let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let fake = FakeMusicBrainz::start().await;
-    let (lossy, opus) = add_uneven_copies(&pool, root, &fake).await;
+    let (lossy, opus) = add_uneven_copies(&pool, &folders, root, &fake).await;
 
     let paths = track_file_paths(&pool).await;
     assert!(
@@ -637,6 +645,7 @@ async fn a_track_the_better_copy_lacks_is_not_listed(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_kept_back_file_is_not_called_a_better_copy(pool: PgPool) {
     isolate_covers(&pool, 7000).await;
+    let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let fake = FakeMusicBrainz::start().await;
@@ -664,7 +673,7 @@ async fn a_kept_back_file_is_not_called_a_better_copy(pool: PgPool) {
             },
         )
         .await;
-        add_job::add_queued_with(&pool, Some(&musicbrainz), Some(&covers))
+        add_job::add_queued_with(&pool, &folders, Some(&musicbrainz), Some(&covers))
             .await
             .unwrap();
     }
@@ -698,10 +707,11 @@ async fn a_kept_back_file_is_not_called_a_better_copy(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_leftover_that_became_a_library_file_stays(pool: PgPool) {
     isolate_covers(&pool, 8000).await;
+    let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let fake = FakeMusicBrainz::start().await;
-    let (lossy, _) = add_uneven_copies(&pool, root, &fake).await;
+    let (lossy, _) = add_uneven_copies(&pool, &folders, root, &fake).await;
     let id = music::music_leftovers(&pool).await.unwrap()[0].id;
     sqlx::query("UPDATE track_files SET path = $1")
         .bind(lossy[0].to_string_lossy().into_owned())
@@ -733,10 +743,11 @@ async fn a_leftover_that_became_a_library_file_stays(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_removed_leftover_goes_to_the_recycle_bin(pool: PgPool) {
     isolate_covers(&pool, 9000).await;
+    let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let fake = FakeMusicBrainz::start().await;
-    let (lossy, _) = add_uneven_copies(&pool, root, &fake).await;
+    let (lossy, _) = add_uneven_copies(&pool, &folders, root, &fake).await;
     let bin = tempfile::tempdir().unwrap();
     denkeeper_db::client_settings::save_media_management_settings(
         &pool,
@@ -774,6 +785,7 @@ async fn a_removed_leftover_goes_to_the_recycle_bin(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_failure_marks_only_its_group(pool: PgPool) {
     isolate_covers(&pool, 4000).await;
+    let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let root_id = music_root(&pool, root).await;
@@ -825,7 +837,9 @@ async fn a_failure_marks_only_its_group(pool: PgPool) {
     )
     .await;
 
-    let summary = add_job::add_queued_with(&pool, None, None).await.unwrap();
+    let summary = add_job::add_queued_with(&pool, &folders, None, None)
+        .await
+        .unwrap();
     assert!(summary.contains("1 failed"), "{summary}");
 
     let (status, message, album) = outcome(&pool, broken).await;
@@ -850,6 +864,7 @@ async fn a_failure_marks_only_its_group(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_interrupted_add_is_picked_up_again(pool: PgPool) {
     isolate_covers(&pool, 5000).await;
+    let folders = TestFolders::new();
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path();
     let root_id = music_root(&pool, root).await;
@@ -894,7 +909,9 @@ async fn an_interrupted_add_is_picked_up_again(pool: PgPool) {
     let (status, _, _) = outcome(&pool, id).await;
     assert_eq!(status, "queued", "the group waits again");
 
-    add_job::add_queued_with(&pool, None, None).await.unwrap();
+    add_job::add_queued_with(&pool, &folders, None, None)
+        .await
+        .unwrap();
     let (status, message, _) = outcome(&pool, id).await;
     assert_eq!(status, "added", "{message:?}");
     assert!(

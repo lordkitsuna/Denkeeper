@@ -346,9 +346,14 @@ fn album_progress(files: i64, tracks: i64) -> (String, i64, &'static str) {
 }
 
 /// The kept cover's address of each card's album, `None` where none is
-/// on disk. Blocking: each is looked for on disk.
-fn card_covers(base: &str, cards: &[music::AlbumCard]) -> Vec<Option<String>> {
-    let root = crate::music_covers::album_root(&crate::media_cover::root_folder());
+/// on disk under the covers' `covers`. Blocking: each is looked for on
+/// disk.
+fn card_covers(
+    covers: &std::path::Path,
+    base: &str,
+    cards: &[music::AlbumCard],
+) -> Vec<Option<String>> {
+    let root = crate::music_covers::album_root(covers);
     let prefix = format!("{base}/MediaCover/Albums");
     cards
         .iter()
@@ -393,7 +398,8 @@ async fn albums_index(ui: &UiState, viewer: &Viewer, query: &IndexQuery) -> Resp
     let base = ui.url_base.to_string();
     let covers = {
         let (base, cards) = (base.clone(), found.cards.clone());
-        tokio::task::spawn_blocking(move || card_covers(&base, &cards))
+        let root = ui.folders().covers().to_path_buf();
+        tokio::task::spawn_blocking(move || card_covers(&root, &base, &cards))
             .await
             .unwrap_or_default()
     };

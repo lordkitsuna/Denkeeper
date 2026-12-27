@@ -13,6 +13,7 @@ use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
 use serde_json::Value;
 
+use crate::folders::Folders;
 use crate::import_lists::list_fetch::{self, Due, ListedItem};
 use crate::import_lists::{library_clean, list_tags};
 use crate::series_adding::{self, AddChoices, AddError};
@@ -48,6 +49,7 @@ pub async fn import_list_sync(
     pool: &PgPool,
     tmdb: Option<&TmdbClient>,
     musicbrainz: Option<&MusicBrainzClient>,
+    folders: &Folders,
     command: &Command,
 ) -> HandlerResult {
     let show_id = argument_id(&command.body, "definitionId");
@@ -75,7 +77,7 @@ pub async fn import_list_sync(
         let movies = if show_id.is_some() {
             None
         } else {
-            crate::movie_import_lists::sync_movie_lists(pool, tmdb, movie_id).await?
+            crate::movie_import_lists::sync_movie_lists(pool, folders, tmdb, movie_id).await?
         };
         (shows, movies)
     };

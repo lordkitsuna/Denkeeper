@@ -40,8 +40,8 @@ async fn with_local_covers(
     mut resources: Vec<SeriesResource>,
 ) -> Result<Vec<SeriesResource>, ApiError> {
     let url_base = api.url_base.clone();
+    let root = api.folders.covers().to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let root = crate::media_cover::root_folder();
         for resource in &mut resources {
             crate::media_cover::add_local_urls(&mut resource.images, &url_base, &root, resource.id);
         }

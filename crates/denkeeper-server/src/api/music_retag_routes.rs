@@ -21,7 +21,7 @@ pub async fn previews(
     let query = Query::parse(raw.as_deref())?;
     let artist_id = query.int("artistId")?.unwrap_or(0);
     let album_id = query.int("albumId")?;
-    let previews = retag_previews(&api.pool, artist_id, album_id).await?;
+    let previews = retag_previews(&api.pool, &api.folders, artist_id, album_id).await?;
     Ok(Json(
         previews
             .into_iter()

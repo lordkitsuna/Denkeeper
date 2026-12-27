@@ -21,6 +21,7 @@ use denkeeper_provider::SettingsFailure;
 use serde_json::{Value, json};
 
 use crate::command_queue::queued;
+use crate::folders::Folders;
 use crate::import_lists::list_fetch;
 use crate::movie_adding::{self, MovieAddChoices, MovieAddError, MovieFolder};
 
@@ -395,7 +396,7 @@ async fn add_found(
 /// Radarr's `CleanLibrary`: by the list sync level, each library movie on
 /// no list (by TMDB id, or IMDb id) is logged, unmonitored, or removed
 /// with or without its files.
-async fn clean_library(pool: &PgPool) -> Result<(), CommandError> {
+async fn clean_library(pool: &PgPool, folders: &Folders) -> Result<(), CommandError> {
     let level = movies::movie_list_sync_level(pool)
         .await
         .map_err(database)?;
@@ -439,7 +440,7 @@ async fn clean_library(pool: &PgPool) -> Result<(), CommandError> {
                     delete_files,
                     "was in your library, but not found in your lists --> Removing from library"
                 );
-                crate::movie_removal::remove_movie(pool, movie.id, delete_files, false)
+                crate::movie_removal::remove_movie(pool, folders, movie.id, delete_files, false)
                     .await
                     .map_err(database)?;
             }
@@ -459,6 +460,7 @@ async fn clean_library(pool: &PgPool) -> Result<(), CommandError> {
 /// The database's.
 pub async fn sync_movie_lists(
     pool: &PgPool,
+    folders: &Folders,
     tmdb: &TmdbClient,
     definition_id: Option<i32>,
 ) -> Result<Option<MovieSyncOutcome>, CommandError> {
@@ -521,7 +523,7 @@ pub async fn sync_movie_lists(
     let ids: Vec<i32> = found.iter().map(|movie| movie.tmdb_id).collect();
     keep_metadata(pool, tmdb, &ids).await.map_err(database)?;
     if definition_id.is_none() && !any_failure {
-        clean_library(pool).await?;
+        clean_library(pool, folders).await?;
     }
     let added = add_found(pool, tmdb, &found).await?;
     Ok(Some(MovieSyncOutcome {

@@ -27,7 +27,7 @@ use denkeeper_server::credentials::{self, InitialUser};
 use denkeeper_server::folders::Folders;
 use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::ui::ui_state::UiState;
-use denkeeper_test_support::app::TestApp;
+use denkeeper_test_support::app::{TestApp, TestFolders};
 use denkeeper_test_support::fixtures::{self, ARTIST, FlacTags, MOVIE, SHOW, command, tmdb_client};
 use denkeeper_test_support::page::{Call, PASSWORD, REMOTE, Reply, send, sign_in};
 use serde_json::{Value, json};
@@ -8923,7 +8923,18 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
                "genres": [{"id": 80, "name": "Crime"}]}),
     );
     let client = tmdb_client(&fake);
-    let app = app_with_tmdb(&pool, "", Some(client.clone()));
+    // The commands run below keep covers where the pages read them.
+    let server_folders = TestFolders::new();
+    let app = test_app(
+        &pool,
+        "",
+        Some(client.clone()),
+        UiState::new(pool.clone()),
+        None,
+        None,
+    )
+    .with_folders(server_folders.cloned())
+    .router();
     let cookie = sign_in(&app, false).await;
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path().join("movies");
@@ -9166,7 +9177,12 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     assert_eq!(body["files"].as_array().unwrap().len(), 1);
 
     // Run it as the worker would; the file shows on the movie's page.
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     registry
         .get("ManualImport")
         .unwrap()

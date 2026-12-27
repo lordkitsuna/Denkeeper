@@ -14,6 +14,7 @@ use denkeeper_matching::find_music::get_artist;
 use denkeeper_parser::music_title_parser::parse_album_title;
 use serde::Deserialize;
 
+use crate::folders::Folders;
 use crate::import::import_download::cleaned_folder_name;
 use crate::import::transfer::Mode;
 use crate::music_import::cue_import::{self, CutImages};
@@ -99,7 +100,11 @@ impl ProcessedPath {
 ///
 /// # Errors
 /// No path, a path that isn't there, the database, or nothing imported.
-pub async fn run_downloaded_albums_scan(pool: &PgPool, command: &Command) -> HandlerResult {
+pub async fn run_downloaded_albums_scan(
+    pool: &PgPool,
+    server_folders: &Folders,
+    command: &Command,
+) -> HandlerResult {
     let body: ScanBody = denkeeper_api::case_insensitive::from_value(command.body.clone())
         .map_err(|error| {
             CommandError::new(format!("Invalid DownloadedAlbumsScan body: {error}"))
@@ -147,6 +152,7 @@ pub async fn run_downloaded_albums_scan(pool: &PgPool, command: &Command) -> Han
         Some(tracked) => {
             let processed = process_path(
                 pool,
+                server_folders,
                 Path::new(&path),
                 mode,
                 tracked.artist_id,
@@ -159,7 +165,7 @@ pub async fn run_downloaded_albums_scan(pool: &PgPool, command: &Command) -> Han
                 .map_err(database)?;
             processed
         }
-        None => process_path(pool, Path::new(&path), mode, None, None)
+        None => process_path(pool, server_folders, Path::new(&path), mode, None, None)
             .await
             .map_err(database)?,
     };
@@ -216,12 +222,14 @@ pub(crate) async fn artist_of(pool: &PgPool, title: &str) -> Result<Option<i32>,
 /// Lidarr's `ProcessPath`: a folder's or a file's audio decided and
 /// imported for `artist_id` (else the artist its name gives), replacing
 /// the albums' files. A folder imported by moving goes once no audio
-/// is left in it.
+/// is left in it. The tags and metadata files take their covers from
+/// `server_folders`.
 ///
 /// # Errors
 /// The database's.
 pub async fn process_path(
     pool: &PgPool,
+    server_folders: &Folders,
     path: &Path,
     mode: ImportMode,
     artist_id: Option<i32>,
@@ -246,7 +254,7 @@ pub async fn process_path(
             tracing::debug!(folder = %name, "unknown artist");
             return Ok(ProcessedPath::rejected("Unknown Artist"));
         };
-        return process_folder(pool, path, &name, mode, artist_id, tracked).await;
+        return process_folder(pool, server_folders, path, &name, mode, artist_id, tracked).await;
     }
     if !is_file {
         tracing::warn!(path = %path.display(), "import failed, path does not exist or is not accessible");
@@ -281,12 +289,15 @@ pub async fn process_path(
     }
     let results = decide_and_import(
         pool,
-        vec![path.to_path_buf()],
-        None,
+        server_folders,
+        Found {
+            files: vec![path.to_path_buf()],
+            folder: None,
+            cut_tracks: &[],
+        },
         mode,
         artist_id,
         tracked,
-        &[],
     )
     .await?;
     Ok(ProcessedPath {
@@ -298,6 +309,7 @@ pub async fn process_path(
 /// Lidarr's `ProcessFolder` for a known artist.
 async fn process_folder(
     pool: &PgPool,
+    server_folders: &Folders,
     folder: &Path,
     name: &str,
     mode: ImportMode,
@@ -338,12 +350,15 @@ async fn process_folder(
         let cut_tracks = cut.tracks();
         decide_and_import(
             pool,
-            files,
-            folder_info,
+            server_folders,
+            Found {
+                files,
+                folder: folder_info,
+                cut_tracks: &cut_tracks,
+            },
             mode,
             artist_id,
             tracked,
-            &cut_tracks,
         )
         .await
     };
@@ -373,17 +388,28 @@ async fn process_folder(
     })
 }
 
-/// The files decided with the artist overridden, then imported;
-/// `cut_tracks` are those cut from cue sheet images (always moved).
-async fn decide_and_import(
-    pool: &PgPool,
+/// The files of one path to decide: the folder's parsed album, if any,
+/// and `cut_tracks`, those cut from cue sheet images (always moved).
+struct Found<'a> {
     files: Vec<PathBuf>,
     folder: Option<denkeeper_parser::music_title_parser::ParsedAlbumInfo>,
+    cut_tracks: &'a [PathBuf],
+}
+
+/// The files decided with the artist overridden, then imported.
+async fn decide_and_import(
+    pool: &PgPool,
+    server_folders: &Folders,
+    found: Found<'_>,
     mode: ImportMode,
     artist_id: i32,
     tracked: Option<&TrackedDownload>,
-    cut_tracks: &[PathBuf],
 ) -> Result<Vec<MusicImportResult>, sqlx::Error> {
+    let Found {
+        files,
+        folder,
+        cut_tracks,
+    } = found;
     let request = MusicImportRequest {
         download: tracked.map(|tracked| DownloadSource {
             title: tracked.view.title.clone(),
@@ -428,6 +454,7 @@ async fn decide_and_import(
         folder: folder.as_ref(),
         cut_tracks,
         always_rename: false,
+        folders: server_folders,
     };
     import_approved_tracks(pool, decisions, &options).await
 }

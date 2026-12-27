@@ -14,6 +14,7 @@ use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_parser::music_title_parser::{ParsedAlbumInfo, parse_album_title};
 use serde_json::{Map, Value};
 
+use crate::folders::Folders;
 use crate::import::import_download::{block, cleaned_folder_name, download_mode};
 use crate::import::media_files::{FoundFile, list_downloaded_audio_files};
 use crate::music_import::cue_import::{self, CutImages};
@@ -32,18 +33,23 @@ const NOT_ALL_IMPORTED: &str =
     "One or more tracks expected in this release were not imported or missing from the release";
 
 /// Each `importPending` music download of the client, imported (Lidarr's
-/// `CompletedDownloadService.Import` on every poll). How many were.
+/// `CompletedDownloadService.Import` on every poll). How many were. The
+/// tags and metadata files take their covers from `folders`.
 ///
 /// # Errors
 /// A database error; the download stays pending and is tried next poll.
-pub async fn process_music_imports(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
+pub async fn process_music_imports(
+    pool: &PgPool,
+    folders: &Folders,
+    client_id: i32,
+) -> Result<usize, sqlx::Error> {
     // Not beside a move, rename or manual import of the same files (D181).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let mut imported = 0;
     for tracked in
         downloads::tracked_downloads_in_state(pool, client_id, TrackedState::ImportPending).await?
     {
-        match import_music_download(pool, &tracked).await {
+        match import_music_download(pool, folders, &tracked).await {
             Ok(true) => imported += 1,
             Ok(false) => {}
             Err(error) => {
@@ -91,6 +97,7 @@ pub(crate) async fn import_settings(pool: &PgPool) -> Result<MusicImportSettings
 /// A database error.
 pub async fn import_music_download(
     pool: &PgPool,
+    folders: &Folders,
     tracked: &TrackedDownload,
 ) -> Result<bool, sqlx::Error> {
     let unparsed = || {
@@ -198,6 +205,7 @@ pub async fn import_music_download(
             folder: folder.as_ref(),
             cut_tracks: &cut_tracks,
             always_rename: false,
+            folders,
         };
         import_approved_tracks(pool, decisions, &options).await
     }

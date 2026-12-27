@@ -18,6 +18,7 @@ use denkeeper_profiles::Library;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::folders::Folders;
 use crate::import::source_folder::delete_music_folder_if_done;
 use crate::music_import::audio_tag::MediaInfo;
 use crate::music_import::downloaded_albums_scan::{ImportMode, artist_of};
@@ -521,7 +522,11 @@ pub fn is_music_import(body: &Value) -> bool {
 ///
 /// # Errors
 /// Its arguments unreadable, or the database's.
-pub async fn run_music_manual_import(pool: &PgPool, command: &Command) -> HandlerResult {
+pub async fn run_music_manual_import(
+    pool: &PgPool,
+    folders: &Folders,
+    command: &Command,
+) -> HandlerResult {
     let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let body = denkeeper_api::case_insensitive::from_value::<CommandBody>(command.body.clone())
         .map_err(|error| CommandError::new(format!("Invalid ManualImport arguments: {error}")))?;
@@ -591,6 +596,7 @@ pub async fn run_music_manual_import(pool: &PgPool, command: &Command) -> Handle
             folder: None,
             cut_tracks: &[],
             always_rename: false,
+            folders,
         };
         let results = import_approved_tracks(pool, decisions, &options)
             .await

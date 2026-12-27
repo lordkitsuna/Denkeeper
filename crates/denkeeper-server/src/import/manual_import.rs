@@ -26,6 +26,7 @@ use denkeeper_parser::title_parser::{clean_series_title, parse_path, parse_title
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::folders::Folders;
 use crate::import::import_decision::{
     FileDecision, ImportContext, Outcome, decide_chosen, decide_file,
 };
@@ -811,9 +812,11 @@ struct DownloadImports {
 }
 
 impl ManualImport<'_> {
-    /// Imports one picked file. `Ok(Err(reason))` when it couldn't be.
+    /// Imports one picked file, its metadata files' images from `folders`'
+    /// covers. `Ok(Err(reason))` when it couldn't be.
     async fn import_one(
         &mut self,
+        folders: &Folders,
         file: &ImportFile,
         mode: Option<Mode>,
         tracked: Option<&TrackedDownload>,
@@ -985,6 +988,7 @@ impl ManualImport<'_> {
                 .is_some_and(|name| !name.trim().is_empty()),
             version: version.as_ref(),
             release_type: file.chosen_release_type(),
+            folders,
         };
         let stored = stored_now.to_vec();
         // Upstream's `newDownload = !existingFile` for a file no download
@@ -1020,17 +1024,32 @@ async fn version_of_download(
 ///
 /// # Errors
 /// A body without files, the database, or every file failing.
-pub async fn run_manual_import(pool: &PgPool, command: &Command) -> HandlerResult {
+pub async fn run_manual_import(
+    pool: &PgPool,
+    folders: &Folders,
+    command: &Command,
+) -> HandlerResult {
     let body: ImportBody = denkeeper_api::case_insensitive::from_value(command.body.clone())
         .map_err(|error| CommandError::new(format!("Invalid ManualImport body: {error}")))?;
     if body.files.is_empty() {
         return Err(CommandError::new("ManualImport needs files".to_owned()));
     }
-    import_files(pool, &body.files, import_mode(body.import_mode.as_deref())).await
+    import_files(
+        pool,
+        folders,
+        &body.files,
+        import_mode(body.import_mode.as_deref()),
+    )
+    .await
 }
 
 /// Imports each file; see [`run_manual_import`].
-async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -> HandlerResult {
+async fn import_files(
+    pool: &PgPool,
+    folders: &Folders,
+    files: &[ImportFile],
+    mode: Option<Mode>,
+) -> HandlerResult {
     let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let mut manual = ManualImport::load(pool).await.map_err(database)?;
     let mut imported = 0;
@@ -1052,7 +1071,7 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
             None => None,
         };
         match manual
-            .import_one(file, mode, tracked.as_ref())
+            .import_one(folders, file, mode, tracked.as_ref())
             .await
             .map_err(database)?
         {
@@ -1105,7 +1124,11 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
 /// No path, a path that isn't there, the database, or nothing imported
 /// (upstream completes such a scan as unsuccessful; here it fails, its
 /// message saying why).
-pub async fn run_downloaded_episodes_scan(pool: &PgPool, command: &Command) -> HandlerResult {
+pub async fn run_downloaded_episodes_scan(
+    pool: &PgPool,
+    folders: &Folders,
+    command: &Command,
+) -> HandlerResult {
     let scan = DownloadedScan::read(
         pool,
         command,
@@ -1155,7 +1178,7 @@ pub async fn run_downloaded_episodes_scan(pool: &PgPool, command: &Command) -> H
     if files.is_empty() {
         return Err(scan.nothing_to_import(&rejected));
     }
-    let message = import_files(pool, &files, scan.mode).await?;
+    let message = import_files(pool, folders, &files, scan.mode).await?;
     scan.remove_folder_if_moved(pool).await?;
     Ok(Some(scan_summary(message, &rejected)))
 }

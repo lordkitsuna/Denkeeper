@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use axum::extract::FromRef;
 use denkeeper_db::sqlx::PgPool;
 
 use crate::folders::Folders;
@@ -62,5 +63,15 @@ impl UiState {
         self.folders
             .as_ref()
             .expect("app::router sets the UI's folders")
+    }
+}
+
+/// For the handlers the UI shares with the API (`media_cover_routes`).
+///
+/// # Panics
+/// Before `app::router` has set the folders: a wiring bug.
+impl FromRef<UiState> for Folders {
+    fn from_ref(ui: &UiState) -> Self {
+        ui.folders().clone()
     }
 }

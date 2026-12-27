@@ -209,6 +209,7 @@ pub async fn delete(
     for id in &request.movie_ids {
         movie_removal::remove_movie(
             &api.pool,
+            &api.folders,
             *id,
             request.delete_files,
             request.add_import_exclusion,

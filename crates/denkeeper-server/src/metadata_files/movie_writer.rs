@@ -15,6 +15,7 @@ use denkeeper_profiles::Library;
 use super::movie_consumers::{MOVIE_IMAGE, MOVIE_METADATA, MovieConsumer};
 use super::movie_kodi::{self, NfoCredit, NfoMovie};
 use super::writer::{hash, move_unless_taken, write_file};
+use crate::folders::Folders;
 
 /// The movies' consumers with whether each is on.
 async fn consumers(pool: &PgPool) -> Result<Vec<(MovieConsumer, bool)>, sqlx::Error> {
@@ -121,19 +122,23 @@ async fn clean(pool: &PgPool, context: &mut Context) -> Result<(), sqlx::Error> 
     Ok(())
 }
 
-/// Radarr's `MetadataService.CreateAfterMovieScan`: the movie's images and
-/// each of its files' NFO, after a scan.
+/// Radarr's `MetadataService.CreateAfterMovieScan`: the movie's images
+/// (from `folders`' covers) and each of its files' NFO, after a scan.
 ///
 /// # Errors
 /// The database's.
-pub async fn write_movie(pool: &PgPool, movie_id: i32) -> Result<(), sqlx::Error> {
+pub async fn write_movie(
+    pool: &PgPool,
+    folders: &Folders,
+    movie_id: i32,
+) -> Result<(), sqlx::Error> {
     let Some(mut context) = load(pool, movie_id).await? else {
         return Ok(());
     };
     clean(pool, &mut context).await?;
     let files = movies::movie_files(pool, Some(&[movie_id]), None).await?;
     for consumer in context.consumers.clone() {
-        movie_images(pool, &mut context, consumer).await?;
+        movie_images(pool, &mut context, folders, consumer).await?;
         for file in &files {
             movie_metadata(pool, &mut context, consumer, file, false).await?;
         }
@@ -142,29 +147,35 @@ pub async fn write_movie(pool: &PgPool, movie_id: i32) -> Result<(), sqlx::Error
 }
 
 /// Radarr's `CreateAfterMediaCoverUpdate`: the images, after a refresh
-/// fetched new covers.
+/// fetched new covers into `folders`.
 ///
 /// # Errors
 /// The database's.
-pub async fn write_movie_images(pool: &PgPool, movie_id: i32) -> Result<(), sqlx::Error> {
+pub async fn write_movie_images(
+    pool: &PgPool,
+    folders: &Folders,
+    movie_id: i32,
+) -> Result<(), sqlx::Error> {
     let Some(mut context) = load(pool, movie_id).await? else {
         return Ok(());
     };
     clean(pool, &mut context).await?;
     for consumer in context.consumers.clone() {
-        movie_images(pool, &mut context, consumer).await?;
+        movie_images(pool, &mut context, folders, consumer).await?;
     }
     Ok(())
 }
 
 /// Radarr's `CreateAfterMovieImport`: the imported file's NFO, written
 /// whatever was there; with the images when the import made the movie's
-/// folder (Radarr's `CreateAfterMovieFolder`).
+/// folder (Radarr's `CreateAfterMovieFolder`), copied from `folders`'
+/// covers.
 ///
 /// # Errors
 /// The database's.
 pub async fn write_imported_movie(
     pool: &PgPool,
+    folders: &Folders,
     movie_id: i32,
     movie_file_id: i32,
     made_folder: bool,
@@ -178,7 +189,7 @@ pub async fn write_imported_movie(
         .next();
     for consumer in context.consumers.clone() {
         if made_folder {
-            movie_images(pool, &mut context, consumer).await?;
+            movie_images(pool, &mut context, folders, consumer).await?;
         }
         if let Some(file) = &file {
             movie_metadata(pool, &mut context, consumer, file, true).await?;
@@ -464,15 +475,16 @@ async fn movie_metadata(
 }
 
 /// Radarr's `ProcessMovieImages`: the consumer's images, each copied from
-/// a cover kept under `MediaCover/` (D147), when not there yet. Radarr
-/// records an image it couldn't copy too; here only one that is there
-/// gets a row.
+/// a cover kept under `folders`' `MediaCover/` (D147), when not there yet.
+/// Radarr records an image it couldn't copy too; here only one that is
+/// there gets a row.
 async fn movie_images(
     pool: &PgPool,
     context: &mut Context,
+    folders: &Folders,
     consumer: MovieConsumer,
 ) -> Result<(), sqlx::Error> {
-    let covers = crate::media_cover::movie_root(&crate::media_cover::root_folder());
+    let covers = crate::media_cover::movie_root(folders.covers());
     let folder_name = context
         .folder
         .file_name()

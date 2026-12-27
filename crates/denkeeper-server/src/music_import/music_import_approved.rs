@@ -24,6 +24,7 @@ use denkeeper_profiles::music_profiles::music_quality_model;
 use denkeeper_profiles::quality_profile::QualityProfile;
 use serde_json::{Map, Value};
 
+use crate::folders::Folders;
 use crate::import::file_attributes::after_placing;
 use crate::import::recycle_bin::recycle_file;
 use crate::import::script_import::{self, ScriptDecision};
@@ -102,6 +103,8 @@ pub struct ImportOptions<'a> {
     /// Renamed by the naming settings' formats even when renaming is off:
     /// Library Import puts each album in its own folder (D198).
     pub always_rename: bool,
+    /// The covers the tags embed and the metadata files copy.
+    pub folders: &'a Folders,
 }
 
 /// The import's mode for `source`; a track cut from a cue sheet image
@@ -444,7 +447,7 @@ async fn import_one(
         let id = record.insert(&mut transaction).await?;
         music::attach_music_extra_files(&mut transaction, &extras, id).await?;
         transaction.commit().await?;
-        write_tags_after_import(pool, id, false).await;
+        write_tags_after_import(pool, context.options.folders, id, false).await;
         return Ok(Ok(id));
     }
 
@@ -748,7 +751,7 @@ async fn after_recorded(
     })
     .await;
     // Lidarr's `UpgradeTrackFile` tags a new download once moved.
-    write_tags_after_import(pool, file_id, true).await;
+    write_tags_after_import(pool, context.options.folders, file_id, true).await;
     let Some(artist_id) = decision.artist_id else {
         return;
     };
@@ -766,6 +769,7 @@ async fn after_recorded(
     }
     if let Err(error) = crate::metadata_files::music_writer::write_imported_track(
         pool,
+        context.options.folders,
         artist_id,
         file_id,
         made_artist_folder,
@@ -1401,9 +1405,16 @@ fn original_file_path(output: Option<&Path>, folder_title: Option<&str>, path: &
 }
 
 /// Lidarr's `WriteTags` after an import, by the "write audio tags"
-/// setting; a failure is logged, the import stands.
-async fn write_tags_after_import(pool: &PgPool, track_file_id: i32, new_download: bool) {
-    if let Err(error) = super::track_retag::write_file_tags(pool, track_file_id, new_download).await
+/// setting, embedding the album's cover kept in `folders`; a failure is
+/// logged, the import stands.
+async fn write_tags_after_import(
+    pool: &PgPool,
+    folders: &Folders,
+    track_file_id: i32,
+    new_download: bool,
+) {
+    if let Err(error) =
+        super::track_retag::write_file_tags(pool, folders, track_file_id, new_download).await
     {
         tracing::warn!(track_file_id, %error, "tags not written");
     }
@@ -1440,6 +1451,8 @@ mod tests {
         let cut = [PathBuf::from(
             "/dl/.denkeeper-split-0123/Album/01 - One.flac",
         )];
+        // Never read: the mode is all this looks at.
+        let folders = Folders::under(Path::new("/nonexistent"));
         let options = ImportOptions {
             replace_existing: true,
             download: None,
@@ -1447,6 +1460,7 @@ mod tests {
             folder: None,
             cut_tracks: &cut,
             always_rename: false,
+            folders: &folders,
         };
         assert_eq!(transfer_mode(&options, &cut[0]), Mode::Move);
         let lookalike = Path::new("/dl/Album/.denkeeper-split/Album/01 - One.flac");

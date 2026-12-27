@@ -2,6 +2,7 @@
 //! place that writes an `AppState`, so a new field is one edit here, not
 //! one per test binary. Each binary says only what it varies.
 
+use std::ops::Deref;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -176,6 +177,15 @@ impl TestApp {
         self
     }
 
+    /// The app's folders (in its own temporary folder unless
+    /// [`with_folders`](Self::with_folders) gave others), for the
+    /// commands a test registers on it, so they write what the routes
+    /// serve. The default ones stay as long as the router does.
+    #[must_use]
+    pub fn folders(&self) -> Folders {
+        self.folders.clone()
+    }
+
     /// The state alone, for a test that serves it itself. Without
     /// [`with_folders`](Self::with_folders) its folders are gone as this
     /// returns: a test whose state writes covers or stages a restore gives
@@ -235,6 +245,53 @@ impl TestApp {
         .expect("the test configuration is valid");
         let (state, scratch) = self.state_and_scratch();
         denkeeper_server::app::router(&config.server, state).layer(Extension(scratch))
+    }
+}
+
+/// Folders of a test's own (the covers and the restore staging folder)
+/// in a temporary folder, removed when this drops. It derefs to the
+/// [`Folders`], so `&folders` is what the commands and imports take;
+/// [`cloned`](Self::cloned) is what a registry and
+/// [`TestApp::with_folders`] take, so they share them. Nothing is shared
+/// between tests: no test needs ids of its own to keep clear of another's
+/// covers.
+pub struct TestFolders {
+    folders: Folders,
+    /// Removed with this.
+    _dir: TempDir,
+}
+
+impl TestFolders {
+    /// # Panics
+    ///
+    /// When no temporary folder can be made.
+    #[must_use]
+    pub fn new() -> Self {
+        let dir = TempDir::new().expect("a temporary folder for the test's folders");
+        Self {
+            folders: Folders::under(dir.path()),
+            _dir: dir,
+        }
+    }
+
+    /// The folders, to hand to what keeps them (a registry, an app).
+    #[must_use]
+    pub fn cloned(&self) -> Folders {
+        self.folders.clone()
+    }
+}
+
+impl Default for TestFolders {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Deref for TestFolders {
+    type Target = Folders;
+
+    fn deref(&self) -> &Folders {
+        &self.folders
     }
 }
 

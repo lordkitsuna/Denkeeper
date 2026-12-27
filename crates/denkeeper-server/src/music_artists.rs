@@ -22,6 +22,7 @@ use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::folders::Folders;
 use crate::music_import::music_disk_scan::{FilterFiles, queue_rescan};
 use crate::{disk, music_covers};
 
@@ -880,9 +881,10 @@ const NO_MUSICBRAINZ: &str = "MusicBrainz client not set up; artists can't be re
 /// Refreshes the artists named, or every artist: all for a user's
 /// refresh, those `ShouldRefreshArtist` picks for a scheduled one. One
 /// failing doesn't stop the others; the command fails at the end naming
-/// them.
+/// them. Their images are kept in `folders`.
 async fn refresh_artists(
     pool: &PgPool,
+    folders: &Folders,
     client: Option<&MusicBrainzClient>,
     covers: Option<&CoverArtClient>,
     command: &Command,
@@ -953,14 +955,15 @@ async fn refresh_artists(
             // Art Archive: its covers are its folders' own.
             if let Some(covers) = covers.filter(|_| !music::is_local_id(&artist.foreign_artist_id))
             {
-                let root = crate::media_cover::root_folder();
                 let written =
-                    music_covers::ensure_artist_covers(covers, pool, &root, &artist).await;
+                    music_covers::ensure_artist_covers(covers, pool, folders.covers(), &artist)
+                        .await;
                 // Lidarr's `MediaCoversUpdatedEvent`.
                 if written > 0
-                    && let Err(error) =
-                        crate::metadata_files::music_writer::write_artist_images(pool, artist.id)
-                            .await
+                    && let Err(error) = crate::metadata_files::music_writer::write_artist_images(
+                        pool, folders, artist.id,
+                    )
+                    .await
                 {
                     tracing::warn!(artist_id = id, %error, "artist images not written");
                 }
@@ -970,6 +973,7 @@ async fn refresh_artists(
             let disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
             let synced = crate::music_import::track_retag::sync_tags(
                 pool,
+                folders,
                 &music::TrackFileSelection::Artist(*id),
             )
             .await;
@@ -983,7 +987,7 @@ async fn refresh_artists(
     // one (a client that couldn't be set up, tests) none are written and
     // none removed.
     if !ids.is_empty() && covers.is_some() {
-        music_covers::remove_gone_covers(pool, &crate::media_cover::root_folder()).await;
+        music_covers::remove_gone_covers(pool, folders.covers()).await;
     }
     // Every artist named, refreshed or not; all of them for a refresh
     // of all.
@@ -1071,6 +1075,7 @@ struct RefreshAlbumArguments {
 /// finished (D177).
 async fn refresh_one_album(
     pool: &PgPool,
+    folders: &Folders,
     client: Option<&MusicBrainzClient>,
     covers: Option<&CoverArtClient>,
     command: &Command,
@@ -1113,12 +1118,12 @@ async fn refresh_one_album(
             tracing::warn!(album_id, %error, "flagged albums not searched");
         }
         if let Some(covers) = covers.filter(|_| outcome != AlbumRefreshOutcome::Local) {
-            let root = crate::media_cover::root_folder();
-            music_covers::ensure_artist_covers(covers, pool, &root, &artist).await;
+            music_covers::ensure_artist_covers(covers, pool, folders.covers(), &artist).await;
         }
         let disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
         let synced = crate::music_import::track_retag::sync_tags(
             pool,
+            folders,
             &music::TrackFileSelection::Albums(vec![album_id]),
         )
         .await;
@@ -1146,24 +1151,40 @@ async fn refresh_one_album(
 /// Registers `RefreshArtist`, a long-running command as Lidarr's, and
 /// `RefreshAlbum`.
 ///
-/// `covers` fetches artist and album images after each refresh; none
-/// keeps no images.
+/// `covers` fetches artist and album images after each refresh, kept in
+/// `folders`; none keeps no images.
 pub fn register(
     registry: &mut Registry,
     pool: PgPool,
     client: Option<Arc<MusicBrainzClient>>,
     covers: Option<Arc<CoverArtClient>>,
+    folders: Folders,
 ) {
     let flags = commands::CommandFlags {
         is_long_running: true,
         ..commands::CommandFlags::default()
     };
-    let (album_pool, album_client, album_covers) = (pool.clone(), client.clone(), covers.clone());
+    let (album_pool, album_client, album_covers, album_folders) = (
+        pool.clone(),
+        client.clone(),
+        covers.clone(),
+        folders.clone(),
+    );
     registry.register(command_names::REFRESH_ARTIST, flags, move |command| {
         let pool = pool.clone();
         let client = client.clone();
         let covers = covers.clone();
-        async move { refresh_artists(&pool, client.as_deref(), covers.as_deref(), &command).await }
+        let folders = folders.clone();
+        async move {
+            refresh_artists(
+                &pool,
+                &folders,
+                client.as_deref(),
+                covers.as_deref(),
+                &command,
+            )
+            .await
+        }
     });
     registry.register(
         command_names::REFRESH_ALBUM,
@@ -1172,8 +1193,16 @@ pub fn register(
             let pool = album_pool.clone();
             let client = album_client.clone();
             let covers = album_covers.clone();
+            let folders = album_folders.clone();
             async move {
-                refresh_one_album(&pool, client.as_deref(), covers.as_deref(), &command).await
+                refresh_one_album(
+                    &pool,
+                    &folders,
+                    client.as_deref(),
+                    covers.as_deref(),
+                    &command,
+                )
+                .await
             }
         },
     );

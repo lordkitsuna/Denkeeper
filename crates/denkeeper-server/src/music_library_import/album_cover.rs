@@ -15,15 +15,16 @@ use denkeeper_profiles::Library;
 use serde_json::{Value, json};
 
 use crate::dry_run::{self, PlannedKind};
+use crate::folders::Folders;
 use crate::music_covers;
 
 /// The file `music_covers` notes each kept image's address in.
 const SOURCES: &str = "sources.json";
 
-/// The album's kept cover file and its name (`cover.jpg`, `cover.png`).
-fn kept_cover(album_id: i32) -> Option<PathBuf> {
-    let folder =
-        music_covers::album_root(&crate::media_cover::root_folder()).join(album_id.to_string());
+/// The album's kept cover file under the covers' `root` and its name
+/// (`cover.jpg`, `cover.png`).
+fn kept_cover(root: &Path, album_id: i32) -> Option<PathBuf> {
+    let folder = music_covers::album_root(root).join(album_id.to_string());
     ["cover.jpg", "cover.png"]
         .into_iter()
         .map(|name| folder.join(name))
@@ -32,12 +33,17 @@ fn kept_cover(album_id: i32) -> Option<PathBuf> {
         })
 }
 
-/// Blocking: writes `bytes` as the album's kept cover `name`, with its
-/// address noted as `music_covers` notes it, so a refresh doesn't fetch
-/// it again.
-fn write_kept(album_id: i32, name: &str, remote: &str, bytes: &[u8]) -> std::io::Result<()> {
-    let folder =
-        music_covers::album_root(&crate::media_cover::root_folder()).join(album_id.to_string());
+/// Blocking: writes `bytes` as the album's kept cover `name` under the
+/// covers' `root`, with its address noted as `music_covers` notes it, so
+/// a refresh doesn't fetch it again.
+fn write_kept(
+    root: &Path,
+    album_id: i32,
+    name: &str,
+    remote: &str,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    let folder = music_covers::album_root(root).join(album_id.to_string());
     fs::create_dir_all(&folder)?;
     crate::media_cover::write_atomically(&folder.join(name), bytes)?;
     let sources_path = folder.join(SOURCES);
@@ -89,6 +95,7 @@ async fn album_images(pool: &PgPool, album_id: i32) -> Result<Value, sqlx::Error
 /// The database's.
 pub async fn keep_album_cover(
     pool: &PgPool,
+    folders: &Folders,
     album_id: i32,
     foreign_album_id: Option<&str>,
     covers: Option<&CoverArtClient>,
@@ -97,7 +104,8 @@ pub async fn keep_album_cover(
     if dry_run::active() {
         return Ok(false);
     }
-    let present = tokio::task::spawn_blocking(move || kept_cover(album_id).is_some())
+    let root = folders.covers().to_path_buf();
+    let present = tokio::task::spawn_blocking(move || kept_cover(&root, album_id).is_some())
         .await
         .unwrap_or(false);
     if present {
@@ -107,7 +115,7 @@ pub async fn keep_album_cover(
         match covers.album_cover(foreign).await {
             Ok(Some(bytes)) => {
                 let remote = cover_art::album_cover_url(foreign);
-                if keep(album_id, "cover.jpg", remote.clone(), bytes).await {
+                if keep(folders, album_id, "cover.jpg", remote.clone(), bytes).await {
                     let images = with_cover(&album_images(pool, album_id).await?, &remote);
                     music::set_album_images(pool, album_id, &images).await?;
                     return Ok(true);
@@ -132,7 +140,7 @@ pub async fn keep_album_cover(
     // The address keeps the image's extension, which names the kept file
     // as `music_covers` reads it.
     let remote = format!("file://{}", front.display());
-    if !keep(album_id, name, remote.clone(), bytes).await {
+    if !keep(folders, album_id, name, remote.clone(), bytes).await {
         return Ok(false);
     }
     let images = with_cover(&album_images(pool, album_id).await?, &remote);
@@ -140,10 +148,18 @@ pub async fn keep_album_cover(
     Ok(true)
 }
 
-async fn keep(album_id: i32, name: &'static str, remote: String, bytes: Vec<u8>) -> bool {
-    let written = tokio::task::spawn_blocking(move || write_kept(album_id, name, &remote, &bytes))
-        .await
-        .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+async fn keep(
+    folders: &Folders,
+    album_id: i32,
+    name: &'static str,
+    remote: String,
+    bytes: Vec<u8>,
+) -> bool {
+    let root = folders.covers().to_path_buf();
+    let written =
+        tokio::task::spawn_blocking(move || write_kept(&root, album_id, name, &remote, &bytes))
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)));
     if let Err(error) = written {
         tracing::warn!(album_id, %error, "album cover not kept");
         return false;
@@ -171,16 +187,18 @@ fn has_folder_cover(folder: &Path) -> bool {
 /// run mode it is planned. Whether one was written.
 pub async fn leave_folder_cover(
     pool: &PgPool,
+    folders: &Folders,
     subject: &str,
     folder: &Path,
     album_id: i32,
 ) -> bool {
     let target = folder.to_path_buf();
+    let root = folders.covers().to_path_buf();
     let found = tokio::task::spawn_blocking(move || {
         if has_folder_cover(&target) {
             None
         } else {
-            kept_cover(album_id)
+            kept_cover(&root, album_id)
         }
     })
     .await

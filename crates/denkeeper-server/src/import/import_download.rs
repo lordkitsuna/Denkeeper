@@ -21,6 +21,7 @@ use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::title_parser::parse_title;
 use serde_json::{Map, Value, json};
 
+use crate::folders::Folders;
 use crate::import::import_decision::{FileDecision, ImportContext, Outcome, decide_file};
 use crate::import::media_files::{FoundFile, list_downloaded_video_files, list_other_files};
 use crate::import::scene_name;
@@ -33,18 +34,23 @@ use crate::search::series_judge::SeriesJudge;
 use denkeeper_notifications::{Event, NoticeDownload, NoticeFile, NoticeRelease};
 
 /// Each `importPending` download of the client, imported (upstream's
-/// `CompletedDownloadService.Import` on every poll).
+/// `CompletedDownloadService.Import` on every poll); the metadata files
+/// take their images from `folders`' covers.
 ///
 /// # Errors
 /// A database error; the download stays pending and is tried next poll.
-pub async fn process_imports(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
+pub async fn process_imports(
+    pool: &PgPool,
+    folders: &Folders,
+    client_id: i32,
+) -> Result<usize, sqlx::Error> {
     // Not beside a move, rename or manual import of the same files (D181).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let mut imported = 0;
     for tracked in
         downloads::tracked_downloads_in_state(pool, client_id, TrackedState::ImportPending).await?
     {
-        match import_download(pool, &tracked).await {
+        match import_download(pool, folders, &tracked).await {
             Ok(true) => imported += 1,
             Ok(false) => {}
             Err(error) => import_failed(pool, &tracked, &error).await?,
@@ -205,6 +211,7 @@ pub(crate) async fn handle_rejected_files_of(
 /// A database error.
 pub async fn import_download(
     pool: &PgPool,
+    folders: &Folders,
     tracked: &TrackedDownload,
 ) -> Result<bool, sqlx::Error> {
     let Some(series_id) = tracked.series_id else {
@@ -392,6 +399,7 @@ pub async fn import_download(
                     extras_recursive: Path::new(&tracked.view.output_path).is_dir(),
                     version: version.as_ref(),
                     release_type: None,
+                    folders,
                 };
                 if crate::dry_run::active() {
                     let _ = place.import(pool, &decision, &stored).await?;
@@ -641,6 +649,8 @@ pub(crate) struct Placement<'a> {
     /// names; `None` keeps the parsed one, as upstream's
     /// `LocalEpisode.ToEpisodeFile` does for `Unknown`.
     pub release_type: Option<&'static str>,
+    /// The covers the metadata files copy.
+    pub folders: &'a Folders,
 }
 
 impl Placement<'_> {
@@ -848,7 +858,8 @@ impl Placement<'_> {
         }
         // Then the metadata consumers' files (D71).
         if let Err(error) =
-            crate::metadata_files::write_imported(pool, self.judge.info.id, file_id).await
+            crate::metadata_files::write_imported(pool, self.folders, self.judge.info.id, file_id)
+                .await
         {
             tracing::warn!(%error, "metadata files not written");
         }
@@ -1027,7 +1038,8 @@ impl Placement<'_> {
             }
         }
         if let Err(error) =
-            crate::metadata_files::write_imported(pool, self.judge.info.id, file_id).await
+            crate::metadata_files::write_imported(pool, self.folders, self.judge.info.id, file_id)
+                .await
         {
             tracing::warn!(%error, "metadata files not written");
         }

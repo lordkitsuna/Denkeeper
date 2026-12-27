@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use denkeeper_db::movies::{self, NewMovieFile};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 
+use crate::folders::Folders;
 use crate::import::file_attributes;
 use crate::import::import_decision::Outcome;
 use crate::import::media_files::{self, FoundFile, LibraryListing};
@@ -43,11 +44,16 @@ fn root_problem(movie_folder: &Path) -> Option<String> {
     })
 }
 
-/// Scans one movie's folder.
+/// Scans one movie's folder; its metadata files' images come from
+/// `folders`' covers.
 ///
 /// # Errors
 /// A database error.
-pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult, sqlx::Error> {
+pub async fn scan_movie(
+    pool: &PgPool,
+    folders: &Folders,
+    movie_id: i32,
+) -> Result<MovieScanResult, sqlx::Error> {
     let mut result = MovieScanResult::default();
     let Some(loaded) = load_movie(pool, movie_id).await? else {
         return Ok(result);
@@ -320,7 +326,7 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
     if tokio::fs::try_exists(&folder).await.unwrap_or(false) {
         crate::import::movie_extras::import_existing_movie_extras(pool, movie_id, &folder).await?;
         // Radarr's `MetadataService.CreateAfterMovieScan` (D149).
-        crate::metadata_files::write_movie(pool, movie_id).await?;
+        crate::metadata_files::write_movie(pool, folders, movie_id).await?;
     }
 
     if media.delete_empty_folders {

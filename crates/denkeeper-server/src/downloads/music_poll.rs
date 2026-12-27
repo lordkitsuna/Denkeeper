@@ -18,6 +18,7 @@ use denkeeper_profiles::Library;
 use crate::downloads::monitor::PollError;
 use crate::downloads::poll_common::{self, PollHooks, StepFuture};
 use crate::downloads::tracked_state::{HistoryEvent, evaluate_music};
+use crate::folders::Folders;
 use crate::search::grab::connect;
 
 /// What matching reads, loaded on the first title that needs it and kept
@@ -32,6 +33,7 @@ pub(crate) struct MusicLibrary {
 /// Polls one music client.
 pub(crate) async fn poll_music_client(
     pool: &PgPool,
+    folders: &Folders,
     client: &DownloadClientRow,
     library: &mut MusicLibrary,
 ) -> Result<(), PollError> {
@@ -158,7 +160,16 @@ pub(crate) async fn poll_music_client(
         // Music has no blocked import notice.
         announce_blocked: None,
     };
-    poll_common::after_poll(pool, Library::Music, client, &connection, &updates, &hooks).await
+    poll_common::after_poll(
+        pool,
+        folders,
+        Library::Music,
+        client,
+        &connection,
+        &updates,
+        &hooks,
+    )
+    .await
 }
 
 /// Lidarr's failed download handling ([`PollHooks::fail`]).
@@ -169,8 +180,14 @@ fn fail_music(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
 }
 
 /// Lidarr's completed download handling ([`PollHooks::import`]).
-fn import_music(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
-    Box::pin(crate::music_import::music_import_download::process_music_imports(pool, client_id))
+fn import_music<'a>(
+    pool: &'a PgPool,
+    folders: &'a Folders,
+    client_id: i32,
+) -> StepFuture<'a, usize> {
+    Box::pin(
+        crate::music_import::music_import_download::process_music_imports(pool, folders, client_id),
+    )
 }
 
 /// Lidarr's `ParseAlbumTitle` and `Map` for a download's title: the

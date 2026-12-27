@@ -30,6 +30,7 @@ use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_parser::music_quality_parser::MusicQualityModel;
 use serde_json::{Value, json};
 
+use crate::folders::Folders;
 use crate::import::transfer::Mode;
 use crate::music_artists::{self, AlbumAddError, ArtistAddChoices, ArtistAddError, ArtistFolder};
 use crate::music_import::audio_tag;
@@ -82,19 +83,21 @@ pub fn register(
     registry: &mut Registry,
     pool: PgPool,
     musicbrainz: Option<Arc<MusicBrainzClient>>,
+    folders: Folders,
 ) {
-    register_with_covers(registry, pool, musicbrainz, None);
+    register_with_covers(registry, pool, musicbrainz, None, folders);
 }
 
 /// Registers `AddMusicFolders`, long running so exclusive commands wait;
 /// `covers` fetches MusicBrainz albums' covers from the Cover Art
-/// Archive. The disk is held one album at a time, so downloads' imports
-/// and other moves go on between albums.
+/// Archive, kept in `folders`. The disk is held one album at a time, so
+/// downloads' imports and other moves go on between albums.
 pub fn register_with_covers(
     registry: &mut Registry,
     pool: PgPool,
     musicbrainz: Option<Arc<MusicBrainzClient>>,
     covers: Option<Arc<CoverArtClient>>,
+    folders: Folders,
 ) {
     let flags = commands::CommandFlags {
         is_long_running: true,
@@ -104,17 +107,28 @@ pub fn register_with_covers(
         let pool = pool.clone();
         let musicbrainz = musicbrainz.clone();
         let covers = covers.clone();
-        async move { handle(&pool, musicbrainz.as_deref(), covers.as_deref(), &command).await }
+        let folders = folders.clone();
+        async move {
+            handle(
+                &pool,
+                &folders,
+                musicbrainz.as_deref(),
+                covers.as_deref(),
+                &command,
+            )
+            .await
+        }
     });
 }
 
 async fn handle(
     pool: &PgPool,
+    folders: &Folders,
     musicbrainz: Option<&MusicBrainzClient>,
     covers: Option<&CoverArtClient>,
     _command: &Command,
 ) -> HandlerResult {
-    let summary = add_queued_with(pool, musicbrainz, covers)
+    let summary = add_queued_with(pool, folders, musicbrainz, covers)
         .await
         .map_err(|error| {
             CommandError::new(format!("Adding the confirmed albums stopped: {error}"))
@@ -139,13 +153,15 @@ pub async fn resume(pool: &PgPool) -> Result<bool, sqlx::Error> {
 /// Adds every queued album, one claim after another; each claim's groups
 /// end added or failed with why, and one failing doesn't stop the rest.
 /// Without `musicbrainz`, MusicBrainz albums fail and local ones are
-/// added. A summary for the command's message.
+/// added. The albums' covers are kept in `folders`. A summary for the
+/// command's message.
 ///
 /// # Errors
 /// The database's while claiming or finishing; what was claimed is
 /// queued again by the next run.
 pub async fn add_queued_with(
     pool: &PgPool,
+    folders: &Folders,
     musicbrainz: Option<&MusicBrainzClient>,
     covers: Option<&CoverArtClient>,
 ) -> Result<String, sqlx::Error> {
@@ -153,6 +169,7 @@ pub async fn add_queued_with(
     let clients = Clients {
         musicbrainz,
         covers,
+        folders,
     };
     let mut added = 0;
     let mut failed = 0;
@@ -207,6 +224,8 @@ pub async fn add_queued_with(
 struct Clients<'a> {
     musicbrainz: Option<&'a MusicBrainzClient>,
     covers: Option<&'a CoverArtClient>,
+    /// Where the covers are kept.
+    folders: &'a Folders,
 }
 
 /// How a claimed group ends.
@@ -681,6 +700,7 @@ async fn filled_tracks(pool: &PgPool, album_id: i32) -> Result<Vec<i32>, sqlx::E
 /// the rest turned down are problems.
 async fn import_files(
     pool: &PgPool,
+    folders: &Folders,
     target: &Target,
     files: &[String],
 ) -> Result<Imported, sqlx::Error> {
@@ -728,6 +748,7 @@ async fn import_files(
         folder: None,
         cut_tracks: &[],
         always_rename: true,
+        folders,
     };
     let results = music_import_approved::import_approved_tracks(pool, to_import, &options).await?;
     let filled = filled_tracks(pool, target.album_id).await?;
@@ -783,7 +804,7 @@ async fn import_files(
 
 /// Writes every file of the album's tags whatever the tag-writing
 /// setting says, with the cover embedded.
-async fn tag_album(pool: &PgPool, album_id: i32) -> Result<(), sqlx::Error> {
+async fn tag_album(pool: &PgPool, folders: &Folders, album_id: i32) -> Result<(), sqlx::Error> {
     let settings = TagSettings {
         embed_cover: true,
         ..track_retag::tag_settings(pool).await?
@@ -791,7 +812,7 @@ async fn tag_album(pool: &PgPool, album_id: i32) -> Result<(), sqlx::Error> {
     let files =
         music::track_files(pool, &music::TrackFileSelection::Albums(vec![album_id])).await?;
     for file in &files {
-        track_retag::write_tags(pool, file, true, true, settings).await?;
+        track_retag::write_tags(pool, folders, file, true, true, settings).await?;
     }
     Ok(())
 }
@@ -826,6 +847,7 @@ fn album_folder(
 /// are left.
 async fn finish_folders(
     pool: &PgPool,
+    folders: &Folders,
     target: &Target,
     best: &MusicFolderAlbum,
     set: &[MusicFolderAlbum],
@@ -873,7 +895,7 @@ async fn finish_folders(
                 folder_files::carry_files(pool, &target.label, &old, &new, &plan).await;
             }
         }
-        album_cover::leave_folder_cover(pool, &target.label, &new, target.album_id).await;
+        album_cover::leave_folder_cover(pool, folders, &target.label, &new, target.album_id).await;
     }
     let kept = KeptFolders::of_library(pool).await?;
     let mut starts: Vec<PathBuf> = discs.iter().map(|disc| old.join(disc)).collect();
@@ -1085,6 +1107,7 @@ async fn add_set(
     };
     album_cover::keep_album_cover(
         pool,
+        clients.folders,
         target.album_id,
         target.foreign_album_id.as_deref(),
         clients.covers,
@@ -1101,10 +1124,10 @@ async fn add_set(
     } else {
         Vec::new()
     };
-    let imported = import_files(pool, &target, &best.files).await?;
+    let imported = import_files(pool, clients.folders, &target, &best.files).await?;
     if !imported.moved.is_empty() {
-        tag_album(pool, target.album_id).await?;
-        finish_folders(pool, &target, best, set, &imported.moved).await?;
+        tag_album(pool, clients.folders, target.album_id).await?;
+        finish_folders(pool, clients.folders, &target, best, set, &imported.moved).await?;
     }
     let done = !imported.moved.is_empty() || !imported.kept.is_empty();
     let mut listed = Vec::new();

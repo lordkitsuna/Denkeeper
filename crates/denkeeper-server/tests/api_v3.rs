@@ -18,7 +18,8 @@ use denkeeper_fakes::indexer::FakeIndexer;
 use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_fakes::webhook::FakeReceiver;
 use denkeeper_metadata::tmdb::TmdbClient;
-use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, api_router_alone};
+use denkeeper_server::folders::Folders;
+use denkeeper_test_support::app::{KEY, MATCHED_ROUTE, TestApp, TestFolders, api_router_alone};
 use denkeeper_test_support::fixtures::{self, MOVIE, tmdb_client};
 use denkeeper_test_support::http::send;
 use denkeeper_test_support::spec::{Spec, Statuses};
@@ -290,6 +291,16 @@ fn app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
     TestApp::new(pool)
         .with_stub_commands(STUB_COMMANDS)
         .with_tmdb(tmdb)
+        .router()
+}
+
+/// [`app`] keeping covers in `folders`, the test's, which it also gives
+/// the commands it runs itself: they write what the routes serve.
+fn app_with_folders(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, folders: &Folders) -> Router {
+    TestApp::new(pool)
+        .with_stub_commands(STUB_COMMANDS)
+        .with_tmdb(tmdb)
+        .with_folders(folders.clone())
         .router()
 }
 
@@ -2243,7 +2254,7 @@ async fn tmdb_lists_are_read_through_tmdb(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(
         "/discover/movie",
@@ -2262,8 +2273,13 @@ async fn tmdb_lists_are_read_through_tmdb(pool: PgPool) {
     details["release_dates"] = json!({"results": []});
     tmdb.serve("/movie/920040", details);
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
@@ -2402,7 +2418,7 @@ async fn movie_lists_sync_add_and_clean(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
     let other = |id: i64, imdb: &str, title: &str| {
@@ -2430,8 +2446,13 @@ async fn movie_lists_sync_add_and_clean(pool: PgPool) {
         json!({"movie_results": [{"id": 920_020, "title": "Second Heist"}]}),
     );
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -3358,13 +3379,14 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
 /// extras out, and a script that fails blocks the import.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_import_script_places_the_file_and_can_refuse(pool: PgPool) {
+    let server_folders = TestFolders::new();
     use std::os::unix::fs::PermissionsExt;
 
     use denkeeper_server::import::movie_import_download::process_movie_imports;
 
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
-    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     let root = send(
@@ -3476,14 +3498,18 @@ async fn a_movie_import_script_places_the_file_and_can_refuse(pool: PgPool) {
 
     let finish = |title: &'static str| {
         let pool = pool.clone();
+        let server_folders = server_folders.cloned();
         let folder = watch_folder.path().join(title);
         async move {
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(folder.join(format!("{title}.mkv")), vec![7_u8; 2048]).unwrap();
             std::fs::write(folder.join(format!("{title}.nfo")), b"nfo").unwrap();
-            denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
-                .await
-                .unwrap();
+            denkeeper_server::downloads::monitor::refresh_monitored_downloads(
+                &pool,
+                &server_folders,
+            )
+            .await
+            .unwrap();
             let tracked_id: i32 = sqlx::query_scalar(
                 "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1
                  RETURNING id",
@@ -3509,7 +3535,12 @@ async fn a_movie_import_script_places_the_file_and_can_refuse(pool: PgPool) {
     };
     let import = || {
         let pool = pool.clone();
-        async move { process_movie_imports(&pool, client_id).await.unwrap() }
+        let server_folders = server_folders.cloned();
+        async move {
+            process_movie_imports(&pool, &server_folders, client_id)
+                .await
+                .unwrap()
+        }
     };
 
     // A script that fails blocks the import with its exit code.
@@ -3621,9 +3652,10 @@ async fn a_movie_import_script_places_the_file_and_can_refuse(pool: PgPool) {
 /// queue (D8).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn finished_movie_downloads_are_imported(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
-    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     let root = send(
@@ -3708,14 +3740,18 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     // A download in the watch folder, tracked by the poll, then finished.
     let finish = |title: &'static str| {
         let pool = pool.clone();
+        let server_folders = server_folders.cloned();
         let folder = watch_folder.path().join(title);
         async move {
             std::fs::create_dir_all(folder.join("Sample")).unwrap();
             std::fs::write(folder.join(format!("{title}.mkv")), vec![7_u8; 2048]).unwrap();
             std::fs::write(folder.join("Sample").join("sample.mkv"), b"s").unwrap();
-            denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
-                .await
-                .unwrap();
+            denkeeper_server::downloads::monitor::refresh_monitored_downloads(
+                &pool,
+                &server_folders,
+            )
+            .await
+            .unwrap();
             let (tracked_id, download_id): (i32, String) = sqlx::query_as(
                 "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1
                  RETURNING id, download_id",
@@ -3769,10 +3805,13 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
-    let imported =
-        denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
-            .await
-            .unwrap();
+    let imported = denkeeper_server::import::movie_import_download::process_movie_imports(
+        &pool,
+        &server_folders,
+        client_id,
+    )
+    .await
+    .unwrap();
     assert_eq!(imported, 0);
     assert_eq!(state(tracked_id).await, "importPending");
     let shown: String =
@@ -3788,10 +3827,13 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         .await
         .unwrap();
 
-    let imported =
-        denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
-            .await
-            .unwrap();
+    let imported = denkeeper_server::import::movie_import_download::process_movie_imports(
+        &pool,
+        &server_folders,
+        client_id,
+    )
+    .await
+    .unwrap();
     assert_eq!(imported, 1);
     assert_eq!(state(tracked_id).await, "imported");
     let first = movie_folder.join("Possible Heist (2021) WEBDL-1080p.mkv");
@@ -3868,9 +3910,13 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     let bluray = "Possible.Heist.2021.1080p.BluRay.x264-GRP";
     let (tracked_id, _, folder) = finish(bluray).await;
     std::fs::write(folder.join(format!("{bluray}.en.forced.srt")), b"forced").unwrap();
-    denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
-        .await
-        .unwrap();
+    denkeeper_server::import::movie_import_download::process_movie_imports(
+        &pool,
+        &server_folders,
+        client_id,
+    )
+    .await
+    .unwrap();
     assert_eq!(state(tracked_id).await, "imported");
     assert!(!first.exists(), "the replaced file is gone");
     assert!(
@@ -3902,9 +3948,13 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     // A worse one is skipped, and the download leaves the queue all the same.
     let worse = "Possible.Heist.2021.1080p.HDTV.x264-GRP";
     let (tracked_id, _, folder) = finish(worse).await;
-    denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
-        .await
-        .unwrap();
+    denkeeper_server::import::movie_import_download::process_movie_imports(
+        &pool,
+        &server_folders,
+        client_id,
+    )
+    .await
+    .unwrap();
     assert_eq!(state(tracked_id).await, "imported");
     assert!(folder.join(format!("{worse}.mkv")).exists(), "left alone");
     let reasons: Vec<String> =
@@ -3945,7 +3995,8 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
                 "existingPath": "Possible Heist (2021) Bluray-1080p.mkv",
                 "newPath": "Possible Heist [Bluray-1080p].mkv"}])
     );
-    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
     let message = registry
         .get("RenameFiles")
         .unwrap()
@@ -4196,9 +4247,13 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         .unwrap();
     drop(connection);
     assert_eq!(
-        denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
-            .await
-            .unwrap(),
+        denkeeper_server::import::movie_import_download::process_movie_imports(
+            &pool,
+            &server_folders,
+            client_id
+        )
+        .await
+        .unwrap(),
         1
     );
     assert_eq!(state(version_download).await, "imported");
@@ -4414,9 +4469,13 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     // A download no movie matches needs the user.
     let unknown = "Some.Other.Film.1999.1080p.BluRay.x264-GRP";
     let (tracked_id, _, _) = finish(unknown).await;
-    denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
-        .await
-        .unwrap();
+    denkeeper_server::import::movie_import_download::process_movie_imports(
+        &pool,
+        &server_folders,
+        client_id,
+    )
+    .await
+    .unwrap();
     assert_eq!(state(tracked_id).await, "importBlocked");
     let queue = send(
         &app,
@@ -4463,9 +4522,10 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
 /// rather than deleting it as missing from disk.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
-    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     let root = send(
@@ -4497,16 +4557,18 @@ async fn a_movie_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
     let target = other_disk.path().join(name);
     std::fs::write(&target, vec![7_u8; 1024]).unwrap();
     std::os::unix::fs::symlink(&target, movie_folder.join(name)).unwrap();
-    let scanned = denkeeper_server::import::movie_disk_scan::scan_movie(&pool, movie_id)
-        .await
-        .unwrap();
+    let scanned =
+        denkeeper_server::import::movie_disk_scan::scan_movie(&pool, &server_folders, movie_id)
+            .await
+            .unwrap();
     assert_eq!(scanned.added, 1, "the linked file is the movie's");
 
     // The other disk goes offline.
     std::fs::remove_file(&target).unwrap();
-    let scanned = denkeeper_server::import::movie_disk_scan::scan_movie(&pool, movie_id)
-        .await
-        .unwrap();
+    let scanned =
+        denkeeper_server::import::movie_disk_scan::scan_movie(&pool, &server_folders, movie_id)
+            .await
+            .unwrap();
     assert_eq!(
         (scanned.added, scanned.removed),
         (0, 0),
@@ -4527,9 +4589,10 @@ async fn a_movie_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
     // The movie's folder itself a link pointing nowhere: not gone either.
     std::fs::remove_dir_all(&movie_folder).unwrap();
     std::os::unix::fs::symlink(other_disk.path().join("gone"), &movie_folder).unwrap();
-    let scanned = denkeeper_server::import::movie_disk_scan::scan_movie(&pool, movie_id)
-        .await
-        .unwrap();
+    let scanned =
+        denkeeper_server::import::movie_disk_scan::scan_movie(&pool, &server_folders, movie_id)
+            .await
+            .unwrap();
     assert_eq!(
         scanned.removed, 0,
         "a broken folder link isn't a gone folder"
@@ -4547,9 +4610,10 @@ async fn a_movie_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
 /// leaves empty goes as the import finishes, not at the next scan.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
-    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     let root = send(
@@ -4584,9 +4648,10 @@ async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
     std::fs::create_dir_all(&old_folder).unwrap();
     let old = old_folder.join("Possible.Heist.2021.1080p.WEB-DL.DD5.1.H.264-GRP.mkv");
     std::fs::write(&old, vec![7_u8; 1024]).unwrap();
-    let scanned = denkeeper_server::import::movie_disk_scan::scan_movie(&pool, movie_id)
-        .await
-        .unwrap();
+    let scanned =
+        denkeeper_server::import::movie_disk_scan::scan_movie(&pool, &server_folders, movie_id)
+            .await
+            .unwrap();
     assert_eq!(scanned.added, 1, "the old file is the movie's");
     let mut settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
         .await
@@ -4628,7 +4693,7 @@ async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
     let download = watch_folder.path().join(bluray);
     std::fs::create_dir_all(&download).unwrap();
     std::fs::write(download.join(format!("{bluray}.mkv")), vec![7_u8; 2048]).unwrap();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let tracked: i32 = sqlx::query_scalar(
@@ -4638,9 +4703,13 @@ async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
-        .await
-        .unwrap();
+    denkeeper_server::import::movie_import_download::process_movie_imports(
+        &pool,
+        &server_folders,
+        client_id,
+    )
+    .await
+    .unwrap();
     let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads WHERE id = $1")
         .bind(tracked)
         .fetch_one(&pool)
@@ -4667,9 +4736,10 @@ async fn an_upgrade_removes_the_folder_its_old_file_left_empty(pool: PgPool) {
 /// missing.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_download_grabbed_again_is_imported_again(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
-    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     let root = send(
@@ -4740,12 +4810,16 @@ async fn a_movie_download_grabbed_again_is_imported_again(pool: PgPool) {
         }
     };
     let import = || async {
-        denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
-            .await
-            .unwrap()
+        denkeeper_server::import::movie_import_download::process_movie_imports(
+            &pool,
+            &server_folders,
+            client_id,
+        )
+        .await
+        .unwrap()
     };
     finish_download();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let (tracked, download_id): (i32, String) =
@@ -4802,9 +4876,10 @@ async fn a_movie_download_grabbed_again_is_imported_again(pool: PgPool) {
 /// again: the movie, the time, the indexer and the version (D186).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_lost_movie_download_takes_its_grab_from_history(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
-    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     let root = send(
@@ -4859,7 +4934,7 @@ async fn a_lost_movie_download_takes_its_grab_from_history(pool: PgPool) {
     let download = watch_folder.path().join("Some.Other.Name");
     std::fs::create_dir_all(&download).unwrap();
     std::fs::write(download.join("movie.mkv"), b"film").unwrap();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     // The row lost, its grab (for the version) left in the history.
@@ -4883,7 +4958,7 @@ async fn a_lost_movie_download_takes_its_grab_from_history(pool: PgPool) {
     denkeeper_db::movies::link_history_version(&pool, grab, version)
         .await
         .unwrap();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let tracked: (Option<i32>, bool, Option<String>) = sqlx::query_as(
@@ -4912,9 +4987,10 @@ async fn a_lost_movie_download_takes_its_grab_from_history(pool: PgPool) {
 /// has moved the folder; a second move waits for the first.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_folder_is_moved(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
-    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
     let (old_root, new_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     for root in [&old_root, &new_root] {
         let added = send(
@@ -4981,7 +5057,8 @@ async fn a_movie_folder_is_moved(pool: PgPool) {
     .await;
     assert_eq!(again.body["path"], old_folder.display().to_string());
 
-    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
     let message = registry
         .get("MoveMovie")
         .unwrap()
@@ -5045,7 +5122,7 @@ async fn movie_collections_are_kept_refreshed_and_edited(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
     let collection = json!({
@@ -5060,8 +5137,13 @@ async fn movie_collections_are_kept_refreshed_and_edited(pool: PgPool) {
     });
     tmdb.serve("/collection/920001", collection.clone());
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     let refresh_movie = |id: i64| {
         registry
             .get("RefreshMovie")
@@ -5273,7 +5355,7 @@ async fn monitored_collections_add_their_missing_movies(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
     let mut sequel = movie_details();
@@ -5296,8 +5378,13 @@ async fn monitored_collections_add_their_missing_movies(pool: PgPool) {
         }),
     );
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -5613,7 +5700,7 @@ async fn alternative_titles_and_the_certification_country(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     let mut details = movie_details();
     details["release_dates"]["results"]
@@ -5623,7 +5710,7 @@ async fn alternative_titles_and_the_certification_country(pool: PgPool) {
             {"type": 3, "release_date": "2021-03-12T00:00:00.000Z", "certification": "15"}]}));
     tmdb.serve(&format!("/movie/{MOVIE}"), details);
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
     let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
@@ -5714,7 +5801,12 @@ async fn alternative_titles_and_the_certification_country(pool: PgPool) {
     assert_eq!(by_id.body["certificationCountry"], "gb");
 
     // The next refresh shows that country's certification.
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     registry
         .get("RefreshMovie")
         .unwrap()
@@ -5975,8 +6067,7 @@ async fn new_movies_are_searched_and_movies_are_edited_in_bulk(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let covers = tempfile::tempdir().unwrap().keep();
-    denkeeper_server::media_cover::use_root(covers);
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
     let mut other = movie_details();
@@ -5987,7 +6078,7 @@ async fn new_movies_are_searched_and_movies_are_edited_in_bulk(pool: PgPool) {
     other["belongs_to_collection"] = Value::Null;
     tmdb.serve(&format!("/movie/{}", MOVIE + 1), other);
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
     let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
@@ -6046,7 +6137,12 @@ async fn new_movies_are_searched_and_movies_are_edited_in_bulk(pool: PgPool) {
             json!({"movieIds": [second_id], "isNewMovie": true}),
         ]
     );
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     for id in [first_id, second_id] {
         registry
             .get("RefreshMovie")
@@ -6203,8 +6299,7 @@ async fn credits_and_covers_come_with_a_refresh(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let covers = tempfile::tempdir().unwrap().keep();
-    denkeeper_server::media_cover::use_root(covers);
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     let mut details = movie_details();
     details["credits"] = json!({
@@ -6225,7 +6320,7 @@ async fn credits_and_covers_come_with_a_refresh(pool: PgPool) {
         tmdb.serve(&format!("/t/p/{size}/poster.jpg"), json!(body));
     }
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -6248,7 +6343,12 @@ async fn credits_and_covers_come_with_a_refresh(pool: PgPool) {
     .await;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
     let movie_id = added.body["id"].as_i64().unwrap();
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     let refresh = || async {
         registry
             .get("RefreshMovie")
@@ -6369,10 +6469,10 @@ async fn the_movie_list_translates_and_can_leave_local_covers_out(pool: PgPool) 
         .execute(&pool)
         .await
         .unwrap();
-    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
-    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -6405,9 +6505,8 @@ async fn the_movie_list_translates_and_can_leave_local_covers_out(pool: PgPool) 
     .execute(&pool)
     .await
     .unwrap();
-    let folder =
-        denkeeper_server::media_cover::movie_root(&denkeeper_server::media_cover::root_folder())
-            .join(movie_id.to_string());
+    let folder = denkeeper_server::media_cover::movie_root(server_folders.covers())
+        .join(movie_id.to_string());
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("poster.jpg"), b"poster").unwrap();
     let spec: &Spec = &SPEC;
@@ -6512,8 +6611,7 @@ async fn kodi_files_are_written_for_movies(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let covers = tempfile::tempdir().unwrap().keep();
-    denkeeper_server::media_cover::use_root(covers);
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     let mut details = movie_details();
     details["credits"] = json!({
@@ -6527,7 +6625,7 @@ async fn kodi_files_are_written_for_movies(pool: PgPool) {
         tmdb.serve(&format!("/t/p/{size}/poster.jpg"), json!("poster bytes"));
     }
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -6557,7 +6655,12 @@ async fn kodi_files_are_written_for_movies(pool: PgPool) {
         vec![7_u8; 2048],
     )
     .unwrap();
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     let run = |name: &'static str, body: Value| {
         let registry = &registry;
         async move {
@@ -6676,15 +6779,14 @@ async fn existing_and_player_metadata_for_movies(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let covers = tempfile::tempdir().unwrap().keep();
-    denkeeper_server::media_cover::use_root(covers);
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
     for size in ["original", "w342", "w185"] {
         tmdb.serve(&format!("/t/p/{size}/poster.jpg"), json!("poster bytes"));
     }
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     send(
@@ -6719,7 +6821,12 @@ async fn existing_and_player_metadata_for_movies(pool: PgPool) {
     ] {
         std::fs::write(folder.join(name), text).unwrap();
     }
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     let run = |name: &'static str, body: Value| {
         let registry = &registry;
         async move {
@@ -6822,10 +6929,11 @@ async fn existing_and_player_metadata_for_movies(pool: PgPool) {
 /// and a file already in the movie folder recorded in place (D151).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movies_are_imported_by_hand(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
     let client = tmdb_client(&tmdb);
-    let app = app(pool.clone(), Some(client.clone()));
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
     let spec: &Spec = &SPEC;
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
@@ -6856,7 +6964,12 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
     let run = |name: &'static str, body: Value| {
         let registry = &registry;
         async move { registry.get(name).unwrap().start(command(name, body)).await }
@@ -7269,10 +7382,11 @@ async fn a_look_at_the_movie_feeds_fetches_one_page(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
+    let server_folders = TestFolders::new();
     let spec: &Spec = &SPEC;
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
-    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
     let movies = tempfile::tempdir().unwrap();
     let movies_path = movies.path().display().to_string();
     let root = send(
@@ -7823,7 +7937,8 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     let mut transaction = pool.begin().await.unwrap();
     blocked.insert(&mut transaction).await.unwrap();
     transaction.commit().await.unwrap();
-    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
     let clear = registry.get("ClearBlocklist").unwrap();
     let shows = clear
         .start(command("ClearBlocklist", json!({})))
@@ -8045,7 +8160,7 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         .join("Possible.Heist.2021.1080p.BluRay.x264-OTHER");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("movie.mkv"), b"film").unwrap();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let tracked: (Option<i32>, String) = sqlx::query_as(
@@ -8173,7 +8288,7 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         .join("Possible.Heist.2021.720p.BluRay.x264-OTHER");
     std::fs::create_dir(&second).unwrap();
     std::fs::write(second.join("movie.mkv"), b"film").unwrap();
-    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
         .await
         .unwrap();
     let queue = send(&app, "GET", "/api/v3/queue", None).await;

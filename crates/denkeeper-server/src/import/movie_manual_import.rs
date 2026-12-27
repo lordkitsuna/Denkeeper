@@ -26,6 +26,7 @@ use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::folders::Folders;
 use crate::import::import_decision::Outcome;
 use crate::import::import_download::{cleaned_folder_name, download_mode};
 use crate::import::manual_command::{
@@ -845,9 +846,11 @@ impl MovieManualImport<'_> {
     /// version a download of the movie was grabbed for: the file becomes
     /// that version's, as the download's import would make it (D186,
     /// D192). A file of one of the movie's versions, already in its
-    /// folder, isn't taken. `Ok(Err(reason))` when it couldn't be.
+    /// folder, isn't taken. The metadata files' images come from
+    /// `folders`' covers. `Ok(Err(reason))` when it couldn't be.
     async fn import_one(
         &mut self,
+        folders: &Folders,
         file: &ImportFile,
         mode: Option<Mode>,
         tracked: Option<&TrackedDownload>,
@@ -997,6 +1000,7 @@ impl MovieManualImport<'_> {
             client,
             extras_recursive: folder_name.is_some(),
             copy_using_hardlinks: self.copy_using_hardlinks,
+            folders,
         };
         placement.import(self.pool, &decision).await
     }
@@ -1072,20 +1076,35 @@ struct DownloadImports {
 ///
 /// # Errors
 /// A body without files, the database, or every file failing.
-pub async fn run_movie_manual_import(pool: &PgPool, command: &Command) -> HandlerResult {
+pub async fn run_movie_manual_import(
+    pool: &PgPool,
+    folders: &Folders,
+    command: &Command,
+) -> HandlerResult {
     let body: ImportBody = denkeeper_api::case_insensitive::from_value(command.body.clone())
         .map_err(|error| CommandError::new(format!("Invalid ManualImport body: {error}")))?;
     if body.files.is_empty() {
         return Err(CommandError::new("ManualImport needs files".to_owned()));
     }
-    import_files(pool, &body.files, import_mode(body.import_mode.as_deref())).await
+    import_files(
+        pool,
+        folders,
+        &body.files,
+        import_mode(body.import_mode.as_deref()),
+    )
+    .await
 }
 
 /// Imports each file; see [`run_movie_manual_import`]. One file per movie,
 /// as Radarr's `ImportApprovedMovie` imports one: a later file for a movie
 /// already imported in the command is skipped. A download grabbed for an
 /// extra version imports into the version (D192), one file per version.
-async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -> HandlerResult {
+async fn import_files(
+    pool: &PgPool,
+    folders: &Folders,
+    files: &[ImportFile],
+    mode: Option<Mode>,
+) -> HandlerResult {
     let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let mut manual = MovieManualImport::load(pool).await.map_err(database)?;
     let mut imported = 0;
@@ -1119,7 +1138,7 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
             continue;
         }
         match manual
-            .import_one(file, mode, tracked.as_ref(), version)
+            .import_one(folders, file, mode, tracked.as_ref(), version)
             .await
             .map_err(database)?
         {
@@ -1178,7 +1197,11 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
 ///
 /// # Errors
 /// No path, a path that isn't there, the database, or nothing imported.
-pub async fn run_downloaded_movies_scan(pool: &PgPool, command: &Command) -> HandlerResult {
+pub async fn run_downloaded_movies_scan(
+    pool: &PgPool,
+    folders: &Folders,
+    command: &Command,
+) -> HandlerResult {
     let scan = DownloadedScan::read(
         pool,
         command,
@@ -1225,7 +1248,7 @@ pub async fn run_downloaded_movies_scan(pool: &PgPool, command: &Command) -> Han
     if files.is_empty() {
         return Err(scan.nothing_to_import(&rejected));
     }
-    let message = import_files(pool, &files, scan.mode).await?;
+    let message = import_files(pool, folders, &files, scan.mode).await?;
     // Radarr's `ProcessFolder`, as Sonarr's.
     scan.remove_folder_if_moved(pool).await?;
     Ok(Some(scan_summary(message, &rejected)))

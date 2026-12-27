@@ -21,6 +21,7 @@ use super::music_consumers::{
     NfoTrack, TRACK_METADATA, find_music_metadata_file,
 };
 use super::writer::{hash, move_unless_taken, write_file};
+use crate::folders::Folders;
 use crate::import::extra_files::extension_of;
 use crate::music_import::music_extras::{is_lyric, recycle_music_extras};
 
@@ -165,11 +166,16 @@ fn by_album<'a>(
 }
 
 /// Lidarr's `CreateAfterArtistScan`: the artist's metadata and images,
-/// each album's in its folder, each track file's.
+/// each album's in its folder, each track file's; the images from
+/// `folders`' covers.
 ///
 /// # Errors
 /// The database's.
-pub async fn write_artist(pool: &PgPool, artist_id: i32) -> Result<(), sqlx::Error> {
+pub async fn write_artist(
+    pool: &PgPool,
+    folders: &Folders,
+    artist_id: i32,
+) -> Result<(), sqlx::Error> {
     let Some(mut context) = load(pool, artist_id).await? else {
         return Ok(());
     };
@@ -178,9 +184,17 @@ pub async fn write_artist(pool: &PgPool, artist_id: i32) -> Result<(), sqlx::Err
     let albums = by_album(&context.folder, &files);
     for consumer in context.consumers.clone() {
         artist_metadata(pool, &mut context, consumer).await?;
-        artist_images(pool, &mut context, consumer).await?;
+        artist_images(pool, &mut context, folders.covers(), consumer).await?;
         for (album_id, (album_folder, album_files)) in &albums {
-            album_files_of(pool, &mut context, consumer, *album_id, album_folder).await?;
+            album_files_of(
+                pool,
+                &mut context,
+                folders.covers(),
+                consumer,
+                *album_id,
+                album_folder,
+            )
+            .await?;
             for file in album_files {
                 track_metadata(pool, &mut context, consumer, file, false).await?;
             }
@@ -190,17 +204,21 @@ pub async fn write_artist(pool: &PgPool, artist_id: i32) -> Result<(), sqlx::Err
 }
 
 /// Lidarr's `CreateAfterMediaCoverUpdate`: the artist's images, after a
-/// refresh kept new covers.
+/// refresh kept new covers in `folders`.
 ///
 /// # Errors
 /// The database's.
-pub async fn write_artist_images(pool: &PgPool, artist_id: i32) -> Result<(), sqlx::Error> {
+pub async fn write_artist_images(
+    pool: &PgPool,
+    folders: &Folders,
+    artist_id: i32,
+) -> Result<(), sqlx::Error> {
     let Some(mut context) = load(pool, artist_id).await? else {
         return Ok(());
     };
     clean(pool, &mut context).await?;
     for consumer in context.consumers.clone() {
-        artist_images(pool, &mut context, consumer).await?;
+        artist_images(pool, &mut context, folders.covers(), consumer).await?;
     }
     Ok(())
 }
@@ -208,12 +226,14 @@ pub async fn write_artist_images(pool: &PgPool, artist_id: i32) -> Result<(), sq
 /// After a track file's import: Lidarr's `CreateAfterTrackFolder` when
 /// the import made the artist's folder (its metadata and images) or the
 /// file's own (the album's), and `CreateAfterTrackImport`: the file's
-/// track metadata, written whatever was there.
+/// track metadata, written whatever was there. The images come from
+/// `folders`' covers.
 ///
 /// # Errors
 /// The database's.
 pub async fn write_imported_track(
     pool: &PgPool,
+    folders: &Folders,
     artist_id: i32,
     track_file_id: i32,
     made_artist_folder: bool,
@@ -235,10 +255,18 @@ pub async fn write_imported_track(
     for consumer in context.consumers.clone() {
         if made_artist_folder {
             artist_metadata(pool, &mut context, consumer).await?;
-            artist_images(pool, &mut context, consumer).await?;
+            artist_images(pool, &mut context, folders.covers(), consumer).await?;
         }
         if made_album_folder && let Some(album_id) = file.album_id {
-            album_files_of(pool, &mut context, consumer, album_id, &album_folder).await?;
+            album_files_of(
+                pool,
+                &mut context,
+                folders.covers(),
+                consumer,
+                album_id,
+                &album_folder,
+            )
+            .await?;
         }
         track_metadata(pool, &mut context, consumer, &file, true).await?;
     }
@@ -572,10 +600,11 @@ async fn artist_metadata(
 }
 
 /// The album's metadata and images in `album_folder` (relative to the
-/// artist's).
+/// artist's), the images from the covers kept under `covers`.
 async fn album_files_of(
     pool: &PgPool,
     context: &mut Context,
+    covers: &Path,
     consumer: MusicConsumer,
     album_id: i32,
     album_folder: &str,
@@ -601,8 +630,12 @@ async fn album_files_of(
         )
         .await?;
     }
-    let covers = crate::music_covers::album_root(&crate::media_cover::root_folder());
-    let kept = kept(covers, album_id, facts.images).await;
+    let kept = kept(
+        crate::music_covers::album_root(covers),
+        album_id,
+        facts.images,
+    )
+    .await;
     let wanted = consumer.album_images(&kept_types(&kept), album_folder);
     write_images(
         pool,
@@ -701,13 +734,19 @@ fn kept_types(kept: &[(String, PathBuf)]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The artist's images, from the covers kept under `covers`.
 async fn artist_images(
     pool: &PgPool,
     context: &mut Context,
+    covers: &Path,
     consumer: MusicConsumer,
 ) -> Result<(), sqlx::Error> {
-    let covers = crate::music_covers::artist_root(&crate::media_cover::root_folder());
-    let kept = kept(covers, context.artist.id, context.artist.images.clone()).await;
+    let kept = kept(
+        crate::music_covers::artist_root(covers),
+        context.artist.id,
+        context.artist.images.clone(),
+    )
+    .await;
     let folder_name = context
         .folder
         .file_name()

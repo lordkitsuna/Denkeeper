@@ -18,6 +18,7 @@ use denkeeper_db::sqlx::{self, Connection, PgPool};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::folders::Folders;
 use crate::import::file_attributes;
 use crate::import::media_files::{self, LibraryListing};
 use crate::import::transfer::Mode;
@@ -180,12 +181,14 @@ fn base_path(folder: &Path) -> String {
 /// with an error logged; a missing root folder or an empty one stops it
 /// with a warning (its files' records are kept: the disk may just not be
 /// mounted); a missing folder in a root that's there forgets the folder's
-/// files.
+/// files. The imports' tags and the metadata files take their covers
+/// from `server_folders`.
 ///
 /// # Errors
 /// The database's.
 pub async fn scan(
     pool: &PgPool,
+    server_folders: &Folders,
     arguments: &RescanFoldersArguments,
 ) -> Result<ScanOutcome, sqlx::Error> {
     let roots = music::music_root_folders(pool).await?;
@@ -295,6 +298,7 @@ pub async fn scan(
         folder: None,
         cut_tracks: &[],
         always_rename: false,
+        folders: server_folders,
     };
     let results = import_approved_tracks(pool, decisions.clone(), &options).await?;
     // The album's files already recorded are recorded again with the
@@ -356,7 +360,7 @@ pub async fn scan(
         // the consumers' written.
         music_writer::import_existing_music_metadata(pool, artist.id, Path::new(&artist.path))
             .await?;
-        music_writer::write_artist(pool, artist.id).await?;
+        music_writer::write_artist(pool, server_folders, artist.id).await?;
     }
     Ok(outcome)
 }
@@ -557,11 +561,15 @@ pub async fn rescan_album_files(pool: &PgPool, album_id: i32) -> Result<(), sqlx
 ///
 /// # Errors
 /// Its arguments unreadable, or the database's.
-pub async fn rescan_folders(pool: &PgPool, command: &Command) -> Result<Option<String>, String> {
+pub async fn rescan_folders(
+    pool: &PgPool,
+    folders: &Folders,
+    command: &Command,
+) -> Result<Option<String>, String> {
     let arguments =
         denkeeper_api::case_insensitive::from_value::<RescanFoldersArguments>(command.body.clone())
             .map_err(|error| format!("Invalid RescanFolders arguments: {error}"))?;
-    let outcome = scan(pool, &arguments)
+    let outcome = scan(pool, folders, &arguments)
         .await
         .map_err(|error| format!("Database error: {error}"))?;
     Ok(Some(format!(

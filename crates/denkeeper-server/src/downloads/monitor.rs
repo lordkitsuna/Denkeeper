@@ -22,12 +22,14 @@ use denkeeper_profiles::Library;
 use crate::downloads::poll_common::{self, PollHooks, StepFuture};
 use crate::downloads::release_match::{ReleaseMatch, SeriesFound, match_release};
 use crate::downloads::tracked_state::{HistoryEvent, evaluate};
+use crate::folders::Folders;
 use crate::search::grab::connect;
 
 /// Polls every enabled client. A client that can't be reached keeps its
 /// rows (upstream: "TODO: Stop tracking items for the offline client") and
-/// records the error; the command still succeeds, as upstream's.
-pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
+/// records the error; the command still succeeds, as upstream's. The
+/// imports' metadata files and tags take their covers from `folders`.
+pub async fn refresh_monitored_downloads(pool: &PgPool, folders: &Folders) -> HandlerResult {
     // One poll at a time: `RefreshMonitoredDownloads` and the deprecated
     // `CheckForFinishedDownload` are separate commands, and two polls
     // importing the same finished download would place it twice.
@@ -60,14 +62,24 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
         .chain(music_clients.iter().map(|client| (client, Library::Music)));
     for (client, library) in polls.filter(|(client, _)| client.definition.enable) {
         let polled = match library {
-            Library::Series => poll_client(pool, client, &mut identities).await,
+            Library::Series => poll_client(pool, folders, client, &mut identities).await,
             Library::Movies => {
-                crate::downloads::movie_poll::poll_movie_client(pool, client, &mut movie_identities)
-                    .await
+                crate::downloads::movie_poll::poll_movie_client(
+                    pool,
+                    folders,
+                    client,
+                    &mut movie_identities,
+                )
+                .await
             }
             Library::Music => {
-                crate::downloads::music_poll::poll_music_client(pool, client, &mut music_library)
-                    .await
+                crate::downloads::music_poll::poll_music_client(
+                    pool,
+                    folders,
+                    client,
+                    &mut music_library,
+                )
+                .await
             }
         };
         match polled {
@@ -139,6 +151,7 @@ fn database(error: denkeeper_db::sqlx::Error) -> CommandError {
 /// title that needs matching.
 async fn poll_client(
     pool: &PgPool,
+    folders: &Folders,
     client: &DownloadClientRow,
     identities: &mut Option<Vec<SeriesIdentity>>,
 ) -> Result<(), PollError> {
@@ -232,7 +245,16 @@ async fn poll_client(
         import: import_series,
         announce_blocked: Some(announce_series),
     };
-    poll_common::after_poll(pool, Library::Series, client, &connection, &updates, &hooks).await
+    poll_common::after_poll(
+        pool,
+        folders,
+        Library::Series,
+        client,
+        &connection,
+        &updates,
+        &hooks,
+    )
+    .await
 }
 
 /// The shows' failed download handling ([`PollHooks::fail`]).
@@ -241,9 +263,13 @@ fn fail_series(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
 }
 
 /// The shows' completed download handling ([`PollHooks::import`]).
-fn import_series(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
+fn import_series<'a>(
+    pool: &'a PgPool,
+    folders: &'a Folders,
+    client_id: i32,
+) -> StepFuture<'a, usize> {
     Box::pin(crate::import::import_download::process_imports(
-        pool, client_id,
+        pool, folders, client_id,
     ))
 }
 

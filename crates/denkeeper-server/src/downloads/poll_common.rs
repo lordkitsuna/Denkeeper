@@ -16,6 +16,7 @@ use denkeeper_profiles::Library;
 
 use crate::downloads::monitor::{self, PollError};
 use crate::downloads::tracked_state::{self, Evaluation, HistoryEvent, Known};
+use crate::folders::Folders;
 
 /// Rows grouped by their download id, each group in the order read; a
 /// row without a download id is left out.
@@ -119,6 +120,10 @@ pub(crate) type StepFuture<'a, T> =
 /// client's id.
 pub(crate) type ClientStep = for<'a> fn(&'a PgPool, i32) -> StepFuture<'a, usize>;
 
+/// A library's import of one client's finished downloads: the pool, the
+/// folders the metadata files take covers from, and the client's id.
+pub(crate) type ImportStep = for<'a> fn(&'a PgPool, &'a Folders, i32) -> StepFuture<'a, usize>;
+
 /// A library's announcement of newly blocked imports: the pool, the
 /// client's id and its implementation.
 pub(crate) type AnnounceStep = for<'a> fn(&'a PgPool, i32, &'a str) -> StepFuture<'a, ()>;
@@ -128,7 +133,7 @@ pub(crate) struct PollHooks {
     /// Fails the client's `failedPending` downloads.
     pub(crate) fail: ClientStep,
     /// Imports its `importPending` ones (completed download handling).
-    pub(crate) import: ClientStep,
+    pub(crate) import: ImportStep,
     /// Announces imports newly blocked (upstream's
     /// `ManualInteractionRequiredEvent`); `None` for music, which has no
     /// such notice here.
@@ -140,9 +145,11 @@ pub(crate) struct PollHooks {
 /// D53, leaving them for a manual import), announce the blocked, mark the
 /// imported in the client, remove those it is done with when the client
 /// removes completed downloads, and record its folders. `connection` is
-/// the library's copy of the client, so its own categories are used.
+/// the library's copy of the client, so its own categories are used; the
+/// imports take covers from `folders`.
 pub(crate) async fn after_poll(
     pool: &PgPool,
+    folders: &Folders,
     library: Library,
     client: &DownloadClientRow,
     connection: &DownloadClient,
@@ -156,7 +163,7 @@ pub(crate) async fn after_poll(
         .await?
         .enable_completed_download_handling
     {
-        (hooks.import)(pool, client.id).await?;
+        (hooks.import)(pool, folders, client.id).await?;
     }
     if let Some(announce) = hooks.announce_blocked {
         announce(pool, client.id, definition.implementation.as_str()).await?;

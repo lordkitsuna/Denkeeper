@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::commands::{CommandContext, DISK, DISK_LONG_RUNNING, LONG_RUNNING, NO_TMDB_KEY};
+use crate::folders::Folders;
 
 /// The movies' refresh, collections, rescan, rename, move and download
 /// scan.
@@ -22,7 +23,13 @@ pub(crate) fn register(registry: &mut Registry, context: &CommandContext) {
         command_names::REFRESH_MOVIE,
         LONG_RUNNING,
         |context, command| async move {
-            refresh_movies(&context.pool, context.tmdb.as_deref(), &command).await
+            refresh_movies(
+                &context.pool,
+                &context.folders,
+                context.tmdb.as_deref(),
+                &command,
+            )
+            .await
         },
     );
     // Radarr's `RefreshCollectionsCommand` (D157).
@@ -44,7 +51,9 @@ pub(crate) fn register(registry: &mut Registry, context: &CommandContext) {
         registry,
         command_names::RESCAN_MOVIE,
         LONG_RUNNING,
-        |context, command| async move { rescan_movies(&context.pool, &command).await },
+        |context, command| async move {
+            rescan_movies(&context.pool, &context.folders, &command).await
+        },
     );
     // Radarr's `RenameMovieCommand` (D143); its `RenameFilesCommand` is
     // the shows' `RenameFiles` with a `movieId`.
@@ -70,8 +79,12 @@ pub(crate) fn register(registry: &mut Registry, context: &CommandContext) {
         command_names::DOWNLOADED_MOVIES_SCAN,
         DISK_LONG_RUNNING,
         |context, command| async move {
-            crate::import::movie_manual_import::run_downloaded_movies_scan(&context.pool, &command)
-                .await
+            crate::import::movie_manual_import::run_downloaded_movies_scan(
+                &context.pool,
+                &context.folders,
+                &command,
+            )
+            .await
         },
     );
 }
@@ -88,9 +101,11 @@ struct RefreshMovieArguments {
 }
 
 /// Refreshes the movies named, or every movie; one failing doesn't stop
-/// the others, and the command fails at the end naming them.
+/// the others, and the command fails at the end naming them. Covers are
+/// kept in `folders`.
 async fn refresh_movies(
     pool: &PgPool,
+    folders: &Folders,
     tmdb: Option<&TmdbClient>,
     command: &Command,
 ) -> HandlerResult {
@@ -132,7 +147,7 @@ async fn refresh_movies(
             tracing::warn!(%error, "auto tags not applied");
         }
         for id in skipped.iter().filter(|_| rescan) {
-            if let Err(error) = scan_movie_locked(pool, *id).await {
+            if let Err(error) = scan_movie_locked(pool, folders, *id).await {
                 tracing::warn!(movie_id = id, %error, "movie rescan failed");
             }
         }
@@ -163,11 +178,12 @@ async fn refresh_movies(
                 tracing::warn!(movie_id = id, %error, "movie collection not kept");
             }
             // Radarr's `MediaCoverService` on `MovieUpdatedEvent` (D147).
-            let root = crate::media_cover::movie_root(&crate::media_cover::root_folder());
+            let root = crate::media_cover::movie_root(folders.covers());
             let written = crate::media_cover::ensure_covers(tmdb, &root, *id, &movie.images).await;
             // Radarr's `CreateAfterMediaCoverUpdate` (D149).
             if written > 0
-                && let Err(error) = crate::metadata_files::write_movie_images(pool, *id).await
+                && let Err(error) =
+                    crate::metadata_files::write_movie_images(pool, folders, *id).await
             {
                 tracing::warn!(movie_id = id, %error, "movie metadata images not written");
             }
@@ -182,7 +198,7 @@ async fn refresh_movies(
                         command.trigger,
                     )
                 });
-        if rescan && let Err(error) = scan_movie_locked(pool, *id).await {
+        if rescan && let Err(error) = scan_movie_locked(pool, folders, *id).await {
             tracing::warn!(movie_id = id, %error, "movie rescan failed");
             continue;
         }
@@ -246,10 +262,11 @@ fn search_for_movie(options: &Value) -> bool {
 /// (D182). Not for a handler that holds the lock already.
 async fn scan_movie_locked(
     pool: &PgPool,
+    folders: &Folders,
     movie_id: i32,
 ) -> Result<crate::import::movie_disk_scan::MovieScanResult, denkeeper_db::sqlx::Error> {
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
-    crate::import::movie_disk_scan::scan_movie(pool, movie_id).await
+    crate::import::movie_disk_scan::scan_movie(pool, folders, movie_id).await
 }
 
 /// `RescanMovieCommand`'s arguments.
@@ -259,8 +276,9 @@ struct RescanMovieArguments {
     movie_id: Option<i32>,
 }
 
-/// Radarr's `RescanMovieCommand` (D144): one movie, or every movie.
-async fn rescan_movies(pool: &PgPool, command: &Command) -> HandlerResult {
+/// Radarr's `RescanMovieCommand` (D144): one movie, or every movie; the
+/// metadata files' images come from `folders`' covers.
+async fn rescan_movies(pool: &PgPool, folders: &Folders, command: &Command) -> HandlerResult {
     // Not beside a rename or move half done (D181).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let database =
@@ -282,7 +300,7 @@ async fn rescan_movies(pool: &PgPool, command: &Command) -> HandlerResult {
     // end if any did, naming them.
     let mut failures = Vec::new();
     for id in ids {
-        match crate::import::movie_disk_scan::scan_movie(pool, id).await {
+        match crate::import::movie_disk_scan::scan_movie(pool, folders, id).await {
             Ok(result) => {
                 added += result.added;
                 removed += result.removed;

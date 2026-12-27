@@ -16,12 +16,14 @@ use denkeeper_profiles::Library;
 use crate::downloads::monitor::PollError;
 use crate::downloads::poll_common::{self, PollHooks, StepFuture};
 use crate::downloads::tracked_state::{HistoryEvent, MovieTrack, evaluate_movie};
+use crate::folders::Folders;
 use crate::search::grab::connect;
 
 /// Polls one movie client. `identities` is loaded once per command, on the
 /// first title that needs matching.
 pub(crate) async fn poll_movie_client(
     pool: &PgPool,
+    folders: &Folders,
     client: &DownloadClientRow,
     identities: &mut Option<Vec<MovieIdentity>>,
 ) -> Result<(), PollError> {
@@ -142,7 +144,16 @@ pub(crate) async fn poll_movie_client(
         import: import_movies,
         announce_blocked: Some(announce_movies),
     };
-    poll_common::after_poll(pool, Library::Movies, client, &connection, &updates, &hooks).await
+    poll_common::after_poll(
+        pool,
+        folders,
+        Library::Movies,
+        client,
+        &connection,
+        &updates,
+        &hooks,
+    )
+    .await
 }
 
 /// Radarr's failed download handling ([`PollHooks::fail`]).
@@ -153,9 +164,13 @@ fn fail_movies(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
 }
 
 /// Radarr's completed download handling ([`PollHooks::import`]).
-fn import_movies(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
+fn import_movies<'a>(
+    pool: &'a PgPool,
+    folders: &'a Folders,
+    client_id: i32,
+) -> StepFuture<'a, usize> {
     Box::pin(crate::import::movie_import_download::process_movie_imports(
-        pool, client_id,
+        pool, folders, client_id,
     ))
 }
 
