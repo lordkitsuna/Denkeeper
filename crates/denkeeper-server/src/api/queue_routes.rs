@@ -18,7 +18,6 @@ use denkeeper_api::{
 use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
 use denkeeper_db::history::{self, HistoryEventType};
 use denkeeper_db::library::{self, EpisodeFilter, EpisodeView};
-use denkeeper_download::RemoveData;
 use denkeeper_parser::language::Language;
 use denkeeper_parser::quality::QualityModel;
 use denkeeper_parser::release_group_parser::remove_file_extension;
@@ -27,9 +26,8 @@ use denkeeper_parser::title_parser::parse_title;
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::{Query, SortDirection};
-use crate::api::queue_common::{self, BulkRequest, RssSchedule};
+use crate::api::queue_common::{self, BulkRequest, ClientStep, RssSchedule, UnbuiltClient};
 use crate::api::series_routes::series_resources;
-use crate::client_cache;
 use crate::downloads::failed::{FailedDownload, mark_failed};
 
 /// The sort keys upstream accepts; others fall back to `timeleft`.
@@ -861,45 +859,24 @@ async fn remove(
             row.view.download_id
         )));
     }
-    if request.removal != Removal::Ignore {
-        let client_row = downloads::download_client(&api.pool, row.download_client_id)
-            .await?
-            .ok_or_else(|| {
-                ApiError::BadRequest("The download's client no longer exists".to_owned())
-            })?;
-        let definition = &client_row.definition;
-        let planned = crate::dry_run::Planned {
-            library: Some(denkeeper_profiles::Library::Series),
-            kind: if request.removal == Removal::ChangeCategory {
-                crate::dry_run::PlannedKind::MarkImported
-            } else {
-                crate::dry_run::PlannedKind::RemoveDownload
-            },
-            subject: &row.view.title,
-            source: &definition.name,
-            target: "",
-        };
-        if crate::dry_run::instead(&api.pool, &planned).await {
-            // Planned (D178): the download stays tracked, unblocklisted.
-            return Ok(());
-        }
-        let client = client_cache::download_client(
-            client_row.id,
-            &definition.implementation,
-            &definition.settings,
-            definition.remove_completed_downloads,
-        )
-        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
-        let done = match request.removal {
-            Removal::RemoveFromClient => {
-                client
-                    .remove(&row.view.download_id, RemoveData::Delete)
-                    .await
-            }
-            Removal::ChangeCategory => client.mark_imported(&row.view.download_id).await,
-            Removal::Ignore => Ok(()),
-        };
-        done.map_err(|error| ApiError::Unavailable(format!("{}: {error}", definition.name)))?;
+    // `ignore` reaches no client.
+    let client_removal = queue_common::Removal {
+        remove_from_client: request.removal == Removal::RemoveFromClient,
+        blocklist,
+        skip_redownload: request.blocklist == Blocklist::Only,
+        change_category: request.removal == Removal::ChangeCategory,
+    };
+    let step = queue_common::client_step(
+        &api.pool,
+        row,
+        client_removal,
+        denkeeper_profiles::Library::Series,
+        UnbuiltClient::BadRequest,
+    )
+    .await?;
+    if step == ClientStep::Planned {
+        // Planned (D178): the download stays tracked, unblocklisted.
+        return Ok(());
     }
     if blocklist {
         mark_failed(
@@ -921,7 +898,7 @@ async fn remove(
         ignore(api, row).await?;
         return Ok(());
     }
-    if request.removal != Removal::Ignore {
+    if step == ClientStep::Done {
         downloads::stop_tracking(&api.pool, row.id).await?;
     }
     Ok(())
@@ -949,25 +926,13 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
         let implementation = downloads::download_client(&api.pool, row.download_client_id)
             .await?
             .map(|client| client.definition.implementation);
-        let mut data = serde_json::Map::new();
-        let mut put = |key: &str, value: Option<String>| {
-            if let Some(value) = value {
-                data.insert(key.to_owned(), serde_json::Value::String(value));
-            }
-        };
-        put("downloadClient", implementation);
-        put("downloadClientName", Some(row.download_client_name.clone()));
-        put("message", Some("Manually ignored".to_owned()));
-        put(
-            "releaseGroup",
+        let data = queue_common::ignored_data(
+            row,
+            implementation,
+            Some(row.download_client_name.clone()),
             parsed
                 .as_ref()
                 .and_then(|parsed| parsed.release_group.clone()),
-        );
-        put("size", Some(row.view.total_size.to_string()));
-        put("indexer", row.indexer.clone());
-        put(
-            "releaseType",
             parsed.as_ref().map(|parsed| {
                 crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
             }),
@@ -980,7 +945,7 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
             languages: serde_json::json!(languages),
             event_type: HistoryEventType::DownloadIgnored,
             download_id: Some(row.view.download_id.clone()),
-            data: serde_json::Value::Object(data),
+            data,
         });
     }
     let mut transaction = api.pool.begin().await?;

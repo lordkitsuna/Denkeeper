@@ -36,7 +36,9 @@ use crate::api::artist_routes::Covers;
 use crate::api::music_history_routes::RecordedArtists;
 use crate::api::music_release_routes::{quality_json, quality_weight};
 use crate::api::query::{Query, SortDirection};
-use crate::api::queue_common::{self, BulkRequest, ClientStep, Removal, RssSchedule};
+use crate::api::queue_common::{
+    self, BulkRequest, ClientStep, Removal, RssSchedule, UnbuiltClient,
+};
 use crate::downloads::music_failed::{FailedMusicDownload, grabbed_history, mark_music_failed};
 use crate::music_search::music_process::grab_pending_music;
 use crate::music_search::music_release_search::{
@@ -719,7 +721,14 @@ async fn remove_tracked(
     row: &TrackedDownload,
     removal: Removal,
 ) -> Result<(), ApiError> {
-    let step = queue_common::client_step(&api.pool, row, removal, Library::Music).await?;
+    let step = queue_common::client_step(
+        &api.pool,
+        row,
+        removal,
+        Library::Music,
+        UnbuiltClient::Unavailable,
+    )
+    .await?;
     if step == ClientStep::Planned {
         return Ok(());
     }
@@ -760,21 +769,13 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
     };
     let release = queued_release(&api.pool, row).await?;
     let quality = release.quality;
-    let mut data = serde_json::Map::new();
-    let mut put = |key: &str, value: Option<String>| {
-        if let Some(value) = value {
-            data.insert(key.to_owned(), Value::String(value));
-        }
-    };
-    put("downloadClient", Some(row.download_client_name.clone()));
-    put("message", Some("Manually ignored".to_owned()));
-    put(
-        "releaseGroup",
+    let data = queue_common::ignored_data(
+        row,
+        Some(row.download_client_name.clone()),
+        None,
         parse_album_title(&row.view.title).and_then(|parsed| parsed.release_group),
+        None,
     );
-    put("size", Some(row.view.total_size.to_string()));
-    put("indexer", row.indexer.clone());
-    let data = Value::Object(data);
     let mut connection = api.pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     for album_id in &row.album_ids {

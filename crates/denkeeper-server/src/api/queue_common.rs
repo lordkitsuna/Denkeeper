@@ -1,8 +1,9 @@
 //! What the queues share: Sonarr's (`/api/v5/queue`), Radarr's
 //! (`/api/v3/queue`; D138, D139) and Lidarr's (`/api/v1/queue`; D177).
 //! The RSS sync a held release waits for, a grab's failure as an answer,
-//! the bulk request; and for the movie and music queues, the removal's
-//! arguments, its client step and their paging.
+//! the bulk request, a removal's client step and an ignored download's
+//! history data; and for the movie and music queues, the removal's
+//! arguments and their paging.
 
 use axum::body::Bytes;
 use axum::http::HeaderMap;
@@ -93,7 +94,8 @@ impl BulkRequest {
 }
 
 /// What a movie or music removal's query asks (Radarr's and Lidarr's
-/// `RemoveAction` arguments).
+/// `RemoveAction` arguments); the shows' queue maps its `removalMethod`
+/// and `blocklistMethod` onto it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Removal {
     pub(crate) remove_from_client: bool,
@@ -127,15 +129,28 @@ pub(crate) enum ClientStep {
     Skipped,
 }
 
-/// The client part of Radarr's and Lidarr's tracked `Remove`: with
-/// `removeFromClient` the client removes the download (and its data),
-/// with `changeCategory` it gets the post-import category. 400 when the
-/// download's client is gone, 503 when the client fails.
+/// How [`client_step`] answers a client that can't be built from its
+/// stored settings. The libraries differ here, each kept as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnbuiltClient {
+    /// 400 with the error alone (the shows' queue).
+    BadRequest,
+    /// 503 naming the client, as when the client fails (the movies' and
+    /// music's).
+    Unavailable,
+}
+
+/// The client part of a tracked `Remove` (Sonarr's, Radarr's and
+/// Lidarr's): with `removeFromClient` the client removes the download
+/// (and its data), with `changeCategory` it gets the post-import
+/// category. 400 when the download's client is gone, 503 when the client
+/// fails; a client that can't be built is answered as `unbuilt` says.
 pub(crate) async fn client_step(
     pool: &PgPool,
     row: &TrackedDownload,
     removal: Removal,
     library: Library,
+    unbuilt: UnbuiltClient,
 ) -> Result<ClientStep, ApiError> {
     if !removal.remove_from_client && !removal.change_category {
         return Ok(ClientStep::Skipped);
@@ -170,10 +185,42 @@ pub(crate) async fn client_step(
             .mark_imported(&row.view.download_id)
             .await
             .map_err(|error| error.to_string()),
+        Err(error) if unbuilt == UnbuiltClient::BadRequest => {
+            return Err(ApiError::BadRequest(error.to_string()));
+        }
         Err(error) => Err(error.to_string()),
     };
     done.map_err(|error| ApiError::Unavailable(format!("{}: {error}", client.definition.name)))?;
     Ok(ClientStep::Done)
+}
+
+/// An ignored download's `downloadIgnored` history data (upstream's
+/// `HistoryService.Handle(DownloadIgnoredEvent)`), the keys in the order
+/// the queues wrote them; a key without a value is left out. Each library
+/// gives its own `download_client` (the shows' and movies' the client's
+/// implementation, music's its name), `download_client_name` (music's
+/// none) and `release_type` (the shows' only).
+pub(crate) fn ignored_data(
+    row: &TrackedDownload,
+    download_client: Option<String>,
+    download_client_name: Option<String>,
+    release_group: Option<String>,
+    release_type: Option<String>,
+) -> serde_json::Value {
+    let mut data = serde_json::Map::new();
+    let mut put = |key: &str, value: Option<String>| {
+        if let Some(value) = value {
+            data.insert(key.to_owned(), serde_json::Value::String(value));
+        }
+    };
+    put("downloadClient", download_client);
+    put("downloadClientName", download_client_name);
+    put("message", Some("Manually ignored".to_owned()));
+    put("releaseGroup", release_group);
+    put("size", Some(row.view.total_size.to_string()));
+    put("indexer", row.indexer.clone());
+    put("releaseType", release_type);
+    serde_json::Value::Object(data)
 }
 
 /// Radarr's and Lidarr's queue page of `items`: past the last page, the

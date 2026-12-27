@@ -27,7 +27,9 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::movie_history_routes::RecordedMovies;
 use crate::api::query::{self, Query, SortDirection};
-use crate::api::queue_common::{self, BulkRequest, ClientStep, Removal, RssSchedule};
+use crate::api::queue_common::{
+    self, BulkRequest, ClientStep, Removal, RssSchedule, UnbuiltClient,
+};
 use crate::downloads::movie_failed::{FailedMovieDownload, mark_movie_failed};
 use crate::movie_search::movie_decision::Recording;
 use crate::movie_search::movie_json::{languages_json, quality_json};
@@ -664,7 +666,14 @@ async fn remove_tracked(
     row: &TrackedDownload,
     removal: Removal,
 ) -> Result<(), ApiError> {
-    let step = queue_common::client_step(&api.pool, row, removal, Library::Movies).await?;
+    let step = queue_common::client_step(
+        &api.pool,
+        row,
+        removal,
+        Library::Movies,
+        UnbuiltClient::Unavailable,
+    )
+    .await?;
     if step == ClientStep::Planned {
         return Ok(());
     }
@@ -721,23 +730,15 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
     let implementation = downloads::download_client(&api.pool, row.download_client_id)
         .await?
         .map(|client| client.definition.implementation);
-    let mut data = serde_json::Map::new();
-    let mut put = |key: &str, value: Option<String>| {
-        if let Some(value) = value {
-            data.insert(key.to_owned(), Value::String(value));
-        }
-    };
-    put("downloadClient", implementation);
-    put("downloadClientName", Some(row.download_client_name.clone()));
-    put("message", Some("Manually ignored".to_owned()));
-    put(
-        "releaseGroup",
+    let data = queue_common::ignored_data(
+        row,
+        implementation,
+        Some(row.download_client_name.clone()),
         parsed
             .as_ref()
             .and_then(|parsed| parsed.release_group.clone()),
+        None,
     );
-    put("size", Some(row.view.total_size.to_string()));
-    put("indexer", row.indexer.clone());
     let history = movies::NewMovieHistory {
         movie_id,
         event_type: MovieHistoryEvent::DownloadIgnored,
@@ -748,7 +749,7 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
         source_title: row.view.title.clone(),
         download_id: Some(row.view.download_id.clone()),
         languages,
-        data: Value::Object(data),
+        data,
     };
     let mut connection = api.pool.acquire().await?;
     let mut transaction = connection.begin().await?;
