@@ -9,14 +9,15 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/main.rs`: arguments (`--print-api-key`, `--reset-password`,
     `--import-sonarr`, `--import-radarr`, `--import-lidarr`), logging, runtime, SIGINT/SIGTERM.
   - `src/config.rs`: TOML file plus `DENKEEPER_*` environment overrides.
-  - `src/config_file.rs`: the config file in use and rewriting it for
-    `/settings/general` (D56).
+  - `src/config_file.rs`: the config file in use, what it holds now, and
+    rewriting it for `/settings/general`, one save at a time (D56, D206).
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
   - `src/app.rs`: the router, URL base handling.
   - `src/backup.rs`: backups, the optional `pg_dump`, the `Backup`
     command (D60); `src/backup_restore.rs`: restoring one, the dump at
-    the next start before the migrations (D61).
+    the next start before the migrations, staged all or nothing (D61,
+    D206; `use_staging_folder` for tests).
   - `src/media_cover.rs`: series and movie posters and fanart kept under
     `MediaCover/` (D67; movies in `MediaCover/Movies/`, D147);
     `src/music_covers.rs`: artist images and album covers in
@@ -840,7 +841,8 @@ file updates its line here. Decision numbers (`D186`) point into
     tracked row, D205; (event type an enum, quality as id and
     revision, JSON rebuilt from `qualities`, migration 23; older rows
     packed per series and year in `history_archive`, migration 24, read
-    together with recent ones; filtered and sorted pages scan both, D203); `src/blocklist/`: blocklist rows
+    together with recent ones; filtered and sorted pages scan both, D203;
+    rewrites lock the series first, migration 136, D206); `src/blocklist/`: blocklist rows
     (`blocklist_entry.rs`);
     `src/profiles/`: quality definition, profile (with format scores),
     custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45), exclusions (D46) and what

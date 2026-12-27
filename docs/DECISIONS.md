@@ -999,6 +999,12 @@ A restore opens its own transaction and writes `COMMIT` only once
 `pg_restore` has exited successfully (D204); an input that ends without
 one is rolled back when psql disconnects.
 
+### G7. A `pg_restore` script resets the session's timeouts (2026-12-27)
+Its preamble sets `lock_timeout`, `statement_timeout` and
+`transaction_timeout` to 0, so a timeout for a restore must come before
+the script and only covers what runs before it: the restore's drops take
+`SET LOCAL lock_timeout = '30s'` ahead of the script (D206).
+
 ## D29. Web UI: askama, forms sign-in, sessions in the database (2026-12-07)
 Settles what D5 left open.
 - Templates: askama (Jinja-like files under `crates/sonarr-server/templates`,
@@ -1802,9 +1808,15 @@ From the owner's review, with the owner's choice of option B
   `trustedNetworks` (comma-separated), `allowedHosts` (comma-separated,
   D201) and `logLevel` (trace, debug, info, warn, error). A `PUT` that changes them rewrites the `--config` file
   through `toml_edit`, keeping comments and other keys, via a temporary
-  file; they apply after a restart, as upstream's. `GET` shows what runs;
-  the `PUT` answer shows what was saved. Without a config file the change
-  answers 400. `SONARR_RS_*` variables still win over the file.
+  file; they apply after a restart, as upstream's. `GET` and the `PUT`
+  answer show what the file holds, read as the next start reads it, and a
+  change is taken against that, so changing a field back before the
+  restart is written too (D206; at first against what ran). A field left
+  out of a v5 `PUT` body, or null, keeps the file's value; an explicit
+  `port` 0 is still the Unix socket only (upstream refuses 0). Saves run
+  one at a time, each through its own temporary file, the folder synced
+  after the rename; a restore's config file takes the same turn. Without a
+  config file the change answers 400. `SONARR_RS_*` variables still win over the file.
 - Sign-in (`authenticationMethod` forms or external,
   `authenticationRequired` enabled or disabledForLocalAddresses) and the
   account (username, password with confirmation) change at once, as the
@@ -7200,8 +7212,7 @@ The audit's medium findings (D204):
   the grab. History stays.
 - **A held release goes only when its indexer says it's gone** (404 or
   410, D38); a timeout, 429 or 5xx skips it for the pass. The grab's
-  fetch failure doesn't yet put the indexer in back-off as upstream's
-  `DownloadService` does. A held release's date is matched to the microsecond, as
+  fetch failure puts the indexer in back-off since D206. A held release's date is matched to the microsecond, as
   the column keeps it (a push dated to the nanosecond never matched).
 - **A music refresh keeps track files with their tracks.** A release
   MusicBrainz moves to another album takes its files' album with it
@@ -7233,5 +7244,71 @@ The audit's medium findings (D204):
   (declared ones too, D14), movie, or artist and albums, with the grab's
   time, indexer and version link (D186), as upstream's `TrackDownload`.
   Ambiguity comes from the title only when it names the same series.
-  Grabs already archived and the finished state (imported, failed,
-  ignored) aren't restored.
+  Grabs already archived aren't restored; the finished state is since
+  D206.
+
+## D206. Data safety audit, third round (2026-12-27)
+
+The audit's last findings (D204, D205):
+- **Backups** (D60): retention runs only once the new backup is written,
+  and while database dumps are on the newest backup of each kind that
+  holds one is kept whatever its age, so failing dumps can't age out the
+  last copy of the database (upstream cleans up first). Partial files a
+  crash left in the backup folders go once a day old.
+- **Restores** (D61): staging is all or nothing (the dump and the config
+  file written beside where they go and put in place together; on a
+  failure the earlier staged state stays), and the last restore wins (a
+  config-only one removes an earlier staged dump). A config-only backup
+  on a server started without a config file is refused, 400 (upstream
+  404). The restore's drops wait at most 30 seconds for other sessions'
+  locks (G7); the database is then unchanged and System > Status says so.
+- **Settings** (D56): taken against the config file, not what runs; a
+  field left out keeps its value (a v5 `PUT` without `port` had asked for
+  TCP on every address at the next start); saves one at a time. UI
+  deletes of exclusions and remote path mappings show a refusal.
+- **Imports from the originals** (D35, D176, D177): the Radarr and Lidarr
+  imports queue the new item's refresh only once its files and dates are
+  stored, as the Sonarr import does, so its folder scan can't record the
+  files first without the original's quality and dates; an item found
+  already added gets its refresh queued; a Lidarr track file already
+  recorded is reported, kept as recorded. The Sonarr import keeps a file's
+  languages, date added, original path, release type and indexer flags,
+  and the series' Added date.
+- **Edits that stored what couldn't be read again**: an episode file's
+  quality is stored as a whole `QualityModel` and one that maps to no
+  quality is refused (400 on `Quality`), as are unknown languages on
+  episode and movie file edits; upstream throws when reading. A save to a
+  disabled provider copy whose shared fields reach an enabled linked copy
+  (D129-D131) is validated as an enabled one's, without the test.
+- **The history archive**: every rewrite of a chunk (the move, the
+  episode-delete trigger, a version's forget) holds a per-series advisory
+  lock taken before the chunk is read (migration 136), so a refresh
+  deleting an episode during ArchiveHistory can't store a stale copy over
+  the move's. Advisory, as chunks the move creates or forget picks by id
+  range can't be row-locked first. A version delete now deletes its
+  recent rows before forgetting archived ones (one lock order).
+- **File operations**: an extra or metadata file following its file's
+  rename keeps its old name when anything holds the new one (upstream's
+  `MoveFile`); a script's RenameRequested goes through the import's
+  rename (D181), the replaced file recycled; folders merged into the
+  recycle bin number a file that lands on one there, as single files are
+  (upstream overwrites); empty artist folders go folder by folder, each
+  only while empty; a bin subfolder is plain names only, so a track file
+  outside its root goes under its folder's name; a version is deleted
+  (its queue checked again under its lock) before its files are recycled.
+- **Download handling**: an imported download is removed from its client
+  only once the client has finished it (nothing left, not downloading,
+  queued or paused), stricter than upstream's guard; a poll writes a
+  download's state only if it is still the one the poll read, so a queue
+  action in between isn't undone; a queue "grab now" takes the held
+  releases' lock and grabs only a release still held (404 otherwise); a
+  grab held for another version is refused before it is sent; a grab's
+  torrent or NZB fetch failing (not a 404 or 410) puts the indexer in
+  back-off, a 429 at least its Retry-After (upstream's `DownloadService`);
+  a lost download rebuilt from its grab (D205) takes the state its later
+  history left (imported, failed, ignored; a show download imported once
+  every grabbed episode was); a tag a music root folder holds is in use
+  (409, as Lidarr), where migration 80 said it isn't.
+- **A restore's config file** is put in place while no settings save
+  runs.
+

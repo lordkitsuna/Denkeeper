@@ -3735,3 +3735,15 @@ An audit checked that settings and functions do what they say and are called whe
 - A tracked download lost with its client is rebuilt from its grab history, for the shows too; movie rows get their version link back.
 - A held release dated to the nanosecond (a push) now matches its held row, so it is dropped when rejected (all three libraries).
 - Written by six worktree agents without builds, merged and tested once. The 13 new HTTP and refresh tests fail on the old code on their assertions.
+
+## 2026-12-27: Data safety audit, third round (D206)
+
+- Backups: retention after the write, the newest backup with the database always kept while dumps are on, stale partial files cleaned.
+- Restores: staged all or nothing, the last one wins, a config-only backup without a config file refused, a 30-second lock timeout on the drops (G7), the config file put in place between settings saves.
+- Settings: changes taken against the config file (a change back before the restart is written), fields left out kept (a v5 PUT without `port` asked for TCP on every address), saves one at a time; UI deletes show a refusal.
+- Imports from the originals: the Radarr and Lidarr imports queue the refresh after the files; the Sonarr import keeps file languages, dates, origin, release type and flags, and the series' Added date.
+- Edits: unknown episode file qualities and languages and movie file languages refused; a disabled linked provider copy validated when its link is enabled.
+- The history archive's rewrites lock the series first (migration 136).
+- Files: extras and metadata never renamed over another file; script renames recycle the replaced file; folders merged into the recycle bin never overwrite it; empty artist folders removed folder by folder; a file outside its root recycled under its folder's name; a version deleted before its files.
+- Downloads: never removed from the client before it finished; a poll doesn't undo a queue action; "grab now" under the held releases' lock; a version-held grab refused before sending; grab fetch failures put the indexer in back-off; a rebuilt download takes its history's state; a music root folder's tag counts as in use.
+- Written by seven worktree agents without builds, merged and tested once; 1,743 tests. Against the old code the new tests of six binaries fail, and the archive test fails without its migration; the other three binaries' tests need this round's functions.
