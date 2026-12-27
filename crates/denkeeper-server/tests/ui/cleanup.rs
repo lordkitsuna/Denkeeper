@@ -125,7 +125,11 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
     )
     .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
-    assert!(fake.calls("torrent-remove").is_empty());
+    assert!(
+        fake.calls("torrent-remove").is_empty(),
+        "a removal not confirmed leaves the download client alone: {:?}",
+        fake.calls("torrent-remove")
+    );
 
     // A path that isn't on the list is left alone, whatever the form says.
     let form = format!("confirm=yes&{picked}&item={}", encode(&forged_key));
@@ -146,7 +150,10 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
     let removes = fake.calls("torrent-remove");
     assert_eq!(removes.len(), 1, "{removes:?}");
     assert_eq!(removes[0]["delete-local-data"], true, "{removes:?}");
-    assert!(!downloads.join("stray.mkv.part").exists());
+    assert!(
+        !downloads.join("stray.mkv.part").exists(),
+        "the removal deletes the stray partial file from the download folder"
+    );
     assert!(outside.exists(), "not on the list");
     assert!(downloads.join("Unknown.Show.S01E01").exists(), "not picked");
 
@@ -547,7 +554,11 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
     assert!(first.body.contains("Unknown.Show.S01E01"), "{}", first.body);
     let second = signed_in(&app, "GET", "/activity/cleanup?page=2", &cookie, None).await;
     assert_eq!(boxes(&second.body), 11, "{}", second.body);
-    assert!(second.body.contains("stray-59.part") && !second.body.contains("stray-48.part"));
+    assert!(
+        second.body.contains("stray-59.part") && !second.body.contains("stray-48.part"),
+        "page 2 holds the last eleven strays, from stray-59 down: {}",
+        second.body
+    );
     let beyond = signed_in(&app, "GET", "/activity/cleanup?page=9", &cookie, None).await;
     assert!(
         beyond.body.contains("Page 2 of 2"),

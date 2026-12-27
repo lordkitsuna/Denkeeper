@@ -72,7 +72,11 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     let movies_at = index.body.find(r#"href="/movies""#).unwrap();
     let music_at = index.body.find(r#"href="/music""#).unwrap();
     let calendar_at = index.body.find(r#"href="/calendar""#).unwrap();
-    assert!(movies_at < music_at && music_at < calendar_at);
+    assert!(
+        movies_at < music_at && music_at < calendar_at,
+        "the menu orders Movies, Music, Calendar: {}",
+        index.body
+    );
 
     // Settings > Music holds the music root folders and their defaults.
     let settings = signed_in(&app, "GET", "/settings", &cookie, None).await;
@@ -678,7 +682,11 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         "{}",
         confirm.body
     );
-    assert!(confirm.body.contains("Add List Exclusion"));
+    assert!(
+        confirm.body.contains("Add List Exclusion"),
+        "the delete confirmation offers to exclude the artist from lists: {}",
+        confirm.body
+    );
     let again = signed_in(&app, "GET", "/music/add?term=made+up+band", &cookie, None).await;
     // Albums are found too; one for the library's artist is added to it
     // (Lidarr's add album modal).

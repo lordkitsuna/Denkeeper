@@ -210,7 +210,9 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     // Blocklisted straight from the results (D191).
     assert!(
         page.body
-            .contains("/series/possible-agents/search/blocklist")
+            .contains("/series/possible-agents/search/blocklist"),
+        "each result offers to blocklist the release: {}",
+        page.body
     );
     let blocked = signed_in(
         &app,
@@ -317,7 +319,11 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         None,
     )
     .await;
-    assert!(back.body.contains("Release sent to the download client."));
+    assert!(
+        back.body.contains("Release sent to the download client."),
+        "the series page confirms the grab: {}",
+        back.body
+    );
     let history = api_json(&app, "/api/v5/history?page=1&pageSize=10").await;
     assert_eq!(history["records"][0]["eventType"], "grabbed", "{history}");
     assert_eq!(history["records"][0]["episodeId"], first);
@@ -380,7 +386,11 @@ async fn the_wanted_pages_list_and_search(pool: PgPool) {
         None,
     )
     .await;
-    assert!(page.body.find("Mission 1").unwrap() < page.body.find("Mission 2").unwrap());
+    assert!(
+        page.body.find("Mission 1").unwrap() < page.body.find("Mission 2").unwrap(),
+        "the ascending air date sort puts Mission 1 first: {}",
+        page.body
+    );
     assert!(
         page.body.contains("sort=episodes.airDateUtc&#38;dir=desc"),
         "the active column flips"
@@ -389,7 +399,9 @@ async fn the_wanted_pages_list_and_search(pool: PgPool) {
     let first = episodes[0]["id"].clone();
     let page = signed_in(&app, "GET", "/wanted/missing?select=1", &cookie, None).await;
     assert!(
-        page.body.contains(r#"id="wanted-select""#) && page.body.contains("Unmonitor Selected")
+        page.body.contains(r#"id="wanted-select""#) && page.body.contains("Unmonitor Selected"),
+        "select mode shows the wanted selection form and its unmonitor action: {}",
+        page.body
     );
     let back = "%2Fwanted%2Fmissing%3Fmonitored%3Dtrue%26sort%3Depisodes.airDateUtc%26dir%3Ddesc";
     let reply = signed_in(
@@ -508,7 +520,9 @@ async fn the_wanted_pages_list_and_search(pool: PgPool) {
     .await;
     assert!(
         page.body
-            .contains("Search for all missing episodes queued.")
+            .contains("Search for all missing episodes queued."),
+        "the page confirms the missing episodes search: {}",
+        page.body
     );
     let page = signed_in(
         &app,
@@ -560,6 +574,8 @@ async fn the_wanted_pages_list_and_search(pool: PgPool) {
     .await;
     assert!(
         page.body
-            .contains("Search for all episodes below their cutoff queued.")
+            .contains("Search for all episodes below their cutoff queued."),
+        "the page confirms the cutoff unmet search: {}",
+        page.body
     );
 }

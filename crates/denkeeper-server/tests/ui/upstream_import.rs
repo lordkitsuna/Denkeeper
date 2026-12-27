@@ -17,7 +17,11 @@ async fn the_import_page_queues_an_import_and_shows_its_report(pool: PgPool) {
 
     let page = signed_in(&app, "GET", "/settings/import", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains("Dry Run") && page.body.contains("/var/lib/sonarr/sonarr.db"));
+    assert!(
+        page.body.contains("Dry Run") && page.body.contains("/var/lib/sonarr/sonarr.db"),
+        "the import page offers a dry run and shows the default database path: {}",
+        page.body
+    );
     for (value, label, selected) in [
         ("sonarr", "Sonarr (sonarr.db)", true),
         ("radarr", "Radarr (radarr.db)", false),
@@ -36,7 +40,11 @@ async fn the_import_page_queues_an_import_and_shows_its_report(pool: PgPool) {
             && index.body.contains("a Sonarr, Radarr or Lidarr database"),
         "listed in Settings once"
     );
-    assert!(!index.body.contains("/settings/movies/import"));
+    assert!(
+        !index.body.contains("/settings/movies/import"),
+        "Settings has no separate movie import entry: {}",
+        index.body
+    );
 
     let relative = signed_in(
         &app,
@@ -345,7 +353,11 @@ async fn the_import_page_shows_a_runs_progress(pool: PgPool) {
         "{}",
         page.body
     );
-    assert!(page.body.contains(r#"data-live="imports""#));
+    assert!(
+        page.body.contains(r#"data-live="imports""#),
+        "the finished import page stays live for the imports channel: {}",
+        page.body
+    );
     assert!(!page.body.contains("data-live-every"), "{}", page.body);
     assert!(
         html::has_link(&page.body, &format!("/settings/import?run={run}")),

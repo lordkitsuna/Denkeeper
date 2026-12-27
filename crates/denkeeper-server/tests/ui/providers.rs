@@ -19,7 +19,11 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
 
     let page = signed_in(&app, "GET", "/settings/connect", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains("Add Connection") && page.body.contains("Webhook"));
+    assert!(
+        page.body.contains("Add Connection") && page.body.contains("Webhook"),
+        "the connections page offers to add a webhook: {}",
+        page.body
+    );
     assert!(
         html::has_link(&page.body, "/settings/connect"),
         "in the sidebar"

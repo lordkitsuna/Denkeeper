@@ -117,16 +117,34 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     )
     .await;
     assert_eq!(details.status, StatusCode::OK);
-    assert!(details.body.contains("Movie added."));
-    assert!(details.body.contains("PG-13"));
+    assert!(
+        details.body.contains("Movie added."),
+        "the details page confirms the add: {}",
+        details.body
+    );
+    assert!(
+        details.body.contains("PG-13"),
+        "the details page shows the certification from TMDB: {}",
+        details.body
+    );
     assert!(
         details
             .body
-            .contains(&format!("{root}/Possible Heist (2021)"))
+            .contains(&format!("{root}/Possible Heist (2021)")),
+        "the details page shows the movie folder under the root: {}",
+        details.body
     );
     let index = signed_in(&app, "GET", "/movies", &cookie, None).await;
-    assert!(index.body.contains("Possible Heist"));
-    assert!(index.body.contains("HD-1080p"));
+    assert!(
+        index.body.contains("Possible Heist"),
+        "the movie list shows the added movie: {}",
+        index.body
+    );
+    assert!(
+        index.body.contains("HD-1080p"),
+        "the movie list shows the movie's quality profile: {}",
+        index.body
+    );
     assert!(
         index.body.contains(r#"class="episode-state "#)
             && !index.body.contains(r#"episode-state downloaded"#),
@@ -158,7 +176,11 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         Some(format!("/movies/{slug}?notice=RefreshMovie"))
     );
     let edit = signed_in(&app, "GET", &format!("/movies/{slug}/edit"), &cookie, None).await;
-    assert!(edit.body.contains("Minimum Availability"));
+    assert!(
+        edit.body.contains("Minimum Availability"),
+        "the edit form offers minimum availability: {}",
+        edit.body
+    );
     let saved = signed_in(
         &app,
         "POST",
@@ -266,10 +288,26 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     )
     .await;
     assert_eq!(search.status, StatusCode::OK, "{}", search.body);
-    assert!(search.body.contains("Interactive Search: Possible Heist"));
-    assert!(search.body.contains("Possible Heist (2021)"));
-    assert!(search.body.contains("No indexers to search"));
-    assert!(search.body.contains("Back to Movie"));
+    assert!(
+        search.body.contains("Interactive Search: Possible Heist"),
+        "the search page names the movie it searches for: {}",
+        search.body
+    );
+    assert!(
+        search.body.contains("Possible Heist (2021)"),
+        "the search page shows the movie's title and year: {}",
+        search.body
+    );
+    assert!(
+        search.body.contains("No indexers to search"),
+        "with no indexers the search page says so: {}",
+        search.body
+    );
+    assert!(
+        search.body.contains("Back to Movie"),
+        "the search page links back to the movie: {}",
+        search.body
+    );
     let stale = signed_in(
         &app,
         "POST",
@@ -418,7 +456,9 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         .unwrap();
     assert!(
         page.body
-            .contains(&format!("/movies/{slug}/versions/{version}/delete"))
+            .contains(&format!("/movies/{slug}/versions/{version}/delete")),
+        "the movie page offers to delete the version: {}",
+        page.body
     );
     let saved = signed_in(
         &app,
@@ -506,7 +546,8 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert!(
         !movie_folder
             .join("Possible Heist (2021) - 4K DV.mkv")
-            .exists()
+            .exists(),
+        "renaming back leaves no file under the old name"
     );
     let deleted = signed_in(
         &app,
@@ -522,12 +563,16 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         "{}",
         deleted.body
     );
-    assert!(!version_file.exists());
+    assert!(
+        !version_file.exists(),
+        "deleting the version's file removes it from disk"
+    );
     assert!(
         denkeeper_db::movies::movie_version_files(&pool, &[movie_id])
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "deleting the version's file removes its record"
     );
     let search = signed_in(
         &app,
@@ -833,8 +878,16 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         None,
     )
     .await;
-    assert!(confirm.body.contains("Delete Movie Folder"));
-    assert!(confirm.body.contains("Add List Exclusion"));
+    assert!(
+        confirm.body.contains("Delete Movie Folder"),
+        "the delete confirmation offers to delete the movie folder: {}",
+        confirm.body
+    );
+    assert!(
+        confirm.body.contains("Add List Exclusion"),
+        "the delete confirmation offers to exclude the movie from lists: {}",
+        confirm.body
+    );
     let deleted = signed_in(
         &app,
         "POST",
@@ -948,10 +1001,26 @@ async fn movies_are_discovered_added_and_excluded_through_the_page(pool: PgPool)
 
     // The default filter leaves out what is in the library or excluded.
     let page = signed_in(&app, "GET", "/movies/discover?added=1", &cookie, None).await;
-    assert!(page.body.contains("Movies added: 1."));
-    assert!(page.body.contains("Popular Heist"));
-    assert!(!page.body.contains("Quiet Heist"));
-    assert!(!page.body.contains("Trendy Heist"));
+    assert!(
+        page.body.contains("Movies added: 1."),
+        "the discover page confirms the add: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("Popular Heist"),
+        "the default filter keeps the movie not yet added: {}",
+        page.body
+    );
+    assert!(
+        !page.body.contains("Quiet Heist"),
+        "the default filter leaves out the excluded movie: {}",
+        page.body
+    );
+    assert!(
+        !page.body.contains("Trendy Heist"),
+        "the default filter leaves out the movie just added: {}",
+        page.body
+    );
     let all = signed_in(
         &app,
         "GET",
@@ -960,7 +1029,11 @@ async fn movies_are_discovered_added_and_excluded_through_the_page(pool: PgPool)
         None,
     )
     .await;
-    assert!(all.body.contains("Excluded"));
+    assert!(
+        all.body.contains("Excluded"),
+        "the filter for all marks the excluded movie: {}",
+        all.body
+    );
     assert!(
         html::has_link_text(&all.body, "/movies/trendy-heist-920030", "Trendy Heist"),
         "{}",
@@ -1198,9 +1271,21 @@ async fn movie_collections_are_shown_and_edited_through_the_pages(pool: PgPool) 
         "{}",
         page.body
     );
-    assert!(page.body.contains("Every job."));
-    assert!(page.body.contains("Unmonitored"));
-    assert!(page.body.contains("1 missing"));
+    assert!(
+        page.body.contains("Every job."),
+        "the collection shows its overview: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("Unmonitored"),
+        "the collection shows that it is unmonitored: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("1 missing"),
+        "the collection counts its missing movie: {}",
+        page.body
+    );
     assert!(
         html::has_link_text(
             &page.body,
@@ -1210,7 +1295,11 @@ async fn movie_collections_are_shown_and_edited_through_the_pages(pool: PgPool) 
         "{}",
         page.body
     );
-    assert!(page.body.contains("Possible Heist 2"));
+    assert!(
+        page.body.contains("Possible Heist 2"),
+        "the collection lists the movie not in the library: {}",
+        page.body
+    );
     assert!(
         html::has_link(&page.body, "/movies/collections"),
         "the sidebar"
@@ -1299,7 +1388,11 @@ async fn movie_collections_are_shown_and_edited_through_the_pages(pool: PgPool) 
         None,
     )
     .await;
-    assert!(noticed.body.contains("Collection refresh queued."));
+    assert!(
+        noticed.body.contains("Collection refresh queued."),
+        "the page confirms the collection refresh: {}",
+        noticed.body
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

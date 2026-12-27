@@ -459,7 +459,11 @@ async fn movie_profiles_and_quality_sizes_save_through_the_api(pool: PgPool) {
         "{}",
         list.body
     );
-    assert!(list.body.contains("Ultra-HD"));
+    assert!(
+        list.body.contains("Ultra-HD"),
+        "the movie profiles include Radarr's Ultra-HD: {}",
+        list.body
+    );
     assert!(
         html::has_link(&list.body, "/settings/movies/profiles/delay/1"),
         "the movies' own delay profiles (D105)"
@@ -467,7 +471,11 @@ async fn movie_profiles_and_quality_sizes_save_through_the_api(pool: PgPool) {
 
     let form = signed_in(&app, "GET", "/settings/movies/profiles/4", &cookie, None).await;
     assert_eq!(form.status, StatusCode::OK);
-    assert!(form.body.contains("Remux-1080p"));
+    assert!(
+        form.body.contains("Remux-1080p"),
+        "the Remux-1080p profile lists its qualities: {}",
+        form.body
+    );
     assert!(
         !form.body.contains("Preferred</th>"),
         "Radarr's profiles carry no sizes"
@@ -529,7 +537,11 @@ async fn movie_profiles_and_quality_sizes_save_through_the_api(pool: PgPool) {
 
     // Quality titles and sizes.
     let quality = signed_in(&app, "GET", "/settings/movies/quality", &cookie, None).await;
-    assert!(quality.body.contains("TELESYNC"));
+    assert!(
+        quality.body.contains("TELESYNC"),
+        "the movie quality page lists the movie qualities: {}",
+        quality.body
+    );
     let definitions = api_json(&app, "/api/v3/qualitydefinition").await;
     let cam = definitions
         .as_array()
@@ -608,7 +620,11 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
         "{}",
         list.body
     );
-    assert!(list.body.contains("Lossless"));
+    assert!(
+        list.body.contains("Lossless"),
+        "the music profiles include Lidarr's Lossless: {}",
+        list.body
+    );
     assert!(
         html::has_link(&list.body, "/settings/music/profiles/delay/1"),
         "{}",
@@ -616,7 +632,11 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     );
     let form = signed_in(&app, "GET", "/settings/music/profiles/1", &cookie, None).await;
     assert_eq!(form.status, StatusCode::OK);
-    assert!(form.body.contains("FLAC"));
+    assert!(
+        form.body.contains("FLAC"),
+        "the music profile lists its qualities: {}",
+        form.body
+    );
     assert!(
         !form.body.contains("Preferred</th>"),
         "sizes are the definitions'"
@@ -637,7 +657,9 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     assert!(
         refused
             .body
-            .contains("Must contain at least one allowed quality")
+            .contains("Must contain at least one allowed quality"),
+        "a profile with no allowed quality is refused with a reason: {}",
+        refused.body
     );
     let saved = signed_in(
         &app,
@@ -707,7 +729,11 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
         !form.body.contains(r#"name="name""#),
         "Lidarr's have no name"
     );
-    assert!(form.body.contains("artists with any of these tags"));
+    assert!(
+        form.body.contains("artists with any of these tags"),
+        "the release profile form explains its tags: {}",
+        form.body
+    );
     let saved = signed_in(
         &app,
         "POST",
@@ -742,7 +768,11 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
 
     // Quality titles and sizes, in kilobits a second.
     let quality = signed_in(&app, "GET", "/settings/music/quality", &cookie, None).await;
-    assert!(quality.body.contains("kilobits a second"));
+    assert!(
+        quality.body.contains("kilobits a second"),
+        "the music quality page gives sizes in kilobits a second: {}",
+        quality.body
+    );
     assert!(
         !quality.body.contains(r#"max="2000""#),
         "Lidarr sets no bound"
@@ -794,7 +824,11 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     )
     .await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.body);
-    assert!(list.body.contains("Standard"));
+    assert!(
+        list.body.contains("Standard"),
+        "the metadata profiles include Standard: {}",
+        list.body
+    );
     assert!(
         !html::has_link(
             &list.body,
@@ -824,7 +858,9 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     assert!(
         refused
             .body
-            .contains("Must have at least one allowed primary type")
+            .contains("Must have at least one allowed primary type"),
+        "a metadata profile with no primary type is refused with a reason: {}",
+        refused.body
     );
     let saved = signed_in(
         &app,
@@ -877,7 +913,11 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     )
     .await;
     assert_eq!(kept.status, StatusCode::BAD_REQUEST);
-    assert!(kept.body.contains("Metadata profile [None] is in use."));
+    assert!(
+        kept.body.contains("Metadata profile [None] is in use."),
+        "a metadata profile in use is kept, with a reason: {}",
+        kept.body
+    );
     let removed = signed_in(
         &app,
         "POST",
@@ -934,11 +974,19 @@ async fn music_custom_formats_have_their_own_pages(pool: PgPool) {
     assert_eq!(formats[0]["specifications"][0]["fields"][0]["value"], 16);
     assert_eq!(api_json(&app, "/api/v3/customformat").await, json!([]));
     let list = signed_in(&app, "GET", "/settings/music/customformats", &cookie, None).await;
-    assert!(list.body.contains("Music Custom Formats") && list.body.contains("Scene"));
+    assert!(
+        list.body.contains("Music Custom Formats") && list.body.contains("Scene"),
+        "the music custom formats list the saved format: {}",
+        list.body
+    );
     let profile = signed_in(&app, "GET", "/settings/music/profiles/1", &cookie, None).await;
     assert!(profile.body.contains("Score for Scene"), "{}", profile.body);
     let profile = signed_in(&app, "GET", "/settings/movies/profiles/1", &cookie, None).await;
-    assert!(!profile.body.contains("Score for Scene"));
+    assert!(
+        !profile.body.contains("Score for Scene"),
+        "the movie profiles don't score a music format: {}",
+        profile.body
+    );
     let id = formats[0]["id"].as_i64().unwrap();
     let deleted = signed_in(
         &app,
@@ -1029,7 +1077,11 @@ async fn movie_custom_formats_have_their_own_pages(pool: PgPool) {
         profile.body
     );
     let profile = signed_in(&app, "GET", "/settings/profiles/1", &cookie, None).await;
-    assert!(!profile.body.contains("Score for Modern"));
+    assert!(
+        !profile.body.contains("Score for Modern"),
+        "the series profiles don't score a movie format: {}",
+        profile.body
+    );
 
     let id = formats[0]["id"].as_i64().unwrap();
     let deleted = signed_in(

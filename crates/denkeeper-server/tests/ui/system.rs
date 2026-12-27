@@ -112,7 +112,10 @@ async fn dry_run_mode_is_chosen_with_a_restart_and_its_plans_listed(pool: PgPool
         "{}",
         reply.body
     );
-    assert!(denkeeper_db::host_settings::dry_run(&pool).await.unwrap());
+    assert!(
+        denkeeper_db::host_settings::dry_run(&pool).await.unwrap(),
+        "turning dry run on saves it"
+    );
     let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
     assert!(
         html::input_value(&page.body, "dryRun").as_deref() == Some("on")
@@ -163,7 +166,10 @@ async fn dry_run_mode_is_chosen_with_a_restart_and_its_plans_listed(pool: PgPool
         "{}",
         reply.body
     );
-    assert!(!denkeeper_db::host_settings::dry_run(&pool).await.unwrap());
+    assert!(
+        !denkeeper_db::host_settings::dry_run(&pool).await.unwrap(),
+        "turning dry run off saves it"
+    );
     // Nothing to change: no restart.
     let reply = signed_in(&app, "POST", "/settings/general/dryrun", &cookie, Some("")).await;
     assert_eq!(reply.location.as_deref(), Some("/settings/general"));
@@ -478,7 +484,11 @@ async fn system_and_calendar_pages(pool: PgPool) {
         page.body.contains("Search for Missing (2)"),
         "both aired without files"
     );
-    assert!(page.body.contains(r#"class="calendar-legend""#));
+    assert!(
+        page.body.contains(r#"class="calendar-legend""#),
+        "the calendar shows its legend: {}",
+        page.body
+    );
     assert!(
         page.set_cookie
             .iter()
@@ -493,7 +503,11 @@ async fn system_and_calendar_pages(pool: PgPool) {
         None,
     )
     .await;
-    assert!(page.body.contains("June 2002") && page.body.contains(r#"calendar-event missing"#));
+    assert!(
+        page.body.contains("June 2002") && page.body.contains(r#"calendar-event missing"#),
+        "the month view names the month and marks the missing episodes: {}",
+        page.body
+    );
     assert!(page.body.contains("Series Premiere"), "1x01 is marked");
     assert!(
         page.body.contains("view=month&#38;date=2002-07-20"),
@@ -517,7 +531,11 @@ async fn system_and_calendar_pages(pool: PgPool) {
         None,
     )
     .await;
-    assert!(page.body.contains("Tuesday, Jun 11") && !page.body.contains("Monday, Jun 10"));
+    assert!(
+        page.body.contains("Tuesday, Jun 11") && !page.body.contains("Monday, Jun 10"),
+        "the agenda lists only days with episodes: {}",
+        page.body
+    );
     let page = signed_in(
         &app,
         "GET",
@@ -526,7 +544,11 @@ async fn system_and_calendar_pages(pool: PgPool) {
         None,
     )
     .await;
-    assert!(page.body.contains("Mission 2") && !page.body.contains("Mission 1"));
+    assert!(
+        page.body.contains("Mission 2") && !page.body.contains("Mission 1"),
+        "the day view lists only that day's episode: {}",
+        page.body
+    );
     let page = signed_in(
         &app,
         "GET",
@@ -666,7 +688,11 @@ async fn log_files_list_live_and_archived_days(pool: PgPool) {
         None,
     )
     .await;
-    assert!(download.body.starts_with("2026-11-01T08:00:00Z"));
+    assert!(
+        download.body.starts_with("2026-11-01T08:00:00Z"),
+        "the download is the raw log file, from its first line: {}",
+        download.body
+    );
     let missing = signed_in(
         &app,
         "GET",
@@ -735,7 +761,10 @@ async fn backups_are_listed_downloaded_and_deleted(pool: PgPool) {
     )
     .await;
     assert_eq!(deleted.status, StatusCode::SEE_OTHER, "{}", deleted.body);
-    assert!(!std::path::Path::new(&format!("{root}/manual/{name}")).exists());
+    assert!(
+        !std::path::Path::new(&format!("{root}/manual/{name}")).exists(),
+        "deleting a backup removes its file from disk"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -780,7 +809,9 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
     let page = signed_in(&app, "GET", "/system/backup", &cookie, None).await;
     assert!(
         page.body
-            .contains(&format!("/system/backup/{}/restore", id_of(good)))
+            .contains(&format!("/system/backup/{}/restore", id_of(good))),
+        "the backups page offers to restore the good backup: {}",
+        page.body
     );
     let confirm = signed_in(
         &app,
@@ -794,7 +825,9 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
     assert!(
         confirm
             .body
-            .contains(&format!("Restore <strong>{good}</strong>?"))
+            .contains(&format!("Restore <strong>{good}</strong>?")),
+        "the confirmation names the backup to restore: {}",
+        confirm.body
     );
 
     let refused = signed_in(
@@ -1060,8 +1093,15 @@ async fn the_recycle_bin_page_restores_deletes_and_empties(pool: PgPool) {
         Some(&format!("path={}", encode("../tv"))),
     )
     .await;
-    assert!(outside.location.as_deref().unwrap().contains("error="));
-    assert!(std::path::Path::new(&root).is_dir());
+    assert!(
+        outside.location.as_deref().unwrap().contains("error="),
+        "a delete outside the recycle bin is refused: {:?}",
+        outside.location
+    );
+    assert!(
+        std::path::Path::new(&root).is_dir(),
+        "a refused delete leaves the folder outside the bin alone"
+    );
 
     let deleted = signed_in(
         &app,
@@ -1075,7 +1115,10 @@ async fn the_recycle_bin_page_restores_deletes_and_empties(pool: PgPool) {
         deleted.location.as_deref(),
         Some("/system/recyclebin?done=deleted")
     );
-    assert!(!bin.join(&dropped).exists());
+    assert!(
+        !bin.join(&dropped).exists(),
+        "deleting an item removes it from the recycle bin"
+    );
 
     let emptied = signed_in(&app, "POST", "/system/recyclebin/empty", &cookie, Some("")).await;
     assert_eq!(

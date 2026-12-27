@@ -110,7 +110,11 @@ async fn the_tags_page_shows_what_uses_each_tag_and_deletes_unused_ones(pool: Pg
         .collect();
     assert_eq!(labels, vec![json!("hd"), json!("kids")]);
     let page = signed_in(&app, "GET", "/settings/tags?notice=deleted", &cookie, None).await;
-    assert!(page.body.contains("Tag deleted."));
+    assert!(
+        page.body.contains("Tag deleted."),
+        "the page confirms the deletion: {}",
+        page.body
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

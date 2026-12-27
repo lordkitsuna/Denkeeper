@@ -56,7 +56,11 @@ async fn pages_need_a_session_and_signing_in_returns_to_them(pool: PgPool) {
     call.cookie = Some(&cookie);
     let reply = send(&app, call).await;
     assert_eq!(reply.location.as_deref(), Some("/login"));
-    assert!(reply.set_cookie[0].contains("Max-Age=0"));
+    assert!(
+        reply.set_cookie[0].contains("Max-Age=0"),
+        "signing out expires the session cookie: {:?}",
+        reply.set_cookie
+    );
     let mut call = Call::get("/series");
     call.cookie = Some(&cookie);
     assert_eq!(send(&app, call).await.status, StatusCode::SEE_OTHER);
@@ -73,7 +77,11 @@ async fn wrong_passwords_lock_the_address_out(pool: PgPool) {
         )
         .await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
-        assert!(reply.body.contains("Incorrect username or password."));
+        assert!(
+            reply.body.contains("Incorrect username or password."),
+            "a failed sign-in says why: {}",
+            reply.body
+        );
         assert_eq!(
             html::input_value(&reply.body, "username").as_deref(),
             Some("denkeeper"),
@@ -241,7 +249,8 @@ async fn sessions_extend_only_once_behind_and_expired_ones_are_swept(pool: PgPoo
         auth::session(&pool, &BEHIND, now, now + lifetime)
             .await
             .unwrap()
-            .is_some()
+            .is_some(),
+        "a session hours from expiry is still valid"
     );
     assert_eq!(expiry(&BEHIND).await.unwrap(), now + lifetime, "extended");
 
@@ -258,7 +267,8 @@ async fn sessions_extend_only_once_behind_and_expired_ones_are_swept(pool: PgPoo
         auth::session(&pool, &EXPIRED, now, now + lifetime)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "a session past its expiry is no longer valid"
     );
     assert_eq!(auth::delete_expired_sessions(&pool, now).await.unwrap(), 1);
     assert!(expiry(&FRESH).await.is_ok(), "live sessions stay");
@@ -357,5 +367,8 @@ async fn the_pages_render(pool: PgPool) {
         .await
         .unwrap();
     let text = String::from_utf8(body.to_vec()).unwrap();
-    assert!(text.contains("beforeunload") && text.contains(".form-actions"));
+    assert!(
+        text.contains("beforeunload") && text.contains(".form-actions"),
+        "the script carries the unsaved-form warning"
+    );
 }

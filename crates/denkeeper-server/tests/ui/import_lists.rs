@@ -333,7 +333,11 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
     let id = list["id"].as_i64().unwrap();
     let edit = signed_in(&app, "GET", &format!("{here}/{id}"), &cookie, None).await;
     assert_eq!(edit.status, StatusCode::OK);
-    assert!(edit.body.contains("Heist Feed"));
+    assert!(
+        edit.body.contains("Heist Feed"),
+        "the edit form shows the saved list's name: {}",
+        edit.body
+    );
     let shows = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
     assert!(
         !shows.body.contains("Heist Feed"),
@@ -372,8 +376,16 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
         Some("/settings/movies/importlists?notice=notexcluded")
     );
     let page = signed_in(&app, "GET", here, &cookie, None).await;
-    assert!(page.body.contains("The Matrix"));
-    assert!(page.body.contains("1999"));
+    assert!(
+        page.body.contains("The Matrix"),
+        "the exclusions list the excluded movie: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("1999"),
+        "the excluded movie shows its year: {}",
+        page.body
+    );
     let exclusions = api_json(&app, "/api/v3/exclusions").await;
     let exclusion = exclusions[0]["id"].as_i64().unwrap();
     let removed = signed_in(
@@ -506,7 +518,11 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
     let id = list["id"].as_i64().unwrap();
     let edit = signed_in(&app, "GET", &format!("{here}/{id}"), &cookie, None).await;
     assert_eq!(edit.status, StatusCode::OK);
-    assert!(edit.body.contains("Friends"));
+    assert!(
+        edit.body.contains("Friends"),
+        "the edit form shows the saved list's name: {}",
+        edit.body
+    );
     assert_eq!(
         html::selected_option(&edit.body, "shouldMonitor")
             .map(|(value, _)| value)
@@ -543,8 +559,16 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
         Some("/settings/music/importlists?notice=notexcludedmusic")
     );
     let page = signed_in(&app, "GET", here, &cookie, None).await;
-    assert!(page.body.contains("Made Up Band"));
-    assert!(page.body.contains("11111111-2222-3333-4444-555555555555"));
+    assert!(
+        page.body.contains("Made Up Band"),
+        "the exclusions list the excluded artist: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("11111111-2222-3333-4444-555555555555"),
+        "the excluded artist shows its MusicBrainz id: {}",
+        page.body
+    );
     let exclusions = api_json(&app, "/api/v1/importlistexclusion").await;
     let exclusion = exclusions[0]["id"].as_i64().unwrap();
     let removed = signed_in(

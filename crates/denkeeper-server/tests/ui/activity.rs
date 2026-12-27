@@ -84,10 +84,22 @@ async fn the_queue_sorts_filters_refreshes_and_removes_in_bulk(pool: PgPool) {
         None,
     )
     .await;
-    assert!(page.body.find("Zebra.Show").unwrap() < page.body.find("Mystery.Show").unwrap());
+    assert!(
+        page.body.find("Zebra.Show").unwrap() < page.body.find("Mystery.Show").unwrap(),
+        "the descending sort puts Zebra before Mystery: {}",
+        page.body
+    );
     let page = signed_in(&app, "GET", "/activity/queue?unknown=false", &cookie, None).await;
-    assert!(page.body.contains("Zebra.Show") && !page.body.contains("Mystery.Show"));
-    assert!(page.body.contains("Show Unknown Series"));
+    assert!(
+        page.body.contains("Zebra.Show") && !page.body.contains("Mystery.Show"),
+        "hiding unknown items leaves only the known release: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("Show Unknown Series"),
+        "the toggle offers to show the unknown items again: {}",
+        page.body
+    );
 
     let reply = signed_in(
         &app,
@@ -108,11 +120,17 @@ async fn the_queue_sorts_filters_refreshes_and_removes_in_bulk(pool: PgPool) {
             .as_array()
             .unwrap()
             .iter()
-            .any(|c| c["name"] == "RefreshMonitoredDownloads")
+            .any(|c| c["name"] == "RefreshMonitoredDownloads"),
+        "refreshing the queue queues RefreshMonitoredDownloads: {}",
+        commands
     );
 
     let page = signed_in(&app, "GET", "/activity/queue?select=1", &cookie, None).await;
-    assert!(page.body.contains(r#"id="queue-select""#));
+    assert!(
+        page.body.contains(r#"id="queue-select""#),
+        "select mode shows the queue's selection form: {}",
+        page.body
+    );
     let queue = api_json(&app, "/api/v5/queue?includeUnknownSeriesItems=true").await;
     let unknown_id = queue["records"]
         .as_array()
@@ -152,8 +170,16 @@ async fn the_queue_sorts_filters_refreshes_and_removes_in_bulk(pool: PgPool) {
         reply.body
     );
     let page = signed_in(&app, "GET", "/activity/queue?notice=removed", &cookie, None).await;
-    assert!(page.body.contains("Zebra.Show") && !page.body.contains("Mystery.Show"));
-    assert!(page.body.contains("Selected items removed."));
+    assert!(
+        page.body.contains("Zebra.Show") && !page.body.contains("Mystery.Show"),
+        "the removed unknown item is gone and the known one stays: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("Selected items removed."),
+        "the page confirms the removal: {}",
+        page.body
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -239,8 +265,16 @@ async fn history_filters_details_mark_failed_and_blocklist_bulk(pool: PgPool) {
         None,
     )
     .await;
-    assert!(page.body.contains("Filter: Imported"));
-    assert!(page.body.contains("720p-OTHER") && !page.body.contains("720p-GRP"));
+    assert!(
+        page.body.contains("Filter: Imported"),
+        "the page names the active filter: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("720p-OTHER") && !page.body.contains("720p-GRP"),
+        "the imported filter lists only the imported release: {}",
+        page.body
+    );
     let page = signed_in(
         &app,
         "GET",
@@ -291,7 +325,11 @@ async fn history_filters_details_mark_failed_and_blocklist_bulk(pool: PgPool) {
         page.body
     );
     let page = signed_in(&app, "GET", "/activity/blocklist?select=1", &cookie, None).await;
-    assert!(page.body.contains(r#"id="blocklist-select""#));
+    assert!(
+        page.body.contains(r#"id="blocklist-select""#),
+        "select mode shows the blocklist's selection form: {}",
+        page.body
+    );
     let blocked = api_json(&app, "/api/v5/blocklist").await["records"][0]["id"]
         .as_i64()
         .unwrap();

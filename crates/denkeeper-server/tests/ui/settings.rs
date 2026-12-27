@@ -258,7 +258,11 @@ async fn general_settings_change_sign_in_and_the_account(pool: PgPool) {
     let wrong = signed_in(&app, "POST", "/settings/general/account", &cookie,
         Some("username=owner&currentPassword=nope&newPassword=new-secret-1&confirmPassword=new-secret-1")).await;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
-    assert!(wrong.body.contains("The current password is wrong."));
+    assert!(
+        wrong.body.contains("The current password is wrong."),
+        "a wrong current password is refused with a reason: {}",
+        wrong.body
+    );
     let mismatch = signed_in(
         &app,
         "POST",
@@ -270,7 +274,11 @@ async fn general_settings_change_sign_in_and_the_account(pool: PgPool) {
         )),
     )
     .await;
-    assert!(mismatch.body.contains("The new passwords don&#39;t match."));
+    assert!(
+        mismatch.body.contains("The new passwords don&#39;t match."),
+        "mismatched new passwords are refused with a reason: {}",
+        mismatch.body
+    );
     let changed = signed_in(&app, "POST", "/settings/general/account", &cookie,
         Some(&format!("username=owner&currentPassword={}&newPassword=new-secret-1&confirmPassword=new-secret-1", PASSWORD.replace(' ', "+")))).await;
     assert_eq!(
@@ -361,7 +369,7 @@ async fn naming_settings_are_shown_with_examples_and_saved(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(rename);
+    assert!(rename, "saving the naming form turns episode renaming on");
     assert_eq!(format, "{Series.Title}.S{season:00}E{episode:00}");
     let page = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
     assert!(
@@ -734,7 +742,8 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     assert!(
         denkeeper_server::media_settings::hardlinks_only(&pool)
             .await
-            .unwrap()
+            .unwrap(),
+        "saving the options turns hardlinks-only on"
     );
     let stored = api_json(&app, "/api/v5/settings/mediamanagement").await;
     assert!(

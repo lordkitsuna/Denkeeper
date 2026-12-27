@@ -77,7 +77,11 @@ async fn the_series_index_lists_and_searches(pool: PgPool) {
         .find("Zebra &#60;Show&#62;")
         .expect("escaped title");
     assert!(alpha < zebra, "by sort title");
-    assert!(page.body.contains(r#"class="unmonitored""#));
+    assert!(
+        page.body.contains(r#"class="unmonitored""#),
+        "an unmonitored series is marked as such: {}",
+        page.body
+    );
     assert!(
         html::has_text(&page.body, "td", "hide-small", "Any"),
         "profile name: {}",
@@ -87,8 +91,16 @@ async fn the_series_index_lists_and_searches(pool: PgPool) {
     let mut call = Call::get("/series?q=ZEBRA");
     call.cookie = Some(&cookie);
     let page = send(&app, call).await;
-    assert!(page.body.contains("Zebra"));
-    assert!(!page.body.contains("Alpha &#38; Omega"));
+    assert!(
+        page.body.contains("Zebra"),
+        "the search finds Zebra whatever the case: {}",
+        page.body
+    );
+    assert!(
+        !page.body.contains("Alpha &#38; Omega"),
+        "the search leaves out the series that don't match: {}",
+        page.body
+    );
     assert_eq!(
         html::input_value(&page.body, "q").as_deref(),
         Some("ZEBRA"),
@@ -109,10 +121,22 @@ async fn the_series_index_views_filters_and_sorts(pool: PgPool) {
     };
 
     let page = get("/series?filter=unmonitored", cookie.clone()).await;
-    assert!(page.body.contains("Alpha Show") && !page.body.contains("Zebra Show"));
-    assert!(page.body.contains("Filter: Unmonitored Only"));
+    assert!(
+        page.body.contains("Alpha Show") && !page.body.contains("Zebra Show"),
+        "the unmonitored filter lists only the unmonitored series: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("Filter: Unmonitored Only"),
+        "the page names the active filter: {}",
+        page.body
+    );
     let page = get("/series?filter=monitored", cookie.clone()).await;
-    assert!(page.body.contains("Zebra Show") && !page.body.contains("Alpha Show"));
+    assert!(
+        page.body.contains("Zebra Show") && !page.body.contains("Alpha Show"),
+        "the monitored filter lists only the monitored series: {}",
+        page.body
+    );
     assert_eq!(
         html::description(&page.body, "Series").as_deref(),
         Some("1"),
@@ -150,7 +174,11 @@ async fn the_series_index_views_filters_and_sorts(pool: PgPool) {
     assert!(page.body.contains("poster-card"), "the kept view");
     assert!(page.set_cookie.is_empty(), "nothing new to keep");
     let page = get("/series?view=overview", cookie.clone()).await;
-    assert!(page.body.contains("overview-item"));
+    assert!(
+        page.body.contains("overview-item"),
+        "the overview view lists the series as overview items: {}",
+        page.body
+    );
     let page = get("/series?view=nonsense", cookie.clone()).await;
     assert!(
         page.body.contains(r#"id="series-table""#),
@@ -203,7 +231,10 @@ async fn the_series_table_columns_can_be_chosen(pool: PgPool) {
     };
     let page = signed_in(&app, "GET", "/series", &cookie, None).await;
     let columns = head(&page.body);
-    assert!(columns.contains("Size on Disk") && !columns.contains("Path"));
+    assert!(
+        columns.contains("Size on Disk") && !columns.contains("Path"),
+        "the default columns show size on disk but not the path: {columns}"
+    );
     assert_eq!(
         html::choice_checked(&page.body, "col", "path"),
         Some(false),
@@ -250,7 +281,11 @@ async fn the_series_table_columns_can_be_chosen(pool: PgPool) {
     let back = reply.location.unwrap();
     assert!(back.ends_with("&cols="), "{back}");
     let page = signed_in(&app, "GET", &back, &cookie, None).await;
-    assert!(page.body.contains("Zebra Show") && !head(&page.body).contains("Network"));
+    assert!(
+        page.body.contains("Zebra Show") && !head(&page.body).contains("Network"),
+        "with no columns chosen the table still lists the series, without the network: {}",
+        page.body
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -323,7 +358,11 @@ async fn select_mode_edits_tags_monitors_renames_and_deletes(pool: PgPool) {
     )
     .await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("Edit Selected Series") && page.body.contains("Alpha Show"));
+    assert!(
+        page.body.contains("Edit Selected Series") && page.body.contains("Alpha Show"),
+        "the bulk edit form lists the selected series: {}",
+        page.body
+    );
 
     let reply = post(
         "/series/select/apply",
@@ -434,7 +473,11 @@ async fn select_mode_edits_tags_monitors_renames_and_deletes(pool: PgPool) {
         None,
     )
     .await;
-    assert!(page.body.contains("Selected series deleted."));
+    assert!(
+        page.body.contains("Selected series deleted."),
+        "the page confirms the deletion: {}",
+        page.body
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -447,14 +490,22 @@ async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
 
     let page = signed_in(&app, "GET", "/series/filters", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("No custom filters yet"));
+    assert!(
+        page.body.contains("No custom filters yet"),
+        "the filters page says none are saved yet: {}",
+        page.body
+    );
     let page = signed_in(&app, "GET", "/series/filters/new", &cookie, None).await;
     assert!(page.body.contains(r#"name="key_0""#), "{}", page.body);
 
     // Add Row keeps what was typed and adds a row.
     let form = "id=0&label=Zebras&key_0=title&type_0=contains&value_0=zebra&key_1=&type_1=equal&value_1=&action=add";
     let page = signed_in(&app, "POST", "/series/filters/save", &cookie, Some(form)).await;
-    assert!(page.body.contains(r#"name="key_1""#) && page.body.contains(r#"value="zebra""#));
+    assert!(
+        page.body.contains(r#"name="key_1""#) && page.body.contains(r#"value="zebra""#),
+        "Add Row keeps the typed row and adds an empty one: {}",
+        page.body
+    );
 
     // A type the field can't use is refused.
     let form = "id=0&label=Bad&key_0=title&type_0=greaterThan&value_0=x&action=save";
@@ -477,7 +528,11 @@ async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
         ])
     );
     let page = signed_in(&app, "GET", &shown, &cookie, None).await;
-    assert!(page.body.contains("Zebra Show") && !page.body.contains("Alpha Show"));
+    assert!(
+        page.body.contains("Zebra Show") && !page.body.contains("Alpha Show"),
+        "the saved filter lists only the series that match: {}",
+        page.body
+    );
     assert!(page.body.contains("Filter: Zebras"), "its label");
 
     let page = signed_in(&app, "GET", "/series/filters", &cookie, None).await;
@@ -889,7 +944,8 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
         denkeeper_db::library::series_versions(&pool, Some(&[series_id]))
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "deleting the version leaves the series with none"
     );
     let page = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
     assert!(
