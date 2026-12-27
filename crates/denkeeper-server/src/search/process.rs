@@ -181,7 +181,6 @@ pub async fn process_decisions(
                 continue;
             }
             Step::Unavailable => {
-                processed.failed += 1;
                 run.hold(decision, "downloadClientUnavailable");
                 continue;
             }

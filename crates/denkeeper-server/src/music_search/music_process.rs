@@ -145,7 +145,7 @@ pub async fn process_music_decisions(
                 processed.failed += 1;
             }
             Err(GrabError::Client(message)) => {
-                tracing::debug!(%title, %message, "no download client took the release");
+                tracing::warn!(%title, %message, "no download client took the release");
                 failed_protocols.push(protocol);
                 processed.failed += 1;
                 let reason = hold_as("downloadClientUnavailable", &decision, &held, &processed);
