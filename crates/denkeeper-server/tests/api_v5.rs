@@ -5059,6 +5059,147 @@ async fn failed_downloads_from_the_client_and_from_history(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_client_added_again_takes_its_downloads_grabs_from_history(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let version = denkeeper_db::library::add_series_version(&pool, show.series, "2160p", 1, true)
+        .await
+        .unwrap();
+    let version_row = denkeeper_db::library::series_version(&pool, show.series, version)
+        .await
+        .unwrap()
+        .unwrap();
+    let first = episode_id(&app, show.series, 1, 1).await as i32;
+    let second = episode_id(&app, show.series, 1, 2).await as i32;
+    let third = episode_id(&app, show.series, 1, 3).await as i32;
+    let pack = "Possible.Agents.S01E01.1080p.WEB-DL-GRP";
+    let versioned = "Possible.Agents.S01E03.1080p.WEB-DL-VER";
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("pack", pack, 21),
+            magnet_item("ver", versioned, 22),
+        ]);
+    });
+    // S01E01 and S01E02 declared by the user (D14), and S01E03 for the
+    // version (D186).
+    let grabs = [
+        (first, vec![first, second], true, pack, None),
+        (third, vec![third], false, versioned, Some(version_row)),
+    ];
+    for (episode, episode_ids, declared, title, version_row) in grabs {
+        let version_id = version_row.as_ref().map(|row| row.id);
+        let decisions = denkeeper_server::search::release_search::interactive_search_for(
+            &pool,
+            denkeeper_server::search::release_search::SearchTarget::Episode(episode),
+            version_row,
+        )
+        .await
+        .unwrap();
+        let decision = decisions
+            .iter()
+            .find(|decision| decision.release.title == title)
+            .unwrap();
+        denkeeper_server::search::grab::grab(
+            &pool,
+            &denkeeper_server::search::grab::GrabRequest {
+                decision: decision.clone(),
+                series_id: show.series,
+                episode_ids,
+                declared,
+                download_client_id: None,
+                series_tags: Vec::new(),
+                recent: false,
+                source: denkeeper_server::search::grab::ReleaseSource::InteractiveSearch,
+                version_id,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    // The client names them so that no title matches the show.
+    transmission.with(|state| {
+        state.torrents = vec![
+            torrent(&format!("{:040x}", 21), "Some.Name", "tv-sonarr", 500),
+            torrent(&format!("{:040x}", 22), "Another.Name", "tv-sonarr", 500),
+        ];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+
+    // The client deleted and added again with the same settings: its rows
+    // went with it.
+    let clients = send(&app, "GET", "/api/v5/downloadclient", None).await;
+    let client = clients.body[0]["id"].as_i64().unwrap();
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/downloadclient/{client}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0, "the client's rows went with it");
+    let added = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(transmission.port, "")),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+
+    // Each download takes its grab again: the series, the declared
+    // episodes, the grab's time and indexer, and the version.
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.status, StatusCode::OK, "{}", queue.body);
+    let records = queue.body["records"].as_array().unwrap();
+    let record = |n: u8| {
+        records
+            .iter()
+            .find(|record| record["downloadId"] == format!("{n:040X}"))
+            .unwrap_or_else(|| panic!("download {n} in the queue: {}", queue.body))
+    };
+    let declared = record(21);
+    assert_eq!(declared["seriesId"], show.series, "{declared}");
+    assert_eq!(
+        declared["episodeIds"],
+        json!([first, second]),
+        "the declared episodes: {declared}"
+    );
+    assert!(
+        declared.get("added").is_some(),
+        "the grab's time, so it counts as grabbed: {declared}"
+    );
+    assert_eq!(declared["indexer"], "Jackett tracker", "{declared}");
+    assert_eq!(declared["trackedDownloadStatus"], "ok", "{declared}");
+    let for_version = record(22);
+    assert_eq!(for_version["seriesId"], show.series, "{for_version}");
+    assert_eq!(for_version["episodeIds"], json!([third]), "{for_version}");
+    assert_eq!(
+        denkeeper_db::library::series_version_downloads_in_queue(&pool, version)
+            .await
+            .unwrap(),
+        1,
+        "the version's download is the version's again"
+    );
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT d.download_id FROM tracked_downloads d
+         JOIN tracked_download_series_versions v ON v.tracked_download_id = d.id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(linked, [format!("{:040x}", 22)], "the version's only");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn stalled_downloads_are_failed_once_the_setting_allows(pool: PgPool) {
     let (_show, app, transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| {

@@ -3,10 +3,14 @@
 //! shows', the movies' (D138) then the music's (D177), and write what it
 //! holds to `tracked_downloads`, one transaction per client.
 
+use std::collections::HashMap;
+
 use denkeeper_db::commands::{CommandError, HandlerResult};
 use denkeeper_db::downloads::{
-    self, ClientView, DownloadClientRow, MatchUpdate, TrackedDownload, TrackedUpdate,
+    self, ClientView, DownloadClientRow, GrabbedFrom, GrabbedVersion, MatchUpdate, TrackedDownload,
+    TrackedUpdate,
 };
+use denkeeper_db::history::{self, HistoryEntry};
 use denkeeper_db::library;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{DownloadClient, DownloadClientError, DownloadClientItem};
@@ -147,22 +151,51 @@ async fn poll_client(
     let items = connection.items().await.map_err(PollError::Client)?;
     let present: Vec<String> = items.iter().map(|item| item.download_id.clone()).collect();
     let existing = downloads::tracked_downloads_for_poll(pool, client.id, &present).await?;
-    let existing: std::collections::HashMap<&str, &downloads::TrackedDownload> = existing
+    let existing: HashMap<&str, &downloads::TrackedDownload> = existing
         .iter()
         .map(|row| (row.view.download_id.as_str(), row))
         .collect();
 
+    // A download without a grab time may still be one Denkeeper grabbed,
+    // its row gone with a deleted client: its grab is in the history
+    // (upstream's `TrackDownload` reads it), read for all at once (D181).
+    let ungrabbed: Vec<String> = items
+        .iter()
+        .filter(|item| {
+            existing
+                .get(item.download_id.as_str())
+                .is_none_or(|row| row.added.is_none())
+        })
+        .map(|item| item.download_id.clone())
+        .collect();
+    let mut all_grabs: HashMap<String, Vec<HistoryEntry>> = HashMap::new();
+    for grab in history::grabbed_history_of_downloads(pool, &ungrabbed).await? {
+        if let Some(download_id) = grab.download_id.clone() {
+            all_grabs.entry(download_id).or_default().push(grab);
+        }
+    }
+
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
         let known = existing.get(item.download_id.as_str()).copied();
-        let (matched, new_match) = match known.filter(|row| !needs_match(row, &item.title)) {
+        let grab = match all_grabs.remove(&item.download_id) {
+            Some(rows) => series_grab(pool, &rows).await?,
+            None => None,
+        };
+        let from_grab = grab.is_some();
+        let stored = known.filter(|row| !from_grab && !needs_match(row, &item.title));
+        let (matched, new_match) = match stored {
             Some(row) => (stored_match(row), None),
             None => {
                 if identities.is_none() {
                     *identities = Some(library::series_identities(pool).await?);
                 }
                 let loaded = identities.as_deref().unwrap_or_default();
-                let matched = match_release(pool, loaded, &item.title).await?;
+                let by_title = match_release(pool, loaded, &item.title).await?;
+                let matched = match &grab {
+                    Some(grab) => grab.release_match(&by_title),
+                    None => by_title,
+                };
                 let update = MatchUpdate {
                     title: item.title.clone(),
                     series_id: matched.series_id(),
@@ -171,6 +204,7 @@ async fn poll_client(
                     artist_id: None,
                     album_ids: Vec::new(),
                     ambiguous: matched.episodes_ambiguous,
+                    grabbed: grab.map(|grab| grab.grabbed),
                 };
                 (matched, Some(update))
             }
@@ -179,7 +213,7 @@ async fn poll_client(
         let new_match = new_match.filter(|update| !known.is_some_and(|row| update.same_as(row)));
         let state = Known {
             state: known.map_or("downloading", |row| row.state.as_str()),
-            grabbed: known.is_some_and(|row| row.added.is_some()),
+            grabbed: known.is_some_and(|row| row.added.is_some()) || from_grab,
         };
         let update = match evaluate(state, item, &matched) {
             Some(evaluation) => TrackedUpdate {
@@ -332,12 +366,74 @@ pub(crate) async fn record_folders(
 /// A row is matched again when its title changed or nothing matched yet
 /// (the series may have been added since). A grabbed download keeps what
 /// the grab recorded: the release's match or the user's declared episodes
-/// (D14), as upstream trusts its grab history.
+/// (D14), as upstream trusts its grab history. (A row without a grab
+/// time whose grab is in the history takes the grab's match first:
+/// [`series_grab`].)
 fn needs_match(row: &TrackedDownload, title: &str) -> bool {
     if row.added.is_some() {
         return false;
     }
     row.matched_title.as_deref() != Some(title) || row.series_id.is_none()
+}
+
+/// A download's grab read back from the history: what the grab wrote on
+/// its tracked download.
+struct SeriesGrab {
+    series_id: i32,
+    /// In release order.
+    episode_ids: Vec<i32>,
+    /// The user said what the release holds (D14).
+    declared: bool,
+    grabbed: GrabbedFrom,
+}
+
+impl SeriesGrab {
+    /// The grab's match, as [`record_grab`](downloads::record_grab) wrote
+    /// it. The grab's ambiguity isn't in the history: it was the title's,
+    /// so a title naming the same series gives it again; declared
+    /// episodes are never ambiguous.
+    fn release_match(&self, by_title: &ReleaseMatch) -> ReleaseMatch {
+        ReleaseMatch {
+            series: SeriesFound::Found(self.series_id),
+            episode_ids: self.episode_ids.clone(),
+            episodes_ambiguous: !self.declared
+                && by_title.series_id() == Some(self.series_id)
+                && by_title.episodes_ambiguous,
+        }
+    }
+}
+
+/// The newest grab's series with every episode grabbed for it under the
+/// download id, as upstream's `TrackDownload` reads them, with the grab's
+/// time, indexer and version (D186). `rows` are the download's `grabbed`
+/// rows, the newest grab's first.
+async fn series_grab(
+    pool: &PgPool,
+    rows: &[HistoryEntry],
+) -> Result<Option<SeriesGrab>, denkeeper_db::sqlx::Error> {
+    let Some(newest) = rows.first() else {
+        return Ok(None);
+    };
+    let mut episode_ids: Vec<i32> = Vec::new();
+    for row in rows.iter().filter(|row| row.series_id == newest.series_id) {
+        if !episode_ids.contains(&row.episode_id) {
+            episode_ids.push(row.episode_id);
+        }
+    }
+    let version = library::series_history_versions(pool, &[newest.id])
+        .await?
+        .first()
+        .map(|(_, version)| GrabbedVersion::Series(*version));
+    Ok(Some(SeriesGrab {
+        series_id: newest.series_id,
+        episode_ids,
+        declared: newest.data["declared"] == "true",
+        grabbed: GrabbedFrom {
+            added: newest.date,
+            indexer: newest.data["indexer"].as_str().map(str::to_owned),
+            version,
+        },
+    }))
 }
 
 /// The stored match, as the state rules read it.

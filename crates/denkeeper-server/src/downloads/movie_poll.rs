@@ -4,7 +4,9 @@
 //! `tracked_downloads`; failed ones are then failed (D139) and finished
 //! ones imported (D142).
 
-use denkeeper_db::downloads::{self, ClientView, DownloadClientRow, MatchUpdate, TrackedUpdate};
+use denkeeper_db::downloads::{
+    self, ClientView, DownloadClientRow, GrabbedFrom, GrabbedVersion, MatchUpdate, TrackedUpdate,
+};
 use denkeeper_db::movies;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_matching::find_movie::{MovieIdentity, MovieMatch, find_movie};
@@ -45,10 +47,15 @@ pub(crate) async fn poll_movie_client(
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
         let known = existing.get(item.download_id.as_str()).copied();
+        let grab = grabs.remove(&item.download_id);
+        // No grab time but a grab in the history: the row went with a
+        // deleted client, and takes what the grab wrote again.
+        let from_grab = grab.is_some() && known.is_none_or(|row| row.added.is_none());
         // A grabbed download keeps the grab's movie, as the shows' keep the
         // grab's episodes (D14); others follow their title.
         let rematch = match known {
             Some(row) if row.added.is_some() => false,
+            _ if from_grab => true,
             Some(row) => {
                 row.matched_title.as_deref() != Some(item.title.as_str()) || row.movie_id.is_none()
             }
@@ -69,7 +76,6 @@ pub(crate) async fn poll_movie_client(
         } else {
             None
         };
-        let grab = grabs.remove(&item.download_id);
         let track = MovieTrack {
             by_title,
             grabbed_movie: grab.as_ref().map(|grab| grab.movie_id),
@@ -78,14 +84,25 @@ pub(crate) async fn poll_movie_client(
                     && grab.data["releaseSource"] != "InteractiveSearch"
             }),
         };
+        let grabbed = match grab.as_ref().filter(|_| from_grab) {
+            Some(grab) => Some(grabbed_from(pool, grab).await?),
+            None => None,
+        };
         let matched = rematch.then(|| MatchUpdate {
             title: item.title.clone(),
             series_id: None,
             episode_ids: Vec::new(),
-            movie_id: by_title.or(track.grabbed_movie),
+            // The grab's movie, as `record_movie_grab` wrote it: its
+            // version is that movie's.
+            movie_id: if from_grab {
+                track.grabbed_movie
+            } else {
+                by_title.or(track.grabbed_movie)
+            },
             artist_id: None,
             album_ids: Vec::new(),
             ambiguous: false,
+            grabbed,
         });
         // The same match again writes nothing.
         let matched = matched.filter(|update| !known.is_some_and(|row| update.same_as(row)));
@@ -139,6 +156,23 @@ pub(crate) async fn poll_movie_client(
     }
     record_folders(pool, client.id, &connection).await?;
     Ok(())
+}
+
+/// What the grab wrote on its tracked download, read back from its
+/// history row: the time, the indexer and the version (D186).
+async fn grabbed_from(
+    pool: &PgPool,
+    grab: &movies::MovieHistoryRow,
+) -> Result<GrabbedFrom, denkeeper_db::sqlx::Error> {
+    let version = movies::history_versions(pool, &[grab.id])
+        .await?
+        .first()
+        .map(|(_, version)| GrabbedVersion::Movie(*version));
+    Ok(GrabbedFrom {
+        added: grab.date,
+        indexer: grab.data["indexer"].as_str().map(str::to_owned),
+        version,
+    })
 }
 
 /// Radarr's `GetMovie` for a download's title: the parsed title (and an

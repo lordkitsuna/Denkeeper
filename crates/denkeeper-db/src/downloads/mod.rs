@@ -34,8 +34,8 @@ pub use stalled::{
     stalled_download_minutes,
 };
 pub use tracked_download::{
-    ClientView, Grab, ImportedMark, MatchUpdate, MovieGrab, MusicGrab, StatusMessage,
-    TrackedDownload, TrackedUpdate, apply_poll, blocked_downloads_to_announce,
+    ClientView, Grab, GrabbedFrom, GrabbedVersion, ImportedMark, MatchUpdate, MovieGrab, MusicGrab,
+    StatusMessage, TrackedDownload, TrackedUpdate, apply_poll, blocked_downloads_to_announce,
     claim_imported_marks, claim_manual_interaction_notice, delete_gone_tracked_downloads,
     movie_queue_downloads, music_queue_downloads, queue_downloads, record_grab, record_movie_grab,
     record_music_grab, set_import_outcome, set_tracked_state, stop_tracking, tracked_download,

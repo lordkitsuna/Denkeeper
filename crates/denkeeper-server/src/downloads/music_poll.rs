@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use denkeeper_db::downloads::{self, ClientView, DownloadClientRow, MatchUpdate, TrackedUpdate};
+use denkeeper_db::downloads::{
+    self, ClientView, DownloadClientRow, GrabbedFrom, MatchUpdate, TrackedUpdate,
+};
 use denkeeper_db::music::{self, MusicHistoryRow};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_matching::find_music::{MusicAlbumIdentity, MusicArtistIdentity, map_release};
@@ -58,11 +60,15 @@ pub(crate) async fn poll_music_client(
         let known = existing.get(item.download_id.as_str()).copied();
         let grabs = all_grabs.remove(&item.download_id).unwrap_or_default();
         let grabbed = grabbed_match(&grabs);
+        // No grab time but a grab in the history: the row went with a
+        // deleted client, and takes what the grab wrote again.
+        let from_grab = grabbed.is_some() && known.is_none_or(|row| row.added.is_none());
         // A grabbed download keeps the grab's artist and albums, as the
         // movies keep the grab's movie (D138); others follow their title,
         // then the grab's (Lidarr's history fallback).
         let rematch = match known {
             Some(row) if row.added.is_some() => false,
+            _ if from_grab => true,
             Some(row) => {
                 row.matched_title.as_deref() != Some(item.title.as_str()) || row.artist_id.is_none()
             }
@@ -82,12 +88,22 @@ pub(crate) async fn poll_music_client(
         };
         let matched = if rematch {
             let (artist_id, album_ids) = match (&by_title, &grabbed) {
+                // As `record_music_grab` wrote it.
+                (_, Some((artist, albums))) if from_grab => (Some(*artist), albums.clone()),
                 (Some((artist, albums)), _) if !albums.is_empty() => {
                     (Some(*artist), albums.clone())
                 }
                 (_, Some((artist, albums))) => (Some(*artist), albums.clone()),
                 (Some((artist, albums)), None) => (Some(*artist), albums.clone()),
                 (None, None) => (None, Vec::new()),
+            };
+            let grabbed_from = match grabs.first() {
+                Some(grab) if from_grab => Some(GrabbedFrom {
+                    added: grab.date,
+                    indexer: grab.data["indexer"].as_str().map(str::to_owned),
+                    version: None,
+                }),
+                _ => None,
             };
             Some(MatchUpdate {
                 title: item.title.clone(),
@@ -97,6 +113,7 @@ pub(crate) async fn poll_music_client(
                 artist_id,
                 album_ids,
                 ambiguous: false,
+                grabbed: grabbed_from,
             })
         } else {
             None

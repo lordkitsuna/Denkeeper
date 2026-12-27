@@ -224,6 +224,7 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
         artist_id: None,
         album_ids: Vec::new(),
         ambiguous: false,
+        grabbed: None,
     };
     downloads::apply_poll(
         &pool,

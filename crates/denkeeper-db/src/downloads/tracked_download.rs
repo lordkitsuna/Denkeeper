@@ -95,14 +95,38 @@ pub struct MatchUpdate {
     pub artist_id: Option<i32>,
     pub album_ids: Vec<i32>,
     pub ambiguous: bool,
+    /// The match was read back from the download's grab in the history,
+    /// for a row without a grab time (its client deleted and added again
+    /// took the grab's row with it): the row takes what the grab wrote,
+    /// as upstream's `TrackDownload` takes the grab's history.
+    pub grabbed: Option<GrabbedFrom>,
+}
+
+/// What a grab wrote on its tracked download, read back from the history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrabbedFrom {
+    /// The grab's time: the row's `added`, so it counts as grabbed.
+    pub added: DateTime<Utc>,
+    pub indexer: Option<String>,
+    /// The extra version grabbed for (D186); `None` for the main one.
+    pub version: Option<GrabbedVersion>,
+}
+
+/// The extra version (D186) a grab was for, by library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrabbedVersion {
+    Series(i32),
+    Movie(i32),
 }
 
 impl MatchUpdate {
     /// Whether `row` already holds this match, so writing it again would
-    /// change nothing (the poll then leaves its link rows alone).
+    /// change nothing (the poll then leaves its link rows alone). A match
+    /// read from a grab always writes: it brings the grab's time.
     #[must_use]
     pub fn same_as(&self, row: &TrackedDownload) -> bool {
-        row.matched_title.as_deref() == Some(self.title.as_str())
+        self.grabbed.is_none()
+            && row.matched_title.as_deref() == Some(self.title.as_str())
             && row.series_id == self.series_id
             && row.episode_ids == self.episode_ids
             && row.movie_id == self.movie_id
@@ -536,6 +560,7 @@ pub async fn apply_poll(
         let view = &update.view;
         let messages = messages_json(&update.status_messages);
         let matched = update.matched.as_ref();
+        let grabbed = matched.and_then(|matched| matched.grabbed.as_ref());
         let id = sqlx::query_scalar!(
             r#"
             INSERT INTO tracked_downloads (
@@ -543,9 +568,9 @@ pub async fn apply_poll(
                 total_size, remaining_size, remaining_ms, seed_ratio, client_status,
                 client_message, can_be_removed, can_move_files, has_post_import_category,
                 state, status, status_messages, series_id, matched_title, match_ambiguous,
-                movie_id, artist_id, client_on_hold)
+                movie_id, artist_id, client_on_hold, added, indexer)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                    $18, $20, $21, coalesce($22, false), $23, $24, $25)
+                    $18, $20, $21, coalesce($22, false), $23, $24, $25, $26, $27)
             ON CONFLICT (download_client_id, download_id) DO UPDATE SET
                 title = excluded.title, category = excluded.category,
                 output_path = excluded.output_path, total_size = excluded.total_size,
@@ -568,6 +593,10 @@ pub async fn apply_poll(
                                      ELSE tracked_downloads.matched_title END,
                 match_ambiguous = CASE WHEN $19 THEN excluded.match_ambiguous
                                        ELSE tracked_downloads.match_ambiguous END,
+                -- Only a match read from a grab brings them; a grab's own
+                -- stay.
+                added = coalesce(tracked_downloads.added, excluded.added),
+                indexer = coalesce(tracked_downloads.indexer, excluded.indexer),
                 last_seen = now(), gone_at = NULL
             WHERE $19
                OR tracked_downloads.gone_at IS NOT NULL
@@ -614,6 +643,8 @@ pub async fn apply_poll(
             matched.and_then(|matched| matched.movie_id),
             matched.and_then(|matched| matched.artist_id),
             update.on_hold,
+            grabbed.map(|grabbed| grabbed.added),
+            grabbed.and_then(|grabbed| grabbed.indexer.as_deref()),
         )
         .fetch_optional(&mut *transaction)
         .await?;
@@ -655,6 +686,42 @@ pub async fn apply_poll(
             )
             .execute(&mut *transaction)
             .await?;
+            // The grab's version (D186), so its download imports into
+            // the version and not the main one. A version deleted since
+            // links nothing.
+            match grabbed.and_then(|grabbed| grabbed.version) {
+                Some(GrabbedVersion::Series(version_id)) => {
+                    sqlx::query!(
+                        r#"
+                        INSERT INTO tracked_download_series_versions
+                            (tracked_download_id, version_id)
+                        SELECT $1, id FROM series_versions WHERE id = $2
+                        ON CONFLICT (tracked_download_id)
+                            DO UPDATE SET version_id = excluded.version_id
+                        "#,
+                        id,
+                        version_id,
+                    )
+                    .execute(&mut *transaction)
+                    .await?;
+                }
+                Some(GrabbedVersion::Movie(version_id)) => {
+                    sqlx::query!(
+                        r#"
+                        INSERT INTO tracked_download_versions
+                            (tracked_download_id, version_id)
+                        SELECT $1, id FROM movie_versions WHERE id = $2
+                        ON CONFLICT (tracked_download_id)
+                            DO UPDATE SET version_id = excluded.version_id
+                        "#,
+                        id,
+                        version_id,
+                    )
+                    .execute(&mut *transaction)
+                    .await?;
+                }
+                None => {}
+            }
         }
         seen.push(view.download_id.clone());
     }

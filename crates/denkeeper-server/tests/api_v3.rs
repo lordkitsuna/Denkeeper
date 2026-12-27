@@ -4582,6 +4582,117 @@ async fn a_movie_download_grabbed_again_is_imported_again(pool: PgPool) {
     assert_eq!(shown.body["hasFile"], true, "{}", shown.body);
 }
 
+/// Radarr's `TrackDownload` history fallback: a download whose row went
+/// (with a client deleted and added again) takes what its grab wrote
+/// again: the movie, the time, the indexer and the version (D186).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_lost_movie_download_takes_its_grab_from_history(pool: PgPool) {
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = i32::try_from(added.body["id"].as_i64().unwrap()).unwrap();
+    let version = denkeeper_db::movies::add_movie_version(&pool, movie_id, "2160p", 4, true)
+        .await
+        .unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Film drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: false,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    // Named so that it names no movie.
+    let download = watch_folder.path().join("Some.Other.Name");
+    std::fs::create_dir_all(&download).unwrap();
+    std::fs::write(download.join("movie.mkv"), b"film").unwrap();
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    // The row lost, its grab (for the version) left in the history.
+    let download_id: String =
+        sqlx::query_scalar("DELETE FROM tracked_downloads RETURNING download_id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let grab: i32 = sqlx::query_scalar(
+        "INSERT INTO movie_history (movie_id, event_type, quality_id, source_title, download_id,
+                                    data)
+         VALUES ($1, 'grabbed', 19, 'Possible.Heist.2021.2160p.BluRay.x265-UHD', $2,
+                 '{\"indexer\": \"Usenet films\"}')
+         RETURNING id",
+    )
+    .bind(movie_id)
+    .bind(&download_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    denkeeper_db::movies::link_history_version(&pool, grab, version)
+        .await
+        .unwrap();
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let tracked: (Option<i32>, bool, Option<String>) = sqlx::query_as(
+        "SELECT movie_id, added IS NOT NULL, indexer FROM tracked_downloads
+         WHERE download_id = $1",
+    )
+    .bind(&download_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        tracked,
+        (Some(movie_id), true, Some("Usenet films".to_owned())),
+        "the grab's movie, time and indexer"
+    );
+    assert_eq!(
+        denkeeper_db::movies::version_downloads_in_queue(&pool, version)
+            .await
+            .unwrap(),
+        1,
+        "the version's download again"
+    );
+}
+
 /// A movie PUT with `moveFiles` (D145): the path changes once `MoveMovie`
 /// has moved the folder; a second move waits for the first.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

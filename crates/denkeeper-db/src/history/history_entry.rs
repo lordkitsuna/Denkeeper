@@ -842,3 +842,29 @@ pub async fn grabbed_history(
     .fetch_all(pool)
     .await
 }
+
+/// [`grabbed_history`] of several downloads at once (a poll's items
+/// without a grab time; D181): the newest grab's rows first, a grab's
+/// episodes in release order (the order they were written in).
+pub async fn grabbed_history_of_downloads(
+    pool: &PgPool,
+    download_ids: &[String],
+) -> Result<Vec<HistoryEntry>, sqlx::Error> {
+    if download_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as!(
+        HistoryEntry,
+        r#"
+        SELECT id, series_id, episode_id, source_title,
+               history_quality_json(quality_id, revision_version, revision_real,
+                                    revision_is_repack) AS "quality!",
+               languages, date, event_type::text AS "event_type!", download_id, data
+        FROM history WHERE download_id = ANY($1) AND event_type = 'grabbed'
+        ORDER BY date DESC, id
+        "#,
+        download_ids
+    )
+    .fetch_all(pool)
+    .await
+}
