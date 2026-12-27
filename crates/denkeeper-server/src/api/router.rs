@@ -1167,6 +1167,10 @@ pub fn router(state: ApiState) -> Router {
             routing::get(history_routes::series),
         )
         .route(
+            "/api/v5/history/season",
+            routing::get(history_routes::season),
+        )
+        .route(
             "/api/v5/history/episode",
             routing::get(history_routes::episode),
         )

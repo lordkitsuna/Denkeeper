@@ -152,6 +152,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/history"),
     ("get", "/api/v5/history/since"),
     ("get", "/api/v5/history/series"),
+    ("get", "/api/v5/history/season"),
     ("get", "/api/v5/history/episode"),
     ("get", "/api/v5/queue"),
     ("delete", "/api/v5/queue/bulk"),
@@ -8032,6 +8033,104 @@ async fn history_says_whether_a_quality_is_below_the_cutoff(pool: PgPool) {
         below(&series.body),
         [("B".to_owned(), false), ("A".to_owned(), true)],
         "the series' history too"
+    );
+}
+
+/// Upstream's `GetSeasonHistory`: the series' rows of one season's
+/// episodes, newest first, by event type, with the series and episodes
+/// when asked.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn season_history_is_one_seasons_rows(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let rows = [
+        ("one-grab", 1, 1, "grabbed"),
+        ("one-failed", 1, 2, "downloadFailed"),
+        ("two", 2, 1, "grabbed"),
+        ("special", 0, 1, "grabbed"),
+    ];
+    for (title, season, number, event_type) in rows {
+        let episode = episode_id(&app, show.series, season, number).await;
+        let mut connection = pool.acquire().await.unwrap();
+        denkeeper_db::history::NewHistory {
+            series_id: show.series,
+            episode_ids: vec![i32::try_from(episode).unwrap()],
+            source_title: title.to_owned(),
+            quality: json!({"quality": {"id": 1}, "revision": {"version": 1, "real": 0}}),
+            languages: json!([]),
+            event_type,
+            download_id: None,
+            data: json!({}),
+        }
+        .insert(&mut connection)
+        .await
+        .unwrap();
+    }
+    let season = |query: String| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                "GET",
+                &format!("/api/v5/history/season?{query}"),
+                None,
+            )
+            .await
+        }
+    };
+    let titles = |body: &Value| -> Vec<String> {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["sourceTitle"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let series = show.series;
+
+    let one = season(format!("seriesId={series}&seasonNumber=1")).await;
+    assert_eq!(one.status, StatusCode::OK, "{}", one.body);
+    spec.check("get", "/api/v5/history/season", one.status, &one.body);
+    assert_eq!(
+        titles(&one.body),
+        ["one-failed", "one-grab"],
+        "newest first"
+    );
+    assert!(
+        one.body[0].get("series").is_none() && one.body[0].get("episode").is_none(),
+        "no subresources unasked: {}",
+        one.body
+    );
+
+    let grabs = season(format!(
+        "seriesId={series}&seasonNumber=1&eventType=grabbed"
+    ))
+    .await;
+    assert_eq!(titles(&grabs.body), ["one-grab"], "{}", grabs.body);
+
+    let two = season(format!(
+        "seriesId={series}&seasonNumber=2&includeSubresources=episode&includeSubresources=series"
+    ))
+    .await;
+    spec.check("get", "/api/v5/history/season", two.status, &two.body);
+    assert_eq!(titles(&two.body), ["two"], "{}", two.body);
+    assert_eq!(two.body[0]["episode"]["seasonNumber"], 2, "{}", two.body);
+    assert_eq!(two.body[0]["series"]["id"], series, "{}", two.body);
+
+    let specials = season(format!("seriesId={series}")).await;
+    assert_eq!(
+        titles(&specials.body),
+        ["special"],
+        "no seasonNumber is season 0, as upstream binds it"
+    );
+    let empty = season(format!("seriesId={series}&seasonNumber=7")).await;
+    assert_eq!(empty.status, StatusCode::OK, "{}", empty.body);
+    assert_eq!(empty.body, json!([]), "a season of no episodes");
+    let missing = season("seriesId=999&seasonNumber=1".to_owned()).await;
+    assert_eq!(
+        missing.status,
+        StatusCode::NOT_FOUND,
+        "upstream's GetSeries of a series that doesn't exist"
     );
 }
 

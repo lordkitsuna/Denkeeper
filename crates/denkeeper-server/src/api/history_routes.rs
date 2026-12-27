@@ -1,5 +1,5 @@
 //! `/api/v5/history` (upstream's `HistoryController`): paged, since a date,
-//! per series and per episode.
+//! per series, per season and per episode.
 
 use std::collections::{HashMap, HashSet};
 
@@ -204,6 +204,28 @@ pub async fn series(
     };
     let include = include(&query)?;
     let rows = history::history(&api.pool, &filter, false, i64::MAX, 0).await?;
+    Ok(Json(resources(&api, rows, include).await?))
+}
+
+/// One season's history, newest first (upstream's `GetSeasonHistory`);
+/// 404 when the series doesn't exist (upstream's `GetSeries`). Without
+/// `seasonNumber` it is season 0, as upstream binds a missing number.
+pub async fn season(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<HistoryResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let series_id = query.int("seriesId")?.unwrap_or(0);
+    let season_number = query.int("seasonNumber")?.unwrap_or(0);
+    let event_types = event_name(&query)?.into_iter().collect();
+    let include = include(&query)?;
+    if library::series_quality_profiles(&api.pool, &[series_id])
+        .await?
+        .is_empty()
+    {
+        return Err(ApiError::NotFound);
+    }
+    let rows = season_history(&api.pool, series_id, season_number, event_types).await?;
     Ok(Json(resources(&api, rows, include).await?))
 }
 
