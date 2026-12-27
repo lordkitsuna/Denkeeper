@@ -203,8 +203,14 @@ mod tests {
                 propers,
             )
         };
-        assert!(check(ProperDownloadTypes::DoNotUpgrade));
-        assert!(!check(ProperDownloadTypes::DoNotPrefer));
+        assert!(
+            check(ProperDownloadTypes::DoNotUpgrade),
+            "a proper is an upgrade even under DoNotUpgrade"
+        );
+        assert!(
+            !check(ProperDownloadTypes::DoNotPrefer),
+            "a proper is no upgrade under DoNotPrefer"
+        );
     }
 
     #[test]
@@ -226,12 +232,10 @@ mod tests {
             music_cutoff_not_met(&profile, &mixed, 0, None),
             "one file below the cutoff"
         );
-        assert!(!music_cutoff_not_met(
-            &profile,
-            &[model(Q::FLAC, 1)],
-            0,
-            None
-        ));
+        assert!(
+            !music_cutoff_not_met(&profile, &[model(Q::FLAC, 1)], 0, None),
+            "a single file at the cutoff meets it"
+        );
     }
 
     #[test]
@@ -240,18 +244,21 @@ mod tests {
         let current = [model(Q::MP3_320, 1)];
         let new = model(Q::MP3_320, 1);
         let propers = ProperDownloadTypes::PreferAndUpgrade;
-        assert!(music_is_upgradable(
-            &profile, &current, 0, &new, 10, propers
-        ));
-        assert!(!music_is_upgrade_allowed(
-            &profile, &current, 0, &new, 10, propers
-        ));
+        assert!(
+            music_is_upgradable(&profile, &current, 0, &new, 10, propers),
+            "a higher custom format score is an upgrade"
+        );
+        assert!(
+            !music_is_upgrade_allowed(&profile, &current, 0, &new, 10, propers),
+            "a score upgrade needs a profile that allows upgrades"
+        );
         assert!(
             !music_is_upgrade_allowed(&profile, &current, 0, &model(Q::MP3_320, 2), 0, propers),
             "a proper too, unlike Sonarr v5"
         );
-        assert!(music_is_upgrade_allowed(
-            &profile, &current, 0, &new, 0, propers
-        ));
+        assert!(
+            music_is_upgrade_allowed(&profile, &current, 0, &new, 0, propers),
+            "an equal release is no upgrade, so the profile allows it"
+        );
     }
 }

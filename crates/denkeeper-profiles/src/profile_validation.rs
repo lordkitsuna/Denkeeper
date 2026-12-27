@@ -270,10 +270,18 @@ mod tests {
     fn every_quality_once() {
         let mut profile = default_profile("x", Some(Quality::SDTV), &[Quality::SDTV]);
         let removed = profile.items.remove(4);
-        assert!(messages(&profile).contains(&"Must contain all qualities".to_owned()));
+        assert!(
+            messages(&profile).contains(&"Must contain all qualities".to_owned()),
+            "a profile missing a quality is refused: {:?}",
+            messages(&profile)
+        );
         profile.items.push(removed.clone());
         profile.items.push(removed);
-        assert!(messages(&profile).contains(&"Qualities can only be used once".to_owned()));
+        assert!(
+            messages(&profile).contains(&"Qualities can only be used once".to_owned()),
+            "a quality listed twice is refused: {:?}",
+            messages(&profile)
+        );
     }
 
     #[test]
@@ -297,7 +305,9 @@ mod tests {
         );
         profile.items[0].name = Some("Unknown".to_owned());
         assert!(
-            messages(&profile).contains(&"Individual qualities should not be named".to_owned())
+            messages(&profile).contains(&"Individual qualities should not be named".to_owned()),
+            "a named single quality is refused: {:?}",
+            messages(&profile)
         );
     }
 

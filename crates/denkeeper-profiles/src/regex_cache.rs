@@ -48,9 +48,15 @@ mod tests {
     fn a_pattern_is_compiled_once() {
         let first = compiled(r"\bx26[45]\b", Options::IGNORE_CASE).expect("compiles");
         let again = compiled(r"\bx26[45]\b", Options::IGNORE_CASE).expect("compiles");
-        assert!(Arc::ptr_eq(&first, &again));
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "the second lookup returns the cached regex"
+        );
         let other = compiled(r"\bx26[45]\b", Options::NONE).expect("compiles");
         assert!(!Arc::ptr_eq(&first, &other), "options are part of the key");
-        assert!(compiled("(", Options::NONE).is_err());
+        assert!(
+            compiled("(", Options::NONE).is_err(),
+            "an invalid pattern fails to compile"
+        );
     }
 }

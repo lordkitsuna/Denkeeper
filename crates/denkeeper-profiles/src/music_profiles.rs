@@ -703,7 +703,8 @@ mod tests {
         let missing: Vec<MusicProfileItem> = default.items[1..].to_vec();
         assert!(
             validate_music_profile(&missing, default.cutoff)
-                .contains(&("Items", "Must contain all qualities"))
+                .contains(&("Items", "Must contain all qualities")),
+            "a profile missing a quality is refused"
         );
     }
 
@@ -720,7 +721,10 @@ mod tests {
             .collect();
         assert_eq!(add_missing_qualities(&mut lidarrs), 1);
         assert_eq!(lidarrs, full.items, "as the defaults have it");
-        assert!(validate_music_profile(&lidarrs, full.cutoff).is_empty());
+        assert!(
+            validate_music_profile(&lidarrs, full.cutoff).is_empty(),
+            "the completed profile passes Lidarr's validators"
+        );
 
         // Unknown and WAV dropped: Unknown back first, WAV before DSD.
         let mut partial: Vec<MusicProfileItem> = full
@@ -854,11 +858,17 @@ mod tests {
         assert_eq!(allowed(&standard.release_statuses), [UNKNOWN_STATUS, 0]);
         let none = &profiles[1];
         assert_eq!(none.name, "None");
-        assert!(none.primary_album_types.iter().all(|item| !item.allowed));
+        assert!(
+            none.primary_album_types.iter().all(|item| !item.allowed),
+            "the None metadata profile allows no primary album type"
+        );
         assert_eq!(
             allowed_names(&standard.secondary_album_types, &SECONDARY_ALBUM_TYPES),
             ["Studio"]
         );
-        assert!(allowed_names(&none.release_statuses, &RELEASE_STATUSES).is_empty());
+        assert!(
+            allowed_names(&none.release_statuses, &RELEASE_STATUSES).is_empty(),
+            "the None metadata profile allows no release status"
+        );
     }
 }

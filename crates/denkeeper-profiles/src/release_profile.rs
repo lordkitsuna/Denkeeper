@@ -184,14 +184,26 @@ mod tests {
 
     #[test]
     fn terms_are_substrings_or_perl_regexes() {
-        assert!(TermMatcher::new("WEB-DL").is_match("Show.S01E01.1080p.web-dl"));
-        assert!(!TermMatcher::new("x265").is_match("Show.S01E01.x264"));
-        assert!(TermMatcher::new("/\\bHEVC\\b/i").is_match("Show.hevc.mkv"));
+        assert!(
+            TermMatcher::new("WEB-DL").is_match("Show.S01E01.1080p.web-dl"),
+            "a plain term matches as a case-insensitive substring"
+        );
+        assert!(
+            !TermMatcher::new("x265").is_match("Show.S01E01.x264"),
+            "a term absent from the title does not match"
+        );
+        assert!(
+            TermMatcher::new("/\\bHEVC\\b/i").is_match("Show.hevc.mkv"),
+            "a slashed term is a regex with its i flag"
+        );
         assert!(
             !TermMatcher::new("/\\bHEVC\\b/").is_match("Show.hevc.mkv"),
             "case kept without i"
         );
-        assert!(TermMatcher::new("/x26[45]/").is_match("Show.x265"));
+        assert!(
+            TermMatcher::new("/x26[45]/").is_match("Show.x265"),
+            "a regex term without flags matches"
+        );
         assert!(
             matches!(TermMatcher::new("/abc/q"), TermMatcher::Contains(_)),
             "unknown modifier"
@@ -226,12 +238,18 @@ mod tests {
         tagged.tags = vec![1];
         tagged.excluded_tags = vec![2];
         tagged.indexer_ids = vec![5];
-        assert!(tagged.applies(&[1], 5));
+        assert!(
+            tagged.applies(&[1], 5),
+            "a tagged series on the profile's indexer gets the profile"
+        );
         assert!(!tagged.applies(&[1, 2], 5), "excluded");
         assert!(!tagged.applies(&[3], 5), "other tags");
         assert!(!tagged.applies(&[1], 6), "other indexer");
         tagged.enabled = false;
-        assert!(!tagged.applies(&[1], 5));
+        assert!(
+            !tagged.applies(&[1], 5),
+            "a disabled profile applies to nothing"
+        );
     }
 
     #[test]
@@ -246,8 +264,17 @@ mod tests {
         assert_eq!(air_date_grace_hours(&[&free]), None);
         let mut early = profile(&[], &[]);
         early.allow_season_pack_without_all_episodes_aired = true;
-        assert!(allows_early_season_pack(&[&early]));
-        assert!(!allows_early_season_pack(&[&early, &free]));
-        assert!(!allows_early_season_pack(&[]));
+        assert!(
+            allows_early_season_pack(&[&early]),
+            "one profile allowing early packs is enough"
+        );
+        assert!(
+            !allows_early_season_pack(&[&early, &free]),
+            "a profile without the flag forbids early packs"
+        );
+        assert!(
+            !allows_early_season_pack(&[]),
+            "no profile means no early packs"
+        );
     }
 }

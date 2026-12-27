@@ -1137,7 +1137,10 @@ mod tests {
             ..FormatInput::default()
         };
         assert!(format.matches(&from(Some("NZB Geek"))), "case insensitive");
-        assert!(!format.matches(&from(Some("Other"))));
+        assert!(
+            !format.matches(&from(Some("Other"))),
+            "another indexer's release does not match"
+        );
         assert!(!format.matches(&from(None)), "unknown never matches");
         let stored_back = StoredSpecification::from(&format.specifications[0]);
         assert_eq!(stored_back.implementation, "IndexerSpecification");
@@ -1168,27 +1171,48 @@ mod tests {
         };
         let japanese: &'static [Language] = Box::leak(Box::new(japanese));
         let both: &'static [Language] = Box::leak(Box::new(both));
-        assert!(check(language(8, false), false, &with(japanese, None)));
-        assert!(!check(language(1, false), false, &with(japanese, None)));
+        assert!(
+            check(language(8, false), false, &with(japanese, None)),
+            "a Japanese release matches the Japanese condition"
+        );
+        assert!(
+            !check(language(1, false), false, &with(japanese, None)),
+            "a Japanese release does not match the English condition"
+        );
         assert!(
             check(language(1, false), true, &with(japanese, None)),
             "negated"
         );
         // Except: any other language present.
-        assert!(!check(language(8, true), false, &with(japanese, None)));
-        assert!(check(language(8, true), false, &with(both, None)));
+        assert!(
+            !check(language(8, true), false, &with(japanese, None)),
+            "except Japanese fails when Japanese is the only language"
+        );
+        assert!(
+            check(language(8, true), false, &with(both, None)),
+            "except Japanese holds when English is present too"
+        );
         // Original resolves to the series' language, only when known.
-        assert!(check(
-            language(-2, false),
-            false,
-            &with(japanese, Some(Language::JAPANESE))
-        ));
-        assert!(!check(language(-2, false), false, &with(japanese, None)));
-        assert!(!check(
-            language(-2, false),
-            false,
-            &with(japanese, Some(Language::UNKNOWN))
-        ));
+        assert!(
+            check(
+                language(-2, false),
+                false,
+                &with(japanese, Some(Language::JAPANESE))
+            ),
+            "Original matches the known original language"
+        );
+        assert!(
+            !check(language(-2, false), false, &with(japanese, None)),
+            "Original never matches when the original language is unknown"
+        );
+        assert!(
+            !check(
+                language(-2, false),
+                false,
+                &with(japanese, Some(Language::UNKNOWN))
+            ),
+            "Original never matches an original language of Unknown"
+        );
     }
 
     #[test]
@@ -1210,46 +1234,73 @@ mod tests {
         let check = |condition: Condition, input: &FormatInput<'_>| {
             spec("x", condition, false, false).is_satisfied_by(input)
         };
-        assert!(check(Condition::Edition(edition.clone()), &input));
-        assert!(!check(Condition::Edition(edition), &FormatInput::default()));
-        assert!(check(Condition::QualityModifier(5), &input));
-        assert!(check(Condition::Source(9), &input));
+        assert!(
+            check(Condition::Edition(edition.clone()), &input),
+            "the IMAX pattern matches the movie's edition"
+        );
+        assert!(
+            !check(Condition::Edition(edition), &FormatInput::default()),
+            "an edition condition fails without a movie"
+        );
+        assert!(
+            check(Condition::QualityModifier(5), &input),
+            "the movie's modifier matches"
+        );
+        assert!(
+            check(Condition::Source(9), &input),
+            "the movie's source matches"
+        );
         assert!(!check(Condition::Source(6), &input), "Radarr's numbers");
-        assert!(check(
-            Condition::Year {
-                min: 2000,
-                max: 2005
-            },
-            &input
-        ));
-        assert!(!check(
-            Condition::Year {
-                min: 2000,
-                max: 2005
-            },
-            &movie(9, 5, None)
-        ));
-        assert!(check(
-            Condition::Language {
-                value: -2,
-                except: false
-            },
-            &input
-        ));
-        assert!(check(
-            Condition::Language {
-                value: 8,
-                except: true
-            },
-            &input
-        ));
-        assert!(!check(
-            Condition::Language {
-                value: 3,
-                except: false
-            },
-            &input
-        ));
+        assert!(
+            check(
+                Condition::Year {
+                    min: 2000,
+                    max: 2005
+                },
+                &input
+            ),
+            "2005 falls inside the year range"
+        );
+        assert!(
+            !check(
+                Condition::Year {
+                    min: 2000,
+                    max: 2005
+                },
+                &movie(9, 5, None)
+            ),
+            "a movie without a year fails a year range"
+        );
+        assert!(
+            check(
+                Condition::Language {
+                    value: -2,
+                    except: false
+                },
+                &input
+            ),
+            "Original matches the movie's original language"
+        );
+        assert!(
+            check(
+                Condition::Language {
+                    value: 8,
+                    except: true
+                },
+                &input
+            ),
+            "except Japanese holds with English present"
+        );
+        assert!(
+            !check(
+                Condition::Language {
+                    value: 3,
+                    except: false
+                },
+                &input
+            ),
+            "a language the movie lacks does not match"
+        );
     }
 
     #[test]
@@ -1343,7 +1394,7 @@ mod tests {
             .to_specification_in(Library::Music)
             .map(|_| ())
         };
-        assert!(flag(64).is_ok());
+        assert!(flag(64).is_ok(), "64 is a valid Lidarr indexer flag");
         assert_eq!(
             flag(128),
             Err("Invalid indexer flag condition value: 128".to_owned()),
@@ -1361,9 +1412,18 @@ mod tests {
             indexer_flags: 1 | 8,
             ..FormatInput::default()
         };
-        assert!(spec("FL", Condition::IndexerFlag(1), false, false).is_satisfied_by(&input));
-        assert!(spec("Int", Condition::IndexerFlag(8), false, false).is_satisfied_by(&input));
-        assert!(!spec("Scene", Condition::IndexerFlag(16), false, false).is_satisfied_by(&input));
+        assert!(
+            spec("FL", Condition::IndexerFlag(1), false, false).is_satisfied_by(&input),
+            "the freeleech bit is set"
+        );
+        assert!(
+            spec("Int", Condition::IndexerFlag(8), false, false).is_satisfied_by(&input),
+            "the internal bit is set"
+        );
+        assert!(
+            !spec("Scene", Condition::IndexerFlag(16), false, false).is_satisfied_by(&input),
+            "the scene bit is not set"
+        );
     }
 
     #[test]
@@ -1403,14 +1463,23 @@ mod tests {
     #[test]
     fn group_patterns_are_case_insensitive_dotnet_regexes() {
         let preferred = format(vec![spec("Groups", group(r"^(NTb|FLUX)$"), false, false)]);
-        assert!(preferred.matches(&input("Show.S01E01.1080p.WEB-DL-ntb", Some("ntb"))));
-        assert!(!preferred.matches(&input("Show.S01E01.1080p.WEB-DL-NTbX", Some("NTbX"))));
+        assert!(
+            preferred.matches(&input("Show.S01E01.1080p.WEB-DL-ntb", Some("ntb"))),
+            "the group pattern ignores case"
+        );
+        assert!(
+            !preferred.matches(&input("Show.S01E01.1080p.WEB-DL-NTbX", Some("NTbX"))),
+            "an anchored pattern rejects a longer group"
+        );
         assert!(
             !preferred.matches(&input("Show.S01E01.1080p.WEB-DL", None)),
             "no group"
         );
         let lookahead = format(vec![spec("x", title(r"DTS.?X(?!\D)"), false, false)]);
-        assert!(lookahead.matches(&input("Show.DTS-X7.1", None)));
+        assert!(
+            lookahead.matches(&input("Show.DTS-X7.1", None)),
+            "a .NET negative lookahead compiles and matches"
+        );
     }
 
     #[test]
@@ -1427,7 +1496,10 @@ mod tests {
             spec("a", group("^A$"), false, false),
             spec("web", Condition::Source(3), false, false),
         ]);
-        assert!(both_kinds.matches(&input("t", Some("A"))));
+        assert!(
+            both_kinds.matches(&input("t", Some("A"))),
+            "a release from group A on the web satisfies both kinds"
+        );
         assert!(
             !both_kinds.matches(&input("t", Some("C"))),
             "every kind must match"
@@ -1457,9 +1529,15 @@ mod tests {
         )]);
         assert!(small.matches(&input("t", None)), "2 GB is at most 2 GB");
         let pack = format(vec![spec("p", Condition::ReleaseType(3), false, false)]);
-        assert!(!pack.matches(&input("t", None)));
+        assert!(
+            !pack.matches(&input("t", None)),
+            "a single episode is not a season pack"
+        );
         let resolution = format(vec![spec("r", Condition::Resolution(1080), false, false)]);
-        assert!(resolution.matches(&input("t", None)));
+        assert!(
+            resolution.matches(&input("t", None)),
+            "a 1080p release matches the 1080p condition"
+        );
     }
 
     #[test]
@@ -1487,7 +1565,10 @@ mod tests {
                 .unwrap_or_default(),
             ..empty.clone()
         };
-        assert!(broken.to_specification().is_err());
+        assert!(
+            broken.to_specification().is_err(),
+            "an invalid regex is refused when stored"
+        );
         let unknown = StoredSpecification {
             implementation: "MediaInfoSpecification".to_owned(),
             ..empty

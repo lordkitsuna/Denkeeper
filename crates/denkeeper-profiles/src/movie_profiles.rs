@@ -580,8 +580,14 @@ mod tests {
             ),
             Err(UpgradeRejection::BetterQuality)
         );
-        assert!(profile.quality_cutoff_not_met(&bluray, Some(&proper)));
-        assert!(!profile.quality_cutoff_not_met(&bluray, None));
+        assert!(
+            profile.quality_cutoff_not_met(&bluray, Some(&proper)),
+            "a proper of the cutoff quality leaves the cutoff unmet"
+        );
+        assert!(
+            !profile.quality_cutoff_not_met(&bluray, None),
+            "the cutoff quality meets the cutoff"
+        );
         assert_eq!(profile.effective_cutoff_label(), "Bluray-720p");
         assert_eq!(
             profile.sizes_for(as_quality(Q::WEBDL_720P)).min_size,
@@ -593,7 +599,10 @@ mod tests {
     #[test]
     fn profiles_are_checked_as_upstream() {
         let default = movie_default_profile("x", Q::BLURAY_1080P, &[Q::BLURAY_1080P]);
-        assert!(validate_movie_profile(&default.items, default.cutoff).is_empty());
+        assert!(
+            validate_movie_profile(&default.items, default.cutoff).is_empty(),
+            "the default profile passes Radarr's validators"
+        );
         assert_eq!(
             validate_movie_profile(&default.items, Q::BLURAY_720P.id),
             [("Cutoff", "Cutoff must be an allowed quality or group")]
@@ -659,7 +668,10 @@ mod tests {
             .find(|item| item.name.as_deref() == Some("WEB 1080p"))
             .unwrap();
         assert_eq!(web.id, 1002);
-        assert!(web.allowed && web.items.iter().all(|item| item.allowed));
+        assert!(
+            web.allowed && web.items.iter().all(|item| item.allowed),
+            "the WEB 1080p group and all its members are allowed"
+        );
         assert_eq!(
             web.items
                 .iter()

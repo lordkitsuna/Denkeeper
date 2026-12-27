@@ -249,7 +249,10 @@ mod tests {
             "a lower revision of the same quality"
         );
         assert!(!profile.quality_cutoff_not_met(&bluray, None), "cutoff met");
-        assert!(profile.quality_cutoff_not_met(&model(Quality::HDTV_720P, 1), None));
+        assert!(
+            profile.quality_cutoff_not_met(&model(Quality::HDTV_720P, 1), None),
+            "HDTV-720p is below the cutoff"
+        );
     }
 
     /// Sonarr's `UpgradeSpecificationFixture`: under "do not prefer" a
