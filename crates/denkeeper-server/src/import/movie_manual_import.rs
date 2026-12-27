@@ -1024,7 +1024,7 @@ async fn record_in_place(
     if let Some(old) = &old
         && movies::delete_movie_files(&mut *transaction, &[old.id]).await? > 0
     {
-        crate::api::movie_file_routes::deleted_history(
+        crate::import::movie_file_deletion::deleted_history(
             &mut transaction,
             &movie.path,
             old,

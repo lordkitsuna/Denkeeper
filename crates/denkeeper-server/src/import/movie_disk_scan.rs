@@ -162,7 +162,7 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
                 let mut transaction = connection.begin().await?;
                 let deleted = movies::delete_movie_files(&mut *transaction, &[file.id]).await? > 0;
                 if deleted {
-                    crate::api::movie_file_routes::deleted_history(
+                    crate::import::movie_file_deletion::deleted_history(
                         &mut transaction,
                         &loaded.row.path,
                         file,
@@ -203,7 +203,7 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
                 if movies::delete_movie_version_files(&mut *transaction, &[known.file.id]).await?
                     > 0
                 {
-                    crate::api::movie_file_routes::deleted_history_of(
+                    crate::import::movie_file_deletion::deleted_history_of(
                         &mut transaction,
                         &loaded.row.path,
                         &known.file,
@@ -538,7 +538,7 @@ async fn record_found(
             Some(_) => movies::delete_movie_version_files(&mut *transaction, &[old.id]).await?,
         };
         if gone > 0 {
-            crate::api::movie_file_routes::deleted_history_of(
+            crate::import::movie_file_deletion::deleted_history_of(
                 &mut transaction,
                 movie_path,
                 old,

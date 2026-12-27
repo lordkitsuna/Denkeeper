@@ -12,6 +12,7 @@ pub mod manual_import;
 pub mod media_files;
 pub mod movie_disk_scan;
 pub mod movie_extras;
+pub mod movie_file_deletion;
 pub mod movie_import_decision;
 pub mod movie_import_download;
 pub mod movie_manual_import;

@@ -13,8 +13,8 @@ use denkeeper_db::movies::{
     self, MovieVersionDeletion, MovieVersionFile, MovieVersionRow, SaveMovieVersionError,
 };
 
-use crate::api::api_error::ApiError;
 use crate::client_info::ClientInfo;
+use crate::import::movie_file_deletion::{self, DeleteMovieFileError};
 use crate::import::movie_rename::rename_version_file;
 use crate::ui::form::{field, posted};
 use crate::ui::format::format_bytes;
@@ -221,7 +221,7 @@ pub async fn delete(
     // bin once the version is gone (left behind, a file named for a
     // version that's gone could be taken as the main one), never before,
     // which would leave a version kept for its download without its file.
-    let deleted = crate::api::movie_file_routes::delete_version_with_file(&ui.pool, id, version);
+    let deleted = movie_file_deletion::delete_version_with_file(&ui.pool, id, version);
     match deleted.await {
         Ok(MovieVersionDeletion::Deleted) => back(&ui, &slug, "versionDeleted"),
         Ok(MovieVersionDeletion::NotFound) => StatusCode::NOT_FOUND.into_response(),
@@ -230,7 +230,9 @@ pub async fn delete(
             "The version has downloads in the queue; remove them first.",
         )
             .into_response(),
-        Err(ApiError::Conflict(message)) => (StatusCode::BAD_REQUEST, message).into_response(),
+        Err(DeleteMovieFileError::RootFolder(message)) => {
+            (StatusCode::BAD_REQUEST, message).into_response()
+        }
         Err(error) => page_frame::server_error(&format!("{error:?}")),
     }
 }
@@ -244,11 +246,11 @@ async fn delete_version_file(ui: &UiState, movie_id: i32, version: i32) -> Resul
     let Some(found) = files.into_iter().find(|found| found.version_id == version) else {
         return Ok(false);
     };
-    match crate::api::movie_file_routes::delete_files_of(&ui.pool, &[found.file], Some(version))
-        .await
-    {
+    match movie_file_deletion::delete_files_of(&ui.pool, &[found.file], Some(version)).await {
         Ok(()) => Ok(true),
-        Err(ApiError::Conflict(message)) => Err((StatusCode::BAD_REQUEST, message).into_response()),
+        Err(DeleteMovieFileError::RootFolder(message)) => {
+            Err((StatusCode::BAD_REQUEST, message).into_response())
+        }
         Err(error) => Err(page_frame::server_error(&format!("{error:?}"))),
     }
 }

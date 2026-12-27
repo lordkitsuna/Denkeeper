@@ -1022,7 +1022,7 @@ impl Placement<'_> {
                 Some(_) => movies::delete_movie_version_files(&mut *transaction, &[old.id]).await?,
             };
             if gone > 0 {
-                crate::api::movie_file_routes::deleted_history_of(
+                crate::import::movie_file_deletion::deleted_history_of(
                     &mut transaction,
                     &movie.path,
                     old,

@@ -263,7 +263,9 @@ file updates its line here. Decision numbers (`D186`) point into
     (listing, reprocessing, `ManualImport` for movies and
     `DownloadedMoviesScan`; D151), `movie_rename.rs`
     (renaming movie files; D143), `movie_disk_scan.rs` (`RescanMovie`;
-    D144), `movie_extras.rs` (a movie file's subtitles and other
+    D144), `movie_file_deletion.rs` (deleting movie files and an extra
+    version with its file, and a deleted file's history; D141, D186),
+    `movie_extras.rs` (a movie file's subtitles and other
     extras, and the consumers' files found by a scan; D146, D150), `source_folder.rs` (deleting a
     download folder once only samples are left, D89; a music one once no
     audio is, D177), `disk_scan.rs`
