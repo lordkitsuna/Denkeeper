@@ -148,8 +148,9 @@ SQLX_OFFLINE=true cargo test --workspace --locked
 Run the database suites as well when your change touches the database,
 imports, the API or the UI (`docs/dev-environment.md`). After adding a
 migration, touch `crates/denkeeper-db/src/database.rs` (G5). After
-changing a query or a migration, regenerate and commit `.sqlx/`. Never
-hand-edit `.sqlx/`.
+changing a query or a migration, regenerate and commit `.sqlx/`. After
+changing a migration, also refresh `crates/denkeeper-db/schema.sql`
+(`docs/dev-environment.md`). Never hand-edit `.sqlx/` or `schema.sql`.
 
 The pull request says what changed and why, and how it was tested: which
 checks ran, and whether the database suites ran. It also says how AI was

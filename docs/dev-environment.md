@@ -90,6 +90,29 @@ sqlx database create && sqlx migrate run --source crates/denkeeper-db/migrations
 cargo sqlx prepare --workspace -- --all-targets --all-features
 ```
 
+## The schema snapshot
+
+`crates/denkeeper-db/schema.sql` is the schema the migrations build, as
+`pg_dump` prints it: each table, function and trigger once, as the latest
+migration left it. Read it instead of searching the migrations for the
+highest `CREATE OR REPLACE`. It's generated; never edit it by hand.
+
+After adding or changing a migration, refresh it with `.sqlx/`, against
+the same migrated database, and commit it:
+
+```sh
+PG_BIN=/usr/lib/postgresql/19/bin crates/denkeeper-db/tools/schema-snapshot.sh "$DATABASE_URL"
+```
+
+The database must hold the migrations and nothing else, and its URL must
+use libpq's spelling (`sslmode`, not sqlx's `ssl-mode`). The script
+drops what changes from one dump to the next (the version lines,
+the session settings, the `\restrict` keys) and leaves out sqlx's
+`_sqlx_migrations` table. `denkeeper-db`'s `schema_snapshot` test runs
+the same script against its own freshly migrated database and fails when
+the file differs; like the backup restore test, it's skipped without
+`pg_dump` in `PG_BIN`.
+
 ## Performance checks
 
 `tools/db-perf/` seeds a synthetic library and runs query budgets
