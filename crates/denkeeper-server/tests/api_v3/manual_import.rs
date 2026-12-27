@@ -430,3 +430,73 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
         .await;
     assert!(doubled.is_err(), "{doubled:?}");
 }
+
+/// `DownloadedMoviesScan` of a folder many releases share moves the
+/// movie's file out of its release's folder but leaves the shared folder
+/// and what else is in it: only a folder whose own name gives the movie,
+/// or the named download's output folder, goes (Radarr's
+/// `ProcessFolder` imports nothing from a folder whose name gives none).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_shared_downloads_folder_stays_after_a_movie_scan(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let client = tmdb_client(&tmdb);
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
+    let downloads = tempfile::tempdir().unwrap();
+    let release = "Possible.Heist.2021.1080p.BluRay.x264-GRP";
+    let folder = downloads.path().join(release);
+    std::fs::create_dir_all(&folder).unwrap();
+    let video = folder.join(format!("{release}.mkv"));
+    std::fs::write(&video, vec![1_u8; 4096]).unwrap();
+    let notes = downloads.path().join("notes.txt");
+    std::fs::write(&notes, b"mine").unwrap();
+
+    let message = registry
+        .get("DownloadedMoviesScan")
+        .unwrap()
+        .start(command(
+            "DownloadedMoviesScan",
+            json!({"path": downloads.path().display().to_string(), "importMode": "move"}),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|message| message.starts_with("Manually imported 1 files")),
+        "{message:?}"
+    );
+    assert!(!video.exists(), "the movie's file is moved");
+    assert!(
+        notes.is_file(),
+        "the shared folder stays with what else is in it"
+    );
+}

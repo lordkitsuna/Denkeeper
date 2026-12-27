@@ -34,7 +34,7 @@ use crate::import::import_download::{
     Placement, download_mode, import_complete_notice, stored_files,
 };
 use crate::import::manual_command::{
-    DownloadedScan, database_error, import_mode, import_summary, scan_summary,
+    DownloadedScan, ScannedFolder, database_error, import_mode, import_summary, scan_summary,
 };
 use crate::import::media_files::{FoundFile, list_video_files};
 use crate::import::source_folder;
@@ -1178,8 +1178,17 @@ pub async fn run_downloaded_episodes_scan(
     if files.is_empty() {
         return Err(scan.nothing_to_import(&rejected));
     }
+    // Upstream's `ProcessFolder` imports from a folder only for the
+    // series its name gives; a folder whose files were matched one by
+    // one is left, with whatever else is in it.
+    let scanned = match manual.series_by_name(&folder_name(Path::new(&scan.path))) {
+        NameMatch::Found(series_id) if files.iter().all(|file| file.series_id == series_id) => {
+            ScannedFolder::Named
+        }
+        _ => ScannedFolder::Unnamed,
+    };
     let message = import_files(pool, folders, &files, scan.mode).await?;
-    scan.remove_folder_if_moved(pool).await?;
+    scan.remove_folder_if_moved(pool, scanned).await?;
     Ok(Some(scan_summary(message, &rejected)))
 }
 

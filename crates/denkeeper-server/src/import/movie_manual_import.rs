@@ -30,7 +30,7 @@ use crate::folders::Folders;
 use crate::import::import_decision::Outcome;
 use crate::import::import_download::{cleaned_folder_name, download_mode};
 use crate::import::manual_command::{
-    DownloadedScan, database_error, import_mode, import_summary, scan_summary,
+    DownloadedScan, ScannedFolder, database_error, import_mode, import_summary, scan_summary,
 };
 use crate::import::media_files::{FoundFile, list_video_files};
 use crate::import::movie_disk_scan::belongs_to_version;
@@ -1248,9 +1248,16 @@ pub async fn run_downloaded_movies_scan(
     if files.is_empty() {
         return Err(scan.nothing_to_import(&rejected));
     }
+    // Radarr's `ProcessFolder`, as Sonarr's: only a folder whose name
+    // gives the movie goes.
+    let scanned = match manual.movie_by_name(&folder_name(Path::new(&scan.path))) {
+        Some(movie_id) if files.iter().all(|file| file.movie_id == movie_id) => {
+            ScannedFolder::Named
+        }
+        _ => ScannedFolder::Unnamed,
+    };
     let message = import_files(pool, folders, &files, scan.mode).await?;
-    // Radarr's `ProcessFolder`, as Sonarr's.
-    scan.remove_folder_if_moved(pool).await?;
+    scan.remove_folder_if_moved(pool, scanned).await?;
     Ok(Some(scan_summary(message, &rejected)))
 }
 

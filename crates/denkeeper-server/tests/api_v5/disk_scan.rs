@@ -646,3 +646,177 @@ async fn a_scanned_folder_goes_once_only_samples_are_left(pool: PgPool) {
         "the downloads root itself stays"
     );
 }
+
+/// A folder many releases share stays after a scan that moved files out
+/// of it: only a release's own folder goes, one whose name gives the
+/// series or the output folder of the download the scan names (upstream's
+/// `ProcessFolder` imports nothing from a folder whose name gives no
+/// series); never a download client's own folder.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_shared_downloads_folder_stays_after_a_scan(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    use denkeeper_server::import::manual_import::run_downloaded_episodes_scan;
+    let show = library_with_show(&pool).await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(&library_folder).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let scan = |body: Value| {
+        let pool = pool.clone();
+        let server_folders = server_folders.cloned();
+        async move {
+            run_downloaded_episodes_scan(
+                &pool,
+                &server_folders,
+                &command("DownloadedEpisodesScan", body),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        }
+    };
+    let is_file = |path: String| std::path::Path::new(&path).is_file();
+
+    // No download named: each release's files are matched alone.
+    let downloads = format!("{root}/downloads");
+    let release = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    std::fs::create_dir_all(format!("{downloads}/{release}")).unwrap();
+    std::fs::write(format!("{downloads}/{release}/{release}.mkv"), b"video").unwrap();
+    std::fs::write(format!("{downloads}/notes.txt"), b"mine").unwrap();
+    std::fs::create_dir_all(format!("{downloads}/Some.Other.Release")).unwrap();
+    std::fs::write(
+        format!("{downloads}/Some.Other.Release/readme.txt"),
+        b"theirs",
+    )
+    .unwrap();
+    let message = scan(json!({"path": downloads, "importMode": "move"})).await;
+    assert!(
+        message.starts_with("Manually imported 1 files"),
+        "{message}"
+    );
+    assert!(
+        !is_file(format!("{downloads}/{release}/{release}.mkv")),
+        "the release's file is moved"
+    );
+    for kept in ["notes.txt", "Some.Other.Release/readme.txt"] {
+        assert!(
+            is_file(format!("{downloads}/{kept}")),
+            "{kept} stays: the folder isn't the release's"
+        );
+    }
+
+    // A known download: its output folder goes, whatever it is called;
+    // the folder holding it, scanned for it, doesn't.
+    let blackhole = json!({"nzbFolder": format!("{root}/nzb"), "watchFolder": downloads});
+    let client_id = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Show drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: false,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let series_id = show.series;
+    let job = |id: &'static str, title: &'static str| {
+        let pool = pool.clone();
+        let output = format!("{downloads}/{id}");
+        async move {
+            std::fs::create_dir_all(&output).unwrap();
+            std::fs::write(format!("{output}/{title}.mkv"), b"video").unwrap();
+            std::fs::write(format!("{output}/{title}.nfo"), b"info").unwrap();
+            sqlx::query(
+                "INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title,
+                     output_path, total_size, remaining_size, client_status, state, series_id,
+                     can_move_files)
+                 VALUES ($1, $2, 'usenet', $3, $4, 5, 0, 'completed', 'importPending', $5, true)",
+            )
+            .bind(client_id)
+            .bind(id)
+            .bind(title)
+            .bind(&output)
+            .bind(series_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            output
+        }
+    };
+    let own = job("job-2", "Possible.Agents.S02E02.720p.HDTV.x264-GRP").await;
+    let message = scan(json!({"path": own, "downloadClientId": "job-2"})).await;
+    assert!(
+        message.starts_with("Manually imported 1 files"),
+        "{message}"
+    );
+    assert!(
+        !std::path::Path::new(&own).exists(),
+        "the download's output folder goes, with only an nfo left"
+    );
+    let other = job("job-1", "Possible.Agents.S02E01.720p.HDTV.x264-GRP").await;
+    let message = scan(json!({"path": downloads, "downloadClientId": "job-1"})).await;
+    assert!(
+        message.starts_with("Manually imported 1 files"),
+        "{message}"
+    );
+    assert!(
+        !is_file(format!(
+            "{other}/Possible.Agents.S02E01.720p.HDTV.x264-GRP.mkv"
+        )),
+        "the download's file is moved"
+    );
+    for kept in ["notes.txt", "Some.Other.Release/readme.txt"] {
+        assert!(
+            is_file(format!("{downloads}/{kept}")),
+            "{kept} stays: the folder scanned isn't the download's"
+        );
+    }
+    // The download's own output folder goes, as after any import of it.
+    assert!(
+        !std::path::Path::new(&other).exists(),
+        "the named download's own output folder goes"
+    );
+
+    // A client's category folder named after the series is the client's,
+    // not a release's: it stays.
+    let category = format!("{root}/categories/Possible Agents");
+    // S01E03 again, better: the clean numbering the earlier parts left.
+    let in_category = "Possible.Agents.S01E03.1080p.WEB-DL.x264-GRP";
+    std::fs::create_dir_all(format!("{category}/{in_category}")).unwrap();
+    std::fs::write(
+        format!("{category}/{in_category}/{in_category}.mkv"),
+        b"video",
+    )
+    .unwrap();
+    std::fs::write(format!("{category}/other-app.txt"), b"theirs").unwrap();
+    denkeeper_db::downloads::record_folders(
+        &pool,
+        client_id,
+        &json!({"completed": category, "incomplete": null, "foreign": []}),
+    )
+    .await
+    .unwrap();
+    let message = scan(json!({"path": category, "importMode": "move"})).await;
+    assert!(
+        message.starts_with("Manually imported 1 files"),
+        "{message}"
+    );
+    assert!(
+        is_file(format!("{category}/other-app.txt")),
+        "the client's own folder stays, with what else is in it"
+    );
+}

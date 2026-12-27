@@ -369,7 +369,13 @@ async fn process_folder(
         .iter()
         .any(|result| result.result_type() == MusicImportResultType::Imported);
     if moving && imported {
-        crate::import::source_folder::delete_music_folder_if_done(pool, folder).await?;
+        // Lidarr deletes the folder it was given; here only the release's
+        // own goes (D89), as for the shows and movies.
+        if is_release_folder(pool, folder, name, artist_id, tracked).await? {
+            crate::import::source_folder::delete_music_folder_if_done(pool, folder).await?;
+        } else {
+            tracing::info!(folder = %folder.display(), "scanned folder kept: its name names another artist or none, and it isn't the download's folder");
+        }
     } else if results.is_empty() {
         let issue = {
             let folder = folder.to_path_buf();
@@ -386,6 +392,26 @@ async fn process_folder(
         results,
         rejections: Vec::new(),
     })
+}
+
+/// Whether `folder` (named `name`) is the release's own, so it may go
+/// after a move: the output folder of the download `tracked`, or a folder
+/// whose name gives `artist_id`, the artist its files were imported for.
+/// A known download's artist is taken whatever the folder is called, so
+/// a scan of a folder many releases share (`/downloads`) naming one
+/// download leaves it.
+async fn is_release_folder(
+    pool: &PgPool,
+    folder: &Path,
+    name: &str,
+    artist_id: i32,
+    tracked: Option<&TrackedDownload>,
+) -> Result<bool, sqlx::Error> {
+    let output = tracked.map(|tracked| tracked.view.output_path.as_str());
+    if output.is_some_and(|output| !output.trim().is_empty() && Path::new(output) == folder) {
+        return Ok(true);
+    }
+    Ok(artist_of(pool, &cleaned_folder_name(name)).await? == Some(artist_id))
 }
 
 /// The files of one path to decide: the folder's parsed album, if any,

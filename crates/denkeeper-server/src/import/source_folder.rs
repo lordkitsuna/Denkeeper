@@ -92,6 +92,46 @@ async fn library_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     Ok(folders)
 }
 
+/// The download clients' own folders, as their polls last stored them
+/// (D15): each client's completed folder (its category's, label's or
+/// directory's, or a blackhole's watch folder) and its incomplete one,
+/// local paths. A client with no category, label or directory set has no
+/// completed folder.
+async fn client_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    let mut folders = Vec::new();
+    for (_, stored) in denkeeper_db::downloads::client_folders(pool).await? {
+        let Some(stored) = stored else {
+            continue;
+        };
+        for key in ["completed", "incomplete"] {
+            if let Some(path) = stored[key].as_str().filter(|path| !path.trim().is_empty()) {
+                folders.push(path.to_owned());
+            }
+        }
+    }
+    Ok(folders)
+}
+
+/// The folders a delete keeps clear of: every library's
+/// ([`library_folders`]) and the download clients' ([`client_folders`]).
+struct KeptFolders {
+    library: Vec<String>,
+    clients: Vec<String>,
+}
+
+impl KeptFolders {
+    async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            library: library_folders(pool).await?,
+            clients: client_folders(pool).await?,
+        })
+    }
+
+    fn keep(&self, folder: &Path) -> bool {
+        guarded(folder, &self.library) || holds_client_folder(folder, &self.clients)
+    }
+}
+
 /// A folder that is, holds or sits inside a root or series folder is never
 /// deleted, whatever the download says (a guard upstream gets from
 /// refusing to import from series folders).
@@ -102,8 +142,19 @@ fn guarded(folder: &Path, library_folders: &[String]) -> bool {
     })
 }
 
+/// A folder that is or holds a download client's own folder is shared by
+/// all its downloads, Denkeeper's or not, so it is never deleted; a
+/// download's folder inside one may be (a guard of our own: upstream
+/// trusts the scanned path).
+fn holds_client_folder(folder: &Path, client_folders: &[String]) -> bool {
+    client_folders
+        .iter()
+        .any(|client| Path::new(client).starts_with(folder))
+}
+
 /// Deletes `folder` and everything in it when [`should_delete_folder`]
-/// allows and it isn't a library folder. Whether it was deleted.
+/// allows and it is neither a library folder nor a download client's
+/// own. Whether it was deleted.
 ///
 /// # Errors
 /// The database's.
@@ -112,7 +163,7 @@ pub async fn delete_if_done(pool: &PgPool, folder: &Path) -> Result<bool, sqlx::
     if crate::dry_run::active() {
         return Ok(false);
     }
-    Ok(delete_folder(folder, library_folders(pool).await?, should_delete_folder).await)
+    Ok(delete_folder(folder, KeptFolders::load(pool).await?, should_delete_folder).await)
 }
 
 /// Lidarr's `ShouldDeleteFolder`: no audio file is left and no `.rar`
@@ -134,7 +185,8 @@ pub fn should_delete_music_folder(folder: &Path) -> bool {
 }
 
 /// [`delete_if_done`] after a music import: by
-/// [`should_delete_music_folder`], never a music root or artist folder.
+/// [`should_delete_music_folder`], never a library folder or a download
+/// client's own.
 ///
 /// # Errors
 /// The database's.
@@ -148,22 +200,25 @@ pub async fn delete_music_folder_if_done(
     }
     Ok(delete_folder(
         folder,
-        library_folders(pool).await?,
+        KeptFolders::load(pool).await?,
         should_delete_music_folder,
     )
     .await)
 }
 
-/// Deletes `folder` and everything in it when `should` allows and it
-/// isn't one of `library_folders`. Whether it was deleted.
-async fn delete_folder(
-    folder: &Path,
-    library_folders: Vec<String>,
-    should: fn(&Path) -> bool,
-) -> bool {
+/// Deletes `folder` and everything in it when `should` allows and `kept`
+/// doesn't keep it. Whether it was deleted.
+async fn delete_folder(folder: &Path, kept: KeptFolders, should: fn(&Path) -> bool) -> bool {
     let folder = folder.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        if !folder.is_dir() || guarded(&folder, &library_folders) || !should(&folder) {
+        if !folder.is_dir() {
+            return false;
+        }
+        if kept.keep(&folder) {
+            tracing::info!(folder = %folder.display(), "folder not deleted after importing: a library folder or a download client's own");
+            return false;
+        }
+        if !should(&folder) {
             return false;
         }
         match fs::remove_dir_all(&folder) {
@@ -239,6 +294,31 @@ mod tests {
         assert!(
             !guarded(Path::new("/downloads/Show.S01E01"), &library),
             "a download folder outside the library is not guarded"
+        );
+    }
+
+    #[test]
+    fn a_download_clients_own_folders_are_never_deleted() {
+        let clients = ["/downloads/tv".to_owned(), "/incomplete/".to_owned()];
+        assert!(
+            holds_client_folder(Path::new("/downloads/tv"), &clients),
+            "the client's category folder itself"
+        );
+        assert!(
+            holds_client_folder(Path::new("/downloads"), &clients),
+            "a folder holding the category folder"
+        );
+        assert!(
+            holds_client_folder(Path::new("/incomplete"), &clients),
+            "the incomplete folder, written with a trailing separator"
+        );
+        assert!(
+            !holds_client_folder(Path::new("/downloads/tv/Show.S01E01"), &clients),
+            "a download's folder inside the category folder may go"
+        );
+        assert!(
+            !holds_client_folder(Path::new("/downloads/movies"), &clients),
+            "a sibling of the category folder isn't the client's"
         );
     }
 }

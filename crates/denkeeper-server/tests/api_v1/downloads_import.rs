@@ -2197,6 +2197,75 @@ async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
     assert!(downloaded.join("Second.wav").is_file(), "the image is left");
 }
 
+/// A scan naming a known download imports for the download's artist
+/// whatever the folder is called, so a folder that is neither the
+/// download's output folder nor named after the artist (one many
+/// releases share) stays after the move, with what else is in it.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_scan_for_a_download_leaves_a_folder_that_isnt_its_own(pool: PgPool) {
+    use denkeeper_server::music_import::downloaded_albums_scan::run_downloaded_albums_scan;
+    let Imported {
+        server_folders,
+        app: _app,
+        hook: _hook,
+        _musicbrainz,
+        _music,
+        artist: _,
+        artist_path,
+        _nzb_folder,
+        _watch_folder,
+        client_id: _,
+        downloads,
+    } = imported_artist(pool.clone()).await;
+    let (tracked_id, _) = downloads
+        .finish("Made Up Band - First (2001) [FLAC]", &[])
+        .await;
+    let download_id: String =
+        sqlx::query_scalar("SELECT download_id FROM tracked_downloads WHERE id = $1")
+            .bind(tracked_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let shared = outside.path().join("incoming");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("notes.txt"), b"mine").unwrap();
+    for (title, number) in [("One", 1), ("Two", 2)] {
+        tagged_flac(
+            &shared.join(format!("0{number} {title}.flac")),
+            "Made Up Band",
+            "First",
+            title,
+            number,
+        );
+    }
+    let done = run_downloaded_albums_scan(
+        &pool,
+        &server_folders,
+        &command(
+            "DownloadedAlbumsScan",
+            json!({"path": shared.display().to_string(), "downloadClientId": download_id,
+                   "importMode": "move"}),
+        ),
+    )
+    .await;
+    assert_eq!(done.unwrap().as_deref(), Some("Imported 2 track file(s)"));
+    assert!(
+        artist_path
+            .join("First (2001)/Made Up Band - First - 01 - One.flac")
+            .is_file(),
+        "the download's artist takes the tracks"
+    );
+    assert!(
+        !shared.join("01 One.flac").exists(),
+        "the track is moved out of the folder"
+    );
+    assert!(
+        shared.join("notes.txt").is_file(),
+        "the folder isn't the download's: it stays with what else is in it"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_music_import_never_deletes_another_librarys_folder(pool: PgPool) {
     use denkeeper_server::import::source_folder::{delete_if_done, delete_music_folder_if_done};
