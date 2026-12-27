@@ -6,11 +6,23 @@ use std::path::Path;
 
 use denkeeper_db::history::{HistoryEventType, NewHistory};
 use denkeeper_db::library::{self, EpisodeVersionFile, SeriesVersionDeletion, SeriesVersionRow};
-use denkeeper_db::sqlx::{Connection, PgPool};
+use denkeeper_db::sqlx::{self, Connection, PgPool};
 use serde_json::{Map, Value, json};
 
-use crate::api::api_error::ApiError;
-use crate::api::episode_file_routes::root_folder_problem;
+/// Why a version's files weren't deleted.
+#[derive(Debug, thiserror::Error)]
+pub enum DeleteVersionFileError {
+    /// The series' root folder is missing or empty (upstream's 409).
+    #[error("{0}")]
+    RootFolder(String),
+    /// A file couldn't be removed from disk.
+    #[error("Unable to delete episode file: {0}")]
+    Disk(std::io::Error),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error("a blocking task failed: {0}")]
+    Task(#[from] tokio::task::JoinError),
+}
 
 /// Deletes `files` of a version of `series_id`: each from disk when it
 /// is there (to the recycle bin when the settings name one), then its
@@ -19,14 +31,15 @@ use crate::api::episode_file_routes::root_folder_problem;
 /// no connection hears of it: the main file is what they track.
 ///
 /// # Errors
-/// `Conflict` when the root folder is missing or empty (likely an
-/// unmounted share); a file that can't be removed; the database's.
+/// `RootFolder` when the root folder is missing or empty (likely an
+/// unmounted share); `Disk` for a file that can't be removed; the
+/// database's.
 pub async fn delete_version_files(
     pool: &PgPool,
     series_id: i32,
     files: &[EpisodeVersionFile],
     reason: &str,
-) -> Result<(), ApiError> {
+) -> Result<(), DeleteVersionFileError> {
     if files.is_empty() {
         return Ok(());
     }
@@ -39,12 +52,10 @@ pub async fn delete_version_files(
     };
     let root = view.root_folder_path();
     let checked = root.clone();
-    let problem = tokio::task::spawn_blocking(move || root_folder_problem(&checked))
-        .await
-        .map_err(|error| ApiError::Internal(error.to_string()))?;
+    let problem = tokio::task::spawn_blocking(move || root_folder_problem(&checked)).await?;
     if let Some(problem) = problem {
         tracing::warn!(root = %root, problem, "not deleting version files");
-        return Err(ApiError::Conflict(format!(
+        return Err(DeleteVersionFileError::RootFolder(format!(
             "Series' root folder ({root}) {problem}."
         )));
     }
@@ -74,16 +85,13 @@ pub async fn delete_version_files(
                 Ok(false)
             }
         })
-        .await
-        .map_err(|error| ApiError::Internal(error.to_string()))?;
+        .await?;
         match removed {
             Ok(true) => tracing::info!(path = %full.display(), "version's episode file deleted"),
             Ok(false) => {}
             Err(error) => {
                 tracing::error!(path = %full.display(), %error, "unable to delete episode file");
-                return Err(ApiError::Internal(format!(
-                    "Unable to delete episode file: {error}"
-                )));
+                return Err(DeleteVersionFileError::Disk(error));
             }
         }
         forget_version_file(pool, &full, file, reason).await?;
@@ -107,13 +115,14 @@ pub async fn delete_version_files(
 /// for dry run mode, whose callers plan instead.
 ///
 /// # Errors
-/// `Conflict` when the root folder is missing or empty; a file that
-/// can't be removed (the version is gone by then); the database's.
+/// `RootFolder` when the root folder is missing or empty; `Disk` for a
+/// file that can't be removed (the version is gone by then); the
+/// database's.
 pub async fn delete_version(
     pool: &PgPool,
     series_id: i32,
     version: i32,
-) -> Result<SeriesVersionDeletion, ApiError> {
+) -> Result<SeriesVersionDeletion, DeleteVersionFileError> {
     let files = library::episode_version_files(pool, series_id, Some(version)).await?;
     let view = library::series_views(pool, Some(&[series_id]))
         .await?
@@ -122,12 +131,10 @@ pub async fn delete_version(
     if let Some(view) = view.as_ref().filter(|_| !files.is_empty()) {
         let root = view.root_folder_path();
         let checked = root.clone();
-        let problem = tokio::task::spawn_blocking(move || root_folder_problem(&checked))
-            .await
-            .map_err(|error| ApiError::Internal(error.to_string()))?;
+        let problem = tokio::task::spawn_blocking(move || root_folder_problem(&checked)).await?;
         if let Some(problem) = problem {
             tracing::warn!(root = %root, problem, "not deleting version files");
-            return Err(ApiError::Conflict(format!(
+            return Err(DeleteVersionFileError::RootFolder(format!(
                 "Series' root folder ({root}) {problem}."
             )));
         }
@@ -166,14 +173,29 @@ pub async fn delete_version(
         }
         failed
     })
-    .await
-    .map_err(|error| ApiError::Internal(error.to_string()))?;
+    .await?;
     match failed {
         None => Ok(deleted),
-        Some(error) => Err(ApiError::Internal(format!(
-            "Unable to delete episode file: {error}"
-        ))),
+        Some(error) => Err(DeleteVersionFileError::Disk(error)),
     }
+}
+
+/// Why a series' root folder can't be trusted before its files are
+/// deleted: missing, or empty (unmounted). The main version's deletion
+/// (`/api/v5/episodefile`) asks it too. Blocking.
+pub fn root_folder_problem(root: &str) -> Option<&'static str> {
+    let path = Path::new(root);
+    if !path.is_dir() {
+        return Some("doesn't exist");
+    }
+    let has_folders = std::fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .any(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        })
+        .unwrap_or(false);
+    (!has_folders).then_some("is empty")
 }
 
 /// A version file's record goes with its linked `episodeFileDeleted`
@@ -186,7 +208,7 @@ pub async fn forget_version_file(
     full: &Path,
     file: &EpisodeVersionFile,
     reason: &str,
-) -> Result<(), denkeeper_db::sqlx::Error> {
+) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     if library::delete_episode_version_files(&mut *transaction, &[file.id]).await? == 0 {
@@ -295,7 +317,7 @@ async fn record_renamed(
     root: &Path,
     file: &EpisodeVersionFile,
     new_path: &str,
-) -> Result<(), denkeeper_db::sqlx::Error> {
+) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     library::set_episode_version_file_path(&mut *transaction, file.id, new_path).await?;

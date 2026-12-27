@@ -14,8 +14,8 @@ use denkeeper_db::library::{
 };
 use denkeeper_parser::quality::Quality;
 
-use crate::api::api_error::ApiError;
 use crate::client_info::ClientInfo;
+use crate::import::episode_version_files::DeleteVersionFileError;
 use crate::ui::form::{field, posted};
 use crate::ui::format::format_bytes;
 use crate::ui::page_frame;
@@ -243,7 +243,9 @@ pub async fn delete(
         );
         return match planned.await {
             Ok(()) => (StatusCode::CONFLICT, crate::dry_run::NOT_DONE).into_response(),
-            Err(ApiError::Conflict(message)) => (StatusCode::BAD_REQUEST, message).into_response(),
+            Err(DeleteVersionFileError::RootFolder(message)) => {
+                (StatusCode::BAD_REQUEST, message).into_response()
+            }
             Err(error) => page_frame::server_error(&format!("{error:?}")),
         };
     }
@@ -251,7 +253,9 @@ pub async fn delete(
         Ok(SeriesVersionDeletion::Deleted) => back(&ui, &slug, "versionDeleted"),
         Ok(SeriesVersionDeletion::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(SeriesVersionDeletion::DownloadsInQueue) => in_queue(),
-        Err(ApiError::Conflict(message)) => (StatusCode::BAD_REQUEST, message).into_response(),
+        Err(DeleteVersionFileError::RootFolder(message)) => {
+            (StatusCode::BAD_REQUEST, message).into_response()
+        }
         Err(error) => page_frame::server_error(&format!("{error:?}")),
     }
 }

@@ -31,6 +31,7 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::body::read_body;
 use crate::api::query::Query;
+use crate::import::episode_version_files::root_folder_problem;
 use crate::notifications::notice_builder;
 use crate::search::languages::original_language;
 use crate::search::profile_specs::file_quality;
@@ -454,22 +455,6 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
         }
     }
     Ok(())
-}
-
-/// Why the root folder can't be trusted: missing, or empty (unmounted).
-pub(crate) fn root_folder_problem(root: &str) -> Option<&'static str> {
-    let path = FilePath::new(root);
-    if !path.is_dir() {
-        return Some("doesn't exist");
-    }
-    let has_folders = std::fs::read_dir(path)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .any(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        })
-        .unwrap_or(false);
-    (!has_folders).then_some("is empty")
 }
 
 /// The file's record goes, with upstream's `episodeFileDeleted` history
