@@ -2,7 +2,7 @@
 
 ## State
 Steps 0 to 24 of `PLAN.md` are done (2026-12-25). Decisions D1 to D207,
-gotchas G1 to G5 (`docs/DECISIONS.md`); one `HISTORY.md` entry per finished
+gotchas G1 to G7 (`docs/DECISIONS.md`); one `HISTORY.md` entry per finished
 step or fix.
 
 Denkeeper is one program for TV (Sonarr's API v5), movies (Radarr's API v3,
@@ -50,7 +50,9 @@ proxy on a Unix socket or over TCP. What it does:
   (D191), dry run mode sandboxed by Landlock and proved at start (D178,
   D194). Install and usage guides: `docs/install.md`, `docs/usage.md`.
 
-Audits found and fixed: D179 to D182, D192; a UX pass: D183, D185.
+Audits found and fixed: D179 to D182, D192; the duplication audit, D200;
+the behaviour audit, D201 to D203; the data safety audit, D204 to D207;
+a UX pass: D183, D185.
 
 ## Next
 - More findings from the owner's install on their own server, as they come
