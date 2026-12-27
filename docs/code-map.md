@@ -421,7 +421,9 @@ file updates its line here. Decision numbers (`D186`) point into
     `upstream_model.rs` (the rows the three read alike typed: tags,
     quality definitions, custom formats, delay profiles, path mappings,
     providers, auto tagging rules), `upstream_tables.rs` (a table's rows by
-    name), `plan_item.rs` (`Action`, `PlanItem`, the implementations
+    name, and a reader per table two or three of the programs store
+    alike; each program's model reads its own tables one function each),
+    `plan_item.rs` (`Action`, `PlanItem`, the implementations
     brought over, provider plans), `import_log.rs` (`ImportLog`),
     `import_error.rs` (`ImportError`), `provider_settings.rs` (a
     provider's settings read and validated as the API saves them),

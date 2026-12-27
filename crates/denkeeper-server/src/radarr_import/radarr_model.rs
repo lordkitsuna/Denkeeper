@@ -12,15 +12,19 @@ use denkeeper_profiles::movie_profiles::MovieProfileItem;
 use serde_json::Value;
 
 use crate::upstream_import::row_values::{
-    date_time, flag, float, format_items, ids, int, json, optional_i64, optional_int,
-    profile_items, specifications, terms, text,
+    date_time, flag, format_items, ids, int, json, optional_i64, optional_int, profile_items,
+    terms, text,
 };
 use crate::upstream_import::sqlite_reader::{ReadError, Row, UpstreamDatabase};
 use crate::upstream_import::upstream_model::{
     PROVIDER_COLUMNS, UpstreamAutoTag, UpstreamCustomFormat, UpstreamDelayProfile,
     UpstreamProvider, UpstreamQualityDefinition, UpstreamRemotePathMapping, UpstreamTag, provider,
 };
-use crate::upstream_import::upstream_tables::rows;
+use crate::upstream_import::upstream_tables::{
+    count_not_imported, read_auto_tags, read_connections, read_custom_formats, read_delay_profiles,
+    read_metadata_consumers, read_providers, read_quality_definitions, read_remote_path_mappings,
+    read_tags, rows,
+};
 
 /// Everything the import uses, plus counts of what it doesn't bring over.
 #[derive(Debug, Clone, Default)]
@@ -191,62 +195,67 @@ const NOT_IMPORTED: &[(&str, &str)] = &[("History", "true"), ("Blocklist", "true
 
 /// Reads everything the import uses.
 pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, ReadError> {
-    let mut data = RadarrData {
-        schema_version: database.schema_version().await?,
-        ..RadarrData::default()
-    };
-    for row in rows(database, "Tags", &["Id", "Label"]).await? {
-        data.tags.push(UpstreamTag {
-            id: int(&row, "Id"),
-            label: text(&row, "Label").unwrap_or_default(),
-        });
-    }
+    let schema_version = database.schema_version().await?;
+    let tags = read_tags(database).await?;
+    let root_folders = read_root_folders(database).await?;
+    let quality_definitions = read_quality_definitions(database).await?;
+    let custom_formats = read_custom_formats(database).await?;
+    let quality_profiles = read_quality_profiles(database).await?;
+    let delay_profiles = read_delay_profiles(database).await?;
+    let release_profiles = read_release_profiles(database).await?;
+    let naming = read_naming(database).await?;
+    let movies = read_movies(database).await?;
+    let movie_files = read_movie_files(database).await?;
+    let collections = read_collections(database).await?;
+    let exclusions = read_exclusions(database).await?;
+    let indexers = read_providers(database, "Indexers", &PROVIDER_COLUMNS).await?;
+    let download_clients = read_providers(database, "DownloadClients", &PROVIDER_COLUMNS).await?;
+    let connections = read_connections(database, &PROVIDER_COLUMNS, &Event::MOVIES).await?;
+    let remote_path_mappings = read_remote_path_mappings(database).await?;
+    let import_lists = read_import_lists(database).await?;
+    let metadata = read_metadata_consumers(database).await?;
+    let auto_tags = read_auto_tags(database).await?;
+    let not_imported = count_not_imported(database, NOT_IMPORTED).await?;
+    Ok(RadarrData {
+        schema_version,
+        tags,
+        root_folders,
+        quality_definitions,
+        custom_formats,
+        quality_profiles,
+        delay_profiles,
+        release_profiles,
+        naming,
+        movies,
+        movie_files,
+        collections,
+        exclusions,
+        indexers,
+        download_clients,
+        connections,
+        remote_path_mappings,
+        import_lists,
+        metadata,
+        auto_tags,
+        not_imported,
+    })
+}
+
+/// The root folders' paths; blank ones are left out.
+async fn read_root_folders(database: &UpstreamDatabase) -> Result<Vec<String>, ReadError> {
+    let mut folders = Vec::new();
     for row in rows(database, "RootFolders", &["Id", "Path"]).await? {
         if let Some(path) = text(&row, "Path").filter(|path| !path.trim().is_empty()) {
-            data.root_folders.push(path);
+            folders.push(path);
         }
     }
-    for row in rows(
-        database,
-        "QualityDefinitions",
-        &[
-            "Id",
-            "Quality",
-            "Title",
-            "MinSize",
-            "MaxSize",
-            "PreferredSize",
-        ],
-    )
-    .await?
-    {
-        data.quality_definitions.push(UpstreamQualityDefinition {
-            quality_id: int(&row, "Quality"),
-            title: text(&row, "Title").unwrap_or_default(),
-            min_size: float(&row, "MinSize"),
-            max_size: float(&row, "MaxSize"),
-            preferred_size: float(&row, "PreferredSize"),
-        });
-    }
-    for row in rows(
-        database,
-        "CustomFormats",
-        &[
-            "Id",
-            "Name",
-            "Specifications",
-            "IncludeCustomFormatWhenRenaming",
-        ],
-    )
-    .await?
-    {
-        data.custom_formats.push(UpstreamCustomFormat {
-            id: int(&row, "Id"),
-            name: text(&row, "Name").unwrap_or_default(),
-            include_when_renaming: flag(&row, "IncludeCustomFormatWhenRenaming"),
-            specifications: specifications(&json(&row, "Specifications")),
-        });
-    }
+    Ok(folders)
+}
+
+async fn read_quality_profiles(
+    database: &UpstreamDatabase,
+) -> Result<Vec<RadarrQualityProfile>, ReadError> {
+    let mut profiles = Vec::new();
     for row in rows(
         database,
         "QualityProfiles",
@@ -265,7 +274,7 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
     )
     .await?
     {
-        data.quality_profiles.push(RadarrQualityProfile {
+        profiles.push(RadarrQualityProfile {
             id: int(&row, "Id"),
             name: text(&row, "Name").unwrap_or_default(),
             upgrade_allowed: row.get("UpgradeAllowed").is_none_or(Value::is_null)
@@ -281,44 +290,13 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
             min_upgrade_format_score: optional_int(&row, "MinUpgradeFormatScore").unwrap_or(1),
         });
     }
-    let mut delay_rows = rows(
-        database,
-        "DelayProfiles",
-        &[
-            "Id",
-            "EnableUsenet",
-            "EnableTorrent",
-            "PreferredProtocol",
-            "UsenetDelay",
-            "TorrentDelay",
-            "Order",
-            "BypassIfHighestQuality",
-            "BypassIfAboveCustomFormatScore",
-            "MinimumCustomFormatScore",
-            "Tags",
-        ],
-    )
-    .await?;
-    delay_rows.sort_by_key(|row| optional_int(row, "Order").unwrap_or(i32::MAX));
-    for row in delay_rows {
-        data.delay_profiles.push(UpstreamDelayProfile {
-            id: int(&row, "Id"),
-            enable_usenet: flag(&row, "EnableUsenet"),
-            enable_torrent: flag(&row, "EnableTorrent"),
-            preferred_protocol: if int(&row, "PreferredProtocol") == 2 {
-                "torrent"
-            } else {
-                "usenet"
-            },
-            usenet_delay: int(&row, "UsenetDelay").max(0),
-            torrent_delay: int(&row, "TorrentDelay").max(0),
-            bypass_if_highest_quality: flag(&row, "BypassIfHighestQuality"),
-            bypass_if_above_custom_format_score: flag(&row, "BypassIfAboveCustomFormatScore"),
-            minimum_custom_format_score: optional_int(&row, "MinimumCustomFormatScore")
-                .unwrap_or(0),
-            tags: ids(&json(&row, "Tags")),
-        });
-    }
+    Ok(profiles)
+}
+
+async fn read_release_profiles(
+    database: &UpstreamDatabase,
+) -> Result<Vec<RadarrReleaseProfile>, ReadError> {
+    let mut profiles = Vec::new();
     for row in rows(
         database,
         "ReleaseProfiles",
@@ -334,7 +312,7 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
     )
     .await?
     {
-        data.release_profiles.push(RadarrReleaseProfile {
+        profiles.push(RadarrReleaseProfile {
             id: int(&row, "Id"),
             name: text(&row, "Name").filter(|name| !name.trim().is_empty()),
             enabled: row.get("Enabled").is_none_or(Value::is_null) || flag(&row, "Enabled"),
@@ -344,7 +322,13 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
             tags: ids(&json(&row, "Tags")),
         });
     }
-    data.naming = rows(
+    Ok(profiles)
+}
+
+/// Radarr's naming row; a missing or blank format takes Denkeeper's
+/// default.
+async fn read_naming(database: &UpstreamDatabase) -> Result<Option<MovieNamingConfig>, ReadError> {
+    Ok(rows(
         database,
         "NamingConfig",
         &[
@@ -375,8 +359,11 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
             standard_movie_format: format("StandardMovieFormat", &defaults.standard_movie_format),
             movie_folder_format: format("MovieFolderFormat", &defaults.movie_folder_format),
         }
-    });
-    data.movies = read_movies(database).await?;
+    }))
+}
+
+async fn read_movie_files(database: &UpstreamDatabase) -> Result<Vec<RadarrMovieFile>, ReadError> {
+    let mut files = Vec::new();
     for row in rows(
         database,
         "MovieFiles",
@@ -397,8 +384,14 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
     )
     .await?
     {
-        data.movie_files.push(movie_file(&row));
+        files.push(movie_file(&row));
     }
+    Ok(files)
+}
+
+/// The collections with a TMDB id.
+async fn read_collections(database: &UpstreamDatabase) -> Result<Vec<RadarrCollection>, ReadError> {
+    let mut collections = Vec::new();
     for row in rows(
         database,
         "Collections",
@@ -420,7 +413,7 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
         let Some(tmdb_id) = optional_int(&row, "TmdbId").filter(|id| *id > 0) else {
             continue;
         };
-        data.collections.push(RadarrCollection {
+        collections.push(RadarrCollection {
             tmdb_id,
             title: text(&row, "Title").unwrap_or_default(),
             overview: text(&row, "Overview").filter(|text| !text.is_empty()),
@@ -432,6 +425,11 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
             tags: ids(&json(&row, "Tags")),
         });
     }
+    Ok(collections)
+}
+
+async fn read_exclusions(database: &UpstreamDatabase) -> Result<Vec<RadarrExclusion>, ReadError> {
+    let mut exclusions = Vec::new();
     for row in rows(
         database,
         "ImportExclusions",
@@ -439,52 +437,19 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
     )
     .await?
     {
-        data.exclusions.push(RadarrExclusion {
+        exclusions.push(RadarrExclusion {
             tmdb_id: int(&row, "TmdbId"),
             title: text(&row, "MovieTitle").unwrap_or_default(),
             year: int(&row, "MovieYear"),
         });
     }
-    for row in rows(database, "Indexers", &PROVIDER_COLUMNS).await? {
-        data.indexers.push(provider(&row));
-    }
-    for row in rows(database, "DownloadClients", &PROVIDER_COLUMNS).await? {
-        data.download_clients.push(provider(&row));
-    }
-    let event_columns: Vec<String> = Event::MOVIES
-        .iter()
-        .map(|event| format!("On{}", event.name()))
-        .collect();
-    let connection_columns: Vec<&str> = PROVIDER_COLUMNS
-        .iter()
-        .copied()
-        .chain(["IncludeHealthWarnings"])
-        .chain(event_columns.iter().map(String::as_str))
-        .collect();
-    for row in rows(database, "Notifications", &connection_columns).await? {
-        let mut connection = provider(&row);
-        connection.events = Event::MOVIES
-            .iter()
-            .map(|event| event.name())
-            .filter(|name| flag(&row, &format!("On{name}")))
-            .map(str::to_owned)
-            .collect();
-        connection.include_health_warnings = flag(&row, "IncludeHealthWarnings");
-        data.connections.push(connection);
-    }
-    for row in rows(
-        database,
-        "RemotePathMappings",
-        &["Id", "Host", "RemotePath", "LocalPath"],
-    )
-    .await?
-    {
-        data.remote_path_mappings.push(UpstreamRemotePathMapping {
-            host: text(&row, "Host").unwrap_or_default(),
-            remote_path: text(&row, "RemotePath").unwrap_or_default(),
-            local_path: text(&row, "LocalPath").unwrap_or_default(),
-        });
-    }
+    Ok(exclusions)
+}
+
+async fn read_import_lists(
+    database: &UpstreamDatabase,
+) -> Result<Vec<RadarrImportList>, ReadError> {
+    let mut lists = Vec::new();
     for row in rows(
         database,
         "ImportLists",
@@ -507,7 +472,7 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
     .await?
     {
         let monitor = ["movieOnly", "movieAndCollection", "none"];
-        data.import_lists.push(RadarrImportList {
+        lists.push(RadarrImportList {
             provider: provider(&row),
             enabled: flag(&row, "Enabled"),
             enable_auto: flag(&row, "EnableAuto"),
@@ -521,62 +486,7 @@ pub async fn read_radarr(database: &UpstreamDatabase) -> Result<RadarrData, Read
             minimum_availability: minimum_availability(row.get("MinimumAvailability")),
         });
     }
-    for row in rows(
-        database,
-        "Metadata",
-        &[
-            "Id",
-            "Enable",
-            "Name",
-            "Implementation",
-            "Settings",
-            "ConfigContract",
-        ],
-    )
-    .await?
-    {
-        let mut consumer = provider(&row);
-        consumer.enable = flag(&row, "Enable");
-        data.metadata.push(consumer);
-    }
-    for row in rows(
-        database,
-        "AutoTagging",
-        &[
-            "Id",
-            "Name",
-            "Specifications",
-            "RemoveTagsAutomatically",
-            "Tags",
-        ],
-    )
-    .await?
-    {
-        data.auto_tags.push(UpstreamAutoTag {
-            name: text(&row, "Name").unwrap_or_default(),
-            remove_tags_automatically: flag(&row, "RemoveTagsAutomatically"),
-            tags: ids(&json(&row, "Tags")),
-            conditions: specifications(&json(&row, "Specifications")),
-        });
-    }
-    for (table, counts) in NOT_IMPORTED {
-        if database.columns(table).await?.is_empty() {
-            continue;
-        }
-        let count = database
-            .query(&format!(
-                "SELECT count(*) AS n FROM \"{table}\" WHERE {counts}"
-            ))
-            .await?
-            .first()
-            .and_then(|row| row.get("n"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if count > 0 {
-            data.not_imported.push((table, count));
-        }
-    }
-    Ok(data)
+    Ok(lists)
 }
 
 /// The movies with their metadata: `MovieMetadata` since Radarr's

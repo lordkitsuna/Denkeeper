@@ -15,15 +15,19 @@ use denkeeper_profiles::music_profiles::{
 use serde_json::Value;
 
 use crate::upstream_import::row_values::{
-    date_time, flag, float, format_items, ids, int, json, optional_i64, optional_int,
-    profile_items, specifications, terms, text,
+    date_time, flag, format_items, ids, int, json, optional_i64, optional_int, profile_items,
+    terms, text,
 };
 use crate::upstream_import::sqlite_reader::{ReadError, Row, UpstreamDatabase};
 use crate::upstream_import::upstream_model::{
     PROVIDER_COLUMNS, UpstreamAutoTag, UpstreamCustomFormat, UpstreamDelayProfile,
     UpstreamProvider, UpstreamQualityDefinition, UpstreamRemotePathMapping, UpstreamTag, provider,
 };
-use crate::upstream_import::upstream_tables::rows;
+use crate::upstream_import::upstream_tables::{
+    count_not_imported, read_auto_tags, read_connections, read_custom_formats,
+    read_metadata_consumers, read_providers, read_quality_definitions, read_remote_path_mappings,
+    read_tags, rows,
+};
 
 /// Everything the import uses, plus counts of what it doesn't bring over.
 #[derive(Debug, Clone, Default)]
@@ -306,16 +310,65 @@ const NOT_IMPORTED: &[(&str, &str)] = &[("History", "true"), ("Blocklist", "true
 
 /// Reads everything the import uses.
 pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, ReadError> {
-    let mut data = LidarrData {
-        schema_version: database.schema_version().await?,
-        ..LidarrData::default()
+    let schema_version = database.schema_version().await?;
+    let tags = read_tags(database).await?;
+    let root_folders = read_root_folders(database).await?;
+    let quality_definitions = read_quality_definitions(database).await?;
+    let custom_formats = read_custom_formats(database).await?;
+    let quality_profiles = read_quality_profiles(database).await?;
+    let metadata_profiles = read_metadata_profiles(database).await?;
+    let delay_profiles = read_delay_profiles(database).await?;
+    let release_profiles = read_release_profiles(database).await?;
+    let naming = read_naming(database).await?;
+    let (artists, albums, track_files) = if has_library_tables(database).await? {
+        (
+            read_artists(database).await?,
+            read_albums(database).await?,
+            read_track_files(database).await?,
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
     };
-    for row in rows(database, "Tags", &["Id", "Label"]).await? {
-        data.tags.push(UpstreamTag {
-            id: int(&row, "Id"),
-            label: text(&row, "Label").unwrap_or_default(),
-        });
-    }
+    let indexers = read_providers(database, "Indexers", &PROVIDER_COLUMNS).await?;
+    let download_clients = read_providers(database, "DownloadClients", &PROVIDER_COLUMNS).await?;
+    let connections = read_connections(database, &PROVIDER_COLUMNS, &Event::MUSIC).await?;
+    let remote_path_mappings = read_remote_path_mappings(database).await?;
+    let import_lists = read_import_lists(database).await?;
+    let metadata = read_metadata_consumers(database).await?;
+    let auto_tags = read_auto_tags(database).await?;
+    let exclusions = read_exclusions(database).await?;
+    let not_imported = count_not_imported(database, NOT_IMPORTED).await?;
+    Ok(LidarrData {
+        schema_version,
+        tags,
+        root_folders,
+        quality_definitions,
+        custom_formats,
+        quality_profiles,
+        metadata_profiles,
+        delay_profiles,
+        release_profiles,
+        naming,
+        artists,
+        albums,
+        track_files,
+        exclusions,
+        indexers,
+        download_clients,
+        connections,
+        remote_path_mappings,
+        import_lists,
+        metadata,
+        auto_tags,
+        not_imported,
+    })
+}
+
+/// The root folders with their add defaults; blank paths are left out.
+async fn read_root_folders(
+    database: &UpstreamDatabase,
+) -> Result<Vec<LidarrRootFolder>, ReadError> {
+    let mut folders = Vec::new();
     for row in rows(
         database,
         "RootFolders",
@@ -335,7 +388,7 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
         let Some(path) = text(&row, "Path").filter(|path| !path.trim().is_empty()) else {
             continue;
         };
-        data.root_folders.push(LidarrRootFolder {
+        folders.push(LidarrRootFolder {
             path,
             name: text(&row, "Name").unwrap_or_default(),
             default_metadata_profile_id: int(&row, "DefaultMetadataProfileId"),
@@ -348,47 +401,13 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
             default_tags: ids(&json(&row, "DefaultTags")),
         });
     }
-    for row in rows(
-        database,
-        "QualityDefinitions",
-        &[
-            "Id",
-            "Quality",
-            "Title",
-            "MinSize",
-            "MaxSize",
-            "PreferredSize",
-        ],
-    )
-    .await?
-    {
-        data.quality_definitions.push(UpstreamQualityDefinition {
-            quality_id: int(&row, "Quality"),
-            title: text(&row, "Title").unwrap_or_default(),
-            min_size: float(&row, "MinSize"),
-            max_size: float(&row, "MaxSize"),
-            preferred_size: float(&row, "PreferredSize"),
-        });
-    }
-    for row in rows(
-        database,
-        "CustomFormats",
-        &[
-            "Id",
-            "Name",
-            "Specifications",
-            "IncludeCustomFormatWhenRenaming",
-        ],
-    )
-    .await?
-    {
-        data.custom_formats.push(UpstreamCustomFormat {
-            id: int(&row, "Id"),
-            name: text(&row, "Name").unwrap_or_default(),
-            include_when_renaming: flag(&row, "IncludeCustomFormatWhenRenaming"),
-            specifications: specifications(&json(&row, "Specifications")),
-        });
-    }
+    Ok(folders)
+}
+
+async fn read_quality_profiles(
+    database: &UpstreamDatabase,
+) -> Result<Vec<LidarrQualityProfile>, ReadError> {
+    let mut profiles = Vec::new();
     for row in rows(
         database,
         "QualityProfiles",
@@ -405,7 +424,7 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
     )
     .await?
     {
-        data.quality_profiles.push(LidarrQualityProfile {
+        profiles.push(LidarrQualityProfile {
             id: int(&row, "Id"),
             name: text(&row, "Name").unwrap_or_default(),
             upgrade_allowed: row.get("UpgradeAllowed").is_none_or(Value::is_null)
@@ -417,6 +436,13 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
             cutoff_format_score: int(&row, "CutoffFormatScore"),
         });
     }
+    Ok(profiles)
+}
+
+async fn read_metadata_profiles(
+    database: &UpstreamDatabase,
+) -> Result<Vec<LidarrMetadataProfile>, ReadError> {
+    let mut profiles = Vec::new();
     for row in rows(
         database,
         "MetadataProfiles",
@@ -430,7 +456,7 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
     )
     .await?
     {
-        data.metadata_profiles.push(LidarrMetadataProfile {
+        profiles.push(LidarrMetadataProfile {
             id: int(&row, "Id"),
             name: text(&row, "Name").unwrap_or_default(),
             primary_album_types: metadata_items(
@@ -450,6 +476,13 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
             ),
         });
     }
+    Ok(profiles)
+}
+
+/// Lidarr's delay profiles, in its order (`Order`).
+async fn read_delay_profiles(
+    database: &UpstreamDatabase,
+) -> Result<Vec<UpstreamDelayProfile>, ReadError> {
     let mut delay_rows = rows(
         database,
         "DelayProfiles",
@@ -465,7 +498,13 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
     )
     .await?;
     delay_rows.sort_by_key(|row| optional_int(row, "Order").unwrap_or(i32::MAX));
-    data.delay_profiles = delay_rows.iter().map(delay_profile).collect();
+    Ok(delay_rows.iter().map(delay_profile).collect())
+}
+
+async fn read_release_profiles(
+    database: &UpstreamDatabase,
+) -> Result<Vec<LidarrReleaseProfile>, ReadError> {
+    let mut profiles = Vec::new();
     for row in rows(
         database,
         "ReleaseProfiles",
@@ -473,7 +512,7 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
     )
     .await?
     {
-        data.release_profiles.push(LidarrReleaseProfile {
+        profiles.push(LidarrReleaseProfile {
             id: int(&row, "Id"),
             enabled: row.get("Enabled").is_none_or(Value::is_null) || flag(&row, "Enabled"),
             required: terms(&json(&row, "Required")),
@@ -482,7 +521,13 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
             tags: ids(&json(&row, "Tags")),
         });
     }
-    data.naming = rows(
+    Ok(profiles)
+}
+
+/// Lidarr's naming row; a missing or blank format takes Denkeeper's
+/// default.
+async fn read_naming(database: &UpstreamDatabase) -> Result<Option<MusicNamingConfig>, ReadError> {
+    Ok(rows(
         database,
         "NamingConfig",
         &[
@@ -520,171 +565,12 @@ pub async fn read_lidarr(database: &UpstreamDatabase) -> Result<LidarrData, Read
             ),
             artist_folder_format: format("ArtistFolderFormat", &defaults.artist_folder_format),
         }
-    });
-    read_library(database, &mut data).await?;
-    read_providers(database, &mut data).await?;
-    for row in rows(
-        database,
-        "ImportListExclusions",
-        &["Id", "ForeignId", "Name"],
-    )
-    .await?
-    {
-        if let Some(foreign_id) = text(&row, "ForeignId").filter(|id| !id.trim().is_empty()) {
-            data.exclusions.push(LidarrExclusion {
-                foreign_id,
-                name: text(&row, "Name").unwrap_or_default(),
-            });
-        }
-    }
-    for (table, counts) in NOT_IMPORTED {
-        if database.columns(table).await?.is_empty() {
-            continue;
-        }
-        let count = database
-            .query(&format!(
-                "SELECT count(*) AS n FROM \"{table}\" WHERE {counts}"
-            ))
-            .await?
-            .first()
-            .and_then(|row| row.get("n"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if count > 0 {
-            data.not_imported.push((table, count));
-        }
-    }
-    Ok(data)
+    }))
 }
 
-/// Indexers, download clients, connections, remote path mappings,
-/// import lists, metadata consumers and auto tagging rules.
-async fn read_providers(
-    database: &UpstreamDatabase,
-    data: &mut LidarrData,
-) -> Result<(), ReadError> {
-    for row in rows(database, "Indexers", &PROVIDER_COLUMNS).await? {
-        data.indexers.push(provider(&row));
-    }
-    for row in rows(database, "DownloadClients", &PROVIDER_COLUMNS).await? {
-        data.download_clients.push(provider(&row));
-    }
-    let event_columns: Vec<String> = Event::MUSIC
-        .iter()
-        .map(|event| format!("On{}", event.name()))
-        .collect();
-    let connection_columns: Vec<&str> = PROVIDER_COLUMNS
-        .iter()
-        .copied()
-        .chain(["IncludeHealthWarnings"])
-        .chain(event_columns.iter().map(String::as_str))
-        .collect();
-    for row in rows(database, "Notifications", &connection_columns).await? {
-        let mut connection = provider(&row);
-        connection.events = Event::MUSIC
-            .iter()
-            .map(|event| event.name())
-            .filter(|name| flag(&row, &format!("On{name}")))
-            .map(str::to_owned)
-            .collect();
-        connection.include_health_warnings = flag(&row, "IncludeHealthWarnings");
-        data.connections.push(connection);
-    }
-    for row in rows(
-        database,
-        "RemotePathMappings",
-        &["Id", "Host", "RemotePath", "LocalPath"],
-    )
-    .await?
-    {
-        data.remote_path_mappings.push(UpstreamRemotePathMapping {
-            host: text(&row, "Host").unwrap_or_default(),
-            remote_path: text(&row, "RemotePath").unwrap_or_default(),
-            local_path: text(&row, "LocalPath").unwrap_or_default(),
-        });
-    }
-    for row in rows(
-        database,
-        "ImportLists",
-        &[
-            "Id",
-            "Name",
-            "Implementation",
-            "ConfigContract",
-            "Settings",
-            "Tags",
-            "EnableAutomaticAdd",
-            "ShouldMonitor",
-            "ShouldMonitorExisting",
-            "ShouldSearch",
-            "RootFolderPath",
-            "MonitorNewItems",
-            "ProfileId",
-            "MetadataProfileId",
-        ],
-    )
-    .await?
-    {
-        // Lidarr's `ImportListMonitorType`.
-        let monitor = ["none", "specificAlbum", "entireArtist"];
-        data.import_lists.push(LidarrImportList {
-            provider: provider(&row),
-            enable_automatic_add: flag(&row, "EnableAutomaticAdd"),
-            should_monitor: usize::try_from(optional_i64(&row, "ShouldMonitor").unwrap_or(2))
-                .ok()
-                .and_then(|index| monitor.get(index).copied())
-                .unwrap_or("entireArtist"),
-            should_monitor_existing: flag(&row, "ShouldMonitorExisting"),
-            should_search: flag(&row, "ShouldSearch"),
-            root_folder_path: text(&row, "RootFolderPath").unwrap_or_default(),
-            monitor_new_items: new_item_monitor_option(optional_i64(&row, "MonitorNewItems")),
-            quality_profile_id: int(&row, "ProfileId"),
-            metadata_profile_id: int(&row, "MetadataProfileId"),
-        });
-    }
-    for row in rows(
-        database,
-        "Metadata",
-        &[
-            "Id",
-            "Enable",
-            "Name",
-            "Implementation",
-            "Settings",
-            "ConfigContract",
-        ],
-    )
-    .await?
-    {
-        let mut consumer = provider(&row);
-        consumer.enable = flag(&row, "Enable");
-        data.metadata.push(consumer);
-    }
-    for row in rows(
-        database,
-        "AutoTagging",
-        &[
-            "Id",
-            "Name",
-            "Specifications",
-            "RemoveTagsAutomatically",
-            "Tags",
-        ],
-    )
-    .await?
-    {
-        data.auto_tags.push(UpstreamAutoTag {
-            name: text(&row, "Name").unwrap_or_default(),
-            remove_tags_automatically: flag(&row, "RemoveTagsAutomatically"),
-            tags: ids(&json(&row, "Tags")),
-            conditions: specifications(&json(&row, "Specifications")),
-        });
-    }
-    Ok(())
-}
-
-/// The artists, their albums' monitoring and their track files.
-async fn read_library(database: &UpstreamDatabase, data: &mut LidarrData) -> Result<(), ReadError> {
+/// Whether every table the artists, their albums and their track files
+/// are read from is there; without one, none of them is read.
+async fn has_library_tables(database: &UpstreamDatabase) -> Result<bool, ReadError> {
     let tables = [
         "Artists",
         "ArtistMetadata",
@@ -695,9 +581,14 @@ async fn read_library(database: &UpstreamDatabase, data: &mut LidarrData) -> Res
     ];
     for table in tables {
         if database.columns(table).await?.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
     }
+    Ok(true)
+}
+
+async fn read_artists(database: &UpstreamDatabase) -> Result<Vec<LidarrArtist>, ReadError> {
+    let mut artists = Vec::new();
     for row in database
         .query(
             "SELECT a.\"Id\", a.\"ArtistMetadataId\", m.\"ForeignArtistId\", m.\"Name\", \
@@ -708,7 +599,7 @@ async fn read_library(database: &UpstreamDatabase, data: &mut LidarrData) -> Res
         )
         .await?
     {
-        data.artists.push(LidarrArtist {
+        artists.push(LidarrArtist {
             id: int(&row, "Id"),
             artist_metadata_id: int(&row, "ArtistMetadataId"),
             foreign_artist_id: text(&row, "ForeignArtistId").unwrap_or_default(),
@@ -723,6 +614,12 @@ async fn read_library(database: &UpstreamDatabase, data: &mut LidarrData) -> Res
             added: text(&row, "Added").and_then(|date| date_time(&date)),
         });
     }
+    Ok(artists)
+}
+
+/// The albums' monitoring, with the release each monitors.
+async fn read_albums(database: &UpstreamDatabase) -> Result<Vec<LidarrAlbum>, ReadError> {
+    let mut albums = Vec::new();
     for row in database
         .query(
             "SELECT al.\"Id\", al.\"ArtistMetadataId\", al.\"ForeignAlbumId\", al.\"Title\", \
@@ -734,7 +631,7 @@ async fn read_library(database: &UpstreamDatabase, data: &mut LidarrData) -> Res
         )
         .await?
     {
-        data.albums.push(LidarrAlbum {
+        albums.push(LidarrAlbum {
             id: int(&row, "Id"),
             artist_metadata_id: int(&row, "ArtistMetadataId"),
             foreign_album_id: text(&row, "ForeignAlbumId").unwrap_or_default(),
@@ -744,6 +641,12 @@ async fn read_library(database: &UpstreamDatabase, data: &mut LidarrData) -> Res
             monitored_release: text(&row, "MonitoredRelease").filter(|id| !id.trim().is_empty()),
         });
     }
+    Ok(albums)
+}
+
+/// The track files with a path, each with the MusicBrainz ids of its
+/// tracks.
+async fn read_track_files(database: &UpstreamDatabase) -> Result<Vec<LidarrTrackFile>, ReadError> {
     let mut tracks: std::collections::HashMap<i32, Vec<String>> = std::collections::HashMap::new();
     for row in database
         .query(
@@ -759,6 +662,7 @@ async fn read_library(database: &UpstreamDatabase, data: &mut LidarrData) -> Res
                 .push(foreign);
         }
     }
+    let mut files = Vec::new();
     for row in rows(
         database,
         "TrackFiles",
@@ -783,14 +687,80 @@ async fn read_library(database: &UpstreamDatabase, data: &mut LidarrData) -> Res
         let Some(path) = text(&row, "Path").filter(|path| !path.trim().is_empty()) else {
             continue;
         };
-        data.track_files.push(track_file(
+        files.push(track_file(
             &row,
             id,
             path,
             tracks.remove(&id).unwrap_or_default(),
         ));
     }
-    Ok(())
+    Ok(files)
+}
+
+async fn read_import_lists(
+    database: &UpstreamDatabase,
+) -> Result<Vec<LidarrImportList>, ReadError> {
+    let mut lists = Vec::new();
+    for row in rows(
+        database,
+        "ImportLists",
+        &[
+            "Id",
+            "Name",
+            "Implementation",
+            "ConfigContract",
+            "Settings",
+            "Tags",
+            "EnableAutomaticAdd",
+            "ShouldMonitor",
+            "ShouldMonitorExisting",
+            "ShouldSearch",
+            "RootFolderPath",
+            "MonitorNewItems",
+            "ProfileId",
+            "MetadataProfileId",
+        ],
+    )
+    .await?
+    {
+        // Lidarr's `ImportListMonitorType`.
+        let monitor = ["none", "specificAlbum", "entireArtist"];
+        lists.push(LidarrImportList {
+            provider: provider(&row),
+            enable_automatic_add: flag(&row, "EnableAutomaticAdd"),
+            should_monitor: usize::try_from(optional_i64(&row, "ShouldMonitor").unwrap_or(2))
+                .ok()
+                .and_then(|index| monitor.get(index).copied())
+                .unwrap_or("entireArtist"),
+            should_monitor_existing: flag(&row, "ShouldMonitorExisting"),
+            should_search: flag(&row, "ShouldSearch"),
+            root_folder_path: text(&row, "RootFolderPath").unwrap_or_default(),
+            monitor_new_items: new_item_monitor_option(optional_i64(&row, "MonitorNewItems")),
+            quality_profile_id: int(&row, "ProfileId"),
+            metadata_profile_id: int(&row, "MetadataProfileId"),
+        });
+    }
+    Ok(lists)
+}
+
+/// The exclusions with a MusicBrainz id.
+async fn read_exclusions(database: &UpstreamDatabase) -> Result<Vec<LidarrExclusion>, ReadError> {
+    let mut exclusions = Vec::new();
+    for row in rows(
+        database,
+        "ImportListExclusions",
+        &["Id", "ForeignId", "Name"],
+    )
+    .await?
+    {
+        if let Some(foreign_id) = text(&row, "ForeignId").filter(|id| !id.trim().is_empty()) {
+            exclusions.push(LidarrExclusion {
+                foreign_id,
+                name: text(&row, "Name").unwrap_or_default(),
+            });
+        }
+    }
+    Ok(exclusions)
 }
 
 fn track_file(row: &Row, id: i32, path: String, foreign_track_ids: Vec<String>) -> LidarrTrackFile {

@@ -12,15 +12,17 @@ use denkeeper_organizer::{ColonReplacement, MultiEpisodeStyle, NamingConfig};
 use serde_json::Value;
 
 use crate::upstream_import::row_values::{
-    date_time, flag, float, format_items, ids, int, json, optional_i64, optional_int,
-    specifications, terms, text,
+    date_time, flag, format_items, ids, int, json, optional_i64, optional_int, terms, text,
 };
 use crate::upstream_import::sqlite_reader::{ReadError, Row, UpstreamDatabase};
 use crate::upstream_import::upstream_model::{
     UpstreamCustomFormat, UpstreamDelayProfile, UpstreamProvider, UpstreamQualityDefinition,
     UpstreamRemotePathMapping, UpstreamTag, provider,
 };
-use crate::upstream_import::upstream_tables::rows;
+use crate::upstream_import::upstream_tables::{
+    count_not_imported, read_connections, read_custom_formats, read_delay_profiles, read_providers,
+    read_quality_definitions, read_remote_path_mappings, read_tags, rows,
+};
 
 /// Everything the import uses, plus counts of what it doesn't bring over.
 #[derive(Debug, Clone, Default)]
@@ -215,54 +217,63 @@ const NOT_IMPORTED: &[(&str, &str)] = &[
 
 /// Reads everything the import uses.
 pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, ReadError> {
-    let mut data = SonarrData {
-        schema_version: database.schema_version().await?,
-        ..SonarrData::default()
-    };
-    for row in rows(database, "Tags", &["Id", "Label"]).await? {
-        data.tags.push(UpstreamTag {
-            id: int(&row, "Id"),
-            label: text(&row, "Label").unwrap_or_default(),
-        });
-    }
-    let mut delay_rows = rows(
+    let schema_version = database.schema_version().await?;
+    let tags = read_tags(database).await?;
+    let delay_profiles = read_delay_profiles(database).await?;
+    let release_profiles = read_release_profiles(database).await?;
+    let import_lists = read_import_lists(database).await?;
+    let import_list_exclusions = read_exclusions(database).await?;
+    let remote_path_mappings = read_remote_path_mappings(database).await?;
+    let naming = read_naming(database).await?;
+    let root_folders = read_root_folders(database).await?;
+    let quality_definitions = read_quality_definitions(database).await?;
+    // Sonarr v4 keeps size limits on the definitions; v5 moved them into
+    // the profiles' items (upstream migration 207). Carry them the same way.
+    let sizes_on_definitions = database
+        .columns("QualityDefinitions")
+        .await?
+        .iter()
+        .any(|column| column == "MinSize");
+    let custom_formats = read_custom_formats(database).await?;
+    let quality_profiles = read_quality_profiles(
         database,
-        "DelayProfiles",
-        &[
-            "Id",
-            "EnableUsenet",
-            "EnableTorrent",
-            "PreferredProtocol",
-            "UsenetDelay",
-            "TorrentDelay",
-            "Order",
-            "BypassIfHighestQuality",
-            "BypassIfAboveCustomFormatScore",
-            "MinimumCustomFormatScore",
-            "Tags",
-        ],
+        sizes_on_definitions.then_some(quality_definitions.as_slice()),
     )
     .await?;
-    delay_rows.sort_by_key(|row| optional_int(row, "Order").unwrap_or(i32::MAX));
-    for row in delay_rows {
-        data.delay_profiles.push(UpstreamDelayProfile {
-            id: int(&row, "Id"),
-            enable_usenet: flag(&row, "EnableUsenet"),
-            enable_torrent: flag(&row, "EnableTorrent"),
-            preferred_protocol: if int(&row, "PreferredProtocol") == 2 {
-                "torrent"
-            } else {
-                "usenet"
-            },
-            usenet_delay: int(&row, "UsenetDelay").max(0),
-            torrent_delay: int(&row, "TorrentDelay").max(0),
-            bypass_if_highest_quality: flag(&row, "BypassIfHighestQuality"),
-            bypass_if_above_custom_format_score: flag(&row, "BypassIfAboveCustomFormatScore"),
-            minimum_custom_format_score: optional_int(&row, "MinimumCustomFormatScore")
-                .unwrap_or(0),
-            tags: ids(&json(&row, "Tags")),
-        });
-    }
+    let series = read_series(database).await?;
+    let episodes = read_episodes(database).await?;
+    let episode_files = read_episode_files(database).await?;
+    let indexers = read_providers(database, "Indexers", &PROVIDER_COLUMNS).await?;
+    let download_clients = read_providers(database, "DownloadClients", &PROVIDER_COLUMNS).await?;
+    let connections = read_connections(database, &PROVIDER_COLUMNS, &Event::ALL).await?;
+    let not_imported = count_not_imported(database, NOT_IMPORTED).await?;
+    Ok(SonarrData {
+        schema_version,
+        tags,
+        root_folders,
+        quality_definitions,
+        custom_formats,
+        quality_profiles,
+        series,
+        episodes,
+        episode_files,
+        indexers,
+        download_clients,
+        connections,
+        delay_profiles,
+        release_profiles,
+        remote_path_mappings,
+        import_lists,
+        import_list_exclusions,
+        naming,
+        not_imported,
+    })
+}
+
+async fn read_release_profiles(
+    database: &UpstreamDatabase,
+) -> Result<Vec<SonarrReleaseProfile>, ReadError> {
+    let mut profiles = Vec::new();
     for row in rows(
         database,
         "ReleaseProfiles",
@@ -283,8 +294,15 @@ pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, Read
     )
     .await?
     {
-        data.release_profiles.push(release_profile(&row));
+        profiles.push(release_profile(&row));
     }
+    Ok(profiles)
+}
+
+async fn read_import_lists(
+    database: &UpstreamDatabase,
+) -> Result<Vec<SonarrImportList>, ReadError> {
+    let mut lists = Vec::new();
     for row in rows(
         database,
         "ImportLists",
@@ -308,7 +326,7 @@ pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, Read
     .await?
     {
         let number = |column: &str| optional_i64(&row, column).unwrap_or(0);
-        data.import_lists.push(SonarrImportList {
+        lists.push(SonarrImportList {
             provider: provider(&row),
             enable_automatic_add: flag(&row, "EnableAutomaticAdd"),
             search_for_missing_episodes: optional_i64(&row, "SearchForMissingEpisodes")
@@ -332,26 +350,22 @@ pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, Read
             root_folder_path: text(&row, "RootFolderPath").unwrap_or_default(),
         });
     }
+    Ok(lists)
+}
+
+async fn read_exclusions(database: &UpstreamDatabase) -> Result<Vec<SonarrExclusion>, ReadError> {
+    let mut exclusions = Vec::new();
     for row in rows(database, "ImportListExclusions", &["Id", "TvdbId", "Title"]).await? {
-        data.import_list_exclusions.push(SonarrExclusion {
+        exclusions.push(SonarrExclusion {
             tvdb_id: int(&row, "TvdbId"),
             title: text(&row, "Title").unwrap_or_default(),
         });
     }
-    for row in rows(
-        database,
-        "RemotePathMappings",
-        &["Id", "Host", "RemotePath", "LocalPath"],
-    )
-    .await?
-    {
-        data.remote_path_mappings.push(UpstreamRemotePathMapping {
-            host: text(&row, "Host").unwrap_or_default(),
-            remote_path: text(&row, "RemotePath").unwrap_or_default(),
-            local_path: text(&row, "LocalPath").unwrap_or_default(),
-        });
-    }
-    data.naming = rows(
+    Ok(exclusions)
+}
+
+async fn read_naming(database: &UpstreamDatabase) -> Result<Option<NamingConfig>, ReadError> {
+    Ok(rows(
         database,
         "NamingConfig",
         &[
@@ -371,66 +385,32 @@ pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, Read
     )
     .await?
     .first()
-    .map(naming);
+    .map(naming))
+}
+
+async fn read_root_folders(database: &UpstreamDatabase) -> Result<Vec<String>, ReadError> {
+    let mut folders = Vec::new();
     for row in rows(database, "RootFolders", &["Id", "Path"]).await? {
         if let Some(path) = text(&row, "Path") {
-            data.root_folders.push(path);
+            folders.push(path);
         }
     }
-    for row in rows(
-        database,
-        "QualityDefinitions",
-        &[
-            "Id",
-            "Quality",
-            "Title",
-            "MinSize",
-            "MaxSize",
-            "PreferredSize",
-        ],
-    )
-    .await?
-    {
-        data.quality_definitions.push(UpstreamQualityDefinition {
-            quality_id: int(&row, "Quality"),
-            title: text(&row, "Title").unwrap_or_default(),
-            min_size: float(&row, "MinSize"),
-            max_size: float(&row, "MaxSize"),
-            preferred_size: float(&row, "PreferredSize"),
-        });
-    }
-    // Sonarr v4 keeps size limits on the definitions; v5 moved them into
-    // the profiles' items (upstream migration 207). Carry them the same way.
-    let definition_sizes = database
-        .columns("QualityDefinitions")
-        .await?
-        .iter()
-        .any(|column| column == "MinSize")
-        .then(|| {
-            data.quality_definitions
-                .iter()
-                .map(|definition| (definition.quality_id, definition))
-                .collect::<std::collections::HashMap<_, _>>()
-        });
-    for row in rows(
-        database,
-        "CustomFormats",
-        &[
-            "Id",
-            "Name",
-            "Specifications",
-            "IncludeCustomFormatWhenRenaming",
-        ],
-    )
-    .await?
-    {
-        data.custom_formats.push(UpstreamCustomFormat {
-            id: int(&row, "Id"),
-            name: text(&row, "Name").unwrap_or_default(),
-            include_when_renaming: flag(&row, "IncludeCustomFormatWhenRenaming"),
-            specifications: specifications(&json(&row, "Specifications")),
-        });
-    }
+    Ok(folders)
+}
+
+/// The quality profiles; `definitions` are the quality definitions whose
+/// sizes go onto the items (Sonarr v4's).
+async fn read_quality_profiles(
+    database: &UpstreamDatabase,
+    definitions: Option<&[UpstreamQualityDefinition]>,
+) -> Result<Vec<SonarrQualityProfile>, ReadError> {
+    let definition_sizes = definitions.map(|definitions| {
+        definitions
+            .iter()
+            .map(|definition| (definition.quality_id, definition))
+            .collect::<std::collections::HashMap<_, _>>()
+    });
+    let mut profiles = Vec::new();
     for row in rows(
         database,
         "QualityProfiles",
@@ -448,7 +428,7 @@ pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, Read
     )
     .await?
     {
-        data.quality_profiles.push(SonarrQualityProfile {
+        profiles.push(SonarrQualityProfile {
             id: int(&row, "Id"),
             name: text(&row, "Name").unwrap_or_default(),
             // Upstream's default when the column is NULL (an old row).
@@ -468,9 +448,19 @@ pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, Read
             min_upgrade_format_score: optional_int(&row, "MinUpgradeFormatScore").unwrap_or(1),
         });
     }
+    Ok(profiles)
+}
+
+async fn read_series(database: &UpstreamDatabase) -> Result<Vec<SonarrSeries>, ReadError> {
+    let mut found = Vec::new();
     for row in rows(database, "Series", &SERIES_COLUMNS).await? {
-        data.series.push(series(&row));
+        found.push(series(&row));
     }
+    Ok(found)
+}
+
+async fn read_episodes(database: &UpstreamDatabase) -> Result<Vec<SonarrEpisode>, ReadError> {
+    let mut episodes = Vec::new();
     for row in rows(
         database,
         "Episodes",
@@ -489,7 +479,7 @@ pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, Read
     )
     .await?
     {
-        data.episodes.push(SonarrEpisode {
+        episodes.push(SonarrEpisode {
             id: int(&row, "Id"),
             series_id: int(&row, "SeriesId"),
             season_number: int(&row, "SeasonNumber"),
@@ -502,6 +492,13 @@ pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, Read
             tvdb_id: optional_int(&row, "TvdbId").filter(|id| *id > 0),
         });
     }
+    Ok(episodes)
+}
+
+async fn read_episode_files(
+    database: &UpstreamDatabase,
+) -> Result<Vec<SonarrEpisodeFile>, ReadError> {
+    let mut files = Vec::new();
     for row in rows(
         database,
         "EpisodeFiles",
@@ -523,50 +520,9 @@ pub async fn read_sonarr(database: &UpstreamDatabase) -> Result<SonarrData, Read
     )
     .await?
     {
-        data.episode_files.push(episode_file(&row));
+        files.push(episode_file(&row));
     }
-    for row in rows(database, "Indexers", &PROVIDER_COLUMNS).await? {
-        data.indexers.push(provider(&row));
-    }
-    for row in rows(database, "DownloadClients", &PROVIDER_COLUMNS).await? {
-        data.download_clients.push(provider(&row));
-    }
-    let connection_columns: Vec<String> = PROVIDER_COLUMNS
-        .iter()
-        .map(|column| (*column).to_owned())
-        .chain(["IncludeHealthWarnings".to_owned()])
-        .chain(Event::ALL.iter().map(|event| format!("On{}", event.name())))
-        .collect();
-    let connection_columns: Vec<&str> = connection_columns.iter().map(String::as_str).collect();
-    for row in rows(database, "Notifications", &connection_columns).await? {
-        let mut connection = provider(&row);
-        connection.events = Event::ALL
-            .iter()
-            .map(|event| event.name())
-            .filter(|name| flag(&row, &format!("On{name}")))
-            .map(str::to_owned)
-            .collect();
-        connection.include_health_warnings = flag(&row, "IncludeHealthWarnings");
-        data.connections.push(connection);
-    }
-    for (table, counts) in NOT_IMPORTED {
-        if database.columns(table).await?.is_empty() {
-            continue;
-        }
-        let count = database
-            .query(&format!(
-                "SELECT count(*) AS n FROM \"{table}\" WHERE {counts}"
-            ))
-            .await?
-            .first()
-            .and_then(|row| row.get("n"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if count > 0 {
-            data.not_imported.push((table, count));
-        }
-    }
-    Ok(data)
+    Ok(files)
 }
 
 const SERIES_COLUMNS: [&str; 15] = [
