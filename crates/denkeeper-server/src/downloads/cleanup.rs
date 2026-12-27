@@ -12,7 +12,10 @@
 //! label or directory: without one, the client lists everything it holds.
 //!
 //! Music > Library Import's leftovers (D198) are listed too: the copies of
-//! an album it left where they were because the library has a better one.
+//! an album's tracks it left where they were because the library has a
+//! better one, or had the track already. One is listed, and removed,
+//! only while its track has a library file other than it; a removed one
+//! goes to the recycle bin when one is set.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -25,6 +28,8 @@ use denkeeper_download::{ClientFolders, DownloadClientItem, RemoveData};
 
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 
+use crate::import::recycle_bin;
+use crate::music_library_import::add_job;
 use crate::music_library_import::folder_files::{self, KeptFolders};
 use crate::search::grab::connect;
 
@@ -46,9 +51,12 @@ pub enum CleanupReason {
     /// A file or folder in the download folders that no download in the
     /// client owns, such as a partial download left behind.
     Leftover,
-    /// A copy of an album Music > Library Import left where it was: the
-    /// library has a better copy, or the tracks, already (D198).
+    /// A copy of an album's track Music > Library Import left where it
+    /// was: the library has a better copy of the track (D198).
     BetterCopy,
+    /// A file Music > Library Import left where it was: the library had
+    /// its track already, and an import never replaces one (D198).
+    AlreadyInLibrary,
 }
 
 impl CleanupReason {
@@ -61,6 +69,7 @@ impl CleanupReason {
             Self::Unknown => "Not grabbed by Denkeeper",
             Self::Leftover => "Leftover in the download folder",
             Self::BetterCopy => "A better copy is in the library",
+            Self::AlreadyInLibrary => "The library already has this track",
         }
     }
 }
@@ -221,8 +230,11 @@ async fn cleanup_list_for(
     Ok(list)
 }
 
-/// Music > Library Import's leftovers still on disk, by path; the rows
-/// of files no longer there are dropped.
+/// Music > Library Import's leftovers still on disk that may go, by path,
+/// under the reason they were left for. The rows of files no longer
+/// there, and of files that may not go (a library file now, or a copy of
+/// a track whose album or library file is gone), are dropped; their
+/// files stay where they are.
 async fn music_leftover_items(
     pool: &PgPool,
 ) -> Result<Vec<CleanupItem>, denkeeper_db::sqlx::Error> {
@@ -244,7 +256,7 @@ async fn music_leftover_items(
     let (kept, gone): (Vec<_>, Vec<_>) = rows
         .into_iter()
         .zip(present)
-        .partition(|(_, present)| *present);
+        .partition(|(row, present)| *present && row.spare);
     if !gone.is_empty() {
         let ids: Vec<i64> = gone.iter().map(|(row, _)| row.id).collect();
         music::delete_music_leftovers(pool, &ids).await?;
@@ -264,10 +276,19 @@ async fn music_leftover_items(
             added: Some(SystemTime::from(row.added)),
             seed_ratio: None,
             seeding_time: None,
-            reason: CleanupReason::BetterCopy,
+            reason: leftover_reason(&row.reason),
             leftover_id: Some(row.id),
         })
         .collect())
+}
+
+/// The reason a leftover's row gives, as the list names it.
+fn leftover_reason(stored: &str) -> CleanupReason {
+    if stored == add_job::ALREADY_THERE {
+        CleanupReason::AlreadyInLibrary
+    } else {
+        CleanupReason::BetterCopy
+    }
 }
 
 /// The download clients' part of [`cleanup_list_for`].
@@ -455,7 +476,9 @@ pub(crate) async fn queue_deleted_downloads(
     Ok(())
 }
 
-/// Removes the items of `list` whose key is in `keys`.
+/// Removes the items of `list` whose key is in `keys`. A Library Import
+/// leftover is read again first and skipped unless it may still go
+/// ([`still_spare`]); it goes to the recycle bin when one is set.
 async fn remove_listed(
     pool: &PgPool,
     list: &CleanupList,
@@ -470,7 +493,14 @@ async fn remove_listed(
     report.skipped = keys.len().saturating_sub(chosen.len());
     let clients = all_clients(pool).await?;
     let mut kept_folders: Option<KeptFolders> = None;
+    let mut bin: Option<LeftoverBin> = None;
     for item in chosen {
+        if let Some(id) = item.leftover_id
+            && !still_spare(pool, id, &item.path).await?
+        {
+            report.skipped += 1;
+            continue;
+        }
         let library = match item.leftover_id {
             Some(_) => Some(denkeeper_profiles::Library::Music),
             None => clients
@@ -494,9 +524,21 @@ async fn remove_listed(
                 .push(format!("{}: dry run, kept on System > Dry Run", item.title));
             continue;
         }
-        let outcome = match &item.download_id {
-            Some(download_id) => remove_download(&clients, item.client_id, download_id).await,
-            None => {
+        let outcome = match (&item.download_id, item.leftover_id) {
+            (Some(download_id), _) => remove_download(&clients, item.client_id, download_id).await,
+            (None, Some(_)) => {
+                let target = match bin.take() {
+                    Some(target) => target,
+                    None => LeftoverBin::of_settings(pool).await?,
+                };
+                let path = PathBuf::from(&item.path);
+                let (folder, subfolder) = (target.folder.clone(), target.subfolder(&path));
+                bin = Some(target);
+                tokio::task::spawn_blocking(move || recycle_leftover(&folder, &path, &subfolder))
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()))
+            }
+            (None, None) => {
                 let path = PathBuf::from(&item.path);
                 tokio::task::spawn_blocking(move || remove_path(&path))
                     .await
@@ -543,6 +585,76 @@ async fn remove_download(
         .remove(download_id, RemoveData::Delete)
         .await
         .map_err(|error| error.to_string())
+}
+
+/// Whether the Library Import leftover `id` may still go, read again
+/// right before it is removed: its row is there for the same file, its
+/// album is there, its track has a library file other than it, and it
+/// isn't a library file itself. One that may not go has its row dropped
+/// and its file left.
+async fn still_spare(
+    pool: &PgPool,
+    id: i64,
+    path: &str,
+) -> Result<bool, denkeeper_db::sqlx::Error> {
+    let Some(row) = music::music_leftover(pool, id).await? else {
+        return Ok(false);
+    };
+    if row.path != path {
+        return Ok(false);
+    }
+    if !row.spare {
+        tracing::info!(path = %row.path, "music library leftover kept: the library has no other copy of its track");
+        music::delete_music_leftovers(pool, &[id]).await?;
+    }
+    Ok(row.spare)
+}
+
+/// Where removed Library Import leftovers go: the media management's
+/// recycle bin (none set: deleted), under their folder relative to the
+/// music root folder holding them, as a track file's goes.
+struct LeftoverBin {
+    folder: String,
+    roots: Vec<PathBuf>,
+}
+
+impl LeftoverBin {
+    async fn of_settings(pool: &PgPool) -> Result<Self, denkeeper_db::sqlx::Error> {
+        let folder = crate::media_settings::media_management(pool)
+            .await?
+            .recycle_bin;
+        let roots = music::music_root_folders(pool)
+            .await?
+            .into_iter()
+            .map(|root| PathBuf::from(root.path))
+            .collect();
+        Ok(Self { folder, roots })
+    }
+
+    /// The file's folder under its root folder (`First/Opus`); outside
+    /// every root folder, its folder's name.
+    fn subfolder(&self, path: &Path) -> String {
+        let Some(folder) = path.parent() else {
+            return String::new();
+        };
+        self.roots
+            .iter()
+            .find_map(|root| folder.strip_prefix(root).ok())
+            .or_else(|| folder.file_name().map(Path::new))
+            .map(|relative| relative.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+}
+
+/// Sends a Library Import leftover to the recycle bin `bin` under
+/// `subfolder`, or deletes it when `bin` is empty; never a folder.
+/// Blocking.
+fn recycle_leftover(bin: &str, path: &Path, subfolder: &str) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    if meta.is_dir() {
+        return Err("it is a folder, not a file".to_owned());
+    }
+    recycle_bin::recycle_file(bin, path, subfolder).map_err(|error| error.to_string())
 }
 
 /// Deletes a leftover file or folder; symlinks are removed, not followed.

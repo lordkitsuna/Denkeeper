@@ -9,7 +9,9 @@
 //! the album and release, moved and renamed, then tagged with the cover
 //! embedded; the folder's other files go with them, a `cover.jpg` is
 //! left, and the old folder goes once nothing of value is left. The other
-//! copies stay where they are and are listed on Activity > Cleanup.
+//! copies stay where they are; each of their files that is the same track
+//! as a file of the best copy now in the library is listed on Activity >
+//! Cleanup, and the rest (tracks the best copy lacks) are left alone.
 //! Nothing is searched for. Each claim ends added or failed, so a
 //! restart goes on from what is still queued.
 
@@ -19,7 +21,7 @@ use std::sync::Arc;
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, NewCommand, Registry};
 use denkeeper_db::music::{self, MusicFolderAlbum, MusicRootFolder, NewMusicLeftover};
 use denkeeper_db::sqlx::{self, PgPool};
-use denkeeper_matching::music_distance::VARIOUS_ARTIST_IDS;
+use denkeeper_matching::music_distance::{FileTrackInfo, LocalTrack, VARIOUS_ARTIST_IDS};
 use denkeeper_metadata::cover_art::CoverArtClient;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
@@ -36,6 +38,7 @@ use crate::music_import::music_import_decision::{self, MusicImportDecision, Musi
 use crate::music_import::track_retag::{self, TagSettings};
 use crate::music_library_import::album_cover;
 use crate::music_library_import::folder_files::{self, KeptFolders};
+use crate::music_library_import::folder_walk;
 use crate::music_library_import::local_album;
 
 /// The command's name; its body is empty.
@@ -54,8 +57,9 @@ const NONE_PROFILE: &str = "None";
 
 /// Why a copy's files were left where they are.
 const BETTER_COPY: &str = "A better copy is in the library";
-/// Why a file whose track the library had already was left.
-const ALREADY_THERE: &str = "The library already has this track";
+/// Why a file whose track the library had already was left; Activity >
+/// Cleanup tells such files from better copies' by it.
+pub const ALREADY_THERE: &str = "The library already has this track";
 
 /// Problems a message names before it counts the rest.
 const NAMED_PROBLEMS: usize = 5;
@@ -528,13 +532,23 @@ async fn target_of(
     })
 }
 
+/// A file of the best copy whose track has a library file now, by where
+/// the file was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Placed {
+    path: String,
+    track_id: i32,
+}
+
 /// What importing a claim's best copy did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Imported {
     /// The imported files' new paths.
     moved: Vec<PathBuf>,
+    /// The imported files, with their tracks.
+    imported: Vec<Placed>,
     /// Files left where they are: the library has their tracks.
-    kept: Vec<String>,
+    kept: Vec<Placed>,
     /// `file: why` for the files not imported.
     problems: Vec<String>,
     /// Dry run mode planned the imports instead.
@@ -695,7 +709,17 @@ async fn import_files(
         });
     imported
         .kept
-        .extend(there.into_iter().map(|decision| decision.file.path));
+        .extend(there.into_iter().filter_map(|decision| {
+            let track_id = decision
+                .track_ids
+                .iter()
+                .copied()
+                .find(|track| filled.contains(track))?;
+            Some(Placed {
+                path: decision.file.path,
+                track_id,
+            })
+        }));
     let options = ImportOptions {
         replace_existing: false,
         download: None,
@@ -710,6 +734,12 @@ async fn import_files(
     for result in results {
         if result.result_type() == MusicImportResultType::Imported {
             file_ids.extend(result.track_file_id);
+            if let Some(track_id) = result.decision.track_ids.first().copied() {
+                imported.imported.push(Placed {
+                    path: result.decision.file.path,
+                    track_id,
+                });
+            }
             continue;
         }
         let decision = &result.decision;
@@ -720,14 +750,18 @@ async fn import_files(
         {
             imported.planned = true;
         }
-        if !decision.track_ids.is_empty()
-            && decision
-                .track_ids
-                .iter()
-                .all(|track| filled.contains(track))
+        let all_filled = decision
+            .track_ids
+            .iter()
+            .all(|track| filled.contains(track));
+        if let Some(track_id) = decision.track_ids.first().copied()
+            && all_filled
             && !imported.planned
         {
-            imported.kept.push(decision.file.path.clone());
+            imported.kept.push(Placed {
+                path: decision.file.path.clone(),
+                track_id,
+            });
         } else {
             imported.problems.push(format!(
                 "{}: {}",
@@ -850,20 +884,22 @@ async fn finish_folders(
     Ok(())
 }
 
-/// Bytes of each file still on disk, as leftovers of `album_id`.
-async fn leftovers(paths: Vec<String>, album_id: i32, reason: &str) -> Vec<NewMusicLeftover> {
+/// Bytes of each file still on disk, as leftovers of `album_id`, each
+/// copying its track's library file.
+async fn leftovers(files: Vec<Placed>, album_id: i32, reason: &str) -> Vec<NewMusicLeftover> {
     let reason = reason.to_owned();
     tokio::task::spawn_blocking(move || {
-        paths
+        files
             .into_iter()
-            .filter_map(|path| {
-                let metadata = std::fs::metadata(&path)
+            .filter_map(|file| {
+                let metadata = std::fs::metadata(&file.path)
                     .ok()
                     .filter(std::fs::Metadata::is_file)?;
                 Some(NewMusicLeftover {
                     size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
-                    path,
+                    path: file.path,
                     album_id: Some(album_id),
+                    track_id: file.track_id,
                     reason: reason.clone(),
                 })
             })
@@ -871,6 +907,110 @@ async fn leftovers(paths: Vec<String>, album_id: i32, reason: &str) -> Vec<NewMu
     })
     .await
     .unwrap_or_default()
+}
+
+/// A copy's audio file as copies are told apart: its tags as
+/// identification reads them, and its disc folder's place.
+#[derive(Debug, Clone, PartialEq)]
+struct CopyFile {
+    track: LocalTrack,
+    folder_disc: Option<u32>,
+}
+
+/// Blocking: the row's files as [`CopyFile`]s.
+fn read_copy(row: &MusicFolderAlbum) -> Vec<CopyFile> {
+    let folder = Path::new(&row.folder);
+    let discs = local_album::disc_order(&folder_files::disc_folders(folder, &row.files));
+    folder_walk::read_tracks(&row.files)
+        .into_iter()
+        .map(|track| {
+            let folder_disc = Path::new(&track.path)
+                .strip_prefix(folder)
+                .ok()
+                .and_then(Path::parent)
+                .and_then(|relative| discs.iter().find(|(disc, _)| disc == relative))
+                .map(|(_, place)| *place);
+            CopyFile { track, folder_disc }
+        })
+        .collect()
+}
+
+/// Whether both say the same.
+fn both_same<T: PartialEq>(one: Option<T>, other: Option<T>) -> bool {
+    one.is_some() && one == other
+}
+
+/// Whether both say something, and not the same.
+fn differ<T: PartialEq>(one: Option<T>, other: Option<T>) -> bool {
+    matches!((one, other), (Some(one), Some(other)) if one != other)
+}
+
+/// Whether `other`, a file of another copy, holds the same track as
+/// `kept`, a file of the best copy: the same number (on the same disc),
+/// the same title, or the same name but for its extension, with nothing
+/// either says differing (the number, disc or title in the tags, or the
+/// disc folder). Stricter than the walk's split: a file taken for the
+/// wrong track could be removed as a copy of one the library has.
+fn same_track_as(kept: &CopyFile, other: &CopyFile) -> bool {
+    let number = |info: &FileTrackInfo| {
+        info.track_numbers
+            .first()
+            .copied()
+            .filter(|number| *number > 0)
+    };
+    let disc = |info: &FileTrackInfo| Some(info.disc_number).filter(|disc| *disc > 0);
+    let title = |info: &FileTrackInfo| {
+        info.title
+            .as_deref()
+            .map(|title| title.trim().to_lowercase())
+            .filter(|title| !title.is_empty())
+    };
+    let stem = |file: &CopyFile| {
+        Path::new(&file.track.path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_lowercase())
+    };
+    let (one, two) = (&kept.track.info, &other.track.info);
+    if differ(number(one), number(two))
+        || differ(disc(one), disc(two))
+        || differ(title(one), title(two))
+        || differ(kept.folder_disc, other.folder_disc)
+    {
+        return false;
+    }
+    both_same(number(one), number(two))
+        || both_same(title(one), title(two))
+        || both_same(stem(kept), stem(other))
+}
+
+/// The files of `copy` that hold a track of `placed` (the best copy's
+/// files whose tracks the library now has, read as `best`), each with
+/// that track. A file like none of them, or like files of different
+/// tracks, isn't one.
+fn copies_of_placed(best: &[CopyFile], placed: &[Placed], copy: &[CopyFile]) -> Vec<Placed> {
+    let held: Vec<(&CopyFile, i32)> = best
+        .iter()
+        .filter_map(|file| {
+            let track_id = placed
+                .iter()
+                .find(|placed| placed.path == file.track.path)?
+                .track_id;
+            Some((file, track_id))
+        })
+        .collect();
+    copy.iter()
+        .filter_map(|file| {
+            let mut tracks = held
+                .iter()
+                .filter(|(kept, _)| same_track_as(kept, file))
+                .map(|(_, track_id)| *track_id);
+            let track_id = tracks.next()?;
+            tracks.all(|other| other == track_id).then(|| Placed {
+                path: file.track.path.clone(),
+                track_id,
+            })
+        })
+        .collect()
 }
 
 /// `a.flac: why; b.flac: why`, the first few, then how many more.
@@ -950,6 +1090,16 @@ async fn add_set(
         front.as_deref(),
     )
     .await?;
+    // The copies as they are before the best one's files move: which of
+    // the others' files hold its tracks is read from them.
+    let copies: Vec<Vec<CopyFile>> = if set.len() > 1 && !crate::dry_run::active() {
+        let rows = set.to_vec();
+        tokio::task::spawn_blocking(move || rows.iter().map(read_copy).collect::<Vec<_>>())
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let imported = import_files(pool, &target, &best.files).await?;
     if !imported.moved.is_empty() {
         tag_album(pool, target.album_id).await?;
@@ -957,12 +1107,34 @@ async fn add_set(
     }
     let done = !imported.moved.is_empty() || !imported.kept.is_empty();
     let mut listed = Vec::new();
+    // By copy: how many of its files were listed.
+    let mut copies_listed = vec![0; set.len()];
     if done && !crate::dry_run::active() {
         listed.extend(leftovers(imported.kept.clone(), target.album_id, ALREADY_THERE).await);
-        for (at, row) in set.iter().enumerate() {
-            if at != best_at {
-                listed.extend(leftovers(row.files.clone(), target.album_id, BETTER_COPY).await);
+        // Another copy's file is listed only as a copy of a track the
+        // library now has from the best copy: a track the best copy
+        // lacks keeps the only file there is of it, unlisted.
+        let placed: Vec<Placed> = imported
+            .imported
+            .iter()
+            .chain(&imported.kept)
+            .cloned()
+            .collect();
+        let best_files = copies.get(best_at).map_or(&[][..], Vec::as_slice);
+        for (at, copy) in copies.iter().enumerate() {
+            if at == best_at {
+                continue;
             }
+            let found = leftovers(
+                copies_of_placed(best_files, &placed, copy),
+                target.album_id,
+                BETTER_COPY,
+            )
+            .await;
+            if let Some(count) = copies_listed.get_mut(at) {
+                *count = found.len();
+            }
+            listed.extend(found);
         }
         music::add_music_leftovers(pool, &listed).await?;
     }
@@ -975,6 +1147,7 @@ async fn add_set(
         kept = imported.kept.len(),
         problems = imported.problems.len(),
         copies = set.len() - 1,
+        listed = listed.len(),
         "music library import: album added"
     );
     let album_id = Some(target.album_id);
@@ -1021,15 +1194,21 @@ async fn add_set(
             if at == best_at {
                 Finished::added(row.id, message.clone(), target.album_id)
             } else {
-                Finished::added(
-                    row.id,
+                let listed = copies_listed.get(at).copied().unwrap_or(0);
+                let message = if listed == row.files.len() {
                     format!(
                         "A better copy was added as {}; this copy's {} file(s) stay where they are, on Activity > Cleanup",
                         target.label,
                         row.files.len()
-                    ),
-                    target.album_id,
-                )
+                    )
+                } else {
+                    format!(
+                        "A better copy was added as {}; this copy's {} file(s) stay where they are, {listed} of them on Activity > Cleanup; the library has no other copy of the rest",
+                        target.label,
+                        row.files.len()
+                    )
+                };
+                Finished::added(row.id, message, target.album_id)
             }
         })
         .collect())
@@ -1128,6 +1307,72 @@ mod tests {
         assert_eq!(
             problems_text(&problems),
             "1.flac: no; 2.flac: no; 3.flac: no; 4.flac: no; 5.flac: no; and 2 more"
+        );
+    }
+
+    fn copy_file(
+        path: &str,
+        number: i32,
+        title: Option<&str>,
+        folder_disc: Option<u32>,
+    ) -> CopyFile {
+        CopyFile {
+            track: LocalTrack {
+                path: path.to_owned(),
+                info: FileTrackInfo {
+                    title: title.map(str::to_owned),
+                    track_numbers: if number > 0 { vec![number] } else { Vec::new() },
+                    ..FileTrackInfo::default()
+                },
+                acoust_id_results: None,
+            },
+            folder_disc,
+        }
+    }
+
+    fn placed(path: &str, track_id: i32) -> Placed {
+        Placed {
+            path: path.to_owned(),
+            track_id,
+        }
+    }
+
+    #[test]
+    fn another_copys_file_is_listed_only_for_a_track_the_library_has() {
+        let best = [
+            copy_file("/m/A/FLAC/01.flac", 1, Some("One"), Some(1)),
+            copy_file("/m/A/FLAC/02.flac", 2, Some("Two"), Some(1)),
+        ];
+        // Track 2's file wasn't imported; track 3 isn't in the best copy.
+        let in_library = [placed("/m/A/FLAC/01.flac", 11)];
+        let opus = [
+            copy_file("/m/A/Opus/01.opus", 1, Some("One"), Some(1)),
+            copy_file("/m/A/Opus/02.opus", 2, Some("Two"), Some(1)),
+            copy_file("/m/A/Opus/03.opus", 3, Some("Three"), Some(1)),
+        ];
+        assert_eq!(
+            copies_of_placed(&best, &in_library, &opus),
+            [placed("/m/A/Opus/01.opus", 11)],
+            "only the copy of the track the library has"
+        );
+        let untagged = [
+            copy_file("/m/A/Opus/01.opus", 0, None, Some(1)),
+            copy_file("/m/A/Opus/Intro.opus", 0, None, Some(1)),
+        ];
+        assert_eq!(
+            copies_of_placed(&best, &in_library, &untagged),
+            [placed("/m/A/Opus/01.opus", 11)],
+            "an untagged file by its name but for the extension"
+        );
+        let retitled = [copy_file("/m/A/Opus/01.opus", 1, Some("Intro"), Some(1))];
+        assert!(
+            copies_of_placed(&best, &in_library, &retitled).is_empty(),
+            "the same number with another title is another track"
+        );
+        let second_disc = [copy_file("/m/A/Opus/CD2/01.opus", 1, Some("One"), Some(2))];
+        assert!(
+            copies_of_placed(&best, &in_library, &second_disc).is_empty(),
+            "the same number in another disc folder is another track"
         );
     }
 }

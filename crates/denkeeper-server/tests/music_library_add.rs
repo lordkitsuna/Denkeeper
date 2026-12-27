@@ -1,8 +1,9 @@
 //! Music > Library Import's add (D198, steps 23b to 23e) against
 //! PostgreSQL (`db-tests`): confirmed album folders added from a fake
 //! MusicBrainz, or as local albums, their files moved, renamed and
-//! tagged, their other files carried, a copy left for Activity > Cleanup,
-//! and a stop picked up again.
+//! tagged, their other files carried, a copy left for Activity > Cleanup
+//! only where the library has its tracks, and removed from there to the
+//! recycle bin, and a stop picked up again.
 //! Run: DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test music_library_add
 #![cfg(feature = "db-tests")]
 // Unwrapping is fine in tests; clippy's in-test allowance doesn't reach
@@ -19,6 +20,7 @@ use denkeeper_db::music::{self, MusicRootFolderSettings};
 use denkeeper_metadata::cover_art::CoverArtClient;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
+use denkeeper_server::downloads::cleanup;
 use denkeeper_server::music_library_import::add_job;
 use music_brainz::FakeMusicBrainz;
 use serde_json::{Value, json};
@@ -87,9 +89,15 @@ fn flac(path: &Path, tags: &Tags<'_>) {
 
 /// The album `First` by Made Up Band as tagged files in `folder`.
 fn first_album(folder: &Path, extension: &str) -> Vec<PathBuf> {
-    [(1, "One"), (2, "Two")]
-        .into_iter()
-        .map(|(track, title)| {
+    album_files(folder, extension, &[(1, "One"), (2, "Two")])
+}
+
+/// `tracks` (number, title) of `First` as files in `folder`: tagged
+/// FLAC, or Opus files a reader can make nothing of.
+fn album_files(folder: &Path, extension: &str, tracks: &[(u32, &str)]) -> Vec<PathBuf> {
+    tracks
+        .iter()
+        .map(|&(track, title)| {
             let path = folder.join(format!("{track:02}.{extension}"));
             if extension == "flac" {
                 flac(
@@ -567,6 +575,247 @@ async fn the_better_copy_is_imported_and_the_other_listed(pool: PgPool) {
     assert_eq!(listed, expected);
     assert!(old.is_dir(), "the folder holding the copy stays");
     assert!(!old.join("FLAC").exists(), "the emptied copy's folder goes");
+}
+
+/// Two copies of `First` in the folder `First` added: a FLAC one lacking
+/// track 2 (the better copy all the same) and an Opus one with both
+/// tracks. The Opus files and the Opus group's id.
+async fn add_uneven_copies(
+    pool: &PgPool,
+    root: &Path,
+    fake: &FakeMusicBrainz,
+) -> (Vec<PathBuf>, i64) {
+    let old = root.join("First");
+    let lossless = album_files(&old.join("FLAC"), "flac", &[(1, "One")]);
+    let lossy = first_album(&old.join("Opus"), "opus");
+    serve_first(fake);
+    let (musicbrainz, covers) = clients(fake);
+    let root_id = music_root(pool, root).await;
+    let mut ids = Vec::new();
+    for (group_key, files) in [("opus", &lossy), ("flac", &lossless)] {
+        ids.push(
+            insert_group(
+                pool,
+                root_id,
+                root,
+                Group {
+                    folder: &old,
+                    group_key,
+                    files,
+                    album: Some("First"),
+                    artist: Some("Made Up Band"),
+                    year: Some(2001),
+                    status: "queued",
+                    candidates: first_candidates(),
+                    chosen: "b1",
+                },
+            )
+            .await,
+        );
+    }
+    add_job::add_queued_with(pool, Some(&musicbrainz), Some(&covers))
+        .await
+        .unwrap();
+    (lossy, ids[0])
+}
+
+/// The Library Import leftovers on Activity > Cleanup's list.
+async fn listed_leftovers(pool: &PgPool) -> Vec<cleanup::CleanupItem> {
+    cleanup::cleanup_list(pool)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|item| item.leftover_id.is_some())
+        .collect()
+}
+
+/// The better copy lacking a track the other copy has: that copy's file
+/// of it is the only one there is, so it isn't listed; its file of the
+/// track the library has is.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_track_the_better_copy_lacks_is_not_listed(pool: PgPool) {
+    isolate_covers(&pool, 6000).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path();
+    let fake = FakeMusicBrainz::start().await;
+    let (lossy, opus) = add_uneven_copies(&pool, root, &fake).await;
+
+    let paths = track_file_paths(&pool).await;
+    assert!(
+        paths.len() == 1 && paths[0].ends_with("01 - One.flac"),
+        "the FLAC copy is imported: {paths:?}"
+    );
+    let listed: Vec<(String, String)> = music::music_leftovers(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|leftover| (leftover.path, leftover.reason))
+        .collect();
+    assert_eq!(
+        listed,
+        [(
+            lossy[0].to_string_lossy().into_owned(),
+            "A better copy is in the library".to_owned()
+        )],
+        "only the copy of the track the library has"
+    );
+    assert!(
+        lossy.iter().all(|file| file.is_file()),
+        "both Opus files stay"
+    );
+    let (status, message, _) = outcome(&pool, opus).await;
+    assert_eq!(status, "added", "{message:?}");
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|text| text.contains("1 of them on Activity > Cleanup")),
+        "the copy's message says what was listed: {message:?}"
+    );
+    assert_eq!(
+        listed_leftovers(&pool).await.len(),
+        1,
+        "Cleanup lists the one"
+    );
+}
+
+/// A second folder of an album the library has: its files are kept
+/// back, as an import never replaces a track's file, and Activity >
+/// Cleanup says the library already has their tracks, not that a better
+/// copy is there.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_kept_back_file_is_not_called_a_better_copy(pool: PgPool) {
+    isolate_covers(&pool, 7000).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path();
+    let fake = FakeMusicBrainz::start().await;
+    serve_first(&fake);
+    let (musicbrainz, covers) = clients(&fake);
+    let root_id = music_root(&pool, root).await;
+    let mut second = 0;
+    for name in ["First", "First Again"] {
+        let folder = root.join(name);
+        let files = first_album(&folder, "flac");
+        second = insert_group(
+            &pool,
+            root_id,
+            root,
+            Group {
+                folder: &folder,
+                group_key: "",
+                files: &files,
+                album: Some("First"),
+                artist: Some("Made Up Band"),
+                year: Some(2001),
+                status: "queued",
+                candidates: first_candidates(),
+                chosen: "b1",
+            },
+        )
+        .await;
+        add_job::add_queued_with(&pool, Some(&musicbrainz), Some(&covers))
+            .await
+            .unwrap();
+    }
+
+    let (status, message, _) = outcome(&pool, second).await;
+    assert_eq!(status, "added", "{message:?}");
+    assert_eq!(track_file_paths(&pool).await.len(), 2, "the first folder's");
+    let reasons: Vec<String> = music::music_leftovers(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|leftover| leftover.reason)
+        .collect();
+    assert_eq!(
+        reasons, ["The library already has this track"; 2],
+        "the second folder's files are kept back"
+    );
+    let items = listed_leftovers(&pool).await;
+    assert!(
+        items.len() == 2
+            && items.iter().all(|item| {
+                item.reason == cleanup::CleanupReason::AlreadyInLibrary
+                    && item.reason.label() == "The library already has this track"
+            }),
+        "not a better copy: {items:?}"
+    );
+}
+
+/// A listed copy that became a library file (a rescan recorded it in
+/// place) is no longer listed, and a removal naming it leaves it.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_leftover_that_became_a_library_file_stays(pool: PgPool) {
+    isolate_covers(&pool, 8000).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path();
+    let fake = FakeMusicBrainz::start().await;
+    let (lossy, _) = add_uneven_copies(&pool, root, &fake).await;
+    let id = music::music_leftovers(&pool).await.unwrap()[0].id;
+    sqlx::query("UPDATE track_files SET path = $1")
+        .bind(lossy[0].to_string_lossy().into_owned())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert!(
+        listed_leftovers(&pool).await.is_empty(),
+        "a library file isn't a leftover"
+    );
+    let report = cleanup::remove_items(&pool, &[format!("m:{id}")])
+        .await
+        .unwrap();
+    assert!(
+        report.removed.is_empty() && report.skipped == 1,
+        "nothing removed: {report:?}"
+    );
+    assert!(lossy[0].is_file(), "the library's file stays");
+    assert!(
+        music::music_leftovers(&pool).await.unwrap().is_empty(),
+        "its row is dropped"
+    );
+}
+
+/// Removing a listed copy with a recycle bin set moves it there, under
+/// its folder in the root folder; the copy's unlisted file stays, and
+/// the folder holding it.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_removed_leftover_goes_to_the_recycle_bin(pool: PgPool) {
+    isolate_covers(&pool, 9000).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path();
+    let fake = FakeMusicBrainz::start().await;
+    let (lossy, _) = add_uneven_copies(&pool, root, &fake).await;
+    let bin = tempfile::tempdir().unwrap();
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"recycleBin": bin.path().to_string_lossy()}),
+    )
+    .await
+    .unwrap();
+    let keys: Vec<String> = listed_leftovers(&pool)
+        .await
+        .iter()
+        .map(cleanup::CleanupItem::key)
+        .collect();
+    assert_eq!(keys.len(), 1, "the copy of track 1: {keys:?}");
+
+    let report = cleanup::remove_items(&pool, &keys).await.unwrap();
+    assert_eq!(report.removed.len(), 1, "{report:?}");
+    assert!(!lossy[0].exists(), "gone from its folder");
+    assert!(
+        bin.path()
+            .join("First")
+            .join("Opus")
+            .join("01.opus")
+            .is_file(),
+        "in the recycle bin, under its folder"
+    );
+    assert!(lossy[1].is_file(), "the unlisted file stays");
+    assert!(
+        music::music_leftovers(&pool).await.unwrap().is_empty(),
+        "its row goes"
+    );
 }
 
 /// One group failing doesn't stop the next: it alone ends failed, with

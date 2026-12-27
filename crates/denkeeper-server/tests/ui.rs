@@ -5362,6 +5362,65 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
     )
     .await
     .unwrap();
+    // The album whose library files they copy: two tracks, each with one.
+    let artist_path = root.join("Made Up Band");
+    let album_id: i32 = sqlx::query_scalar(
+        "WITH m AS (INSERT INTO artist_metadata (foreign_artist_id, name, sort_name)
+                    VALUES ('cleanup-artist', 'Made Up Band', 'Made Up Band') RETURNING id),
+              a AS (INSERT INTO artists (artist_metadata_id, clean_name, sort_name, path,
+                                         quality_profile_id, metadata_profile_id)
+                    SELECT m.id, 'madeupband', 'Made Up Band', $1, $2, $3 FROM m)
+         INSERT INTO albums (artist_metadata_id, foreign_album_id, title, clean_title, album_type)
+         SELECT m.id, 'cleanup-album', 'First', 'first', 'Album' FROM m
+         RETURNING id",
+    )
+    .bind(artist_path.to_string_lossy().into_owned())
+    .bind(quality)
+    .bind(metadata)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH r AS (INSERT INTO album_releases (album_id, foreign_release_id, title, status,
+                                                track_count, monitored)
+                    VALUES ($1, 'cleanup-release', 'First', 'Official', 2, true) RETURNING id)
+         INSERT INTO tracks (album_release_id, foreign_track_id, foreign_recording_id,
+                             artist_metadata_id, track_number, absolute_track_number, title,
+                             medium_number)
+         SELECT r.id, 'cleanup-t' || n, 'cleanup-r' || n,
+                (SELECT artist_metadata_id FROM albums WHERE id = $1), n::text, n, 'Song ' || n, 1
+         FROM r, generate_series(1, 2) n",
+    )
+    .bind(album_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let track_ids: Vec<i32> =
+        sqlx::query_scalar("SELECT id FROM tracks ORDER BY absolute_track_number")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    for (at, track_id) in track_ids.iter().enumerate() {
+        sqlx::query(
+            "WITH f AS (INSERT INTO track_files (album_id, path, size, modified, quality_id)
+                        VALUES ($1, $2, 4, now(),
+                                (SELECT min(quality) FROM music_quality_definitions))
+                        RETURNING id)
+             UPDATE tracks SET track_file_id = (SELECT id FROM f) WHERE id = $3",
+        )
+        .bind(album_id)
+        .bind(
+            artist_path
+                .join("First")
+                .join(format!("0{}.flac", at + 1))
+                .to_string_lossy()
+                .into_owned(),
+        )
+        .bind(*track_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
     let mut leftovers = Vec::new();
     for name in ["01.opus", "02.opus"] {
         let path = copy.join(name);
@@ -5372,10 +5431,12 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
     leftovers.push(root.join("Gone").join("03.opus"));
     let rows: Vec<denkeeper_db::music::NewMusicLeftover> = leftovers
         .iter()
-        .map(|path| denkeeper_db::music::NewMusicLeftover {
+        .zip([track_ids[0], track_ids[1], track_ids[0]])
+        .map(|(path, track_id)| denkeeper_db::music::NewMusicLeftover {
             path: path.to_string_lossy().into_owned(),
             size: 4,
-            album_id: None,
+            album_id: Some(album_id),
+            track_id,
             reason: "A better copy is in the library".to_owned(),
         })
         .collect();
