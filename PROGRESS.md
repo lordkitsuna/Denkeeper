@@ -1,8 +1,8 @@
 # Progress
 
 ## State
-Steps 0 to 24 of `PLAN.md` are done (2026-12-25). Decisions D1 to D208,
-gotchas G1 to G7 (`docs/DECISIONS.md`); one `HISTORY.md` entry per finished
+Steps 0 to 24 of `PLAN.md` are done (2026-12-25). Decisions D1 to D209,
+gotchas G1 to G8 (`docs/DECISIONS.md`); one `HISTORY.md` entry per finished
 step or fix.
 
 Denkeeper is one program for TV (Sonarr's API v5), movies (Radarr's API v3,

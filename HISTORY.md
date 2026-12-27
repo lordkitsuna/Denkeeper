@@ -3785,3 +3785,12 @@ An audit checked that settings and functions do what they say and are called whe
 - Tests: the restore lock test takes 1 s, not 30; spec validators cached; a reverse check of the ROUTES lists.
 - DECISIONS.md in number order with an index and "Amended by" lines.
 - Six worktree agents without builds, merged and tested once.
+
+## 2026-12-27: Maintainability, second round (D209)
+
+- Tracked download state, history event types (the PostgreSQL enums), download protocol (one enum, in denkeeper-profiles) and command names are types and consts, not strings.
+- The tracked download and history readers name their columns once; `apply_poll` is two smaller statements.
+- Constraint violations are told apart by name (G8); one exclusion `save_error`.
+- STYLE.md: a database access rule; the `delete_*_in` twins are gone.
+- `crates/denkeeper-db/schema.sql`, generated and checked by a db test.
+- Four worktree agents without builds, merged and tested once; 97 binaries, 1,771 tests.
