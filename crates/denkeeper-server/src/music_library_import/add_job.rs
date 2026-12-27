@@ -870,18 +870,26 @@ async fn finish_folders(
             .flat_map(|row| row.files.iter().map(PathBuf::from))
             .collect();
         let (from, to) = (old.clone(), new.clone());
-        let listed = tokio::task::spawn_blocking(move || {
-            let files: Vec<folder_files::ListedFile> = folder_files::list_folder(&from)
+        let listed = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+            let files: Vec<folder_files::ListedFile> = folder_files::list_folder(&from)?
                 .into_iter()
                 .filter(|file| !from.join(&file.relative).starts_with(&to))
                 .collect();
-            let taken: Vec<String> = folder_files::list_folder(&to)
-                .into_iter()
-                .map(|file| file.relative.to_string_lossy().into_owned())
-                .collect();
-            (files, taken)
+            let taken: Vec<String> = match folder_files::list_folder(&to) {
+                Ok(listed) => listed
+                    .into_iter()
+                    .map(|file| file.relative.to_string_lossy().into_owned())
+                    .collect(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(error) => return Err(error),
+            };
+            Ok((files, taken))
         })
-        .await;
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+        if let Err(error) = &listed {
+            tracing::warn!(from = %old.display(), to = %new.display(), %error, "music library import: a folder can't be read whole; the album's other files stay");
+        }
         if let Ok((files, taken)) = listed {
             let others = files.iter().any(|file| {
                 folder_files::fate_of(&file.relative.to_string_lossy())
@@ -1098,8 +1106,11 @@ async fn add_set(
     let front = {
         let folder = folder.clone();
         tokio::task::spawn_blocking(move || {
-            folder_files::front_image(&folder_files::list_folder(&folder), &discs)
-                .map(|relative| folder.join(relative))
+            let files = folder_files::list_folder(&folder).unwrap_or_else(|error| {
+                tracing::warn!(folder = %folder.display(), %error, "music library import: folder can't be read whole; no front image taken from it");
+                Vec::new()
+            });
+            folder_files::front_image(&files, &discs).map(|relative| folder.join(relative))
         })
         .await
         .ok()

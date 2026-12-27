@@ -6,7 +6,9 @@
 //! and removing a folder once only files that don't go are left in it.
 //! Every change on disk goes through dry run mode's checks (D178).
 
+use std::cmp::Reverse;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use denkeeper_db::sqlx::{self, PgPool};
@@ -124,30 +126,53 @@ impl ListedFile {
     }
 }
 
-/// Blocking: every file under `folder`, relative to it. Links are listed
-/// as files and not followed; an unreadable folder lists nothing.
-#[must_use]
-pub fn list_folder(folder: &Path) -> Vec<ListedFile> {
-    let mut files = Vec::new();
+/// What is under an album folder, all of it, relative to it.
+#[derive(Debug, Default)]
+struct FolderListing {
+    /// Sorted.
+    files: Vec<ListedFile>,
+    /// Its subfolders, at any depth.
+    folders: Vec<PathBuf>,
+}
+
+/// Blocking: [`FolderListing`] of `folder`. Links are listed as files and
+/// not followed.
+///
+/// # Errors
+/// `folder`, a folder under it or an entry can't be read: what can't be
+/// seen can't be counted.
+fn walk(folder: &Path) -> io::Result<FolderListing> {
+    let mut listing = FolderListing::default();
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
-        let Ok(entries) = fs::read_dir(folder.join(&relative)) else {
-            continue;
-        };
-        for entry in entries.flatten() {
+        for entry in fs::read_dir(folder.join(&relative))? {
+            let entry = entry?;
             let path = relative.join(entry.file_name());
-            match entry.file_type() {
-                Ok(kind) if kind.is_dir() => pending.push(path),
-                Ok(_) => files.push(ListedFile {
+            if entry.file_type()?.is_dir() {
+                listing.folders.push(path.clone());
+                pending.push(path);
+            } else {
+                listing.files.push(ListedFile {
+                    // Only the front image's pick reads it.
                     size: entry.metadata().map_or(0, |metadata| metadata.len()),
                     relative: path,
-                }),
-                Err(_) => {}
+                });
             }
         }
     }
-    files.sort_by(|left, right| left.relative.cmp(&right.relative));
-    files
+    listing
+        .files
+        .sort_by(|left, right| left.relative.cmp(&right.relative));
+    Ok(listing)
+}
+
+/// Blocking: every file under `folder`, relative to it, sorted. Links are
+/// listed as files and not followed.
+///
+/// # Errors
+/// `folder`, a folder under it or an entry can't be read.
+pub fn list_folder(folder: &Path) -> io::Result<Vec<ListedFile>> {
+    walk(folder).map(|listing| listing.files)
 }
 
 /// The disc folders of an album folder: the folders under `folder`
@@ -397,24 +422,58 @@ impl KeptFolders {
     }
 }
 
-/// Removes `start` with what's in it when only files that don't go are
-/// left, then its parents the same way, up to a folder that holds
-/// anything else or is kept ([`KeptFolders::may_remove`]). A folder
-/// already gone is passed over. In dry run mode the first removal is
-/// planned instead. The folders removed.
+/// Blocking: removes the files of `listing` (taken of `folder`), then its
+/// folders deepest first, then `folder`, each folder only while empty: a
+/// file that came after the listing keeps its folder, and fails the
+/// removal. Something already gone is passed over. Nothing is followed:
+/// a link goes as itself.
+///
+/// # Errors
+/// A file or a folder that can't be removed, or a folder no longer empty.
+fn remove_listed(folder: &Path, listing: FolderListing) -> io::Result<()> {
+    let passed_gone = |done: io::Result<()>| match done {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    };
+    for file in &listing.files {
+        passed_gone(fs::remove_file(folder.join(&file.relative)))?;
+    }
+    let mut folders = listing.folders;
+    folders.sort_by_key(|inner| Reverse(inner.components().count()));
+    for inner in folders {
+        passed_gone(fs::remove_dir(folder.join(inner)))?;
+    }
+    passed_gone(fs::remove_dir(folder))
+}
+
+/// Removes `start` with what was listed in it when only files that don't
+/// go are left, then its parents the same way, up to a folder that holds
+/// anything else, can't be read whole, or is kept
+/// ([`KeptFolders::may_remove`]). Only the files listed go, file by file,
+/// and each folder only once empty, so nothing that came meanwhile is
+/// lost; nothing goes to the recycle bin. A folder already gone is passed
+/// over. In dry run mode the first removal is planned instead. The
+/// folders removed.
 pub async fn remove_if_spent(pool: &PgPool, start: &Path, kept: &KeptFolders) -> Vec<PathBuf> {
     let mut removed = Vec::new();
     let mut folder = start.to_path_buf();
     while kept.may_remove(&folder) {
         let listed = {
             let folder = folder.clone();
-            tokio::task::spawn_blocking(move || (folder.is_dir(), list_folder(&folder))).await
+            tokio::task::spawn_blocking(move || folder.is_dir().then(|| walk(&folder))).await
         };
-        let Ok((exists, files)) = listed else {
+        let Ok(listed) = listed else {
             break;
         };
-        if exists {
-            if !is_spent(&files) {
+        if let Some(listing) = listed {
+            let listing = match listing {
+                Ok(listing) => listing,
+                Err(error) => {
+                    tracing::warn!(folder = %folder.display(), %error, "music library import: folder not removed, it can't be read whole");
+                    break;
+                }
+            };
+            if !is_spent(&listing.files) {
                 break;
             }
             let source = folder.to_string_lossy().into_owned();
@@ -431,10 +490,10 @@ pub async fn remove_if_spent(pool: &PgPool, start: &Path, kept: &KeptFolders) ->
             let gone = {
                 let folder = folder.clone();
                 tokio::task::spawn_blocking(move || {
-                    dry_run::writes_allowed().and_then(|()| fs::remove_dir_all(&folder))
+                    dry_run::writes_allowed().and_then(|()| remove_listed(&folder, listing))
                 })
                 .await
-                .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+                .unwrap_or_else(|error| Err(io::Error::other(error)))
             };
             if let Err(error) = gone {
                 tracing::warn!(folder = %folder.display(), %error, "music library import: folder not removed");
@@ -622,6 +681,118 @@ mod tests {
         assert!(
             !nested.may_remove(Path::new("/music/Container")),
             "above an artist's"
+        );
+    }
+
+    fn unused_pool() -> PgPool {
+        // Never reached: dry run mode is off, so nothing is planned.
+        denkeeper_db::sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://127.0.0.1:1/unused")
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_spent_folder_goes_folder_by_folder() {
+        let music = tempfile::tempdir().unwrap();
+        let album = music.path().join("Band/Old Rip");
+        fs::create_dir_all(album.join("Disc 1/Empty")).unwrap();
+        fs::write(album.join("album.m3u"), b"01.flac").unwrap();
+        fs::write(album.join("Disc 1/Thumbs.db"), b"x").unwrap();
+        let kept = KeptFolders {
+            roots: vec![music.path().to_path_buf()],
+            artists: Vec::new(),
+        };
+        let removed = remove_if_spent(&unused_pool(), &album, &kept).await;
+        assert_eq!(
+            removed,
+            [album.clone(), music.path().join("Band")],
+            "the album folder goes, then its emptied parent, never the root"
+        );
+        assert!(music.path().is_dir(), "the root folder stays");
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_cant_be_read_whole_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let music = tempfile::tempdir().unwrap();
+        let album = music.path().join("Old Rip");
+        fs::create_dir_all(&album).unwrap();
+        // Playlists around a folder that can't be listed: whatever order
+        // a removal of the whole folder took, it would reach some first.
+        let locked = album.join("Disc 2");
+        for number in 0..20 {
+            if number == 10 {
+                fs::create_dir(&locked).unwrap();
+                fs::write(locked.join("01 Track.flac"), b"audio").unwrap();
+            }
+            fs::write(album.join(format!("{number:02}.m3u")), b"x").unwrap();
+        }
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o300)).unwrap();
+        let blocked = fs::read_dir(&locked).is_err();
+        let kept = KeptFolders {
+            roots: vec![music.path().to_path_buf()],
+            artists: Vec::new(),
+        };
+        let removed = remove_if_spent(&unused_pool(), &album, &kept).await;
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            blocked,
+            "the test needs file permissions to apply: run it as a user without CAP_DAC_OVERRIDE"
+        );
+        assert!(removed.is_empty(), "nothing removed: {removed:?}");
+        for number in 0..20 {
+            assert!(
+                album.join(format!("{number:02}.m3u")).is_file(),
+                "{number:02}.m3u stays"
+            );
+        }
+        assert!(
+            locked.join("01 Track.flac").is_file(),
+            "the track in the unreadable folder stays"
+        );
+    }
+
+    #[test]
+    fn a_listing_with_a_part_out_of_reach_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let music = tempfile::tempdir().unwrap();
+        let locked = music.path().join("Old Rip/Disc 2");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(music.path().join("Old Rip/album.m3u"), b"x").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o300)).unwrap();
+        let blocked = fs::read_dir(&locked).is_err();
+        let listed = list_folder(&music.path().join("Old Rip"));
+        let gone = list_folder(&music.path().join("Gone"));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            blocked,
+            "the test needs file permissions to apply: run it as a user without CAP_DAC_OVERRIDE"
+        );
+        assert!(
+            listed.is_err(),
+            "a folder with a part that can't be read isn't listed: {listed:?}"
+        );
+        assert!(gone.is_err(), "a folder that isn't there: {gone:?}");
+    }
+
+    #[test]
+    fn only_what_was_listed_is_removed() {
+        let music = tempfile::tempdir().unwrap();
+        let album = music.path().join("Old Rip");
+        fs::create_dir_all(album.join("Disc 1")).unwrap();
+        fs::write(album.join("album.m3u"), b"x").unwrap();
+        let listing = walk(&album).unwrap();
+        // A file arriving after the listing.
+        fs::write(album.join("Disc 1/01 New.flac"), b"audio").unwrap();
+        let removed = remove_listed(&album, listing);
+        assert!(removed.is_err(), "the folder isn't empty: {removed:?}");
+        assert!(
+            album.join("Disc 1/01 New.flac").is_file(),
+            "the file that came after the listing stays"
+        );
+        assert!(
+            !album.join("album.m3u").exists(),
+            "the listed file is removed"
         );
     }
 
