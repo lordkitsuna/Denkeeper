@@ -49,6 +49,7 @@ struct WantedQuery {
     quality_profile_ids: Vec<i32>,
     series_types: Vec<String>,
     qualities: Vec<i32>,
+    series_tags: Vec<i32>,
     include_series: bool,
     include_images: bool,
 }
@@ -76,6 +77,7 @@ impl WantedQuery {
                 .map(|kind| kind.trim().to_ascii_lowercase())
                 .collect(),
             qualities: query.ints("quality")?,
+            series_tags: query.ints("seriesTags")?,
             include_series: query.includes("series"),
             include_images: query.includes("images"),
         })
@@ -89,6 +91,7 @@ impl WantedQuery {
             quality_profile_ids: self.quality_profile_ids.clone(),
             series_types: self.series_types.clone(),
             qualities: self.qualities.clone(),
+            series_tags: self.series_tags.clone(),
         }
     }
 

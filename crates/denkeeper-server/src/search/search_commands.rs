@@ -297,6 +297,7 @@ pub async fn cutoff_unmet_episode_search(pool: &PgPool, command: &Command) -> Ha
             .map(|kind| kind.trim().to_ascii_lowercase())
             .collect(),
         qualities: arguments.quality,
+        series_tags: Vec::new(),
     };
     let profiles = denkeeper_db::profiles::quality_profiles(pool)
         .await

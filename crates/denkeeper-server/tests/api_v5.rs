@@ -6772,6 +6772,80 @@ async fn wanted_lists_match_the_spec(pool: PgPool) {
     assert_eq!(none.status, StatusCode::NOT_FOUND);
 }
 
+/// Upstream's `seriesTags` keeps the series carrying any of the tags
+/// (`EpisodeRepository.BuildSeriesTagsWhereClause`), on both lists.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn wanted_lists_filter_by_series_tags(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let tagged: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('kept') RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let other: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('other') RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO series_tags (series_id, tag_id) VALUES ($1, $2)")
+        .bind(show.series)
+        .bind(tagged)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE episode_files SET quality = $2 WHERE id = $1")
+        .bind(show.file)
+        .bind(json!({"quality": {"id": 4}, "revision": {"version": 1, "real": 0}}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(pool.clone());
+
+    for (list, all) in [("missing", 5), ("cutoff", 1)] {
+        let path = format!("/api/v5/wanted/{list}");
+        let unfiltered = send(&app, "GET", &path, None).await;
+        assert_eq!(
+            unfiltered.body["totalRecords"], all,
+            "{list} without seriesTags: {}",
+            unfiltered.body
+        );
+        let kept = send(&app, "GET", &format!("{path}?seriesTags={tagged}"), None).await;
+        assert_eq!(kept.status, StatusCode::OK, "{list}: {}", kept.body);
+        spec.check("get", &path, kept.status, &kept.body);
+        assert_eq!(
+            kept.body["totalRecords"], all,
+            "{list}: the series carries the tag: {}",
+            kept.body
+        );
+        let either = send(
+            &app,
+            "GET",
+            &format!("{path}?seriesTags={other}&seriesTags={tagged}"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            either.body["totalRecords"], all,
+            "{list}: any of the tags is enough: {}",
+            either.body
+        );
+        let dropped = send(&app, "GET", &format!("{path}?seriesTags={other}"), None).await;
+        assert_eq!(
+            dropped.body["totalRecords"], 0,
+            "{list}: the series lacks the tag: {}",
+            dropped.body
+        );
+        assert_eq!(
+            dropped.body["records"],
+            json!([]),
+            "{list}: no records without the tag"
+        );
+    }
+}
+
 /// A form body from pairs, URL-encoded.
 fn form_body(pairs: &[(&str, &str)]) -> String {
     pairs

@@ -21,6 +21,8 @@ pub struct WantedFilter {
     pub series_types: Vec<String>,
     /// File quality ids (cutoff unmet only).
     pub qualities: Vec<i32>,
+    /// Tag ids: series carrying any of them (upstream's `seriesTags`).
+    pub series_tags: Vec<i32>,
 }
 
 /// Upstream's sort keys (`Quality` only for cutoff unmet). Ties go by
@@ -100,6 +102,8 @@ pub async fn missing_page(
           AND (cardinality($4::int4[]) = 0 OR e.series_id = ANY($4))
           AND (cardinality($5::int4[]) = 0 OR s.quality_profile_id = ANY($5))
           AND (cardinality($6::text[]) = 0 OR s.series_type = ANY($6))
+          AND (cardinality($7::int4[]) = 0 OR EXISTS (
+              SELECT 1 FROM series_tags st WHERE st.series_id = s.id AND st.tag_id = ANY($7)))
         "#,
         now,
         filter.monitored,
@@ -107,6 +111,7 @@ pub async fn missing_page(
         &filter.series_ids,
         &filter.quality_profile_ids,
         &filter.series_types,
+        &filter.series_tags,
     )
     .fetch_one(pool)
     .await?;
@@ -124,16 +129,18 @@ pub async fn missing_page(
           AND (cardinality($4::int4[]) = 0 OR e.series_id = ANY($4))
           AND (cardinality($5::int4[]) = 0 OR s.quality_profile_id = ANY($5))
           AND (cardinality($6::text[]) = 0 OR s.series_type = ANY($6))
+          AND (cardinality($7::int4[]) = 0 OR EXISTS (
+              SELECT 1 FROM series_tags st WHERE st.series_id = s.id AND st.tag_id = ANY($7)))
         ORDER BY
-            CASE WHEN $7 = 'searched' AND NOT $8 THEN e.last_search_time END ASC NULLS FIRST,
-            CASE WHEN $7 = 'searched' AND $8 THEN e.last_search_time END DESC NULLS LAST,
-            CASE WHEN $7 = 'series' AND NOT $8 THEN s.sort_title COLLATE "C" END ASC,
-            CASE WHEN $7 = 'series' AND $8 THEN s.sort_title COLLATE "C" END DESC,
-            CASE WHEN $7 <> 'searched' AND NOT $8 THEN e.aired_at END ASC,
-            CASE WHEN $7 <> 'searched' AND $8 THEN e.aired_at END DESC,
-            CASE WHEN NOT $8 THEN e.id END ASC,
-            CASE WHEN $8 THEN e.id END DESC
-        LIMIT $9 OFFSET $10
+            CASE WHEN $8 = 'searched' AND NOT $9 THEN e.last_search_time END ASC NULLS FIRST,
+            CASE WHEN $8 = 'searched' AND $9 THEN e.last_search_time END DESC NULLS LAST,
+            CASE WHEN $8 = 'series' AND NOT $9 THEN s.sort_title COLLATE "C" END ASC,
+            CASE WHEN $8 = 'series' AND $9 THEN s.sort_title COLLATE "C" END DESC,
+            CASE WHEN $8 <> 'searched' AND NOT $9 THEN e.aired_at END ASC,
+            CASE WHEN $8 <> 'searched' AND $9 THEN e.aired_at END DESC,
+            CASE WHEN NOT $9 THEN e.id END ASC,
+            CASE WHEN $9 THEN e.id END DESC
+        LIMIT $10 OFFSET $11
         "#,
         now,
         filter.monitored,
@@ -141,6 +148,7 @@ pub async fn missing_page(
         &filter.series_ids,
         &filter.quality_profile_ids,
         &filter.series_types,
+        &filter.series_tags,
         order.sort.key(),
         order.descending,
         order.limit,
@@ -177,18 +185,20 @@ pub async fn cutoff_page(
           AND (cardinality($6::int4[]) = 0 OR s.quality_profile_id = ANY($6))
           AND (cardinality($7::text[]) = 0 OR s.series_type = ANY($7))
           AND (cardinality($8::int4[]) = 0 OR e.episode_file_quality_id = ANY($8))
+          AND (cardinality($9::int4[]) = 0 OR EXISTS (
+              SELECT 1 FROM series_tags st WHERE st.series_id = s.id AND st.tag_id = ANY($9)))
         ORDER BY
-            CASE WHEN $9 = 'searched' AND NOT $10 THEN e.last_search_time END ASC NULLS FIRST,
-            CASE WHEN $9 = 'searched' AND $10 THEN e.last_search_time END DESC NULLS LAST,
-            CASE WHEN $9 = 'series' AND NOT $10 THEN s.sort_title COLLATE "C" END ASC,
-            CASE WHEN $9 = 'series' AND $10 THEN s.sort_title COLLATE "C" END DESC,
-            CASE WHEN $9 = 'quality' AND NOT $10 THEN below.rank END ASC,
-            CASE WHEN $9 = 'quality' AND $10 THEN below.rank END DESC,
-            CASE WHEN $9 IN ('aired', 'series') AND NOT $10 THEN e.aired_at END ASC NULLS FIRST,
-            CASE WHEN $9 IN ('aired', 'series') AND $10 THEN e.aired_at END DESC NULLS LAST,
-            CASE WHEN NOT $10 THEN e.id END ASC,
-            CASE WHEN $10 THEN e.id END DESC
-        LIMIT $11 OFFSET $12
+            CASE WHEN $10 = 'searched' AND NOT $11 THEN e.last_search_time END ASC NULLS FIRST,
+            CASE WHEN $10 = 'searched' AND $11 THEN e.last_search_time END DESC NULLS LAST,
+            CASE WHEN $10 = 'series' AND NOT $11 THEN s.sort_title COLLATE "C" END ASC,
+            CASE WHEN $10 = 'series' AND $11 THEN s.sort_title COLLATE "C" END DESC,
+            CASE WHEN $10 = 'quality' AND NOT $11 THEN below.rank END ASC,
+            CASE WHEN $10 = 'quality' AND $11 THEN below.rank END DESC,
+            CASE WHEN $10 IN ('aired', 'series') AND NOT $11 THEN e.aired_at END ASC NULLS FIRST,
+            CASE WHEN $10 IN ('aired', 'series') AND $11 THEN e.aired_at END DESC NULLS LAST,
+            CASE WHEN NOT $11 THEN e.id END ASC,
+            CASE WHEN $11 THEN e.id END DESC
+        LIMIT $12 OFFSET $13
         "#,
         &below.profile_ids,
         &below.quality_ids,
@@ -198,6 +208,7 @@ pub async fn cutoff_page(
         &filter.quality_profile_ids,
         &filter.series_types,
         &filter.qualities,
+        &filter.series_tags,
         order.sort.key(),
         order.descending,
         order.limit,
