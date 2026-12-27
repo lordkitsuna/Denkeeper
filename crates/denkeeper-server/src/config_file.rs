@@ -1,11 +1,12 @@
 //! The config file the server started with, for `/api/v5/settings/general`
 //! (D56): what is running, what the file holds, and rewriting the TOML for
-//! a change (applied after a restart, as upstream's host settings). `toml_edit` keeps the
-//! file's comments and layout.
+//! a change (applied after a restart, as upstream's host settings).
+//! `toml_edit` keeps the file's comments and layout.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use toml_edit::{Array, DocumentMut, Item, value};
 
@@ -188,16 +189,38 @@ pub fn save(change: &GeneralChange) -> Result<(), SaveError> {
     save_to(&path().ok_or(SaveError::NoFile)?, change)
 }
 
+/// One save at a time: each reads the file, changes it and puts the new
+/// one in its place, so two at once (the UI and a client) could lose one.
+static SAVING: Mutex<()> = Mutex::new(());
+
+/// Numbers this process's temporary files.
+static TEMPORARY: AtomicU64 = AtomicU64::new(0);
+
 /// [`save`] to the file at `path`.
 ///
 /// # Errors
 /// [`SaveError`].
 pub(crate) fn save_to(path: &Path, change: &GeneralChange) -> Result<(), SaveError> {
     let path = path.to_path_buf();
+    // A save that panicked left the file whole (the new one is renamed
+    // over it only once written), but a poisoned lock isn't reached into
+    // (STYLE.md): saving waits for a restart.
+    let Ok(_saving) = SAVING.lock() else {
+        return Err(SaveError::Io(
+            path,
+            std::io::Error::other("an earlier save failed midway; restart Denkeeper"),
+        ));
+    };
     let text =
         std::fs::read_to_string(&path).map_err(|error| SaveError::Io(path.clone(), error))?;
     let updated = apply(&text, change).map_err(|error| SaveError::Toml(path.clone(), error))?;
-    let temporary = path.with_extension("toml.partial~");
+    // Its own name, so no other writer (another process, a backup's
+    // restore) shares it.
+    let temporary = path.with_extension(format!(
+        "toml.{}-{}.partial~",
+        std::process::id(),
+        TEMPORARY.fetch_add(1, Ordering::Relaxed)
+    ));
     // The file may hold the database password and API keys: the new one
     // keeps the old one's permissions, made private before anything is
     // written to it.
@@ -213,8 +236,19 @@ pub(crate) fn save_to(path: &Path, change: &GeneralChange) -> Result<(), SaveErr
         file.sync_all()?;
         std::fs::set_permissions(&temporary, permissions)
     })();
-    written.map_err(|error| SaveError::Io(path.clone(), error))?;
-    std::fs::rename(&temporary, &path).map_err(|error| SaveError::Io(path.clone(), error))
+    let replaced = written.and_then(|()| std::fs::rename(&temporary, &path));
+    if let Err(error) = replaced {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(SaveError::Io(path, error));
+    }
+    // The rename lasts through a power cut only once the folder is on disk.
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    std::fs::File::open(folder)
+        .and_then(|folder| folder.sync_all())
+        .map_err(|error| SaveError::Io(path.clone(), error))
 }
 
 #[cfg(test)]
@@ -297,13 +331,80 @@ mod tests {
             std::fs::read_to_string(&file).expect("read"),
             "[log]\nlevel = \"debug\"\n"
         );
-        assert!(!folder.path().join("denkeeper.toml.partial~").exists());
+        assert_eq!(
+            only_files(folder.path()),
+            ["denkeeper.toml"],
+            "no temporary file left"
+        );
         std::fs::write(&file, "not = [toml").expect("written");
         assert!(matches!(save_to(&file, &change), Err(SaveError::Toml(..))));
         assert_eq!(
             std::fs::read_to_string(&file).expect("read"),
             "not = [toml",
             "left whole"
+        );
+    }
+
+    fn only_files(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .expect("listed")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn saves_at_once_both_land() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let file = folder.path().join("denkeeper.toml");
+        std::fs::write(
+            &file,
+            "[server]\nurl_base = \"\"\n\n[log]\nlevel = \"info\"\n",
+        )
+        .expect("written");
+        for round in 0..20 {
+            let level = if round % 2 == 0 { "debug" } else { "warn" };
+            let url_base = format!("/tv{round}");
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                let levels = scope.spawn(|| {
+                    start.wait();
+                    let change = GeneralChange {
+                        log_level: Some(level.to_owned()),
+                        ..GeneralChange::default()
+                    };
+                    save_to(&file, &change)
+                });
+                let bases = scope.spawn(|| {
+                    start.wait();
+                    let change = GeneralChange {
+                        url_base: Some(url_base.clone()),
+                        ..GeneralChange::default()
+                    };
+                    save_to(&file, &change)
+                });
+                levels.join().expect("no panic").expect("level saved");
+                bases.join().expect("no panic").expect("URL base saved");
+            });
+            let text = std::fs::read_to_string(&file).expect("read");
+            let config = Config::from_sources(Some(&text), |_| None).expect("a whole config");
+            assert_eq!(
+                (config.log.level.as_str(), config.server.url_base.as_str()),
+                (level, url_base.as_str()),
+                "round {round}: both saves landed in {text}"
+            );
+        }
+        assert_eq!(
+            only_files(folder.path()),
+            ["denkeeper.toml"],
+            "no temporary file left"
         );
     }
 }
