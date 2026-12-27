@@ -7,6 +7,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::SaveProviderError;
+use crate::constraint;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct IndexerRow {
@@ -177,7 +178,9 @@ pub async fn insert_indexer(
     )
     .fetch_one(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::INDEXER_NAME)
+    })?;
     set_tags(&mut transaction, id, &definition.tags).await?;
     transaction.commit().await?;
     Ok(id)
@@ -222,7 +225,9 @@ pub async fn update_indexer(
     )
     .execute(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::INDEXER_NAME)
+    })?;
     if updated.rows_affected() == 0 {
         return Ok(false);
     }
@@ -251,7 +256,9 @@ pub async fn update_indexer(
     )
     .execute(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::INDEXER_NAME)
+    })?;
     sqlx::query!("DELETE FROM indexer_tags WHERE indexer_id = $1", id)
         .execute(&mut *transaction)
         .await?;

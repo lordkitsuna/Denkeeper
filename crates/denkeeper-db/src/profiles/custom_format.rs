@@ -7,6 +7,8 @@ use denkeeper_profiles::custom_format::{CustomFormat, StoredSpecification};
 use serde_json::Value;
 use sqlx::{Connection, PgPool};
 
+use crate::constraint;
+
 /// Why a format can't be saved.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveFormatError {
@@ -59,11 +61,10 @@ fn specifications_json(format: &CustomFormat) -> Value {
 }
 
 fn name_taken(error: sqlx::Error) -> SaveFormatError {
-    match error {
-        sqlx::Error::Database(ref database) if database.is_unique_violation() => {
-            SaveFormatError::NameTaken
-        }
-        other => SaveFormatError::Database(other),
+    if constraint::violates(&error, constraint::CUSTOM_FORMAT_NAME) {
+        SaveFormatError::NameTaken
+    } else {
+        SaveFormatError::Database(error)
     }
 }
 

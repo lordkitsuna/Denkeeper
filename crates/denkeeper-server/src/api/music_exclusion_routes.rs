@@ -15,8 +15,7 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::body::read_body;
-
-const ALREADY_ADDED: &str = "This exclusion has already been added.";
+use crate::api::exclusion_common::{self, ALREADY_ADDED};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -120,18 +119,6 @@ async fn validate(
     })
 }
 
-/// A save that lost a race with another for the same foreign id.
-fn save_error(error: denkeeper_db::sqlx::Error) -> ApiError {
-    if error
-        .as_database_error()
-        .is_some_and(|db| db.is_unique_violation())
-    {
-        ApiError::BadRequest(ALREADY_ADDED.to_owned())
-    } else {
-        error.into()
-    }
-}
-
 /// `POST`: 201 with the new exclusion.
 pub async fn create(
     State(api): State<ApiState>,
@@ -142,7 +129,7 @@ pub async fn create(
     let row = validate(&api, 0, request).await?;
     let stored = music::insert_music_exclusion(&api.pool, &row.foreign_id, &row.name)
         .await
-        .map_err(save_error)?;
+        .map_err(exclusion_common::save_error)?;
     let location = format!("{}/api/v1/importlistexclusion/{}", api.url_base, stored.id);
     Ok((
         StatusCode::CREATED,
@@ -163,7 +150,7 @@ pub async fn update(
     let row = validate(&api, id, request).await?;
     if !music::update_music_exclusion(&api.pool, &row)
         .await
-        .map_err(save_error)?
+        .map_err(exclusion_common::save_error)?
     {
         return Err(ApiError::NotFound);
     }

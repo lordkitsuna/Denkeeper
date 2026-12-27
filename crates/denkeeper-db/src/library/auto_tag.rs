@@ -5,6 +5,8 @@ use denkeeper_profiles::Library;
 use serde_json::Value;
 use sqlx::{Connection, PgPool};
 
+use crate::constraint;
+
 fn column(library: Library) -> &'static str {
     match library {
         Library::Series => "series",
@@ -51,14 +53,12 @@ pub enum SaveAutoTagError {
 }
 
 fn save_error(error: sqlx::Error) -> SaveAutoTagError {
-    match error {
-        sqlx::Error::Database(ref database) if database.is_unique_violation() => {
-            SaveAutoTagError::NameTaken
-        }
-        sqlx::Error::Database(ref database) if database.is_foreign_key_violation() => {
-            SaveAutoTagError::UnknownTag
-        }
-        other => SaveAutoTagError::Database(other),
+    if constraint::violates(&error, constraint::AUTO_TAG_NAME) {
+        SaveAutoTagError::NameTaken
+    } else if constraint::violates(&error, constraint::AUTO_TAG_TAG) {
+        SaveAutoTagError::UnknownTag
+    } else {
+        SaveAutoTagError::Database(error)
     }
 }
 

@@ -15,9 +15,8 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::body::read_body;
+use crate::api::exclusion_common::{self, ALREADY_ADDED};
 use crate::api::query::{self, Query, SortDirection};
-
-const ALREADY_ADDED: &str = "This exclusion has already been added.";
 
 fn resource(row: MovieExclusionRow) -> MovieExclusionResource {
     MovieExclusionResource {
@@ -146,18 +145,6 @@ async fn validate(
     })
 }
 
-/// A save that lost a race with another for the same TMDB id.
-fn save_error(error: denkeeper_db::sqlx::Error) -> ApiError {
-    if error
-        .as_database_error()
-        .is_some_and(|db| db.is_unique_violation())
-    {
-        ApiError::BadRequest(ALREADY_ADDED.to_owned())
-    } else {
-        error.into()
-    }
-}
-
 /// `POST /api/v3/exclusions`: 201 with the new exclusion.
 pub async fn create(
     State(api): State<ApiState>,
@@ -172,7 +159,7 @@ pub async fn create(
         &[(row.tmdb_id, row.movie_title, row.movie_year)],
     )
     .await
-    .map_err(save_error)?
+    .map_err(exclusion_common::save_error)?
     .pop()
     .ok_or_else(|| ApiError::Internal("The exclusion was not stored".to_owned()))?;
     let location = format!("{}/api/v3/exclusions/{}", api.url_base, stored.id);
@@ -221,7 +208,7 @@ pub async fn update(
     let row = validate(&api, id, request).await?;
     if !movies::update_movie_exclusion(&api.pool, &row)
         .await
-        .map_err(save_error)?
+        .map_err(exclusion_common::save_error)?
     {
         return Err(ApiError::NotFound);
     }

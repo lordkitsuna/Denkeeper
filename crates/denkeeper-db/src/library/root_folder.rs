@@ -4,6 +4,8 @@
 
 use sqlx::PgPool;
 
+use crate::constraint;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootFolder {
     pub id: i32,
@@ -65,7 +67,7 @@ async fn insert_of(
     .await;
     match inserted {
         Ok(folder) => Ok(folder),
-        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+        Err(error) if constraint::violates(&error, constraint::ROOT_FOLDER_PATH) => {
             Err(AddRootFolderError::Exists(path.to_owned()))
         }
         Err(error) => Err(error.into()),

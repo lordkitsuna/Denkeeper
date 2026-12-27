@@ -7,6 +7,7 @@ use serde_json::Value;
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use super::{Coverage, ImportedFile};
+use crate::constraint;
 
 /// A stored extra version of a series.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,10 +63,12 @@ pub enum SaveSeriesVersionError {
 }
 
 fn save_error(error: sqlx::Error) -> SaveSeriesVersionError {
+    if constraint::violates(&error, constraint::SERIES_VERSION_NAME) {
+        return SaveSeriesVersionError::NameTaken;
+    }
+    // The name's is the table's only check; each foreign key names a row
+    // that is gone.
     match &error {
-        sqlx::Error::Database(database) if database.is_unique_violation() => {
-            SaveSeriesVersionError::NameTaken
-        }
         sqlx::Error::Database(database) if database.is_check_violation() => {
             SaveSeriesVersionError::BadName
         }

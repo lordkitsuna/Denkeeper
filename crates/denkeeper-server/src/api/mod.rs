@@ -26,6 +26,7 @@ pub(crate) mod download_client_provider;
 mod editor_common;
 pub(crate) mod episode_file_routes;
 mod episode_routes;
+mod exclusion_common;
 mod filesystem_routes;
 mod format_scores;
 mod general_settings_routes;

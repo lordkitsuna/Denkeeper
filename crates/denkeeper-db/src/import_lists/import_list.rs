@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use sqlx::PgPool;
 
 use crate::SaveProviderError;
+use crate::constraint;
 
 /// What the user sets on a list (upstream's `ImportListDefinition`).
 #[derive(Debug, Clone, PartialEq)]
@@ -160,7 +161,9 @@ pub async fn insert_import_list(
     )
     .fetch_one(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::IMPORT_LIST_NAME)
+    })?;
     set_tags(&mut transaction, inserted, &definition.tags).await?;
     transaction.commit().await?;
     Ok(inserted)
@@ -200,7 +203,9 @@ pub async fn update_import_list(
     )
     .execute(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::IMPORT_LIST_NAME)
+    })?;
     if updated.rows_affected() == 0 {
         return Ok(false);
     }

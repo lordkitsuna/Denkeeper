@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
+use denkeeper_db::constraint;
 use denkeeper_db::library::{
     self, AppliedAdd, ExternalProvider, NewEpisode, NewOrdering, NewOrderingEntry,
     OrderingProvider, OrderingSeason, SeriesMetadata, SeriesStatus,
@@ -301,11 +302,7 @@ async fn write_external_ids(
         let mut savepoint = connection.begin().await?;
         match library::set_series_external_id(&mut savepoint, series_id, provider, &value).await {
             Ok(()) => savepoint.commit().await?,
-            Err(error)
-                if error
-                    .as_database_error()
-                    .is_some_and(|db| db.is_unique_violation()) =>
-            {
+            Err(error) if constraint::violates(&error, constraint::SERIES_EXTERNAL_ID_TAKEN) => {
                 savepoint.rollback().await?;
                 tracing::warn!(series_id, provider = provider.as_str(), %value, "external id belongs to another series; skipped");
                 report

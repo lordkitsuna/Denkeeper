@@ -1,6 +1,8 @@
 //! [`SaveProviderError`]: why a provider (download client, indexer) wasn't
 //! saved.
 
+use crate::constraint;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SaveProviderError {
     #[error("a provider named {0} already exists")]
@@ -12,13 +14,14 @@ pub enum SaveProviderError {
 }
 
 impl SaveProviderError {
-    /// A unique violation on the name, else the database error.
-    pub(crate) fn from_insert(error: sqlx::Error, name: &str) -> Self {
-        match error {
-            sqlx::Error::Database(database) if database.is_unique_violation() => {
-                Self::NameTaken(name.to_owned())
-            }
-            other => other.into(),
+    /// A violation of `name_index`, the table's unique name, as
+    /// [`Self::NameTaken`]; else the database error. The provider tables
+    /// have other unique keys too (their link's, D129 to D131).
+    pub(crate) fn from_insert(error: sqlx::Error, name: &str, name_index: &str) -> Self {
+        if constraint::violates(&error, name_index) {
+            Self::NameTaken(name.to_owned())
+        } else {
+            error.into()
         }
     }
 }

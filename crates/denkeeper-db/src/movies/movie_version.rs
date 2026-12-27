@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use super::{MovieFileRow, MovieHistoryRow, NewMovieFile};
+use crate::constraint;
 
 /// A stored extra version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,10 +46,12 @@ pub enum SaveMovieVersionError {
 }
 
 fn save_error(error: sqlx::Error) -> SaveMovieVersionError {
+    if constraint::violates(&error, constraint::MOVIE_VERSION_NAME) {
+        return SaveMovieVersionError::NameTaken;
+    }
+    // The name's is the table's only check; each foreign key names a row
+    // that is gone.
     match &error {
-        sqlx::Error::Database(database) if database.is_unique_violation() => {
-            SaveMovieVersionError::NameTaken
-        }
         sqlx::Error::Database(database) if database.is_check_violation() => {
             SaveMovieVersionError::BadName
         }

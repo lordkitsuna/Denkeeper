@@ -3,6 +3,7 @@
 
 use sqlx::PgPool;
 
+use crate::constraint;
 use crate::library::AddRootFolderError;
 
 /// A music root folder with its settings.
@@ -109,7 +110,7 @@ pub async fn insert_music_root_folder(
     .await;
     let id = match inserted {
         Ok(id) => id,
-        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+        Err(error) if constraint::violates(&error, constraint::ROOT_FOLDER_PATH) => {
             return Err(AddRootFolderError::Exists(path.to_owned()));
         }
         Err(error) => return Err(error.into()),

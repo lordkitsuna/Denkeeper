@@ -16,9 +16,8 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::body::read_body;
+use crate::api::exclusion_common::{self, ALREADY_ADDED};
 use crate::api::query::{self, Query, SortDirection};
-
-const ALREADY_ADDED: &str = "This exclusion has already been added.";
 
 fn resource(row: ExclusionRow) -> ImportListExclusionResource {
     ImportListExclusionResource {
@@ -133,18 +132,6 @@ async fn validate(
     })
 }
 
-/// A save that lost a race with another for the same id.
-fn save_error(error: denkeeper_db::sqlx::Error) -> ApiError {
-    if error
-        .as_database_error()
-        .is_some_and(|db| db.is_unique_violation())
-    {
-        ApiError::BadRequest(ALREADY_ADDED.to_owned())
-    } else {
-        error.into()
-    }
-}
-
 /// 201 with the new exclusion.
 pub async fn create(
     State(api): State<ApiState>,
@@ -155,7 +142,7 @@ pub async fn create(
     let row = validate(&api, 0, request).await?;
     let id = import_lists::insert_exclusion(&api.pool, row.tvdb_id, row.tmdb_id, &row.title)
         .await
-        .map_err(save_error)?;
+        .map_err(exclusion_common::save_error)?;
     let location = format!("{}/api/v5/importlistexclusion/{id}", api.url_base);
     Ok((
         StatusCode::CREATED,
@@ -176,7 +163,7 @@ pub async fn update(
     let row = validate(&api, id, request).await?;
     if !import_lists::update_exclusion(&api.pool, &row)
         .await
-        .map_err(save_error)?
+        .map_err(exclusion_common::save_error)?
     {
         return Err(ApiError::NotFound);
     }

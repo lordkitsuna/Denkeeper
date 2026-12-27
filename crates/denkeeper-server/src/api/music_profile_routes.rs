@@ -9,6 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use denkeeper_api::ValidationFailure;
+use denkeeper_db::constraint;
 use denkeeper_db::music::{
     self, DeleteMusicProfileError, MusicMetadataProfileInput, MusicMetadataProfileRow,
     MusicQualityDefinitionInput, MusicQualityProfileInput, MusicQualityProfileRow,
@@ -364,16 +365,15 @@ fn read_metadata_profile(value: &Value) -> Result<MusicMetadataProfileInput, Api
 /// A unique name violation as a failure on `Name` (Lidarr's database
 /// refuses it without a message of its own).
 fn name_taken(error: denkeeper_db::sqlx::Error, name: &str) -> ApiError {
-    match &error {
-        denkeeper_db::sqlx::Error::Database(database) if database.is_unique_violation() => {
-            ApiError::Validation(vec![ValidationFailure::rule(
-                "Name",
-                "UniqueValidator",
-                "'Name' must be unique.".to_owned(),
-                json!(name),
-            )])
-        }
-        _ => error.into(),
+    if constraint::violates(&error, constraint::MUSIC_METADATA_PROFILE_NAME) {
+        ApiError::Validation(vec![ValidationFailure::rule(
+            "Name",
+            "UniqueValidator",
+            "'Name' must be unique.".to_owned(),
+            json!(name),
+        )])
+    } else {
+        error.into()
     }
 }
 

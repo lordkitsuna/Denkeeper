@@ -3,6 +3,8 @@
 
 use sqlx::{PgConnection, PgPool};
 
+use crate::constraint;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
     pub id: i32,
@@ -63,7 +65,7 @@ pub async fn rename_tag(pool: &PgPool, id: i32, label: &str) -> Result<bool, Tag
         .await
     {
         Ok(done) => Ok(done.rows_affected() > 0),
-        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+        Err(error) if constraint::violates(&error, constraint::TAG_LABEL) => {
             Err(TagChangeError::LabelTaken(label))
         }
         Err(error) => Err(error.into()),

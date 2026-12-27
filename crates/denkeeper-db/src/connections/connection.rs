@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use sqlx::PgPool;
 
 use crate::SaveProviderError;
+use crate::constraint;
 
 /// What the user sets on a connection (upstream's `NotificationDefinition`).
 #[derive(Debug, Clone, PartialEq)]
@@ -148,7 +149,9 @@ pub async fn insert_connection(
     )
     .fetch_one(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::CONNECTION_NAME)
+    })?;
     set_tags(&mut transaction, inserted, &definition.tags).await?;
     transaction.commit().await?;
     Ok(inserted)
@@ -187,7 +190,9 @@ pub async fn update_connection(
     )
     .execute(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::CONNECTION_NAME)
+    })?;
     if updated.rows_affected() == 0 {
         return Ok(false);
     }
@@ -213,7 +218,9 @@ pub async fn update_connection(
     )
     .execute(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::CONNECTION_NAME)
+    })?;
     sqlx::query!("DELETE FROM connection_tags WHERE connection_id = $1", id)
         .execute(&mut *transaction)
         .await?;

@@ -8,6 +8,7 @@
 
 use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, CommandFlags, NewCommand, Priority, Trigger};
+use denkeeper_db::constraint;
 use denkeeper_db::library::{
     self, ExternalProvider, MetadataProvider, NewSeries, PendingAdd, SeriesChoices, SeriesType,
 };
@@ -153,12 +154,6 @@ async fn final_path_failure(pool: &PgPool, path: &str) -> Result<Option<AddError
         .map(|(code, message)| AddError::Path(code, message, path.to_owned())))
 }
 
-fn unique_violation(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .is_some_and(|db| db.is_unique_violation())
-}
-
 /// Adds the series and queues its refresh.
 pub(crate) async fn add_series(
     pool: &PgPool,
@@ -205,7 +200,9 @@ pub(crate) async fn add_series(
     {
         Ok(()) => {}
         // Another add of the same series won the race.
-        Err(error) if unique_violation(&error) => return Err(AddError::Exists),
+        Err(error) if constraint::violates(&error, constraint::SERIES_EXTERNAL_ID_TAKEN) => {
+            return Err(AddError::Exists);
+        }
         Err(error) => return Err(error.into()),
     }
     library::update_series_metadata(&mut transaction, series_id, &metadata).await?;

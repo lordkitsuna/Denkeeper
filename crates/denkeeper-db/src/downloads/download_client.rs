@@ -10,6 +10,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::SaveProviderError;
+use crate::constraint;
 
 pub(crate) fn column(library: Library) -> &'static str {
     match library {
@@ -184,7 +185,9 @@ pub async fn insert_download_client(
     )
     .fetch_one(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::DOWNLOAD_CLIENT_NAME)
+    })?;
     set_tags(&mut transaction, inserted, &definition.tags).await?;
     transaction.commit().await?;
     Ok(inserted)
@@ -226,7 +229,9 @@ pub async fn update_download_client(
     )
     .execute(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::DOWNLOAD_CLIENT_NAME)
+    })?;
     if updated.rows_affected() == 0 {
         return Ok(false);
     }
@@ -254,7 +259,9 @@ pub async fn update_download_client(
     )
     .execute(&mut *transaction)
     .await
-    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
+    .map_err(|error| {
+        SaveProviderError::from_insert(error, &definition.name, constraint::DOWNLOAD_CLIENT_NAME)
+    })?;
     sqlx::query!(
         "DELETE FROM download_client_tags WHERE download_client_id = $1",
         id

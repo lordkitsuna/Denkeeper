@@ -1500,3 +1500,45 @@ async fn a_deleted_versions_history_goes_with_it_archived_too(pool: PgPool) {
     .unwrap();
     assert_eq!((counted, actual), (2, 2), "totals follow the deletion");
 }
+
+/// Every name `denkeeper_db::constraint` tells violations apart by is one
+/// the migrations create, as a constraint or a unique index: a renamed
+/// one would turn its answer ("name taken", "already added") into a
+/// plain database error.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_constraints_told_apart_by_name_exist(pool: PgPool) {
+    use denkeeper_db::constraint;
+    for name in [
+        constraint::SERIES_VERSION_NAME,
+        constraint::MOVIE_VERSION_NAME,
+        constraint::AUTO_TAG_NAME,
+        constraint::AUTO_TAG_TAG,
+        constraint::CUSTOM_FORMAT_NAME,
+        constraint::REMOTE_PATH_MAPPING,
+        constraint::ROOT_FOLDER_PATH,
+        constraint::TAG_LABEL,
+        constraint::SERIES_EXTERNAL_ID_TAKEN,
+        constraint::MUSIC_METADATA_PROFILE_NAME,
+        constraint::SERIES_EXCLUSION_TVDB,
+        constraint::SERIES_EXCLUSION_TMDB,
+        constraint::MOVIE_EXCLUSION_TMDB,
+        constraint::MUSIC_EXCLUSION_FOREIGN_ID,
+        constraint::CONNECTION_NAME,
+        constraint::DOWNLOAD_CLIENT_NAME,
+        constraint::IMPORT_LIST_NAME,
+        constraint::INDEXER_NAME,
+        constraint::METADATA_CONSUMER_NAME,
+        constraint::MOVIE_IMPORT_LIST_NAME,
+        constraint::MUSIC_IMPORT_LIST_NAME,
+    ] {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = $1)
+                 OR EXISTS (SELECT 1 FROM pg_class WHERE relname = $1 AND relkind = 'i')",
+        )
+        .bind(name)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(exists, "no constraint or unique index is named {name}");
+    }
+}

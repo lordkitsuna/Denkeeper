@@ -2,6 +2,8 @@
 
 use sqlx::PgPool;
 
+use crate::constraint;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemotePathMappingRow {
     pub id: i32,
@@ -22,9 +24,10 @@ pub enum SaveMappingError {
 
 impl From<sqlx::Error> for SaveMappingError {
     fn from(error: sqlx::Error) -> Self {
-        match &error {
-            sqlx::Error::Database(database) if database.is_unique_violation() => Self::Duplicate,
-            _ => Self::Database(error),
+        if constraint::violates(&error, constraint::REMOTE_PATH_MAPPING) {
+            Self::Duplicate
+        } else {
+            Self::Database(error)
         }
     }
 }
