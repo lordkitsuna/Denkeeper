@@ -55,7 +55,10 @@ async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
             "hardlinked: the torrent keeps seeding the same file"
         );
     }
-    assert!(episode_has_file(&app, show.series, 1, 3).await);
+    assert!(
+        episode_has_file(&app, show.series, 1, 3).await,
+        "the import links the file to S01E03"
+    );
     let history = send(
         &app,
         "GET",
@@ -341,7 +344,10 @@ async fn imports_are_named_by_the_naming_settings(pool: PgPool) {
             && placed[0].ends_with(" [WEBDL-1080p]-GRP.mkv"),
         "{placed:?}"
     );
-    assert!(episode_has_file(&app, show.series, 1, 3).await);
+    assert!(
+        episode_has_file(&app, show.series, 1, 3).await,
+        "the import links the renamed file to S01E03"
+    );
     let (relative, scene): (String, Option<String>) =
         sqlx::query_as("SELECT relative_path, scene_name FROM episode_files WHERE series_id = $1")
             .bind(show.series)
@@ -906,7 +912,10 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
         .unwrap();
 
     // The script's file was renamed to the naming settings' path.
-    assert!(episode_has_file(&app, show.series, 1, 3).await);
+    assert!(
+        episode_has_file(&app, show.series, 1, 3).await,
+        "the script's renamed file is linked to S01E03"
+    );
     let season = folders.series.join("Season 1");
     let names: Vec<String> = std::fs::read_dir(&season)
         .unwrap()
@@ -930,7 +939,10 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
     }
 
     // A script that fails blocks the import.
-    assert!(!episode_has_file(&app, show.series, 2, 1).await);
+    assert!(
+        !episode_has_file(&app, show.series, 2, 1).await,
+        "a failed script leaves S02E01 without a file"
+    );
     let (state, messages): (String, Value) =
         sqlx::query_as("SELECT state, status_messages FROM tracked_downloads WHERE title = $1")
             .bind(refused)

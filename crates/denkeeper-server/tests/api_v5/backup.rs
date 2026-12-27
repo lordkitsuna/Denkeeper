@@ -64,7 +64,10 @@ async fn backups_are_listed_and_deleted(pool: PgPool) {
         &deleted.body,
     );
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
-    assert!(!std::path::Path::new(&format!("{root}/manual/{manual}")).exists());
+    assert!(
+        !std::path::Path::new(&format!("{root}/manual/{manual}")).exists(),
+        "deleting a backup removes its file"
+    );
     let again = send(&app, "DELETE", &format!("/api/v5/system/backup/{id}"), None).await;
     assert_eq!(again.status, StatusCode::NOT_FOUND);
 }
@@ -191,7 +194,10 @@ async fn restoring_a_backup_reloads_the_database(pool: PgPool) {
     .await
     .unwrap()
     .unwrap();
-    assert!(staged.database && !staged.config);
+    assert!(
+        staged.database && !staged.config,
+        "a database backup stages the database and not the config"
+    );
     let applied = tokio::task::spawn_blocking(move || backup_restore::apply_from(&staging, &setup))
         .await
         .unwrap();
@@ -496,7 +502,9 @@ async fn restore_requests_follow_upstream(pool: PgPool) {
         body["error"]
             .as_str()
             .unwrap()
-            .starts_with("Not a Denkeeper backup")
+            .starts_with("Not a Denkeeper backup"),
+        "an upload that is not a backup is refused as such: {}",
+        body
     );
     assert!(
         staging.is_dir(),

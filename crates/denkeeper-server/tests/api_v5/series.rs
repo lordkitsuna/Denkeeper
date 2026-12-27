@@ -122,7 +122,10 @@ async fn lookup_searches_tmdb_and_knows_library_series(pool: PgPool) {
         new["remotePoster"],
         "https://image.tmdb.org/t/p/original/n.jpg"
     );
-    assert!(new.get("path").is_none());
+    assert!(
+        new.get("path").is_none(),
+        "a series not in the library has no path: {new}"
+    );
     let known = &found.body[1];
     assert_eq!(
         known["id"], show.series,
@@ -133,7 +136,9 @@ async fn lookup_searches_tmdb_and_knows_library_series(pool: PgPool) {
         show.fake
             .seen()
             .iter()
-            .any(|seen| seen.path == "/search/tv" && seen.query.contains("query=possible+agents"))
+            .any(|seen| seen.path == "/search/tv" && seen.query.contains("query=possible+agents")),
+        "the lookup searches TMDB by the term: {:?}",
+        show.fake.seen()
     );
 
     let by_id = send(

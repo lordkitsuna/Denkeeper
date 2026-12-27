@@ -272,7 +272,11 @@ async fn a_delay_holds_new_releases_until_they_are_old_enough(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(pending_rows(&pool).await.len(), 2);
-    assert!(transmission.calls("torrent-add").is_empty());
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "a delayed release is not grabbed: {:?}",
+        transmission.calls("torrent-add")
+    );
 
     // A user's search doesn't wait.
     let episode = episode_id(&app, show.series, 1, 3).await;
@@ -302,7 +306,10 @@ async fn a_delay_holds_new_releases_until_they_are_old_enough(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(transmission.calls("torrent-add").len(), 1);
-    assert!(pending_rows(&pool).await.is_empty());
+    assert!(
+        pending_rows(&pool).await.is_empty(),
+        "a grabbed release leaves no pending row"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -351,7 +358,10 @@ async fn held_releases_go_when_due_without_an_rss_sync(pool: PgPool) {
     );
     assert_eq!(fake.requests().len(), asked, "no feed fetched");
     assert_eq!(transmission.calls("torrent-add").len(), 1);
-    assert!(pending_rows(&pool).await.is_empty());
+    assert!(
+        pending_rows(&pool).await.is_empty(),
+        "a grabbed release leaves no pending row"
+    );
 }
 
 /// `torznab_item` published `minutes_ago`, its torrent file at the fake
@@ -496,7 +506,11 @@ async fn the_best_quality_on_the_preferred_protocol_skips_the_delay(pool: PgPool
     denkeeper_server::search::rss_sync::rss_sync(&pool)
         .await
         .unwrap();
-    assert!(transmission.calls("torrent-add").is_empty());
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "the torrent waits while Usenet is preferred: {:?}",
+        transmission.calls("torrent-add")
+    );
     let mut torrent_first = delayed_profile_preferring("torrent");
     torrent_first["bypassIfHighestQuality"] = json!(true);
     let saved = send(&app, "PUT", "/api/v5/delayprofile/1", Some(torrent_first)).await;
@@ -509,7 +523,10 @@ async fn the_best_quality_on_the_preferred_protocol_skips_the_delay(pool: PgPool
         1,
         "the best goes at once"
     );
-    assert!(pending_rows(&pool).await.is_empty());
+    assert!(
+        pending_rows(&pool).await.is_empty(),
+        "the grab clears the pending releases"
+    );
 }
 
 fn delayed_profile_preferring(protocol: &str) -> Value {
@@ -586,7 +603,11 @@ async fn pending_releases_show_in_the_queue_and_can_be_removed(pool: PgPool) {
     denkeeper_server::search::rss_sync::rss_sync(&pool)
         .await
         .unwrap();
-    assert!(transmission.calls("torrent-add").is_empty());
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "the release waits out its delay: {:?}",
+        transmission.calls("torrent-add")
+    );
 
     let queue = send(
         &app,
@@ -628,7 +649,10 @@ async fn pending_releases_show_in_the_queue_and_can_be_removed(pool: PgPool) {
     )
     .await;
     assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
-    assert!(pending_rows(&pool).await.is_empty());
+    assert!(
+        pending_rows(&pool).await.is_empty(),
+        "removing the queue item drops its pending releases"
+    );
     let blocked = send(&app, "GET", "/api/v5/blocklist", None).await;
     assert_eq!(
         blocked.body["records"][0]["sourceTitle"], title,
@@ -667,7 +691,11 @@ async fn held_releases_are_grabbed_now_from_the_queue(pool: PgPool) {
     denkeeper_server::search::rss_sync::rss_sync(&pool)
         .await
         .unwrap();
-    assert!(transmission.calls("torrent-add").is_empty());
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "the release waits out its delay: {:?}",
+        transmission.calls("torrent-add")
+    );
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
     let id = queue.body["records"][0]["id"].as_i64().unwrap();
     // What a grab read before another (or `ProcessPendingReleases`) took

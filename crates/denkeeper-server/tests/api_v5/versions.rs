@@ -24,14 +24,20 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     let version = denkeeper_db::library::add_series_version(&pool, show.series, "2160p", 1, true)
         .await
         .unwrap();
-    assert!(matches!(
-        denkeeper_db::library::add_series_version(&pool, show.series, "2160P", 1, true).await,
-        Err(denkeeper_db::library::SaveSeriesVersionError::NameTaken)
-    ));
-    assert!(matches!(
-        denkeeper_db::library::add_series_version(&pool, show.series, " bad", 1, true).await,
-        Err(denkeeper_db::library::SaveSeriesVersionError::BadName)
-    ));
+    assert!(
+        matches!(
+            denkeeper_db::library::add_series_version(&pool, show.series, "2160P", 1, true).await,
+            Err(denkeeper_db::library::SaveSeriesVersionError::NameTaken)
+        ),
+        "version names are unique regardless of case"
+    );
+    assert!(
+        matches!(
+            denkeeper_db::library::add_series_version(&pool, show.series, " bad", 1, true).await,
+            Err(denkeeper_db::library::SaveSeriesVersionError::BadName)
+        ),
+        "a version name with a leading space is refused"
+    );
     let versioned = folders
         .series
         .join("Season 1/Possible Agents - S01E03 - 2160p.mkv");
@@ -78,7 +84,8 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         denkeeper_db::library::episode_version_files(&pool, show.series, None)
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "the scan forgets the version's deleted file"
     );
     let linked: Vec<(String, String)> = sqlx::query_as(
         "SELECT h.event_type::text, h.data ->> 'reason' FROM history h
@@ -163,8 +170,14 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     // D192: the release is taken for the main judge, and grabbing it
     // again for the main version (the client answers with the download
     // it has) leaves the download the version's.
-    assert!(main.queued_elsewhere(&approved.release));
-    assert!(!extra.queued_elsewhere(&approved.release));
+    assert!(
+        main.queued_elsewhere(&approved.release),
+        "the main judge sees the release as another version's download"
+    );
+    assert!(
+        !extra.queued_elsewhere(&approved.release),
+        "the version's judge sees the release as its own"
+    );
     let again = denkeeper_server::search::grab::grab(
         &pool,
         &denkeeper_server::search::grab::GrabRequest {
@@ -297,7 +310,11 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         "Season 1/Possible Agents - S01E03 - 2160p.mkv"
     );
     assert_eq!(imported[0].episode_ids, [episode]);
-    assert!(versioned.exists());
+    assert!(
+        versioned.exists(),
+        "the import places the version's file: {:?}",
+        versioned
+    );
     assert!(
         !episode_has_file(&app, show.series, 1, 3).await,
         "the main version still misses it"
@@ -376,7 +393,8 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         folders
             .series
             .join("Season 1/Possible Agents 1x03 - 2160p.mkv")
-            .exists()
+            .exists(),
+        "the renamed version file is on disk"
     );
     let renamed_history: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM history h JOIN history_series_versions v ON v.history_id = h.id
@@ -412,13 +430,15 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         folders
             .series
             .join("Season 1/Possible Agents 1x03 - UHD.mkv")
-            .exists()
+            .exists(),
+        "renaming the version renames its file on disk"
     );
     assert!(
         !folders
             .series
             .join("Season 1/Possible Agents 1x03 - 2160p.mkv")
-            .exists()
+            .exists(),
+        "the old name is gone after the rename"
     );
 
     // A failed grab of the version fails as the version's, with no

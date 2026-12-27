@@ -23,7 +23,11 @@ async fn system_and_calendar_reads_match_the_spec(pool: PgPool) {
     assert_eq!(status.body["appName"], "Sonarr");
     assert_eq!(status.body["databaseType"], "postgreSQL");
     assert_eq!(status.body["authentication"], "forms");
-    assert!(status.body["migrationVersion"].as_i64().unwrap() >= 16);
+    assert!(
+        status.body["migrationVersion"].as_i64().unwrap() >= 16,
+        "the status reports the applied migrations: {}",
+        status.body
+    );
     assert!(
         status.body["databaseVersion"]
             .as_str()

@@ -67,7 +67,9 @@ async fn wanted_lists_match_the_spec(pool: PgPool) {
     assert!(
         numbers(&no_specials.body)
             .iter()
-            .all(|(season, _)| *season > 0)
+            .all(|(season, _)| *season > 0),
+        "without specials no season 0 episode is listed: {}",
+        no_specials.body
     );
     let paged = send(
         &app,

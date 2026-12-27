@@ -86,7 +86,10 @@ async fn disk_space_lists_the_disks(pool: PgPool) {
     assert_eq!(disks.status, StatusCode::OK);
     for disk in disks.body.as_array().unwrap() {
         assert!(disk["path"].as_str().unwrap().starts_with('/'), "{disk}");
-        assert!(disk["totalSpace"].as_i64().unwrap() >= disk["freeSpace"].as_i64().unwrap());
+        assert!(
+            disk["totalSpace"].as_i64().unwrap() >= disk["freeSpace"].as_i64().unwrap(),
+            "a disk's free space fits in its total: {disk}"
+        );
     }
 }
 
@@ -169,7 +172,11 @@ async fn file_system_lists_folders_as_upstream(pool: PgPool) {
     assert_eq!(missing.body["directories"], json!([]));
     let top = send(&app, "GET", "/api/v5/filesystem", None).await;
     assert_eq!(top.body["parent"], Value::Null);
-    assert!(!top.body["directories"].as_array().unwrap().is_empty());
+    assert!(
+        !top.body["directories"].as_array().unwrap().is_empty(),
+        "the top level lists the system's folders: {}",
+        top.body
+    );
 
     let file_type = send(
         &app,
@@ -230,12 +237,12 @@ async fn shutdown_and_restart_stop_the_server(pool: PgPool) {
     let spec: &Spec = &SPEC;
     let stopping = Lifecycle::default();
     let app = app_with(pool.clone(), None, stopping.clone());
-    assert!(!stopping.stopping());
+    assert!(!stopping.stopping(), "a new server is not stopping");
     let shut = send(&app, "POST", "/api/v5/system/shutdown", None).await;
     spec.check("post", "/api/v5/system/shutdown", shut.status, &shut.body);
     assert_eq!(shut.body, json!({"shuttingDown": true}));
-    assert!(stopping.stopping());
-    assert!(!stopping.restarting());
+    assert!(stopping.stopping(), "a shutdown stops the server");
+    assert!(!stopping.restarting(), "a shutdown is not a restart");
 
     let restarting = Lifecycle::default();
     let app = app_with(pool, None, restarting.clone());
@@ -247,6 +254,6 @@ async fn shutdown_and_restart_stop_the_server(pool: PgPool) {
         &restart.body,
     );
     assert_eq!(restart.body, json!({"restarting": true}));
-    assert!(restarting.stopping());
-    assert!(restarting.restarting());
+    assert!(restarting.stopping(), "a restart stops the server");
+    assert!(restarting.restarting(), "a restart is marked as one");
 }

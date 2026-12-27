@@ -633,7 +633,10 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(moved, "the folder is in the recycle bin");
-    assert!(!std::path::Path::new(&series_path).exists());
+    assert!(
+        !std::path::Path::new(&series_path).exists(),
+        "the series folder leaves the library: {series_path}"
+    );
 
     // No root folder in the bin, of any library (upstream's
     // `RecycleBinValidator`).
@@ -658,7 +661,10 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
         .unwrap();
     let refused = denkeeper_server::import::recycle_bin::clean_up_recycle_bin(&pool).await;
     assert!(refused.is_err(), "the cleanup refuses");
-    assert!(std::path::Path::new(&format!("{bin}/inside/old.mkv")).is_file());
+    assert!(
+        std::path::Path::new(&format!("{bin}/inside/old.mkv")).is_file(),
+        "a refused cleanup keeps the bin's files"
+    );
 }
 
 /// D55: the UI settings, kept with upstream's defaults and rules.

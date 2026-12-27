@@ -76,7 +76,8 @@ async fn health_lists_failing_checks(pool: PgPool) {
     assert!(
         !reasons(app.clone())
             .await
-            .contains(&"rootFolderMissing".to_owned())
+            .contains(&"rootFolderMissing".to_owned()),
+        "a dismissed issue leaves the series' report"
     );
     assert_eq!(reasons(app.clone()).await.len(), 3, "the others stay");
     dismissals::dismiss_health_issue(
@@ -99,7 +100,8 @@ async fn health_lists_failing_checks(pool: PgPool) {
     assert!(
         dismissals::restore_health_issue(&pool, left[0].id)
             .await
-            .unwrap()
+            .unwrap(),
+        "the kept dismissal is restored"
     );
 
     // A long message can be dismissed, once (D192: keyed on its hash);
@@ -149,7 +151,8 @@ async fn health_lists_failing_checks(pool: PgPool) {
     assert!(
         dismissals::restore_health_issue(&pool, snoozed[0].id)
             .await
-            .unwrap()
+            .unwrap(),
+        "the snoozed dismissal is restored"
     );
 
     // A quiet source's start and end aren't announced.

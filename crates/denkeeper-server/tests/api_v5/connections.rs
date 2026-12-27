@@ -69,7 +69,11 @@ async fn connections_are_validated_tested_and_saved(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
     assert_eq!(reply.body[0]["propertyName"], "WebHookUrl");
     assert_eq!(reply.body[0]["errorMessage"], "Invalid Url: 'not a url'");
-    assert!(receiver.received().is_empty());
+    assert!(
+        receiver.received().is_empty(),
+        "a refused connection sends nothing: {:?}",
+        receiver.received()
+    );
 
     // Saving tests it: one message reaches the channel.
     let url = receiver.url("/api/webhooks/1/token");
@@ -261,7 +265,10 @@ async fn connections_hear_about_grabs_health_and_deletes(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(attempts, 1);
-    assert!(error.unwrap().starts_with("HTTP 502"));
+    assert!(
+        error.unwrap().starts_with("HTTP 502"),
+        "a failed delivery records the receiver's 502"
+    );
     receiver.answer(StatusCode::NO_CONTENT);
     sqlx::query("UPDATE notification_deliveries SET next_attempt_at = now() WHERE sent_at IS NULL")
         .execute(&pool)

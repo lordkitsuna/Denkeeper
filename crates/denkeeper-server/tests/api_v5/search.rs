@@ -138,7 +138,11 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
         "Not enough seeders: 0. Minimum seeders: 1"
     );
     assert_eq!(reasons("noise"), ["unableToParse"]);
-    assert!(by_guid("noise").get("parsedInfo").is_none());
+    assert!(
+        by_guid("noise").get("parsedInfo").is_none(),
+        "an unparsable release carries no parsed info: {}",
+        by_guid("noise")
+    );
 
     // The indexer was asked by the series' TMDB id and the episode's numbers.
     let searches: Vec<String> = fake
@@ -399,7 +403,11 @@ async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
         .filter(|row| row["data"]["guid"] == "magnet")
         .collect();
     assert_eq!(declared.len(), 2, "a row per declared episode");
-    assert!(declared.iter().all(|row| row["data"]["declared"] == "true"));
+    assert!(
+        declared.iter().all(|row| row["data"]["declared"] == "true"),
+        "each declared episode's row is marked declared: {:?}",
+        declared
+    );
     for row in &declared {
         assert_eq!(
             row["quality"]["quality"]["name"], "HDTV-1080p",
@@ -1077,7 +1085,11 @@ async fn a_torrent_holding_an_executable_is_blocklisted_at_grab(pool: PgPool) {
         "{}",
         refused.body
     );
-    assert!(transmission.calls("torrent-add").is_empty());
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "a release with executables is not grabbed: {:?}",
+        transmission.calls("torrent-add")
+    );
     let (source, message): (String, String) =
         sqlx::query_as("SELECT source, message FROM blocklist")
             .fetch_one(&pool)

@@ -121,7 +121,8 @@ async fn episode_reads_match_the_spec_and_follow_the_display_ordering(pool: PgPo
     assert!(
         library::set_display_ordering(&mut connection, show.series, dvd.id)
             .await
-            .unwrap()
+            .unwrap(),
+        "the series switches to the DVD ordering"
     );
     let renumbered = send(
         &app,
@@ -227,7 +228,11 @@ async fn season_pass_sets_flags_and_monitoring(pool: PgPool) {
         .await
         .body;
     assert_eq!(body["monitored"], true);
-    assert!(season_flags(&body).contains(&(1, true)) && season_flags(&body).contains(&(2, false)));
+    assert!(
+        season_flags(&body).contains(&(1, true)) && season_flags(&body).contains(&(2, false)),
+        "the series lists season 1 monitored and season 2 not: {}",
+        body
+    );
 
     // An unknown series changes nothing; a bad choice is refused.
     let reply = send(
@@ -262,7 +267,10 @@ async fn season_pass_sets_flags_and_monitoring(pool: PgPool) {
     )
     .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
-    assert!(flags(&episode_flags(&app, series).await).is_empty());
+    assert!(
+        flags(&episode_flags(&app, series).await).is_empty(),
+        "monitoring none leaves no episode monitored"
+    );
     let body = send(&app, "GET", &format!("/api/v5/series/{series}"), None)
         .await
         .body;
@@ -345,7 +353,9 @@ async fn season_and_episode_monitoring(pool: PgPool) {
             .as_array()
             .unwrap()
             .iter()
-            .all(|episode| episode["monitored"] == true)
+            .all(|episode| episode["monitored"] == true),
+        "both episodes come back monitored: {}",
+        both.body
     );
     let none = send(
         &app,

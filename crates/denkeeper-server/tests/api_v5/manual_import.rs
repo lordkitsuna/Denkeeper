@@ -54,12 +54,18 @@ async fn manual_import_lists_and_reprocesses_files(pool: PgPool) {
     assert_eq!(known["quality"]["quality"]["name"], "HDTV-720p");
     assert_eq!(known["releaseGroup"], "GRP");
     assert_eq!(known["rejections"], json!([]), "{known}");
-    assert!(known["qualityWeight"].as_i64().unwrap() > 0);
+    assert!(
+        known["qualityWeight"].as_i64().unwrap() > 0,
+        "a known release gets a quality weight: {known}"
+    );
     let unknown = items
         .iter()
         .find(|item| item["relativePath"] == "Unknown.Show.S01E01.720p.HDTV.x264-X.mkv")
         .unwrap();
-    assert!(unknown.get("series").is_none() || unknown["series"].is_null());
+    assert!(
+        unknown.get("series").is_none() || unknown["series"].is_null(),
+        "an unknown show matches no series: {unknown}"
+    );
     assert_eq!(
         unknown["rejections"],
         json!([{"reason": "unknownSeries", "message": "Unknown Series", "type": "permanent"}])
@@ -637,7 +643,10 @@ async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
     .unwrap()
     .unwrap();
     // A torrent: copied (or hardlinked), so it keeps seeding.
-    assert!(std::path::Path::new(&file).exists());
+    assert!(
+        std::path::Path::new(&file).exists(),
+        "a torrent's source file stays for seeding: {file}"
+    );
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
     let state: Vec<&Value> = queue.body["records"]
         .as_array()

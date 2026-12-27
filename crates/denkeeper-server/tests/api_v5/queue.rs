@@ -560,7 +560,11 @@ async fn failed_downloads_from_the_client_and_from_history(pool: PgPool) {
     assert_eq!(state, "failed");
     // Upstream removes a failed download only once the client allows it
     // (Transmission: seed goal reached), which this one hasn't.
-    assert!(transmission.calls("torrent-remove").is_empty());
+    assert!(
+        transmission.calls("torrent-remove").is_empty(),
+        "a failed download stays in a client that has not reached its seed goal: {:?}",
+        transmission.calls("torrent-remove")
+    );
     let listed = send(&app, "GET", "/api/v5/blocklist", None).await;
     assert_eq!(
         listed.body["records"][0]["source"],
@@ -1159,7 +1163,9 @@ async fn a_deleted_series_downloads_leave_the_client(pool: PgPool) {
         queued_commands(&pool)
             .await
             .iter()
-            .all(|(name, _)| name != "RemoveDeletedDownloads")
+            .all(|(name, _)| name != "RemoveDeletedDownloads"),
+        "with the setting off a delete queues no download removal: {:?}",
+        queued_commands(&pool).await
     );
 }
 

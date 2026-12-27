@@ -340,7 +340,9 @@ async fn kodi_metadata_is_written_kept_and_follows_renames(pool: PgPool) {
         rows()
             .await
             .iter()
-            .any(|(_, path, _)| path == "Season 1/Possible Agents - S01E03.nfo")
+            .any(|(_, path, _)| path == "Season 1/Possible Agents - S01E03.nfo"),
+        "the moved nfo is recorded at its new path: {:?}",
+        rows().await
     );
 }
 

@@ -43,7 +43,10 @@ async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
         (scanned.added, scanned.removed, scanned.unmatched),
         (2, 0, 1)
     );
-    assert!(episode_has_file(&app, show.series, 1, 3).await);
+    assert!(
+        episode_has_file(&app, show.series, 1, 3).await,
+        "the scan links the new file to S01E03"
+    );
 
     let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
     fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 6)]));
@@ -102,7 +105,10 @@ async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!((scanned.added, scanned.removed), (0, 1));
-    assert!(!episode_has_file(&app, show.series, 2, 1).await);
+    assert!(
+        !episode_has_file(&app, show.series, 2, 1).await,
+        "the scan unlinks the missing file from S02E01"
+    );
     // Sonarr's `HistoryService` writes its `episodeFileDeleted` row.
     let deleted = send(
         &app,
@@ -366,7 +372,10 @@ async fn extra_files_come_with_their_episode_and_go_with_it(pool: PgPool) {
     )
     .await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
-    assert!(!std::path::Path::new(&format!("{library_folder}/{subtitle}")).exists());
+    assert!(
+        !std::path::Path::new(&format!("{library_folder}/{subtitle}")).exists(),
+        "deleting an episode file deletes its subtitle"
+    );
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM extra_files")
         .fetch_one(&pool)
         .await
@@ -632,5 +641,8 @@ async fn a_scanned_folder_goes_once_only_samples_are_left(pool: PgPool) {
         !std::path::Path::new(&source).exists(),
         "moved, with only a sample and an nfo left: the folder goes"
     );
-    assert!(std::path::Path::new(&format!("{root}/downloads")).is_dir());
+    assert!(
+        std::path::Path::new(&format!("{root}/downloads")).is_dir(),
+        "the downloads root itself stays"
+    );
 }

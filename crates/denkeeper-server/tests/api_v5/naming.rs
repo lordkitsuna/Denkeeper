@@ -94,7 +94,10 @@ async fn files_are_previewed_and_renamed_to_the_naming_settings(pool: PgPool) {
     .unwrap()
     .unwrap();
     assert_eq!(result.renamed, 1);
-    assert!(folders.series.join(new).exists());
+    assert!(
+        folders.series.join(new).exists(),
+        "the renamed file is at its new path: {new}"
+    );
     assert!(
         !folders.series.join("Season 1").exists(),
         "the emptied folder is removed"
@@ -374,7 +377,10 @@ async fn media_management_shapes_files_and_folders(pool: PgPool) {
     denkeeper_server::series_commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
-    assert!(!series.join("Season 9").exists());
+    assert!(
+        !series.join("Season 9").exists(),
+        "the scan removes the empty season folder"
+    );
     let file_id: i64 =
         sqlx::query_scalar("SELECT id::bigint FROM episode_files WHERE relative_path = $1")
             .bind(&relative)

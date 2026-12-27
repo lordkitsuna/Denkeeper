@@ -43,7 +43,11 @@ async fn root_folders_add_list_get_and_delete(pool: PgPool) {
     assert_eq!(posted.body["path"], root.as_str());
     assert_eq!(posted.body["accessible"], true);
     assert_eq!(posted.body["isEmpty"], false);
-    assert!(posted.body["freeSpace"].as_i64().unwrap() > 0);
+    assert!(
+        posted.body["freeSpace"].as_i64().unwrap() > 0,
+        "the root folder reports its free space: {}",
+        posted.body
+    );
     let unmapped: Vec<&str> = posted.body["unmappedFolders"]
         .as_array()
         .unwrap()
