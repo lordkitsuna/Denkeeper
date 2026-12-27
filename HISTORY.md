@@ -3705,3 +3705,12 @@ An audit checked that settings and functions do what they say and are called whe
 - Fixes found on the way: a series file's custom format score now counts in whether it is still wanted (the anime fallback and season coverage scored every file 0); with "Episode Title Required" an untitled TMDB episode was held from import however long ago it aired.
 - Movies and music run the import script (Radarr's variables and output; Lidarr's variables and exit codes); Settings > Media Management shows the movies' and music's own options.
 - Written by five worktree agents without builds, merged and tested once. The 12 changed or added HTTP tests fail against the old source on the behaviour changed; the rest are unit tests of new checks.
+
+## 2026-12-26: Behaviour audit, third round (D203)
+
+- API inputs that were read and ignored now apply: the v5 RSS listing (`GET /api/v5/release` alone), releases' grab history, history's language, quality and sort, `qualityCutoffNotMet`, `/history/season`, the Wanted lists' `seriesTags`, the import list bulk editor's `tagExisting` and `language`, `episode/monitor`'s images, `/series/{id}/folder`, `GET /api/v3/movie`'s `languageId` and `excludeLocalCovers`; Lidarr's `monitorNewItems` refuses unknown values, and stored add options are read field by field.
+- Notices: music failures without a known artist reach the music's connections; AlbumDelete is sent for albums a refresh removes; webhooks carry the Application URL.
+- Health: the recycle bin not writable, completed download handling off, the proxy not reachable.
+- Delete Empty Folders after an upgrade (shows and movies); the scheduled refresh writes metadata files for series it only rescans; syncing one movie or music list no longer pushes back the scheduled sync; three unused functions and two stale comments gone.
+- Lidarr's artist resource answers `addOptions` under Lidarr's names, as read (the field-by-field reading let a PascalCase body through to the answer).
+- Written by five worktree agents without builds, merged and tested once. The 20 changed or added HTTP tests fail against the old source on the behaviour changed.

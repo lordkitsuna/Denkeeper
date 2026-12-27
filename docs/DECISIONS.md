@@ -7076,3 +7076,41 @@ management options in the UI. Where the port departs from upstream:
   options and saves them through `/api/v3` and `/api/v1` after the shows'
   `/api/v5`, each resource read again just before it is sent whole.
   Stored-only fields (D171, D177) stay off the page and are kept on save.
+
+## D203. Behaviour audit, third round: API inputs and the rest (2026-12-26)
+
+The audit's last round: API inputs that were read and ignored, and the
+smaller findings. Where it departs from upstream:
+- **`GET /api/v5/release` without a search** lists the RSS feeds' first
+  pages judged as RSS (D192), as Radarr's and Lidarr's here do; nothing is
+  grabbed and no mark moves. A searched release's `history` reads the
+  episode's or season's history, extra versions' rows (D186) included
+  (the movies read the main version's).
+- **v5 history** filters by languages and qualities and sorts by date,
+  series sort title or quality (upstream's ranks); an unknown `sortKey`
+  is the date. Those pages scan recent and archived rows together; a
+  plain date page keeps the index walks. `qualityCutoffNotMet` judges the
+  quality alone, as upstream's controller. `/history/season` without
+  `seasonNumber` is season 0, as upstream.
+- **`/api/v5/series/{id}/folder`** names the folder from the stored
+  title: Denkeeper keeps no series translations (D52), so the language
+  answered is the one asked for, as upstream's is when a translation is
+  missing.
+- **`GET /api/v3/movie?languageId=`** uses the stored translations; an
+  unknown id is a 400 (Radarr's throws, a 500). Without it the stored
+  `movieInfoLanguage` isn't applied (D171).
+- **Lidarr's `monitorNewItems`** reads the enum's names in any case and
+  its numbers; anything else is a 400, a number outside the enum too
+  (.NET would store it). Stored add options are read field by field.
+- **AlbumDelete** is sent for albums a refresh removes, with
+  `deletedFiles` true as Lidarr's refresh deletes them; only albums
+  without track files are removed, so no file goes.
+- **Health**: the recycle bin not writable, completed download handling
+  off, and the proxy. The proxy check resolves the proxy's host and
+  connects to it, and sends no request through it: upstream's test
+  request goes to Sonarr's own services, which Denkeeper never uses
+  (D13). Its answer is kept five minutes per settings. Sonarr's
+  migration-era import mechanism warnings aren't ported (the setting is
+  always stored here).
+- **Delete Empty Folders** also runs after an import replaces a file,
+  for the shows and movies (Lidarr skips upgrades).

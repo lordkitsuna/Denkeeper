@@ -125,7 +125,7 @@ file updates its line here. Decision numbers (`D186`) point into
     D27), `pending.rs` (the delay and pending releases, and what a release
     overlaps for upstream's `PendingSpecification`; D38, D202),
     `release_comparer.rs` (upstream's `ReleaseComparer` and
-    `Blocklisted`, both libraries; D136).
+    `Blocklisted`, both libraries; a release's grab history, D136, D203).
   - `src/music_library_import/`: Music > Library Import, album-first
     (D198; D196 before it): `folder_walk.rs` (a root folder walked for
     album folders, disc folders and containers; groups split by format;
@@ -217,7 +217,8 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/health/health_checks.rs`: upstream's health checks over stored
     state, run on each `GET /api/v5/health` (D36); per library, with
     Radarr's own for `GET /api/v3/health` (D168) and Lidarr's for
-    `GET /api/v1/health` (D177).
+    `GET /api/v1/health` (D177); `proxy_probe.rs` (the proxy check's
+    resolve and connect, kept five minutes; D203).
   - `src/import/`: `media_files.rs` (video and audio files of a folder, samples;
     a download's without its links, D181; a library's through linked
     folders, D182),
@@ -417,7 +418,7 @@ file updates its line here. Decision numbers (`D186`) point into
     (D129, D130, D131); all three also as Lidarr's `/api/v1/indexer`,
     `/api/v1/downloadclient` and `/api/v1/notification` (D177),
     `queue_routes.rs`,
-    `release_routes.rs` (search and grab), `release_push.rs` (D76), `history_routes.rs`,
+    `release_routes.rs` (search, the RSS listing and grab; D203), `release_push.rs` (D76), `history_routes.rs` (incl. season history; D203),
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `calendar_feed.rs` with `ical.rs`
     (`/feed/v5/calendar/sonarr.ics`; D75), `release_profile_routes.rs` (D40),
@@ -833,7 +834,7 @@ file updates its line here. Decision numbers (`D186`) point into
     history rows (`history_entry.rs`; (event type an enum, quality as id and
     revision, JSON rebuilt from `qualities`, migration 23; older rows
     packed per series and year in `history_archive`, migration 24, read
-    together with recent ones); `src/blocklist/`: blocklist rows
+    together with recent ones; filtered and sorted pages scan both, D203); `src/blocklist/`: blocklist rows
     (`blocklist_entry.rs`);
     `src/profiles/`: quality definition, profile (with format scores),
     custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45), exclusions (D46) and what
