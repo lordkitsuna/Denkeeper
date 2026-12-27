@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Datelike;
 use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload, TrackedState};
-use denkeeper_db::music::{self, MusicHistoryRow, NewMusicHistory};
+use denkeeper_db::music::{self, MusicHistoryEvent, MusicHistoryRow, NewMusicHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_parser::music_title_parser::{ParsedAlbumInfo, parse_album_title};
 use serde_json::{Map, Value};
@@ -267,7 +267,14 @@ pub async fn import_music_download(
     )
     .await?;
     let status = serde_json::to_string(&messages).unwrap_or_default();
-    for history in download_history(pool, tracked, "albumImportIncomplete", Some(status)).await? {
+    for history in download_history(
+        pool,
+        tracked,
+        MusicHistoryEvent::AlbumImportIncomplete,
+        Some(status),
+    )
+    .await?
+    {
         history.insert(&mut transaction).await?;
     }
     // Lidarr's `AlbumImportIncompleteEvent`: the download's title only;
@@ -457,7 +464,9 @@ pub(crate) async fn mark_imported(
         &[],
     )
     .await?;
-    for history in download_history(pool, tracked, "downloadImported", None).await? {
+    for history in
+        download_history(pool, tracked, MusicHistoryEvent::DownloadImported, None).await?
+    {
         history.insert(&mut transaction).await?;
     }
     transaction.commit().await?;
@@ -478,8 +487,8 @@ fn imported_in_history(album_ids: &[i32], history: &[MusicHistoryRow]) -> bool {
             .find(|row| row.album_id == Some(*album_id))
             .is_some_and(|row| {
                 matches!(
-                    row.event_type.as_str(),
-                    "downloadImported" | "trackFileImported"
+                    row.event_type,
+                    MusicHistoryEvent::DownloadImported | MusicHistoryEvent::TrackFileImported
                 )
             })
     })
@@ -492,7 +501,7 @@ fn imported_in_history(album_ids: &[i32], history: &[MusicHistoryRow]) -> bool {
 async fn download_history(
     pool: &PgPool,
     tracked: &TrackedDownload,
-    event_type: &'static str,
+    event_type: MusicHistoryEvent,
     status_messages: Option<String>,
 ) -> Result<Vec<NewMusicHistory>, sqlx::Error> {
     let parsed = parse_album_title(&tracked.view.title);
@@ -507,7 +516,7 @@ async fn download_history(
     {
         data.insert("releaseGroup".to_owned(), Value::from(group));
     }
-    if event_type == "albumImportIncomplete"
+    if event_type == MusicHistoryEvent::AlbumImportIncomplete
         && let Some(flags) = grabs
             .first()
             .and_then(|grab| grab.data.get("indexerFlags"))
@@ -543,13 +552,13 @@ mod tests {
     use super::*;
     use chrono::Utc;
 
-    fn row(album_id: i32, event_type: &str) -> MusicHistoryRow {
+    fn row(album_id: i32, event_type: MusicHistoryEvent) -> MusicHistoryRow {
         MusicHistoryRow {
             id: 0,
             artist_id: 1,
             album_id: Some(album_id),
             track_id: None,
-            event_type: event_type.to_owned(),
+            event_type,
             date: Utc::now(),
             quality_id: 0,
             revision_version: 1,
@@ -564,21 +573,30 @@ mod tests {
     #[test]
     fn history_says_imported_when_each_albums_latest_row_is_an_import() {
         assert!(!imported_in_history(&[1], &[]), "no history");
-        assert!(imported_in_history(&[], &[row(1, "grabbed")]), "no albums");
+        assert!(
+            imported_in_history(&[], &[row(1, MusicHistoryEvent::Grabbed)]),
+            "no albums"
+        );
         let history = [
-            row(1, "trackFileImported"),
-            row(2, "downloadImported"),
-            row(1, "grabbed"),
+            row(1, MusicHistoryEvent::TrackFileImported),
+            row(2, MusicHistoryEvent::DownloadImported),
+            row(1, MusicHistoryEvent::Grabbed),
         ];
-        assert!(imported_in_history(&[1, 2], &history));
-        let history = [row(1, "albumImportIncomplete"), row(1, "trackFileImported")];
+        assert!(
+            imported_in_history(&[1, 2], &history),
+            "each album's latest row an import"
+        );
+        let history = [
+            row(1, MusicHistoryEvent::AlbumImportIncomplete),
+            row(1, MusicHistoryEvent::TrackFileImported),
+        ];
         assert!(
             !imported_in_history(&[1], &history),
             "the latest row counts"
         );
-        assert!(!imported_in_history(
-            &[1, 3],
-            &[row(1, "trackFileImported")]
-        ));
+        assert!(
+            !imported_in_history(&[1, 3], &[row(1, MusicHistoryEvent::TrackFileImported)]),
+            "an album without history"
+        );
     }
 }

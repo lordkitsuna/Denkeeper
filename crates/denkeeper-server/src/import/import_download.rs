@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use denkeeper_api::MediaManagementSettingsResource;
 use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload, TrackedState};
-use denkeeper_db::history::{self, NewHistory};
+use denkeeper_db::history::{self, HistoryEventType, NewHistory};
 use denkeeper_db::library::{self, Coverage, ImportedFile, StoredFile};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_organizer::file_name_builder::{self, NameInput};
@@ -1505,7 +1505,7 @@ impl Placement<'_> {
                 source_title: old.relative_path.clone(),
                 quality: old.quality.clone(),
                 languages: json!([Language::UNKNOWN]),
-                event_type: "episodeFileDeleted",
+                event_type: HistoryEventType::EpisodeFileDeleted,
                 download_id: None,
                 data: Value::Object(data),
             }
@@ -1552,7 +1552,7 @@ impl Placement<'_> {
             source_title: self.source_title.clone(),
             quality,
             languages: languages.clone(),
-            event_type: "downloadFolderImported",
+            event_type: HistoryEventType::DownloadFolderImported,
             download_id: tracked.map(|tracked| tracked.view.download_id.clone()),
             data: Value::Object(data),
         }

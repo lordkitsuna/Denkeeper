@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use chrono::{DateTime, Datelike, Utc};
 use denkeeper_db::client_settings;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
-use denkeeper_db::music::{self, NewMusicHistory, TrackFileRow, TrackFileSelection, TrackTagFacts};
+use denkeeper_db::music::{
+    self, MusicHistoryEvent, NewMusicHistory, TrackFileRow, TrackFileSelection, TrackTagFacts,
+};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_matching::iso_countries::find_iso_country;
 use serde_json::{Map, Value, json};
@@ -352,7 +354,7 @@ async fn record(
                 artist_id,
                 album_id: file.album_id,
                 track_id: Some(*track_id),
-                event_type: "trackFileRetagged",
+                event_type: MusicHistoryEvent::TrackFileRetagged,
                 quality_id: file.quality_id,
                 revision_version: file.revision_version,
                 revision_real: file.revision_real,

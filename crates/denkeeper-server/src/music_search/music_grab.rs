@@ -8,7 +8,7 @@
 use chrono::{NaiveDate, Utc};
 use denkeeper_db::downloads::{self, DownloadClientRow, MusicGrab};
 use denkeeper_db::indexers;
-use denkeeper_db::music::NewMusicHistory;
+use denkeeper_db::music::{MusicHistoryEvent, NewMusicHistory};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{AddRequest, SeedGoal};
 use denkeeper_indexers::{DownloadProtocol, NewznabSettings};
@@ -232,7 +232,7 @@ async fn record(
             artist_id: request.artist_id,
             album_id: Some(*album_id),
             track_id: None,
-            event_type: "grabbed",
+            event_type: MusicHistoryEvent::Grabbed,
             quality_id: quality.quality.id,
             revision_version: revision_part(quality.revision.version),
             revision_real: revision_part(quality.revision.real),

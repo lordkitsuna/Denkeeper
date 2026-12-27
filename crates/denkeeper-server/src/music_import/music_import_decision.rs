@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use denkeeper_db::music::{
-    self, AlbumImportFacts, LibraryRelease, MusicHistoryRow, TrackFileRow, TrackFileSelection,
+    self, AlbumImportFacts, LibraryRelease, MusicHistoryEvent, MusicHistoryRow, TrackFileRow,
+    TrackFileSelection,
 };
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_matching::music_distance::{Distance, FileTrackInfo, LocalTrack, Penalty};
@@ -301,16 +302,16 @@ fn already_imported(
     {
         return Ok(());
     }
-    let of_download = |event: &str| {
+    let of_download = |event: MusicHistoryEvent| {
         judge
             .history
             .iter()
             .find(|row| row.download_id.as_deref() == Some(download_id) && row.event_type == event)
     };
-    let Some(imported) = of_download("downloadImported") else {
+    let Some(imported) = of_download(MusicHistoryEvent::DownloadImported) else {
         return Ok(());
     };
-    match of_download("grabbed") {
+    match of_download(MusicHistoryEvent::Grabbed) {
         Some(grabbed) if grabbed.date >= imported.date => Ok(()),
         _ => Err(format!(
             "Album already imported at {}",
@@ -1009,12 +1010,12 @@ mod tests {
     #[test]
     fn a_download_imported_since_its_grab_is_not_imported_again() {
         let mut judge = judge();
-        let row = |event: &str, minutes: i64| MusicHistoryRow {
+        let row = |event: MusicHistoryEvent, minutes: i64| MusicHistoryRow {
             id: 0,
             artist_id: 1,
             album_id: Some(1),
             track_id: None,
-            event_type: event.to_owned(),
+            event_type: event,
             date: DateTime::from_timestamp(1_800_000_000 + minutes * 60, 0).unwrap(),
             quality_id: 0,
             revision_version: 1,
@@ -1025,7 +1026,10 @@ mod tests {
             data: serde_json::json!({}),
         };
         assert_eq!(already_imported(&judge, 10, Some("abc")), Ok(()));
-        judge.history = vec![row("downloadImported", 5), row("grabbed", 0)];
+        judge.history = vec![
+            row(MusicHistoryEvent::DownloadImported, 5),
+            row(MusicHistoryEvent::Grabbed, 0),
+        ];
         assert_eq!(
             already_imported(&judge, 10, Some("abc")),
             Err("Album already imported at 2027-01-15 08:05:00".to_owned())
@@ -1036,7 +1040,7 @@ mod tests {
             "no files yet"
         );
         assert_eq!(already_imported(&judge, 10, None), Ok(()));
-        judge.history.insert(0, row("grabbed", 9));
+        judge.history.insert(0, row(MusicHistoryEvent::Grabbed, 9));
         assert_eq!(
             already_imported(&judge, 10, Some("abc")),
             Ok(()),

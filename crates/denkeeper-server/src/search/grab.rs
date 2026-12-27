@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use chrono::TimeDelta;
 use denkeeper_db::blocklist::NewBlocklist;
 use denkeeper_db::downloads::{self, DownloadClientRow, Grab};
-use denkeeper_db::history::NewHistory;
+use denkeeper_db::history::{HistoryEventType, NewHistory};
 use denkeeper_db::indexers;
 use denkeeper_db::library;
 use denkeeper_db::sqlx::PgPool;
@@ -752,7 +752,7 @@ async fn record(
         source_title: release.title.clone(),
         quality,
         languages,
-        event_type: "grabbed",
+        event_type: HistoryEventType::Grabbed,
         download_id: tracked.then(|| download_id.to_owned()),
         data: Value::Object(history_data(request, client)),
     }

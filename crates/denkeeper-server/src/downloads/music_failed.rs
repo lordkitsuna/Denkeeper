@@ -10,7 +10,9 @@ use chrono::{DateTime, Utc};
 use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, NewCommand};
 use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload, TrackedState};
-use denkeeper_db::music::{self, MusicHistoryRow, NewMusicBlocklist, NewMusicHistory};
+use denkeeper_db::music::{
+    self, MusicHistoryEvent, MusicHistoryRow, NewMusicBlocklist, NewMusicHistory,
+};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
 use denkeeper_parser::music_quality::MusicQuality;
@@ -159,7 +161,7 @@ fn failed_history(failed: &FailedMusicDownload<'_>) -> Vec<NewMusicHistory> {
             artist_id: event.artist_id,
             album_id: Some(*album_id),
             track_id: None,
-            event_type: "downloadFailed",
+            event_type: MusicHistoryEvent::DownloadFailed,
             quality_id: event.quality_id,
             revision_version: event.revision_version,
             revision_real: event.revision_real,
@@ -319,7 +321,7 @@ mod tests {
             artist_id: 7,
             album_id,
             track_id: None,
-            event_type: "grabbed".to_owned(),
+            event_type: MusicHistoryEvent::Grabbed,
             date: Utc::now(),
             quality_id: 6,
             revision_version: 1,

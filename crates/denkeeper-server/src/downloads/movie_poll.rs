@@ -194,7 +194,7 @@ pub(crate) async fn poll_movie_client(
 /// A history row as [`history_state`] reads it.
 fn movie_event(row: &movies::MovieHistoryRow) -> HistoryEvent<'_> {
     HistoryEvent {
-        event_type: &row.event_type,
+        event_type: row.event_type.into(),
         date: row.date,
         id: row.id,
         episode_id: None,

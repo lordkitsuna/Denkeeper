@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use denkeeper_api::{MovieQueueResource, MovieResource, PagingResource, StatusMessageResource};
 use denkeeper_db::downloads::{self, StatusMessage, TrackedDownload, TrackedState};
-use denkeeper_db::movies::{self, MovieHistoryRow, MoviePendingRelease};
+use denkeeper_db::movies::{self, MovieHistoryEvent, MovieHistoryRow, MoviePendingRelease};
 use denkeeper_db::profiles::DelayProfile;
 use denkeeper_db::sqlx::Connection;
 use denkeeper_parser::movie_language::MovieLanguage;
@@ -740,7 +740,7 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
     put("indexer", row.indexer.clone());
     let history = movies::NewMovieHistory {
         movie_id,
-        event_type: "downloadIgnored",
+        event_type: MovieHistoryEvent::DownloadIgnored,
         quality_id: quality.quality.id,
         revision_version: i16::try_from(quality.revision.version).unwrap_or(1),
         revision_real: i16::try_from(quality.revision.real).unwrap_or(0),

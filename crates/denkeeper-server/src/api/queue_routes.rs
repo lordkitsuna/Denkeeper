@@ -16,7 +16,7 @@ use denkeeper_api::{
     SeriesResource, StatusMessageResource, time_span,
 };
 use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
-use denkeeper_db::history;
+use denkeeper_db::history::{self, HistoryEventType};
 use denkeeper_db::library::{self, EpisodeFilter, EpisodeView};
 use denkeeper_download::RemoveData;
 use denkeeper_parser::language::Language;
@@ -978,7 +978,7 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
             source_title: row.view.title.clone(),
             quality: serde_json::json!(quality),
             languages: serde_json::json!(languages),
-            event_type: "downloadIgnored",
+            event_type: HistoryEventType::DownloadIgnored,
             download_id: Some(row.view.download_id.clone()),
             data: serde_json::Value::Object(data),
         });

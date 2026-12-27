@@ -17,6 +17,7 @@ mod movie_exclusion;
 mod movie_extra_file;
 mod movie_file;
 mod movie_history;
+mod movie_history_event;
 mod movie_import_list;
 mod movie_list_sync;
 mod movie_match_data;
@@ -70,6 +71,7 @@ pub use movie_history::{
     movie_grabs_of_downloads, movie_history_count, movie_history_entry, movie_history_of,
     movie_history_page, movie_history_since, movie_outcomes_of_downloads,
 };
+pub use movie_history_event::MovieHistoryEvent;
 pub use movie_import_list::{
     MovieImportListDefinition, MovieImportListRow, delete_movie_import_lists,
     insert_movie_import_list, movie_import_list, movie_import_lists, movie_list_sync_level,

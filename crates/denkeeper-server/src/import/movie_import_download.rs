@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload, TrackedState};
-use denkeeper_db::movies::{self, MovieFileRow, MovieRow, NewMovieFile, NewMovieHistory};
+use denkeeper_db::movies::{
+    self, MovieFileRow, MovieHistoryEvent, MovieRow, NewMovieFile, NewMovieHistory,
+};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_organizer::NamingFormat;
 use denkeeper_organizer::movie_file_name_builder::{
@@ -1093,7 +1095,7 @@ impl Placement<'_> {
         });
         let history_id = NewMovieHistory {
             movie_id: movie.id,
-            event_type: "downloadFolderImported",
+            event_type: MovieHistoryEvent::DownloadFolderImported,
             quality_id: decision.quality.quality.id,
             revision_version: i16::try_from(revision.version).unwrap_or(1),
             revision_real: i16::try_from(revision.real).unwrap_or(0),

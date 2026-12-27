@@ -5,7 +5,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use denkeeper_db::music::{self, ArtistView, MusicExtraFile, NewMusicHistory, TrackFileRow};
+use denkeeper_db::music::{
+    self, ArtistView, MusicExtraFile, MusicHistoryEvent, NewMusicHistory, TrackFileRow,
+};
 use denkeeper_db::sqlx::{self, Connection, PgConnection, PgPool};
 use serde_json::{Map, Value};
 
@@ -216,7 +218,7 @@ pub(crate) async fn record_deleted(
                 artist_id,
                 album_id: file.album_id,
                 track_id: Some(*track_id),
-                event_type: "trackFileDeleted",
+                event_type: MusicHistoryEvent::TrackFileDeleted,
                 quality_id: file.quality_id,
                 revision_version: file.revision_version,
                 revision_real: file.revision_real,

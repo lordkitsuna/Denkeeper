@@ -10,7 +10,9 @@ use chrono::Utc;
 use denkeeper_api::{
     EpisodeResource, HistoryResource, PagingResource, SeriesResource, history_event_type,
 };
-use denkeeper_db::history::{self, HistoryEntry, HistoryFilter, HistorySort, QualityRanks};
+use denkeeper_db::history::{
+    self, HistoryEntry, HistoryEventType, HistoryFilter, HistorySort, QualityRanks,
+};
 use denkeeper_db::library::{self, EpisodeFilter};
 use denkeeper_db::profiles;
 use denkeeper_db::sqlx::PgPool;
@@ -47,7 +49,7 @@ fn include(query: &Query) -> Result<Include, ApiError> {
 }
 
 /// An event type given by name, as `since` and `series` take it.
-fn event_name(query: &Query) -> Result<Option<String>, ApiError> {
+fn event_name(query: &Query) -> Result<Option<HistoryEventType>, ApiError> {
     let Some(text) = query
         .text("eventType")
         .map(str::trim)
@@ -56,10 +58,10 @@ fn event_name(query: &Query) -> Result<Option<String>, ApiError> {
         return Ok(None);
     };
     for value in 1..=7 {
-        if let Some(name) = history_event_type(value)
-            && name.eq_ignore_ascii_case(text)
+        if let Some(event) = history_event_type(value)
+            && event.as_str().eq_ignore_ascii_case(text)
         {
-            return Ok(Some(name.to_owned()));
+            return Ok(Some(event));
         }
     }
     Err(ApiError::BadRequest(format!(
@@ -139,8 +141,8 @@ pub async fn list(
     let direction = query.sort_direction(SortDirection::Descending);
     let mut event_types = Vec::new();
     for value in query.ints("eventType")? {
-        if let Some(name) = history_event_type(value) {
-            event_types.push(name.to_owned());
+        if let Some(event) = history_event_type(value) {
+            event_types.push(event);
         }
     }
     let filter = HistoryFilter {
@@ -184,7 +186,7 @@ pub async fn since(
         .map_err(|_| ApiError::BadRequest(format!("The value '{date}' is not valid for date.")))?;
     let event = event_name(&query)?;
     let include = include(&query)?;
-    let rows = history::history_since(&api.pool, date, event.as_deref()).await?;
+    let rows = history::history_since(&api.pool, date, event).await?;
     Ok(Json(resources(&api, rows, include).await?))
 }
 
@@ -264,7 +266,7 @@ pub(crate) async fn season_history(
     pool: &PgPool,
     series_id: i32,
     season_number: i32,
-    event_types: Vec<String>,
+    event_types: Vec<HistoryEventType>,
 ) -> Result<Vec<HistoryEntry>, denkeeper_db::sqlx::Error> {
     let filter = EpisodeFilter {
         series_ids: Some(vec![series_id]),
@@ -349,7 +351,7 @@ async fn resources(
             quality_cutoff_not_met,
             date: row.date,
             download_id: row.download_id,
-            event_type: row.event_type,
+            event_type: row.event_type.as_str().to_owned(),
             data: row.data,
             episode: episodes.get(&row.episode_id).cloned(),
             series: series.get(&row.series_id).cloned(),
@@ -374,7 +376,7 @@ pub async fn mark_failed(
         .as_deref()
         .filter(|id| !id.trim().is_empty())
     {
-        None if entry.event_type == "grabbed" => vec![entry],
+        None if entry.event_type == HistoryEventType::Grabbed => vec![entry],
         None => {
             return Err(ApiError::BadRequest(
                 "Unable to mark download as failed, history item was not grabbed and has no download ID"
@@ -383,7 +385,7 @@ pub async fn mark_failed(
         }
         Some(download_id) => {
             let mut grabbed = Vec::new();
-            if entry.event_type == "grabbed" {
+            if entry.event_type == HistoryEventType::Grabbed {
                 grabbed.push(entry.clone());
             }
             for row in history::grabbed_history(&api.pool, download_id).await? {

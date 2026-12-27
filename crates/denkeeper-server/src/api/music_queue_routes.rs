@@ -18,7 +18,9 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use denkeeper_api::PagingResource;
 use denkeeper_db::downloads::{self, StatusMessage, TrackedDownload, TrackedState};
-use denkeeper_db::music::{self, AlbumSelection, AlbumView, MusicPendingRelease};
+use denkeeper_db::music::{
+    self, AlbumSelection, AlbumView, MusicHistoryEvent, MusicPendingRelease,
+};
 use denkeeper_db::profiles::DelayProfile;
 use denkeeper_db::sqlx::Connection;
 use denkeeper_parser::music_quality_parser::MusicQualityModel;
@@ -780,7 +782,7 @@ async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
             artist_id,
             album_id: Some(*album_id),
             track_id: None,
-            event_type: "downloadIgnored",
+            event_type: MusicHistoryEvent::DownloadIgnored,
             quality_id: quality.quality.id,
             revision_version: i16::try_from(quality.revision.version).unwrap_or(1),
             revision_real: i16::try_from(quality.revision.real).unwrap_or(0),

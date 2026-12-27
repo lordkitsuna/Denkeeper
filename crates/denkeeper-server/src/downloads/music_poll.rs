@@ -244,7 +244,7 @@ async fn title_match(
 /// A history row as [`history_state`] reads it.
 fn music_event(row: &MusicHistoryRow) -> HistoryEvent<'_> {
     HistoryEvent {
-        event_type: &row.event_type,
+        event_type: row.event_type.into(),
         date: row.date,
         id: row.id,
         episode_id: None,

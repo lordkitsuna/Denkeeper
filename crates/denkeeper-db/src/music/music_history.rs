@@ -5,6 +5,8 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 
+use super::MusicHistoryEvent;
+
 /// A stored history row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MusicHistoryRow {
@@ -13,8 +15,7 @@ pub struct MusicHistoryRow {
     /// `None` for events of the whole artist.
     pub album_id: Option<i32>,
     pub track_id: Option<i32>,
-    /// Lidarr's `EntityHistoryEventType` in camelCase.
-    pub event_type: String,
+    pub event_type: MusicHistoryEvent,
     pub date: DateTime<Utc>,
     /// Lidarr's quality id.
     pub quality_id: i32,
@@ -33,8 +34,7 @@ pub struct NewMusicHistory {
     pub artist_id: i32,
     pub album_id: Option<i32>,
     pub track_id: Option<i32>,
-    /// Lidarr's `EntityHistoryEventType` in camelCase (`grabbed`, ...).
-    pub event_type: &'static str,
+    pub event_type: MusicHistoryEvent,
     /// Lidarr's quality id.
     pub quality_id: i32,
     pub revision_version: i16,
@@ -54,13 +54,13 @@ impl NewMusicHistory {
             INSERT INTO music_history (artist_id, album_id, track_id, event_type, quality_id,
                                        revision_version, revision_real, revision_is_repack,
                                        source_title, download_id, data)
-            VALUES ($1, $2, $3, $4::text::music_history_event, $5, $6, $7, $8, $9, $10, $11)
+            VALUES ($1, $2, $3, $4::music_history_event, $5, $6, $7, $8, $9, $10, $11)
             RETURNING id
             "#,
             self.artist_id,
             self.album_id,
             self.track_id,
-            self.event_type,
+            self.event_type as MusicHistoryEvent,
             self.quality_id,
             self.revision_version,
             self.revision_real,
@@ -79,20 +79,20 @@ impl NewMusicHistory {
 pub async fn music_history_of(
     pool: &PgPool,
     artist_id: i32,
-    event_type: Option<&str>,
+    event_type: Option<MusicHistoryEvent>,
 ) -> Result<Vec<MusicHistoryRow>, sqlx::Error> {
     sqlx::query_as!(
         MusicHistoryRow,
         r#"
-        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+        SELECT id, artist_id, album_id, track_id, event_type AS "event_type!: MusicHistoryEvent", date,
                quality_id, revision_version, revision_real, revision_is_repack, source_title,
                download_id, data
         FROM music_history
-        WHERE artist_id = $1 AND ($2::text IS NULL OR event_type::text = $2)
+        WHERE artist_id = $1 AND ($2::music_history_event IS NULL OR event_type = $2::music_history_event)
         ORDER BY date DESC, id DESC
         "#,
         artist_id,
-        event_type,
+        event_type as Option<MusicHistoryEvent>,
     )
     .fetch_all(pool)
     .await
@@ -102,8 +102,7 @@ pub async fn music_history_of(
 /// doesn't filter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MusicHistoryFilter {
-    /// camelCase names.
-    pub event_types: Vec<String>,
+    pub event_types: Vec<MusicHistoryEvent>,
     pub album_id: Option<i32>,
     pub download_id: Option<String>,
     pub artist_ids: Vec<i32>,
@@ -139,13 +138,13 @@ pub async fn music_history_count(
     sqlx::query_scalar!(
         r#"
         SELECT count(*) AS "count!" FROM music_history
-        WHERE (cardinality($1::text[]) = 0 OR event_type::text = ANY($1))
+        WHERE (cardinality($1::music_history_event[]) = 0 OR event_type = ANY($1::music_history_event[]))
           AND ($2::int4 IS NULL OR album_id = $2)
           AND ($3::text IS NULL OR download_id = $3)
           AND (cardinality($4::int4[]) = 0 OR artist_id = ANY($4))
           AND (cardinality($5::int4[]) = 0 OR quality_id = ANY($5))
         "#,
-        &filter.event_types,
+        filter.event_types.as_slice() as &[MusicHistoryEvent],
         filter.album_id,
         filter.download_id.as_deref(),
         &filter.artist_ids,
@@ -167,13 +166,13 @@ pub async fn music_history_page(
     sqlx::query_as!(
         MusicHistoryRow,
         r#"
-        SELECT h.id, h.artist_id, h.album_id, h.track_id, h.event_type::text AS "event_type!",
+        SELECT h.id, h.artist_id, h.album_id, h.track_id, h.event_type AS "event_type!: MusicHistoryEvent",
                h.date, h.quality_id, h.revision_version, h.revision_real, h.revision_is_repack,
                h.source_title, h.download_id, h.data
         FROM music_history h
         JOIN artists a ON a.id = h.artist_id
         LEFT JOIN albums al ON al.id = h.album_id
-        WHERE (cardinality($1::text[]) = 0 OR h.event_type::text = ANY($1))
+        WHERE (cardinality($1::music_history_event[]) = 0 OR h.event_type = ANY($1::music_history_event[]))
           AND ($2::int4 IS NULL OR h.album_id = $2)
           AND ($3::text IS NULL OR h.download_id = $3)
           AND (cardinality($4::int4[]) = 0 OR h.artist_id = ANY($4))
@@ -188,7 +187,7 @@ pub async fn music_history_page(
             h.id
         LIMIT $8 OFFSET $9
         "#,
-        &filter.event_types,
+        filter.event_types.as_slice() as &[MusicHistoryEvent],
         filter.album_id,
         filter.download_id.as_deref(),
         &filter.artist_ids,
@@ -206,20 +205,20 @@ pub async fn music_history_page(
 pub async fn music_history_since(
     pool: &PgPool,
     since: DateTime<Utc>,
-    event_type: Option<&str>,
+    event_type: Option<MusicHistoryEvent>,
 ) -> Result<Vec<MusicHistoryRow>, sqlx::Error> {
     sqlx::query_as!(
         MusicHistoryRow,
         r#"
-        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+        SELECT id, artist_id, album_id, track_id, event_type AS "event_type!: MusicHistoryEvent", date,
                quality_id, revision_version, revision_real, revision_is_repack, source_title,
                download_id, data
         FROM music_history
-        WHERE date >= $1 AND ($2::text IS NULL OR event_type::text = $2)
+        WHERE date >= $1 AND ($2::music_history_event IS NULL OR event_type = $2::music_history_event)
         ORDER BY date, id
         "#,
         since,
-        event_type,
+        event_type as Option<MusicHistoryEvent>,
     )
     .fetch_all(pool)
     .await
@@ -229,20 +228,20 @@ pub async fn music_history_since(
 pub async fn album_history_of(
     pool: &PgPool,
     album_id: i32,
-    event_type: Option<&str>,
+    event_type: Option<MusicHistoryEvent>,
 ) -> Result<Vec<MusicHistoryRow>, sqlx::Error> {
     sqlx::query_as!(
         MusicHistoryRow,
         r#"
-        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+        SELECT id, artist_id, album_id, track_id, event_type AS "event_type!: MusicHistoryEvent", date,
                quality_id, revision_version, revision_real, revision_is_repack, source_title,
                download_id, data
         FROM music_history
-        WHERE album_id = $1 AND ($2::text IS NULL OR event_type::text = $2)
+        WHERE album_id = $1 AND ($2::music_history_event IS NULL OR event_type = $2::music_history_event)
         ORDER BY date DESC, id DESC
         "#,
         album_id,
-        event_type,
+        event_type as Option<MusicHistoryEvent>,
     )
     .fetch_all(pool)
     .await
@@ -258,7 +257,7 @@ pub async fn music_grabs_of_download(
     sqlx::query_as!(
         MusicHistoryRow,
         r#"
-        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+        SELECT id, artist_id, album_id, track_id, event_type AS "event_type!: MusicHistoryEvent", date,
                quality_id, revision_version, revision_real, revision_is_repack, source_title,
                download_id, data
         FROM music_history
@@ -286,7 +285,7 @@ pub async fn music_grabs_of_downloads(
     sqlx::query_as!(
         MusicHistoryRow,
         r#"
-        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+        SELECT id, artist_id, album_id, track_id, event_type AS "event_type!: MusicHistoryEvent", date,
                quality_id, revision_version, revision_real, revision_is_repack, source_title,
                download_id, data
         FROM music_history
@@ -315,7 +314,7 @@ pub async fn music_latest_grabs(
         MusicHistoryRow,
         r#"
         SELECT DISTINCT ON (download_id)
-               id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+               id, artist_id, album_id, track_id, event_type AS "event_type!: MusicHistoryEvent", date,
                quality_id, revision_version, revision_real, revision_is_repack, source_title,
                download_id, data
         FROM music_history
@@ -345,7 +344,7 @@ pub async fn music_outcomes_of_downloads(
     sqlx::query_as!(
         MusicHistoryRow,
         r#"
-        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+        SELECT id, artist_id, album_id, track_id, event_type AS "event_type!: MusicHistoryEvent", date,
                quality_id, revision_version, revision_real, revision_is_repack, source_title,
                download_id, data
         FROM music_history
@@ -370,7 +369,7 @@ pub async fn music_history_of_download(
     sqlx::query_as!(
         MusicHistoryRow,
         r#"
-        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+        SELECT id, artist_id, album_id, track_id, event_type AS "event_type!: MusicHistoryEvent", date,
                quality_id, revision_version, revision_real, revision_is_repack, source_title,
                download_id, data
         FROM music_history
@@ -391,7 +390,7 @@ pub async fn music_history_entry(
     sqlx::query_as!(
         MusicHistoryRow,
         r#"
-        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+        SELECT id, artist_id, album_id, track_id, event_type AS "event_type!: MusicHistoryEvent", date,
                quality_id, revision_version, revision_real, revision_is_repack, source_title,
                download_id, data
         FROM music_history

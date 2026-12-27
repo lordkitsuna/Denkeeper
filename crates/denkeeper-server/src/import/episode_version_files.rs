@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use denkeeper_db::history::NewHistory;
+use denkeeper_db::history::{HistoryEventType, NewHistory};
 use denkeeper_db::library::{self, EpisodeVersionFile, SeriesVersionDeletion, SeriesVersionRow};
 use denkeeper_db::sqlx::{Connection, PgPool};
 use serde_json::{Map, Value, json};
@@ -205,7 +205,7 @@ pub async fn forget_version_file(
             source_title: full.to_string_lossy().into_owned(),
             quality: file.quality.clone(),
             languages: file.languages.clone(),
-            event_type: "episodeFileDeleted",
+            event_type: HistoryEventType::EpisodeFileDeleted,
             download_id: None,
             data: Value::Object(data),
         }
@@ -317,7 +317,7 @@ async fn record_renamed(
         source_title: source_path,
         quality: file.quality.clone(),
         languages: file.languages.clone(),
-        event_type: "episodeFileRenamed",
+        event_type: HistoryEventType::EpisodeFileRenamed,
         download_id: None,
         data: Value::Object(data),
     }

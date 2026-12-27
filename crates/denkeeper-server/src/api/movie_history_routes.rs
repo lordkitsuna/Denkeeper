@@ -11,7 +11,8 @@ use denkeeper_api::{
     MovieHistoryResource, MovieResource, PagingResource, movie_history_event_type,
 };
 use denkeeper_db::movies::{
-    self, MovieFileRow, MovieHistoryFilter, MovieHistoryRow, MovieHistorySort, MovieRow,
+    self, MovieFileRow, MovieHistoryEvent, MovieHistoryFilter, MovieHistoryRow, MovieHistorySort,
+    MovieRow,
 };
 use denkeeper_db::profiles;
 use denkeeper_parser::movie_language::MovieLanguage;
@@ -180,7 +181,7 @@ fn sort(key: Option<&str>) -> (MovieHistorySort, &'static str) {
 }
 
 /// One event type by name or number, as ASP.NET binds an enum.
-fn event_type(query: &Query) -> Result<Option<String>, ApiError> {
+fn event_type(query: &Query) -> Result<Option<MovieHistoryEvent>, ApiError> {
     let Some(text) = query
         .text("eventType")
         .map(str::trim)
@@ -192,9 +193,9 @@ fn event_type(query: &Query) -> Result<Option<String>, ApiError> {
         Ok(number) => movie_history_event_type(number),
         Err(_) => (1..=9)
             .filter_map(movie_history_event_type)
-            .find(|name| name.eq_ignore_ascii_case(text)),
+            .find(|event| event.as_str().eq_ignore_ascii_case(text)),
     };
-    found.map(|name| Some(name.to_owned())).ok_or_else(|| {
+    found.map(Some).ok_or_else(|| {
         ApiError::BadRequest(format!("The value '{text}' is not valid for eventType."))
     })
 }
@@ -213,7 +214,6 @@ pub async fn list(
             .ints("eventType")?
             .into_iter()
             .filter_map(movie_history_event_type)
-            .map(str::to_owned)
             .collect(),
         download_id: query
             .text("downloadId")
@@ -256,7 +256,7 @@ pub async fn since(
         .map_err(|_| ApiError::BadRequest(format!("The value '{date}' is not valid for date.")))?;
     let event = event_type(&query)?;
     let include = query.bool("includeMovie", false)?;
-    let rows = movies::movie_history_since(&api.pool, date, event.as_deref()).await?;
+    let rows = movies::movie_history_since(&api.pool, date, event).await?;
     Ok(Json(resources(&api, rows, include).await?))
 }
 
@@ -269,7 +269,7 @@ pub async fn movie(
     let movie_id = query.int("movieId")?.unwrap_or(0);
     let event = event_type(&query)?;
     let include = query.bool("includeMovie", false)?;
-    let rows = movies::movie_history_of(&api.pool, movie_id, event.as_deref()).await?;
+    let rows = movies::movie_history_of(&api.pool, movie_id, event).await?;
     Ok(Json(resources(&api, rows, include).await?))
 }
 
@@ -320,7 +320,7 @@ async fn resources(
                 quality_cutoff_not_met,
                 date: row.date,
                 download_id: row.download_id,
-                event_type: row.event_type,
+                event_type: row.event_type.as_str().to_owned(),
                 data: row.data,
                 source_title: row.source_title,
                 movie,

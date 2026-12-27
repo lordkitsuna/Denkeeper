@@ -2,6 +2,7 @@
 
 use chrono::DateTime;
 use chrono::Utc;
+use denkeeper_db::history::HistoryEventType;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -35,15 +36,15 @@ pub struct HistoryResource {
 /// Upstream's `EpisodeHistoryEventType` by number (the `eventType` query
 /// parameter of `/history` takes numbers).
 #[must_use]
-pub fn history_event_type(value: i32) -> Option<&'static str> {
+pub fn history_event_type(value: i32) -> Option<HistoryEventType> {
     Some(match value {
-        1 => "grabbed",
-        2 => "seriesFolderImported",
-        3 => "downloadFolderImported",
-        4 => "downloadFailed",
-        5 => "episodeFileDeleted",
-        6 => "episodeFileRenamed",
-        7 => "downloadIgnored",
+        1 => HistoryEventType::Grabbed,
+        2 => HistoryEventType::SeriesFolderImported,
+        3 => HistoryEventType::DownloadFolderImported,
+        4 => HistoryEventType::DownloadFailed,
+        5 => HistoryEventType::EpisodeFileDeleted,
+        6 => HistoryEventType::EpisodeFileRenamed,
+        7 => HistoryEventType::DownloadIgnored,
         _ => return None,
     })
 }

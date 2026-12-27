@@ -11,8 +11,8 @@ use denkeeper_db::client_settings::{self, IndexerSettings};
 use denkeeper_db::downloads::TrackedDownload;
 use denkeeper_db::indexers::IndexerRow;
 use denkeeper_db::movies::{
-    self, MovieFileRow, MovieHistoryRow, MovieQualityDefinitionRow, MovieQualityProfileRow,
-    MovieRow,
+    self, MovieFileRow, MovieHistoryEvent, MovieHistoryRow, MovieQualityDefinitionRow,
+    MovieQualityProfileRow, MovieRow,
 };
 use denkeeper_db::profiles;
 use denkeeper_db::sqlx::{self, PgPool};
@@ -495,7 +495,7 @@ fn last_event(judge: &MovieJudge, event: &MovieHistoryRow) -> LastMovieEvent {
         event.data["indexer"].as_str(),
     );
     LastMovieEvent {
-        grabbed: event.event_type == "grabbed",
+        grabbed: event.event_type == MovieHistoryEvent::Grabbed,
         date: event.date,
         quality: as_quality_model(&quality),
         format_score,
@@ -518,7 +518,7 @@ fn queued_movie(
         .map(|language| language.id)
         .collect();
     let grab = history.iter().find(|event| {
-        event.event_type == "grabbed"
+        event.event_type == MovieHistoryEvent::Grabbed
             && event.download_id.as_deref() == Some(row.view.download_id.as_str())
     });
     let flags = grab.map_or(0, history_flags);
@@ -541,9 +541,12 @@ fn queued_movie(
 /// (newest first): the last grab, when a download of it was imported at
 /// another quality.
 fn imported_grab(history: &[MovieHistoryRow]) -> Option<ImportedGrab> {
-    let grabbed = history.iter().find(|event| event.event_type == "grabbed")?;
+    let grabbed = history
+        .iter()
+        .find(|event| event.event_type == MovieHistoryEvent::Grabbed)?;
     let imported = history.iter().find(|event| {
-        event.event_type == "downloadFolderImported" && event.download_id == grabbed.download_id
+        event.event_type == MovieHistoryEvent::DownloadFolderImported
+            && event.download_id == grabbed.download_id
     })?;
     let quality = |event: &MovieHistoryRow| {
         (

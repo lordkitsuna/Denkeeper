@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use denkeeper_api::{
     EpisodeFileListResource, EpisodeFileRequest, EpisodeFileResource, ValidationFailure,
 };
-use denkeeper_db::history::NewHistory;
+use denkeeper_db::history::{HistoryEventType, NewHistory};
 use denkeeper_db::library::{self, EpisodeFileEdit, EpisodeFileRow, SeriesView, StoredFile};
 use denkeeper_db::profiles;
 use denkeeper_db::sqlx::{Connection, PgPool};
@@ -499,7 +499,7 @@ async fn forget(pool: &PgPool, view: &SeriesView, row: &EpisodeFileRow) -> Resul
             source_title: path.to_string_lossy().into_owned(),
             quality: row.quality.clone(),
             languages: row.languages.clone(),
-            event_type: "episodeFileDeleted",
+            event_type: HistoryEventType::EpisodeFileDeleted,
             download_id: None,
             data: Value::Object(data),
         }

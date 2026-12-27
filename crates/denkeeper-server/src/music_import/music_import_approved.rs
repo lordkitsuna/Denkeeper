@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use chrono::{NaiveTime, Utc};
 use denkeeper_api::MediaManagementSettingsResource;
 use denkeeper_db::music::{
-    self, AlbumImportFacts, MusicExtraFile, NewMusicHistory, NewTrackFile, ReleaseNaming,
-    TrackFileRow, TrackFileSelection,
+    self, AlbumImportFacts, MusicExtraFile, MusicHistoryEvent, NewMusicHistory, NewTrackFile,
+    ReleaseNaming, TrackFileRow, TrackFileSelection,
 };
 use denkeeper_db::sqlx::{self, Acquire, PgPool};
 use denkeeper_notifications::{Event, NoticeDownload};
@@ -1225,7 +1225,7 @@ async fn record_import(
                 artist_id,
                 album_id: decision.album_id,
                 track_id: Some(*track_id),
-                event_type: "trackFileImported",
+                event_type: MusicHistoryEvent::TrackFileImported,
                 quality_id: record.quality_id,
                 revision_version: record.revision_version,
                 revision_real: record.revision_real,

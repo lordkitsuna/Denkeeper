@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
-use denkeeper_db::movies::{MovieFileRow, MovieHistoryRow};
+use denkeeper_db::movies::{MovieFileRow, MovieHistoryEvent, MovieHistoryRow};
 use denkeeper_organizer::NamingFormat;
 use denkeeper_organizer::movie_file_name_builder::{
     MovieNamingConfig, NamingMovie, NamingMovieFile, build_movie_file_name,
@@ -330,14 +330,14 @@ fn multi_part(path: &Path, siblings: &[PathBuf]) -> bool {
 fn already_imported(context: &MovieImportContext<'_>) -> Option<DateTime<Utc>> {
     let download_id = context.download_id?;
     context.judge.file.as_ref()?;
-    let of_download = |event: &str| {
+    let of_download = |event: MovieHistoryEvent| {
         context
             .history
             .iter()
             .find(|row| row.download_id.as_deref() == Some(download_id) && row.event_type == event)
     };
-    let imported = of_download("downloadFolderImported")?;
-    match of_download("grabbed") {
+    let imported = of_download(MovieHistoryEvent::DownloadFolderImported)?;
+    match of_download(MovieHistoryEvent::Grabbed) {
         Some(grabbed) if grabbed.date > imported.date => None,
         Some(grabbed) if imported.date > grabbed.date => Some(imported.date),
         Some(_) => None,

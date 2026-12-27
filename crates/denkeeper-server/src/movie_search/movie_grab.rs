@@ -7,7 +7,9 @@
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::downloads::{self, DownloadClientRow, MovieGrab};
 use denkeeper_db::indexers;
-use denkeeper_db::movies::{DownloadOwner, NewMovieHistory, TrackedMovieDownload};
+use denkeeper_db::movies::{
+    DownloadOwner, MovieHistoryEvent, NewMovieHistory, TrackedMovieDownload,
+};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{AddRequest, SeedGoal};
 use denkeeper_indexers::DownloadProtocol;
@@ -243,7 +245,7 @@ async fn record(
     let quality = decision.parsed.as_ref().map(|parsed| parsed.quality);
     let history_id = NewMovieHistory {
         movie_id: request.movie_id,
-        event_type: "grabbed",
+        event_type: MovieHistoryEvent::Grabbed,
         quality_id: quality.map_or(0, |quality| quality.quality.id),
         revision_version: quality.map_or(1, |quality| revision_part(quality.revision.version)),
         revision_real: quality.map_or(0, |quality| revision_part(quality.revision.real)),

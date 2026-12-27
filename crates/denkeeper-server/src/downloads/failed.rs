@@ -11,7 +11,7 @@ use denkeeper_db::blocklist::NewBlocklist;
 use denkeeper_db::commands;
 use denkeeper_db::commands::command_names;
 use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
-use denkeeper_db::history::{HistoryEntry, NewHistory};
+use denkeeper_db::history::{HistoryEntry, HistoryEventType, NewHistory};
 use denkeeper_db::library::{self, EpisodeFilter};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_profiles::DownloadProtocol;
@@ -138,7 +138,7 @@ fn history_rows(failed: &FailedDownload<'_>, episode_ids: &[i32]) -> Option<NewH
         source_title: first.source_title.clone(),
         quality: first.quality.clone(),
         languages: first.languages.clone(),
-        event_type: "downloadFailed",
+        event_type: HistoryEventType::DownloadFailed,
         download_id: first.download_id.clone(),
         data: Value::Object(out),
     })

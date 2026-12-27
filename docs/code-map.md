@@ -795,7 +795,8 @@ file updates its line here. Decision numbers (`D186`) point into
     tags, alternative titles, translations; D127; the chosen title,
     D191), `movie_match_data.rs`
     (what movie matching loads; D128), `movie_quality.rs` (movie quality
-    definitions and profiles; D100), `movie_history.rs` (D135),
+    definitions and profiles; D100), `movie_history.rs` (D135; its event types in
+    `movie_history_event.rs`),
     `movie_blocklist.rs` (D136), `movie_pending.rs` (D137),
     `movie_file.rs` and `movie_naming.rs` (movie files, Radarr's naming
     settings; D141; its metadata settings, D155), `movie_extra_file.rs` (their extras; D146),
@@ -825,7 +826,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `music_import_list.rs` (Lidarr's import lists),
     `music_match_data.rs` (what music matching and decisions read, the
     Wanted lists),
-    `music_history.rs` and `music_blocklist.rs` (Lidarr's history and
+    `music_history.rs` (its event types in `music_history_event.rs`) and
+    `music_blocklist.rs` (Lidarr's history and
     blocklist), `music_pending.rs` (its pending releases),
     `track_file.rs` (track files and the tracks they hold),
     `music_candidates.rs` (library releases as identification reads
@@ -856,7 +858,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `pending_release.rs` (D38), `remote_path_mapping.rs`.
   - `src/indexers/`: indexer rows, one copy per library, linked (D129),
     and back-off status (`indexer_status.rs`); `src/history/`:
-    history rows (`history_entry.rs`, incl. a download's grabs for a lost
+    history rows (`history_entry.rs`; event types in
+    `history_event_type.rs`; incl. a download's grabs for a lost
     tracked row, D205; (event type an enum, quality as id and
     revision, JSON rebuilt from `qualities`, migration 23; older rows
     packed per series and year in `history_archive`, migration 24, read

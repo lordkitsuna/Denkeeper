@@ -4,6 +4,8 @@
 //! in a search's results was grabbed.
 
 use chrono::{DateTime, Duration, Utc};
+use denkeeper_db::history::HistoryEventType;
+use denkeeper_db::movies::MovieHistoryEvent;
 use denkeeper_indexers::{DownloadProtocol, ReleaseInfo};
 use serde_json::Value;
 
@@ -94,12 +96,40 @@ pub fn blocklisted<'a>(
     }
 }
 
+/// What a [`HistoryRecord`] is, as `AddHistory` tells its rows apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordedEvent {
+    Grabbed,
+    DownloadFailed,
+    /// Any other event.
+    Other,
+}
+
+impl From<HistoryEventType> for RecordedEvent {
+    fn from(event: HistoryEventType) -> Self {
+        match event {
+            HistoryEventType::Grabbed => Self::Grabbed,
+            HistoryEventType::DownloadFailed => Self::DownloadFailed,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl From<MovieHistoryEvent> for RecordedEvent {
+    fn from(event: MovieHistoryEvent) -> Self {
+        match event {
+            MovieHistoryEvent::Grabbed => Self::Grabbed,
+            MovieHistoryEvent::DownloadFailed => Self::DownloadFailed,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// A history row as upstream's `AddHistory` reads it: Sonarr's episode
 /// history and Radarr's movie history alike.
 #[derive(Debug, Clone, Copy)]
 pub struct HistoryRecord<'a> {
-    /// camelCase, as `grabbed` and `downloadFailed`.
-    pub event_type: &'a str,
+    pub event_type: RecordedEvent,
     pub source_title: &'a str,
     pub date: DateTime<Utc>,
     pub download_id: Option<&'a str>,
@@ -148,7 +178,11 @@ pub fn release_grab(
     indexer: &str,
     history: &[HistoryRecord<'_>],
 ) -> Option<ReleaseGrab> {
-    let grabs = || history.iter().filter(|row| row.event_type == "grabbed");
+    let grabs = || {
+        history
+            .iter()
+            .filter(|row| row.event_type == RecordedEvent::Grabbed)
+    };
     let same = |row: &HistoryRecord<'_>, check: fn(&Recorded<'_>, &ReleaseInfo, &str) -> bool| {
         check(&row.recorded(), release, indexer)
     };
@@ -179,7 +213,10 @@ pub fn release_grab(
     let grabbed = grabbed?;
     let failed = history
         .iter()
-        .find(|row| row.event_type == "downloadFailed" && row.download_id == grabbed.download_id)
+        .find(|row| {
+            row.event_type == RecordedEvent::DownloadFailed
+                && row.download_id == grabbed.download_id
+        })
         .map(|row| row.date);
     Some(ReleaseGrab {
         grabbed: grabbed.date,

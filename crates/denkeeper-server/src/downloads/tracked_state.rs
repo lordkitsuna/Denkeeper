@@ -9,6 +9,9 @@ use chrono::DateTime;
 use chrono::Utc;
 use denkeeper_db::downloads::StatusMessage;
 use denkeeper_db::downloads::TrackedState;
+use denkeeper_db::history::HistoryEventType;
+use denkeeper_db::movies::MovieHistoryEvent;
+use denkeeper_db::music::MusicHistoryEvent;
 use denkeeper_download::DownloadClientItem;
 use denkeeper_download::DownloadItemStatus;
 use denkeeper_profiles::Library;
@@ -261,10 +264,58 @@ pub fn evaluate_music(
     })
 }
 
+/// What a history row says of its download, the same for every library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadEvent {
+    DownloadFailed,
+    DownloadIgnored,
+    /// Sonarr's and Radarr's `DownloadFolderImported`, Lidarr's
+    /// `DownloadImported`.
+    DownloadImported,
+    /// Lidarr's `AlbumImportIncomplete`.
+    AlbumImportIncomplete,
+    /// A grab, or an event that isn't about the download.
+    Other,
+}
+
+impl From<HistoryEventType> for DownloadEvent {
+    fn from(event: HistoryEventType) -> Self {
+        match event {
+            HistoryEventType::DownloadFailed => Self::DownloadFailed,
+            HistoryEventType::DownloadIgnored => Self::DownloadIgnored,
+            HistoryEventType::DownloadFolderImported => Self::DownloadImported,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl From<MovieHistoryEvent> for DownloadEvent {
+    fn from(event: MovieHistoryEvent) -> Self {
+        match event {
+            MovieHistoryEvent::DownloadFailed => Self::DownloadFailed,
+            MovieHistoryEvent::DownloadIgnored => Self::DownloadIgnored,
+            MovieHistoryEvent::DownloadFolderImported => Self::DownloadImported,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl From<MusicHistoryEvent> for DownloadEvent {
+    fn from(event: MusicHistoryEvent) -> Self {
+        match event {
+            MusicHistoryEvent::DownloadFailed => Self::DownloadFailed,
+            MusicHistoryEvent::DownloadIgnored => Self::DownloadIgnored,
+            MusicHistoryEvent::DownloadImported => Self::DownloadImported,
+            MusicHistoryEvent::AlbumImportIncomplete => Self::AlbumImportIncomplete,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// A history row as [`history_state`] reads it.
 #[derive(Debug, Clone, Copy)]
 pub struct HistoryEvent<'a> {
-    pub event_type: &'a str,
+    pub event_type: DownloadEvent,
     pub date: DateTime<Utc>,
     pub id: i32,
     /// The episode the row is for (the shows' rows).
@@ -295,12 +346,12 @@ pub fn history_state(
         .collect();
     let latest = after.iter().max_by_key(|event| (event.date, event.id))?;
     let state = match (library, latest.event_type) {
-        (_, "downloadFailed") => TrackedState::Failed,
-        (_, "downloadIgnored") => TrackedState::Ignored,
-        (Library::Series, "downloadFolderImported") => {
+        (_, DownloadEvent::DownloadFailed) => TrackedState::Failed,
+        (_, DownloadEvent::DownloadIgnored) => TrackedState::Ignored,
+        (Library::Series, DownloadEvent::DownloadImported) => {
             let all_imported = grabbed.iter().all(|episode| {
                 after.iter().any(|event| {
-                    event.event_type == "downloadFolderImported"
+                    event.event_type == DownloadEvent::DownloadImported
                         && event.episode_id == Some(*episode)
                 })
             });
@@ -309,10 +360,10 @@ pub fn history_state(
             }
             TrackedState::Imported
         }
-        (Library::Movies, "downloadFolderImported") | (Library::Music, "downloadImported") => {
+        (Library::Movies | Library::Music, DownloadEvent::DownloadImported) => {
             TrackedState::Imported
         }
-        (Library::Music, "albumImportIncomplete") => {
+        (Library::Music, DownloadEvent::AlbumImportIncomplete) => {
             let messages: Vec<StatusMessage> = latest.data["statusMessages"]
                 .as_str()
                 .and_then(|stored| serde_json::from_str(stored).ok())
@@ -337,13 +388,13 @@ mod tests {
     use super::*;
 
     fn event<'a>(
-        event_type: &'a str,
+        event_type: impl Into<DownloadEvent>,
         id: i32,
         episode_id: i32,
         data: &'a Value,
     ) -> HistoryEvent<'a> {
         HistoryEvent {
-            event_type,
+            event_type: event_type.into(),
             date: DateTime::from_timestamp(1_700_000_000 + i64::from(id), 0).expect("a date"),
             id,
             episode_id: Some(episode_id),
@@ -354,14 +405,14 @@ mod tests {
     #[test]
     fn a_lost_download_comes_back_as_its_history_left_it() {
         let empty = Value::Null;
-        let grab = event("grabbed", 10, 1, &empty);
+        let grab = event(HistoryEventType::Grabbed, 10, 1, &empty);
         let state = |library, events: &[HistoryEvent<'_>]| {
             history_state(library, &grab, &[1, 2], events).map(|evaluation| evaluation.state)
         };
         assert_eq!(state(Library::Series, &[]), None, "nothing after the grab");
         let imported = [
-            event("downloadFolderImported", 11, 1, &empty),
-            event("downloadFolderImported", 12, 2, &empty),
+            event(HistoryEventType::DownloadFolderImported, 11, 1, &empty),
+            event(HistoryEventType::DownloadFolderImported, 12, 2, &empty),
         ];
         assert_eq!(
             state(Library::Series, &imported),
@@ -374,8 +425,8 @@ mod tests {
             "one of two episodes imported: still to import"
         );
         let before = [
-            event("downloadFolderImported", 8, 1, &empty),
-            event("downloadFolderImported", 9, 2, &empty),
+            event(HistoryEventType::DownloadFolderImported, 8, 1, &empty),
+            event(HistoryEventType::DownloadFolderImported, 9, 2, &empty),
         ];
         assert_eq!(
             state(Library::Series, &before),
@@ -383,36 +434,42 @@ mod tests {
             "imported before a newer grab: imported again"
         );
         let failed = [
-            event("downloadFolderImported", 11, 1, &empty),
-            event("downloadFailed", 13, 1, &empty),
+            event(HistoryEventType::DownloadFolderImported, 11, 1, &empty),
+            event(HistoryEventType::DownloadFailed, 13, 1, &empty),
         ];
         assert_eq!(
             state(Library::Series, &failed),
             Some(TrackedState::Failed),
             "the latest"
         );
-        let ignored = [event("downloadIgnored", 11, 1, &empty)];
+        let ignored = [event(MovieHistoryEvent::DownloadIgnored, 11, 1, &empty)];
         assert_eq!(
             state(Library::Movies, &ignored),
             Some(TrackedState::Ignored),
             "ignored"
         );
-        let movie = [event("downloadFolderImported", 11, 0, &empty)];
+        let movie = [event(
+            MovieHistoryEvent::DownloadFolderImported,
+            11,
+            0,
+            &empty,
+        )];
         assert_eq!(
             state(Library::Movies, &movie),
             Some(TrackedState::Imported),
             "the movie imported"
         );
-        let album = [event("downloadImported", 11, 0, &empty)];
+        let album = [event(MusicHistoryEvent::DownloadImported, 11, 0, &empty)];
         assert_eq!(
             state(Library::Music, &album),
             Some(TrackedState::Imported),
             "Lidarr's DownloadImported"
         );
+        let track = [event(MusicHistoryEvent::TrackFileImported, 11, 0, &empty)];
         assert_eq!(
-            state(Library::Music, &movie),
+            state(Library::Music, &track),
             None,
-            "not one of the music's events"
+            "not one of the music's download events"
         );
     }
 
@@ -422,12 +479,17 @@ mod tests {
             "statusMessages": r#"[{"title":"01.flac","messages":["Not an upgrade"]}]"#
         });
         let empty = Value::Null;
-        let grab = event("grabbed", 10, 0, &empty);
+        let grab = event(MusicHistoryEvent::Grabbed, 10, 0, &empty);
         let evaluation = history_state(
             Library::Music,
             &grab,
             &[],
-            &[event("albumImportIncomplete", 11, 0, &data)],
+            &[event(
+                MusicHistoryEvent::AlbumImportIncomplete,
+                11,
+                0,
+                &data,
+            )],
         )
         .expect("a state");
         assert_eq!(

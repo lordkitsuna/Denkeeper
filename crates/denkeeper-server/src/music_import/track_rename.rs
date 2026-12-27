@@ -9,7 +9,8 @@ use std::path::PathBuf;
 
 use chrono::NaiveTime;
 use denkeeper_db::music::{
-    self, ArtistJudgeRow, NewMusicHistory, ReleaseNaming, TrackFileRow, TrackFileSelection,
+    self, ArtistJudgeRow, MusicHistoryEvent, NewMusicHistory, ReleaseNaming, TrackFileRow,
+    TrackFileSelection,
 };
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_notifications::Event;
@@ -264,7 +265,7 @@ async fn record(pool: &PgPool, file: &TrackFileRow, new_path: &str) -> Result<()
                 artist_id,
                 album_id: file.album_id,
                 track_id: Some(*track_id),
-                event_type: "trackFileRenamed",
+                event_type: MusicHistoryEvent::TrackFileRenamed,
                 quality_id: file.quality_id,
                 revision_version: file.revision_version,
                 revision_real: file.revision_real,

@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use denkeeper_db::blocklist::BlocklistEntry;
 use denkeeper_db::downloads::TrackedDownload;
 use denkeeper_db::downloads::TrackedState;
-use denkeeper_db::history;
 use denkeeper_db::history::LatestEvent as HistoryEvent;
+use denkeeper_db::history::{self, HistoryEventType};
 use denkeeper_db::library::FileQuality;
 use denkeeper_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo};
 use denkeeper_db::profiles;
@@ -255,7 +255,7 @@ impl SeriesJudge {
                 Some((
                     event.episode_id,
                     LatestEvent {
-                        grabbed: event.event_type == "grabbed",
+                        grabbed: event.event_type == HistoryEventType::Grabbed,
                         date: event.date,
                         quality: profile_specs::file_quality(&event.quality)?,
                         format_score,

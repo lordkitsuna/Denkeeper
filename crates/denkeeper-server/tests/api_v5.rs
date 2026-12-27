@@ -47,6 +47,7 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use denkeeper_db::Secret;
 use denkeeper_db::commands::{self, CommandFlags, Registry};
+use denkeeper_db::history::HistoryEventType;
 use denkeeper_db::library::{
     self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries, SeriesType,
 };
@@ -4633,7 +4634,7 @@ async fn searched_releases_carry_their_grab_history(pool: PgPool) {
         source_title: "Possible.Agents.S01E03.1080p.WEB-DL-GRP".to_owned(),
         quality: grab["quality"].clone(),
         languages: json!([]),
-        event_type: "downloadFailed",
+        event_type: HistoryEventType::DownloadFailed,
         download_id: grab["downloadId"].as_str().map(str::to_owned),
         data: json!({}),
     }
@@ -8455,7 +8456,7 @@ async fn history_keeps_a_quality_model_whole(pool: PgPool) {
         source_title: "Kim.Possible.S01E01.REPACK.PROPER.1080p.Remux".to_owned(),
         quality: quality.clone(),
         languages: json!([]),
-        event_type: "grabbed",
+        event_type: HistoryEventType::Grabbed,
         download_id: Some("HASH".to_owned()),
         data: json!({}),
     }
@@ -8467,7 +8468,7 @@ async fn history_keeps_a_quality_model_whole(pool: PgPool) {
         .unwrap();
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].quality, quality);
-    assert_eq!(read[0].event_type, "grabbed");
+    assert_eq!(read[0].event_type, HistoryEventType::Grabbed, "the grab");
 }
 
 /// Grabs of the show and of a second series, for the paged history's
@@ -8509,7 +8510,7 @@ async fn history_of_two_series(pool: &PgPool, show: &Library) -> i32 {
             source_title: title.to_owned(),
             quality: json!({"quality": {"id": quality}, "revision": {"version": 1, "real": 0}}),
             languages: json!([{"id": language, "name": name}]),
-            event_type: "grabbed",
+            event_type: HistoryEventType::Grabbed,
             download_id: None,
             data: json!({}),
         }
@@ -8671,10 +8672,10 @@ async fn season_history_is_one_seasons_rows(pool: PgPool) {
     let show = library_with_show(&pool).await;
     let app = app(pool.clone());
     let rows = [
-        ("one-grab", 1, 1, "grabbed"),
-        ("one-failed", 1, 2, "downloadFailed"),
-        ("two", 2, 1, "grabbed"),
-        ("special", 0, 1, "grabbed"),
+        ("one-grab", 1, 1, HistoryEventType::Grabbed),
+        ("one-failed", 1, 2, HistoryEventType::DownloadFailed),
+        ("two", 2, 1, HistoryEventType::Grabbed),
+        ("special", 0, 1, HistoryEventType::Grabbed),
     ];
     for (title, season, number, event_type) in rows {
         let episode = episode_id(&app, show.series, season, number).await;
@@ -16144,7 +16145,7 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
             .await
             .unwrap()
             .iter()
-            .filter(|event| event.event_type == "grabbed")
+            .filter(|event| event.event_type == HistoryEventType::Grabbed)
             .count(),
         1
     );

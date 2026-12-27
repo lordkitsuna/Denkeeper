@@ -33,6 +33,7 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use denkeeper_db::Secret;
 use denkeeper_db::commands::Registry;
+use denkeeper_db::movies::MovieHistoryEvent;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::ApiState;
 use denkeeper_server::api::limited_key::LimitedKey;
@@ -3995,7 +3996,7 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     let mut connection = pool.acquire().await.unwrap();
     denkeeper_db::movies::NewMovieHistory {
         movie_id: i32::try_from(movie_id).unwrap(),
-        event_type: "grabbed",
+        event_type: MovieHistoryEvent::Grabbed,
         quality_id: 3,
         revision_version: 1,
         revision_real: 0,
@@ -4636,15 +4637,19 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
             .await
             .unwrap()
             .iter()
-            .any(|row| row.event_type == "downloadFailed"),
+            .any(|row| row.event_type == MovieHistoryEvent::DownloadFailed),
         "the failure is the version's"
     );
     assert!(
-        denkeeper_db::movies::movie_history_of(&pool, movie, Some("downloadFailed"))
-            .await
-            .unwrap()
-            .iter()
-            .all(|row| row.source_title != "Possible.Heist.2021.1080p.BluRay.x264-BAD")
+        denkeeper_db::movies::movie_history_of(
+            &pool,
+            movie,
+            Some(MovieHistoryEvent::DownloadFailed)
+        )
+        .await
+        .unwrap()
+        .iter()
+        .all(|row| row.source_title != "Possible.Heist.2021.1080p.BluRay.x264-BAD")
     );
     assert_eq!(
         denkeeper_db::movies::delete_movie_version(
@@ -7439,7 +7444,7 @@ async fn movies_are_imported_by_hand(pool: PgPool) {
             .await
             .unwrap()
             .iter()
-            .filter(|row| row.event_type == "downloadFolderImported")
+            .filter(|row| row.event_type == MovieHistoryEvent::DownloadFolderImported)
             .count(),
         1,
         "the version's history"
@@ -8354,7 +8359,7 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     let mut connection = pool.acquire().await.unwrap();
     denkeeper_db::movies::NewMovieHistory {
         movie_id: movie,
-        event_type: "grabbed",
+        event_type: MovieHistoryEvent::Grabbed,
         quality_id: 7,
         revision_version: 1,
         revision_real: 0,
@@ -8609,14 +8614,14 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
                 .await
                 .unwrap()
                 .iter()
-                .filter(|row| row.event_type == "grabbed")
+                .filter(|row| row.event_type == MovieHistoryEvent::Grabbed)
                 .count()
         }
     };
     let main_grabs = || {
         let pool = pool.clone();
         async move {
-            denkeeper_db::movies::movie_history_of(&pool, movie, Some("grabbed"))
+            denkeeper_db::movies::movie_history_of(&pool, movie, Some(MovieHistoryEvent::Grabbed))
                 .await
                 .unwrap()
                 .len()

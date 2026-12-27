@@ -47,6 +47,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use denkeeper_db::Secret;
 use denkeeper_db::commands::{CommandFlags, Registry};
+use denkeeper_db::history::HistoryEventType;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
@@ -2295,14 +2296,14 @@ async fn history_filters_details_mark_failed_and_blocklist_bulk(pool: PgPool) {
     let mut connection = pool.acquire().await.unwrap();
     for (event, title, data) in [
         (
-            "grabbed",
+            HistoryEventType::Grabbed,
             "Possible.Agents.S01E01.720p-GRP",
             json!({"indexer": "Fake Indexer", "releaseGroup": "GRP", "customFormatScore": "15",
                    "downloadClientName": "Transmission", "age": "3", "size": "1048576",
                    "releaseSource": "InteractiveSearch"}),
         ),
         (
-            "downloadFolderImported",
+            HistoryEventType::DownloadFolderImported,
             "Possible.Agents.S01E01.720p-OTHER",
             json!({"droppedPath": "/downloads/a.mkv", "importedPath": "/tv/a.mkv"}),
         ),

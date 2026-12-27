@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use denkeeper_db::movies::{self, MovieFileRow, NewMovieHistory};
+use denkeeper_db::movies::{self, MovieFileRow, MovieHistoryEvent, NewMovieHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_organizer::NamingFormat;
 use denkeeper_organizer::movie_file_name_builder::{
@@ -295,7 +295,7 @@ async fn record(
     );
     let history_id = NewMovieHistory {
         movie_id: file.movie_id,
-        event_type: "movieFileRenamed",
+        event_type: MovieHistoryEvent::MovieFileRenamed,
         quality_id: file.quality_id,
         revision_version: file.revision_version,
         revision_real: file.revision_real,

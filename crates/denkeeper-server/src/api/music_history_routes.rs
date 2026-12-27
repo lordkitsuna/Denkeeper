@@ -14,8 +14,8 @@ use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
 use denkeeper_api::PagingResource;
 use denkeeper_db::music::{
-    self, AlbumSelection, ArtistView, MusicBlocklistRow, MusicBlocklistSort, MusicHistoryFilter,
-    MusicHistoryRow, MusicHistorySort, TrackFileRow, TrackSelection,
+    self, AlbumSelection, ArtistView, MusicBlocklistRow, MusicBlocklistSort, MusicHistoryEvent,
+    MusicHistoryFilter, MusicHistoryRow, MusicHistorySort, TrackFileRow, TrackSelection,
 };
 use denkeeper_db::profiles;
 use denkeeper_profiles::Library;
@@ -38,25 +38,12 @@ use crate::music_search::music_decision::{recorded_formats, track_file_formats};
 use crate::music_search::music_grab::music_flag_bits;
 use crate::music_search::music_release_search::{music_profile, stored_music_quality};
 
-/// Lidarr's `EntityHistoryEventType` names by number, without Unknown.
-const EVENT_TYPES: [&str; 10] = [
-    "grabbed",
-    "artistFolderImported",
-    "trackFileImported",
-    "downloadFailed",
-    "trackFileDeleted",
-    "trackFileRenamed",
-    "albumImportIncomplete",
-    "downloadImported",
-    "trackFileRetagged",
-    "downloadIgnored",
-];
-
-fn event_name(number: i32) -> Option<&'static str> {
+/// Lidarr's `EntityHistoryEventType` by number, without Unknown.
+fn event_name(number: i32) -> Option<MusicHistoryEvent> {
     usize::try_from(number)
         .ok()
         .and_then(|number| number.checked_sub(1))
-        .and_then(|index| EVENT_TYPES.get(index).copied())
+        .and_then(|index| MusicHistoryEvent::ALL.get(index).copied())
 }
 
 /// What rows of several artists are shown with: each artist, its profile
@@ -205,7 +192,7 @@ impl Includes {
 }
 
 /// One event type by name or number, as ASP.NET binds an enum.
-fn event_type(query: &Query) -> Result<Option<String>, ApiError> {
+fn event_type(query: &Query) -> Result<Option<MusicHistoryEvent>, ApiError> {
     let Some(text) = query
         .text("eventType")
         .map(str::trim)
@@ -215,12 +202,11 @@ fn event_type(query: &Query) -> Result<Option<String>, ApiError> {
     };
     let found = match text.parse::<i32>() {
         Ok(number) => event_name(number),
-        Err(_) => EVENT_TYPES
-            .iter()
-            .copied()
-            .find(|name| name.eq_ignore_ascii_case(text)),
+        Err(_) => MusicHistoryEvent::ALL
+            .into_iter()
+            .find(|event| event.as_str().eq_ignore_ascii_case(text)),
     };
-    found.map(|name| Some(name.to_owned())).ok_or_else(|| {
+    found.map(Some).ok_or_else(|| {
         ApiError::BadRequest(format!("The value '{text}' is not valid for eventType."))
     })
 }
@@ -249,7 +235,6 @@ pub async fn list(
             .ints("eventType")?
             .into_iter()
             .filter_map(event_name)
-            .map(str::to_owned)
             .collect(),
         album_id: query.int("albumId")?,
         download_id: query
@@ -290,7 +275,7 @@ pub async fn since(
         .map(|date| date.with_timezone(&Utc))
         .map_err(|_| ApiError::BadRequest(format!("The value '{date}' is not valid for date.")))?;
     let event = event_type(&query)?;
-    let rows = music::music_history_since(&api.pool, date, event.as_deref()).await?;
+    let rows = music::music_history_since(&api.pool, date, event).await?;
     Ok(Json(
         history_resources(&api, rows, Includes::of(&query)?).await?,
     ))
@@ -312,8 +297,8 @@ pub async fn artist(
     }
     let event = event_type(&query)?;
     let rows = match query.int("albumId")? {
-        Some(album_id) => music::album_history_of(&api.pool, album_id, event.as_deref()).await?,
-        None => music::music_history_of(&api.pool, artist_id, event.as_deref()).await?,
+        Some(album_id) => music::album_history_of(&api.pool, album_id, event).await?,
+        None => music::music_history_of(&api.pool, artist_id, event).await?,
     };
     Ok(Json(
         history_resources(&api, rows, Includes::of(&query)?).await?,
@@ -398,7 +383,7 @@ async fn history_resources(
                 "qualityCutoffNotMet": cutoff_not_met,
                 "date": row.date,
                 "downloadId": row.download_id,
-                "eventType": row.event_type,
+                "eventType": row.event_type.as_str(),
                 "data": row.data,
                 "album": row.album_id.and_then(|id| albums.get(&id).cloned()),
                 "artist": artist_resources.get(&row.artist_id).cloned(),
@@ -535,7 +520,7 @@ pub async fn mark_failed(
         None => (event.album_id.into_iter().collect(), None),
         Some(download_id) => {
             let mut events = Vec::new();
-            if event.event_type == "grabbed" {
+            if event.event_type == MusicHistoryEvent::Grabbed {
                 events.push(event.clone());
             }
             let (grabs, _) = grabbed_history(&api.pool, download_id).await?;
@@ -570,10 +555,18 @@ mod tests {
 
     #[test]
     fn event_types_are_lidarrs_numbers() {
-        assert_eq!(event_name(1), Some("grabbed"));
-        assert_eq!(event_name(8), Some("downloadImported"));
-        assert_eq!(event_name(10), Some("downloadIgnored"));
-        assert_eq!(event_name(0), None);
-        assert_eq!(event_name(11), None);
+        assert_eq!(event_name(1), Some(MusicHistoryEvent::Grabbed), "1");
+        assert_eq!(
+            event_name(8),
+            Some(MusicHistoryEvent::DownloadImported),
+            "8"
+        );
+        assert_eq!(
+            event_name(10),
+            Some(MusicHistoryEvent::DownloadIgnored),
+            "10"
+        );
+        assert_eq!(event_name(0), None, "Unknown");
+        assert_eq!(event_name(11), None, "past the last");
     }
 }

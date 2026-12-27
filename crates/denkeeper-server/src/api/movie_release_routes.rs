@@ -75,7 +75,7 @@ fn history_records(history: &[MovieHistoryRow]) -> Vec<HistoryRecord<'_>> {
     history
         .iter()
         .map(|row| HistoryRecord {
-            event_type: &row.event_type,
+            event_type: row.event_type.into(),
             source_title: &row.source_title,
             date: row.date,
             download_id: row.download_id.as_deref(),

@@ -11,7 +11,9 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use denkeeper_api::{MovieFileListResource, MovieFileRequest, MovieFileResource};
-use denkeeper_db::movies::{self, MovieFileEdit, MovieFileRow, MovieRow, NewMovieHistory};
+use denkeeper_db::movies::{
+    self, MovieFileEdit, MovieFileRow, MovieHistoryEvent, MovieRow, NewMovieHistory,
+};
 use denkeeper_db::sqlx::{self, Connection, PgConnection, PgPool};
 use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::movie_quality::MovieQuality;
@@ -586,7 +588,7 @@ pub(crate) async fn deleted_history_of(
     );
     let history_id = NewMovieHistory {
         movie_id: file.movie_id,
-        event_type: "movieFileDeleted",
+        event_type: MovieHistoryEvent::MovieFileDeleted,
         quality_id: file.quality_id,
         revision_version: file.revision_version,
         revision_real: file.revision_real,

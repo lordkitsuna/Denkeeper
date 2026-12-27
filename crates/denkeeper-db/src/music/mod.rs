@@ -15,6 +15,7 @@ mod music_exclusion;
 mod music_extra_file;
 mod music_folder_album;
 mod music_history;
+mod music_history_event;
 mod music_import_list;
 mod music_leftover;
 mod music_local_album;
@@ -85,6 +86,7 @@ pub use music_history::{
     music_history_of, music_history_of_download, music_history_page, music_history_since,
     music_latest_grabs, music_outcomes_of_downloads,
 };
+pub use music_history_event::MusicHistoryEvent;
 pub use music_import_list::{
     MusicImportListDefinition, MusicImportListRow, delete_music_import_lists,
     insert_music_import_list, music_import_list, music_import_lists, music_list_statuses,

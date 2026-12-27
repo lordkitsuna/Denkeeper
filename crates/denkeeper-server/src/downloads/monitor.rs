@@ -488,7 +488,7 @@ async fn series_grab(
 /// A history row as [`history_state`] reads it.
 fn series_event(row: &HistoryEntry) -> HistoryEvent<'_> {
     HistoryEvent {
-        event_type: &row.event_type,
+        event_type: row.event_type.into(),
         date: row.date,
         id: row.id,
         episode_id: Some(row.episode_id),

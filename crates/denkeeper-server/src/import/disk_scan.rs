@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use denkeeper_db::history::NewHistory;
+use denkeeper_db::history::{HistoryEventType, NewHistory};
 use denkeeper_db::library::{self, Coverage, EpisodeFileRow, ImportedFile};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_matching::episode_match::match_episodes;
@@ -397,7 +397,7 @@ fn missing_file_history(folder: &Path, row: &EpisodeFileRow) -> NewHistory {
             .into_owned(),
         quality: row.quality.clone(),
         languages: row.languages.clone(),
-        event_type: "episodeFileDeleted",
+        event_type: HistoryEventType::EpisodeFileDeleted,
         download_id: None,
         data: Value::Object(data),
     }

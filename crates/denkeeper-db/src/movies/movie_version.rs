@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
-use super::{MovieFileRow, MovieHistoryRow, NewMovieFile};
+use super::{MovieFileRow, MovieHistoryEvent, MovieHistoryRow, NewMovieFile};
 use crate::constraint;
 
 /// A stored extra version.
@@ -413,7 +413,7 @@ pub async fn movie_version_history(
     sqlx::query_as!(
         MovieHistoryRow,
         r#"
-        SELECT h.id, h.movie_id, h.event_type::text AS "event_type!", h.date, h.quality_id,
+        SELECT h.id, h.movie_id, h.event_type AS "event_type!: MovieHistoryEvent", h.date, h.quality_id,
                h.revision_version, h.revision_real, h.revision_is_repack, h.source_title,
                h.download_id, h.languages, h.data
         FROM movie_history h JOIN movie_history_versions v ON v.history_id = h.id

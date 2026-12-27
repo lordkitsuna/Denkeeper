@@ -12,8 +12,8 @@ use denkeeper_db::client_settings::{self, IndexerSettings};
 use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
 use denkeeper_db::indexers::IndexerRow;
 use denkeeper_db::music::{
-    self, AlbumMatchRow, ArtistJudgeRow, MusicHistoryRow, MusicQualityDefinitionRow,
-    MusicQualityProfileRow, TrackFileRow, TrackFileSelection,
+    self, AlbumMatchRow, ArtistJudgeRow, MusicHistoryEvent, MusicHistoryRow,
+    MusicQualityDefinitionRow, MusicQualityProfileRow, TrackFileRow, TrackFileSelection,
 };
 use denkeeper_db::profiles::{self, DelayProfile};
 use denkeeper_db::sqlx::{self, PgPool};
@@ -406,7 +406,7 @@ fn last_event(judge: &MusicJudge, event: &MusicHistoryRow) -> LastAlbumEvent {
         .and_then(|parsed| parsed.release_group.as_deref());
     let (_, format_score) = judge.formats_for(title, group, size, flags);
     LastAlbumEvent {
-        grabbed: event.event_type == "grabbed",
+        grabbed: event.event_type == MusicHistoryEvent::Grabbed,
         date: event.date,
         quality: music_quality_model(&history_quality(event)),
         format_score,
@@ -418,9 +418,10 @@ fn last_event(judge: &MusicJudge, event: &MusicHistoryRow) -> LastAlbumEvent {
 fn imported_grab(of_album: &[&MusicHistoryRow]) -> Option<ImportedAlbumGrab> {
     let grabbed = of_album
         .iter()
-        .find(|event| event.event_type == "grabbed")?;
+        .find(|event| event.event_type == MusicHistoryEvent::Grabbed)?;
     let imported = of_album.iter().find(|event| {
-        event.event_type == "downloadImported" && event.download_id == grabbed.download_id
+        event.event_type == MusicHistoryEvent::DownloadImported
+            && event.download_id == grabbed.download_id
     })?;
     (history_quality(grabbed) != history_quality(imported)).then(|| ImportedAlbumGrab {
         title: grabbed.source_title.clone(),

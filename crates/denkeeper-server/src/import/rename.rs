@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use denkeeper_db::history::NewHistory;
+use denkeeper_db::history::{HistoryEventType, NewHistory};
 use denkeeper_db::library::{self, EpisodeFilter, EpisodeView, FileQuality, SeriesSearchInfo};
 use denkeeper_db::profiles;
 use denkeeper_db::sqlx::{self, Connection, PgPool};
@@ -517,7 +517,7 @@ async fn record_version(
         source_title: source_path,
         quality: file.quality.clone(),
         languages: file.languages.clone(),
-        event_type: "episodeFileRenamed",
+        event_type: HistoryEventType::EpisodeFileRenamed,
         download_id: None,
         data: Value::Object(data),
     }
@@ -566,7 +566,7 @@ async fn record(
         source_title: source_path,
         quality: file.quality.clone(),
         languages: file.languages.clone(),
-        event_type: "episodeFileRenamed",
+        event_type: HistoryEventType::EpisodeFileRenamed,
         download_id: None,
         data: Value::Object(data),
     }

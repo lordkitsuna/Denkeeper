@@ -2,23 +2,24 @@
 //! (`Radarr.Api.V3/History`, `/Blocklist`; D136).
 
 use chrono::{DateTime, Utc};
+use denkeeper_db::movies::MovieHistoryEvent;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::MovieResource;
 
-/// Radarr's `MovieHistoryEventType` by number, camelCase as its API writes
-/// it; `None` for 0 (unknown) and numbers it doesn't use.
+/// Radarr's `MovieHistoryEventType` by number; `None` for 0 (unknown) and
+/// numbers it doesn't use.
 #[must_use]
-pub fn movie_history_event_type(value: i32) -> Option<&'static str> {
+pub fn movie_history_event_type(value: i32) -> Option<MovieHistoryEvent> {
     Some(match value {
-        1 => "grabbed",
-        3 => "downloadFolderImported",
-        4 => "downloadFailed",
-        6 => "movieFileDeleted",
-        7 => "movieFolderImported",
-        8 => "movieFileRenamed",
-        9 => "downloadIgnored",
+        1 => MovieHistoryEvent::Grabbed,
+        3 => MovieHistoryEvent::DownloadFolderImported,
+        4 => MovieHistoryEvent::DownloadFailed,
+        6 => MovieHistoryEvent::MovieFileDeleted,
+        7 => MovieHistoryEvent::MovieFolderImported,
+        8 => MovieHistoryEvent::MovieFileRenamed,
+        9 => MovieHistoryEvent::DownloadIgnored,
         _ => return None,
     })
 }

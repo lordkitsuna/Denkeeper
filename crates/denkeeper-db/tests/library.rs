@@ -916,13 +916,13 @@ async fn history_snapshot(
     series: i32,
     episode: i32,
 ) -> Vec<(String, Vec<denkeeper_db::history::HistoryEntry>, i64)> {
-    use denkeeper_db::history::{self, HistoryFilter};
+    use denkeeper_db::history::{self, HistoryEventType, HistoryFilter};
     let filters = [
         ("all", HistoryFilter::default()),
         (
             "grabs",
             HistoryFilter {
-                event_types: vec!["grabbed".to_owned()],
+                event_types: vec![HistoryEventType::Grabbed],
                 ..HistoryFilter::default()
             },
         ),
@@ -1541,4 +1541,59 @@ async fn the_constraints_told_apart_by_name_exist(pool: PgPool) {
         .unwrap();
         assert!(exists, "no constraint or unique index is named {name}");
     }
+}
+
+/// The history event type enums read and bind as the database's enums
+/// (migrations 23, 62 and 84): every label, in the database's order, and
+/// `as_str` is the stored label.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn history_event_types_are_the_database_enums(pool: PgPool) {
+    use denkeeper_db::history::HistoryEventType;
+    use denkeeper_db::movies::MovieHistoryEvent;
+    use denkeeper_db::music::MusicHistoryEvent;
+
+    let read: Vec<HistoryEventType> =
+        sqlx::query_scalar("SELECT unnest(enum_range(NULL::history_event_type))")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(read, HistoryEventType::ALL, "the episode history's labels");
+    let all = HistoryEventType::ALL;
+    let bound: Vec<String> = sqlx::query_scalar("SELECT $1::history_event_type[]::text[]")
+        .bind(&all[..])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let names: Vec<&str> = all.iter().map(|event| event.as_str()).collect();
+    assert_eq!(bound, names, "the episode history's names");
+
+    let read: Vec<MovieHistoryEvent> =
+        sqlx::query_scalar("SELECT unnest(enum_range(NULL::movie_history_event))")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(read, MovieHistoryEvent::ALL, "the movie history's labels");
+    let all = MovieHistoryEvent::ALL;
+    let bound: Vec<String> = sqlx::query_scalar("SELECT $1::movie_history_event[]::text[]")
+        .bind(&all[..])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let names: Vec<&str> = all.iter().map(|event| event.as_str()).collect();
+    assert_eq!(bound, names, "the movie history's names");
+
+    let read: Vec<MusicHistoryEvent> =
+        sqlx::query_scalar("SELECT unnest(enum_range(NULL::music_history_event))")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(read, MusicHistoryEvent::ALL, "the music history's labels");
+    let all = MusicHistoryEvent::ALL;
+    let bound: Vec<String> = sqlx::query_scalar("SELECT $1::music_history_event[]::text[]")
+        .bind(&all[..])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let names: Vec<&str> = all.iter().map(|event| event.as_str()).collect();
+    assert_eq!(bound, names, "the music history's names");
 }

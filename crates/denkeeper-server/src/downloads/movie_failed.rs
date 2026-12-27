@@ -8,7 +8,9 @@ use chrono::{DateTime, Utc};
 use denkeeper_db::commands;
 use denkeeper_db::commands::command_names;
 use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload, TrackedState};
-use denkeeper_db::movies::{self, MovieHistoryRow, NewMovieBlocklist, NewMovieHistory};
+use denkeeper_db::movies::{
+    self, MovieHistoryEvent, MovieHistoryRow, NewMovieBlocklist, NewMovieHistory,
+};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_profiles::DownloadProtocol;
@@ -121,7 +123,7 @@ fn failed_history(failed: &FailedMovieDownload<'_>) -> NewMovieHistory {
     );
     NewMovieHistory {
         movie_id: event.movie_id,
-        event_type: "downloadFailed",
+        event_type: MovieHistoryEvent::DownloadFailed,
         quality_id: event.quality_id,
         revision_version: event.revision_version,
         revision_real: event.revision_real,
