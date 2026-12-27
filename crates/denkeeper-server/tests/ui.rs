@@ -6537,7 +6537,9 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
         refused.body
     );
 
-    let restored = signed_in(
+    // Only a config file, and the server runs without one: nothing to
+    // restore, so no restart.
+    let nothing = signed_in(
         &app,
         "POST",
         &format!("/system/backup/{}/restore", id_of(good)),
@@ -6545,11 +6547,18 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
         Some(""),
     )
     .await;
-    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert_eq!(nothing.status, StatusCode::BAD_REQUEST, "{}", nothing.body);
     assert!(
-        restored.body.contains("Denkeeper is restarting"),
+        nothing
+            .body
+            .contains("Unable to restore database file from backup"),
         "{}",
-        restored.body
+        nothing.body
+    );
+    assert!(
+        !nothing.body.contains("Denkeeper is restarting"),
+        "{}",
+        nothing.body
     );
 }
 

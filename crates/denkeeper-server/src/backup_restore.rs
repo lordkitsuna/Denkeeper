@@ -58,6 +58,12 @@ pub fn staging_folder() -> PathBuf {
 pub enum RestoreError {
     #[error("Not a Denkeeper backup: {0}")]
     NotBackup(String),
+    /// A backup of only a config file, and the server runs without one.
+    /// Upstream's message for a backup with nothing to restore leads it.
+    #[error(
+        "Unable to restore database file from backup: it holds only a config file, and Denkeeper was started without one"
+    )]
+    Nothing,
     #[error("The backup holds a database dump, but it can't be restored: {0}")]
     Programs(String),
     #[error("The backup's database dump can't be read: {0}")]
@@ -77,7 +83,8 @@ pub struct Staged {
 
 /// Blocking: puts back `zip`'s config file over `config_target` (when
 /// there is one) and stages its dump in `staging`. Nothing changes when
-/// the zip can't be read or a dump can't be restored here; the programs
+/// the zip can't be read, a dump can't be restored here, or nothing in it
+/// can (only a config file, without one in use); the programs
 /// are checked, and the dump read with `pg_restore --list`, first so that
 /// shows now, not at the restart.
 ///
@@ -117,6 +124,9 @@ pub fn stage(
         return Err(not_backup(
             "it holds neither a config file nor a database dump".to_owned(),
         ));
+    }
+    if dump_index.is_none() && config_target.is_none() {
+        return Err(RestoreError::Nothing);
     }
     if dump_index.is_some() {
         for command in [&setup.pg_restore_command, &setup.psql_command] {
@@ -587,6 +597,30 @@ mod tests {
             ),
             Err(RestoreError::NotBackup(_))
         ));
+    }
+
+    #[test]
+    fn a_config_only_backup_without_a_config_file_in_use_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let setup = RestoreSetup {
+            pg_restore_command: folder.path().join("missing").display().to_string(),
+            psql_command: "psql".to_owned(),
+            database_url: None,
+        };
+        let zip = backup_zip(folder.path(), &[("denkeeper.toml", b"new")]);
+        let staging = folder.path().join(STAGING_FOLDER);
+        let refused = stage(&zip, &staging, None, &setup).unwrap_err();
+        assert!(
+            matches!(refused, RestoreError::Nothing),
+            "nothing can be restored: {refused}"
+        );
+        assert!(
+            refused
+                .to_string()
+                .starts_with("Unable to restore database file from backup"),
+            "upstream's message leads: {refused}"
+        );
+        assert!(!staging.exists(), "nothing is staged");
     }
 
     #[test]

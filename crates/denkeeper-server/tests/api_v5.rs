@@ -12357,6 +12357,46 @@ async fn restore_requests_follow_upstream(pool: PgPool) {
         refused.body
     );
 
+    // Only a config file, and the server runs without one: nothing in it
+    // can be restored, which is refused rather than answered as done.
+    let config_only = "sonarr_backup_v5.0.0.0_2026.12.15_11.00.00.zip";
+    {
+        use std::io::Write as _;
+        let mut zip = zip::ZipWriter::new(
+            std::fs::File::create(format!("{root}/manual/{config_only}")).unwrap(),
+        );
+        zip.start_file("denkeeper.toml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"[server]\n").unwrap();
+        zip.finish().unwrap();
+    }
+    let listed = send(&app, "GET", "/api/v5/system/backup", None).await;
+    let id = listed
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|backup| backup["name"] == config_only)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let nothing = send(
+        &app,
+        "POST",
+        &format!("/api/v5/system/backup/restore/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(nothing.status, StatusCode::BAD_REQUEST, "{}", nothing.body);
+    assert!(
+        nothing.body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Unable to restore database file from backup"),
+        "{}",
+        nothing.body
+    );
+
     // Uploads: only a .zip, as the first file of a multipart form.
     let boundary = "XyZ";
     let form = |name: &str, bytes: &str| {
