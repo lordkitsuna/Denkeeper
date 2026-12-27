@@ -320,16 +320,10 @@ pub(crate) async fn move_extras_after_rename(
         moves
             .into_iter()
             .filter(|(_, from, to, _)| {
-                let moved = if to.exists() {
-                    Err(std::io::Error::new(
-                        std::io::ErrorKind::AlreadyExists,
-                        format!("{} already exists", to.display()),
-                    ))
-                } else {
-                    to.parent()
-                        .map_or(Ok(()), fs::create_dir_all)
-                        .and_then(|()| fs::rename(from, to))
-                };
+                let moved = to
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| transfer::rename_unless_taken(from, to));
                 if let Err(error) = &moved {
                     tracing::warn!(from = %from.display(), %error, "unable to move file after rename");
                 }

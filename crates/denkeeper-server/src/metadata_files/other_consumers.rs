@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 
 use super::kodi::without_extension;
 use super::nfo_xml::NfoXml;
-use super::writer::{cover_url, download, hash, write_file};
+use super::writer::{cover_url, download, hash, move_unless_taken, write_file};
 
 /// Upstream's consumer class names, also their files' `consumer`.
 pub const ROKSBOX: &str = "RoksboxMetadata";
@@ -899,7 +899,7 @@ pub(super) async fn move_after_rename(
             series_folder.join(&extra.relative_path),
             series_folder.join(&target),
         );
-        if let Err(error) = tokio::fs::rename(&from, &to).await {
+        if let Err(error) = move_unless_taken(&from, &to).await {
             tracing::warn!(from = %from.display(), %error, "metadata file not moved after rename");
             continue;
         }

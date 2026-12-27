@@ -496,35 +496,44 @@ pub async fn move_extras_after_rename(
 
 /// The file-system part of `MoveFilesAfterRename`, Sonarr's and Radarr's
 /// alike: each of `moves` (an extra, its new path under `root` and copy)
-/// whose path changes is moved there, its folders made; one that fails
-/// is warned of with `not_moved` and left out. The moves done.
+/// whose path changes is moved there, its folders made; one that fails,
+/// or whose new name another file holds (never replaced, as upstream's
+/// `MoveFile`), is warned of with `not_moved` and left out, keeping its
+/// old name. The moves done.
 pub(crate) async fn move_renamed_extras<E: StoredExtra + Send + 'static>(
     root: &Path,
     moves: Vec<(E, String, i32)>,
     not_moved: &'static str,
 ) -> Vec<(E, String, i32)> {
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        moves
-            .into_iter()
-            .filter(|(extra, relative, _)| {
-                if relative == extra.relative_path() {
-                    return false;
-                }
-                let (from, to) = (root.join(extra.relative_path()), root.join(relative));
-                let moved = to
-                    .parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| fs::rename(&from, &to));
-                if let Err(error) = &moved {
-                    tracing::warn!(from = %from.display(), %error, "{not_moved}");
-                }
-                moved.is_ok()
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .unwrap_or_default()
+    tokio::task::spawn_blocking(move || move_renamed(&root, moves, not_moved))
+        .await
+        .unwrap_or_default()
+}
+
+/// Blocking: [`move_renamed_extras`]'s moves.
+fn move_renamed<E: StoredExtra>(
+    root: &Path,
+    moves: Vec<(E, String, i32)>,
+    not_moved: &str,
+) -> Vec<(E, String, i32)> {
+    moves
+        .into_iter()
+        .filter(|(extra, relative, _)| {
+            if relative == extra.relative_path() {
+                return false;
+            }
+            let (from, to) = (root.join(extra.relative_path()), root.join(relative));
+            let moved = to
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| transfer::rename_unless_taken(&from, &to));
+            if let Err(error) = &moved {
+                tracing::warn!(from = %from.display(), %error, "{not_moved}");
+            }
+            moved.is_ok()
+        })
+        .collect()
 }
 
 /// What sets subtitles apart (upstream's `AggregateString`): language,
@@ -747,6 +756,56 @@ mod tests {
                 "Season 1/New Name.en.srt",
                 "Season 1/New Name.nfo",
             ]
+        );
+    }
+
+    #[test]
+    fn a_rename_keeps_an_extra_whose_new_name_is_taken() {
+        let stored = |id: i32, kind: &str, path: &str| ExtraFile {
+            id,
+            series_id: 1,
+            episode_file_id: Some(7),
+            season_number: Some(1),
+            kind: kind.to_owned(),
+            relative_path: path.to_owned(),
+            extension: extension_of(Path::new(path)),
+            language_id: None,
+            language_tags: Vec::new(),
+            title: None,
+            copy: 0,
+            consumer: None,
+            metadata_type: None,
+            hash: None,
+        };
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "Season 1/Old.en.srt");
+        write(root.path(), "Season 1/Old.nfo");
+        let untracked = root.path().join("Season 1/New Name.nfo");
+        fs::write(&untracked, b"watched").unwrap();
+        let moves = vec![
+            (
+                stored(1, "subtitle", "Season 1/Old.en.srt"),
+                "Season 1/New Name.en.srt".to_owned(),
+                0,
+            ),
+            (
+                stored(2, "other", "Season 1/Old.nfo"),
+                "Season 1/New Name.nfo".to_owned(),
+                0,
+            ),
+        ];
+        let done = move_renamed(root.path(), moves, "not moved");
+        let ids: Vec<i32> = done.iter().map(|(extra, _, _)| extra.id).collect();
+        assert_eq!(ids, [1], "only the free name is taken: {done:?}");
+        assert!(root.path().join("Season 1/New Name.en.srt").is_file());
+        assert_eq!(
+            fs::read(&untracked).unwrap(),
+            b"watched",
+            "the file at the new name is kept"
+        );
+        assert!(
+            root.path().join("Season 1/Old.nfo").is_file(),
+            "the extra keeps its old name"
         );
     }
 }

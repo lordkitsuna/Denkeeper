@@ -20,7 +20,7 @@ use super::music_consumers::{
     ALBUM_IMAGE, ALBUM_METADATA, ARTIST_IMAGE, ARTIST_METADATA, MusicConsumer, NfoAlbum, NfoArtist,
     NfoTrack, TRACK_METADATA, find_music_metadata_file,
 };
-use super::writer::{hash, write_file};
+use super::writer::{hash, move_unless_taken, write_file};
 use crate::import::extra_files::extension_of;
 use crate::music_import::music_extras::{is_lyric, recycle_music_extras};
 
@@ -315,11 +315,7 @@ pub async fn move_music_metadata_after_rename(
             artist_path.join(&extra.relative_path),
             artist_path.join(&target),
         );
-        if tokio::fs::try_exists(&to).await.unwrap_or(true) {
-            tracing::warn!(path = %from.display(), "unable to move metadata file after rename: {} exists", to.display());
-            continue;
-        }
-        if let Err(error) = tokio::fs::rename(&from, &to).await {
+        if let Err(error) = move_unless_taken(&from, &to).await {
             tracing::warn!(path = %from.display(), %error, "unable to move metadata file after rename");
             continue;
         }

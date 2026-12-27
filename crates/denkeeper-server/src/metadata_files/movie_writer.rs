@@ -14,7 +14,7 @@ use denkeeper_profiles::Library;
 
 use super::movie_consumers::{MOVIE_IMAGE, MOVIE_METADATA, MovieConsumer};
 use super::movie_kodi::{self, NfoCredit, NfoMovie};
-use super::writer::{hash, write_file};
+use super::writer::{hash, move_unless_taken, write_file};
 
 /// The movies' consumers with whether each is on.
 async fn consumers(pool: &PgPool) -> Result<Vec<(MovieConsumer, bool)>, sqlx::Error> {
@@ -217,7 +217,7 @@ pub async fn move_movie_metadata_after_rename(
                 movie_path.join(&metadata.relative_path),
                 movie_path.join(&target),
             );
-            if let Err(error) = tokio::fs::rename(&from, &to).await {
+            if let Err(error) = move_unless_taken(&from, &to).await {
                 tracing::warn!(path = %from.display(), %error, "unable to move metadata file after rename");
                 continue;
             }

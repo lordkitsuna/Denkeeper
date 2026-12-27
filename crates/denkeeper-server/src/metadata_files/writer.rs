@@ -243,7 +243,7 @@ pub async fn move_after_rename(
             series_folder.join(&extra.relative_path),
             series_folder.join(&target),
         );
-        if let Err(error) = tokio::fs::rename(&from, &to).await {
+        if let Err(error) = move_unless_taken(&from, &to).await {
             tracing::warn!(from = %from.display(), %error, "metadata file not moved after rename");
             continue;
         }
@@ -256,6 +256,17 @@ pub async fn move_after_rename(
         episode_relative_path,
     )
     .await
+}
+
+/// [`crate::import::transfer::rename_unless_taken`] on the blocking pool:
+/// a metadata file following its file's rename never replaces a file at
+/// its new name (an `.nfo` no row knows keeps what it holds, `watched`
+/// among it), as upstream's `MoveFile`.
+pub(super) async fn move_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (from, to) = (from.to_path_buf(), to.to_path_buf());
+    tokio::task::spawn_blocking(move || crate::import::transfer::rename_unless_taken(&from, &to))
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
 }
 
 fn is_kodi(extra: &ExtraFile, metadata_type: &str) -> bool {

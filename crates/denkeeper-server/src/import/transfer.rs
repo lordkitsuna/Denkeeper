@@ -172,6 +172,32 @@ pub fn finish(temporary: &Path, destination: &Path, source: &Path, mode: Mode) -
     Ok(())
 }
 
+/// Renames `from` to `to`, never over another file: one at `to` (a link
+/// counts, even a broken one) fails the rename, as upstream's `MoveFile`
+/// refuses an existing destination. `to` that is `from` itself under
+/// another spelling (letter case on a case-insensitive filesystem) is
+/// renamed. Checked, then renamed: a file made at `to` in between is still
+/// replaced.
+///
+/// # Errors
+/// `AlreadyExists` when another file is at `to`; `to` can't be read; the
+/// rename's.
+pub fn rename_unless_taken(from: &Path, to: &Path) -> io::Result<()> {
+    crate::dry_run::writes_allowed()?;
+    match fs::symlink_metadata(to) {
+        Ok(_) if !same_entry(from, to)? => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} already exists", to.display()),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::rename(from, to)
+}
+
 /// A file that was at an import's destination, set aside in a hidden
 /// folder beside it (same filesystem, a rename) while the import's record
 /// is uncommitted. Recycled once the record commits; put back if it
@@ -556,6 +582,33 @@ mod tests {
         assert!(source.exists(), "the source goes only after the commit");
         remove_moved_source(&source, &destination, Mode::Move);
         assert!(!source.exists());
+    }
+
+    #[test]
+    fn a_rename_never_replaces_another_file() {
+        let root = tempfile::tempdir().expect("folder");
+        let from = root.path().join("Old.en.srt");
+        fs::write(&from, b"tracked").expect("file");
+        let taken = root.path().join("New.en.srt");
+        fs::write(&taken, b"untracked").expect("file");
+        let error = rename_unless_taken(&from, &taken).expect_err("taken");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists, "{error}");
+        assert_eq!(fs::read(&taken).expect("kept"), b"untracked");
+        assert_eq!(fs::read(&from).expect("stays"), b"tracked");
+
+        // A broken link at the name counts as a file there.
+        let link = root.path().join("Linked.en.srt");
+        std::os::unix::fs::symlink(root.path().join("gone"), &link).expect("linked");
+        rename_unless_taken(&from, &link).expect_err("a link is there");
+        assert!(
+            fs::symlink_metadata(&link).expect("link").is_symlink(),
+            "the link stays"
+        );
+
+        let free = root.path().join("Free.en.srt");
+        rename_unless_taken(&from, &free).expect("renamed");
+        assert_eq!(fs::read(&free).expect("moved"), b"tracked");
+        assert!(!from.exists(), "the old name goes");
     }
 
     #[test]
