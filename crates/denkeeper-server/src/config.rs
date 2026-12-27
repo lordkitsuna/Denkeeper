@@ -713,7 +713,10 @@ mod tests {
             (config.log.file_retention_days, config.log.archive_level),
             (30, 22)
         );
-        assert!(load(None, &[("DENKEEPER_LOG_ARCHIVE_LEVEL", "23")]).is_err());
+        assert!(
+            load(None, &[("DENKEEPER_LOG_ARCHIVE_LEVEL", "23")]).is_err(),
+            "zstd's archive levels stop at 22"
+        );
     }
 
     #[test]
@@ -767,7 +770,10 @@ mod tests {
     fn socket_and_tcp_can_both_be_set() {
         let file = "[server]\nsocket_path = \"/run/s.sock\"\ntcp_bind = \"0.0.0.0:9000\"\n";
         let config = load(Some(file), &[]).unwrap();
-        assert!(config.server.socket_path.is_some());
+        assert!(
+            config.server.socket_path.is_some(),
+            "the socket is kept beside the TCP address"
+        );
         assert_eq!(
             config.server.tcp_bind,
             Some("0.0.0.0:9000".parse::<SocketAddr>().unwrap())
@@ -838,28 +844,40 @@ mod tests {
         assert_eq!(parse_mode("660").unwrap(), 0o660);
         assert_eq!(parse_mode("0600").unwrap(), 0o600);
         assert_eq!(parse_mode("0o666").unwrap(), 0o666);
-        assert!(parse_mode("4777").is_err());
-        assert!(parse_mode("rw-rw----").is_err());
+        assert!(
+            parse_mode("4777").is_err(),
+            "a socket mode with the setuid bit is refused"
+        );
+        assert!(
+            parse_mode("rw-rw----").is_err(),
+            "a socket mode must be octal, not symbolic"
+        );
     }
 
     #[test]
     fn bad_values_are_reported_with_their_field() {
         let error = load(None, &[("DENKEEPER_TCP_BIND", "localhost")]).unwrap_err();
-        assert!(matches!(
-            error,
-            ConfigError::Invalid {
-                field: "tcp_bind",
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                error,
+                ConfigError::Invalid {
+                    field: "tcp_bind",
+                    ..
+                }
+            ),
+            "an address without a port is reported against tcp_bind: {error}"
+        );
         let error = load(Some("[server]\ntrusted_networks = [\"nope\"]\n"), &[]).unwrap_err();
-        assert!(matches!(
-            error,
-            ConfigError::Invalid {
-                field: "trusted_networks",
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                error,
+                ConfigError::Invalid {
+                    field: "trusted_networks",
+                    ..
+                }
+            ),
+            "a network that isn't one is reported against trusted_networks: {error}"
+        );
     }
 
     #[test]
@@ -909,8 +927,14 @@ mod tests {
 
     #[test]
     fn database_max_connections_must_be_positive() {
-        assert!(load(None, &[("DENKEEPER_DATABASE_MAX_CONNECTIONS", "0")]).is_err());
-        assert!(load(None, &[("DENKEEPER_DATABASE_MAX_CONNECTIONS", "many")]).is_err());
+        assert!(
+            load(None, &[("DENKEEPER_DATABASE_MAX_CONNECTIONS", "0")]).is_err(),
+            "a pool of no connections is refused"
+        );
+        assert!(
+            load(None, &[("DENKEEPER_DATABASE_MAX_CONNECTIONS", "many")]).is_err(),
+            "a pool size that isn't a number is refused"
+        );
     }
 
     #[test]
@@ -1032,9 +1056,12 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_rejected() {
-        assert!(matches!(
-            load(Some("[server]\nport = 8989\n"), &[]),
-            Err(ConfigError::Parse(_))
-        ));
+        assert!(
+            matches!(
+                load(Some("[server]\nport = 8989\n"), &[]),
+                Err(ConfigError::Parse(_))
+            ),
+            "a key the config doesn't know is a parse error, not ignored"
+        );
     }
 }

@@ -278,13 +278,31 @@ mod tests {
 
     #[test]
     fn cover_names_and_the_fallback() {
-        assert!(is_cover_name("poster.jpg"));
-        assert!(is_cover_name("poster-250.jpg"));
-        assert!(is_cover_name("fanart-360.jpg"));
-        assert!(!is_cover_name("poster-999.jpg"));
-        assert!(!is_cover_name("banner.jpg"));
-        assert!(!is_cover_name("../poster.jpg"));
-        assert!(!is_cover_name("sources.json"));
+        assert!(is_cover_name("poster.jpg"), "a poster is a cover");
+        assert!(
+            is_cover_name("poster-250.jpg"),
+            "a poster at a size served is a cover"
+        );
+        assert!(
+            is_cover_name("fanart-360.jpg"),
+            "a fan art at a size served is a cover"
+        );
+        assert!(
+            !is_cover_name("poster-999.jpg"),
+            "a size never served is no cover"
+        );
+        assert!(
+            !is_cover_name("banner.jpg"),
+            "banner.jpg is not a cover name"
+        );
+        assert!(
+            !is_cover_name("../poster.jpg"),
+            "a name that climbs out of the folder is no cover"
+        );
+        assert!(
+            !is_cover_name("sources.json"),
+            "a file beside the covers is no cover"
+        );
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("7")).unwrap();
         fs::write(root.path().join("7/poster.jpg"), b"big").unwrap();
@@ -328,6 +346,9 @@ mod tests {
             Some(movies.join("7/fanart.jpg"))
         );
         remove_covers(root.path(), 7);
-        assert!(!root.path().join("7").exists());
+        assert!(
+            !root.path().join("7").exists(),
+            "removing a movie's covers removes its folder"
+        );
     }
 }

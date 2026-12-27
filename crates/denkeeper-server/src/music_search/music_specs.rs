@@ -1211,7 +1211,8 @@ pub(crate) mod tests {
                     release_year: Some(2010),
                     ..release()
                 })
-                .is_empty()
+                .is_empty(),
+            "an album without a date takes a release of any year"
         );
         let mut two = Case::new(vec![album(1), album(2)]);
         two.albums[1].identity.release_date = NaiveDate::from_ymd_opt(2010, 1, 1);
@@ -1289,7 +1290,11 @@ pub(crate) mod tests {
     #[test]
     fn unmonitored_artists_and_albums_are_skipped_in_rss() {
         let mut case = Case::new(vec![album(1), album(2)]);
-        assert!(case.codes(&release()).is_empty());
+        assert!(
+            case.codes(&release()).is_empty(),
+            "monitored albums of a monitored artist pass RSS: {:?}",
+            case.codes(&release())
+        );
         case.albums[1].identity.monitored = false;
         assert_eq!(case.codes(&release()), ["albumNotMonitored"]);
         case.artist.monitored = false;
@@ -1307,7 +1312,11 @@ pub(crate) mod tests {
             }),
             ..release()
         };
-        assert!(case.codes(&search(false)).is_empty());
+        assert!(
+            case.codes(&search(false)).is_empty(),
+            "a search not limited to monitored albums takes unmonitored ones: {:?}",
+            case.codes(&search(false))
+        );
         assert_eq!(case.codes(&search(true)), ["albumNotMonitored"]);
     }
 
@@ -1437,7 +1446,11 @@ pub(crate) mod tests {
             publish_date: now() - Duration::minutes(61),
             ..release()
         };
-        assert!(case.codes(&older).is_empty());
+        assert!(
+            case.codes(&older).is_empty(),
+            "a release past the delay is taken: {:?}",
+            case.codes(&older)
+        );
         let fresh = Release {
             publish_date: now() - Duration::minutes(10),
             ..release()
@@ -1484,7 +1497,8 @@ pub(crate) mod tests {
         };
         assert!(
             case.codes(&search(1, vec![1], Some("Album 1"), "Album 1"))
-                .is_empty()
+                .is_empty(),
+            "a release of the artist and album searched for passes"
         );
         assert_eq!(
             case.codes(&search(2, vec![1], None, "Album 1")),
@@ -1511,7 +1525,11 @@ pub(crate) mod tests {
             quality: model(Q::MP3_320, 1),
             ..release()
         };
-        assert!(case.codes(&better).is_empty());
+        assert!(
+            case.codes(&better).is_empty(),
+            "MP3-320 is an upgrade on a complete album at MP3-256: {:?}",
+            case.codes(&better)
+        );
         let worse = Release {
             quality: model(Q::MP3_192, 1),
             ..release()
@@ -1574,7 +1592,10 @@ pub(crate) mod tests {
         }];
         case.albums[0].tracks_missing = true;
         let (permanent, temporary) = case.judge(&small);
-        assert!(permanent.is_empty());
+        assert!(
+            permanent.is_empty(),
+            "no permanent rejection comes before the disk checks: {permanent:?}"
+        );
         assert_eq!(
             temporary,
             [("deletedFile", "Artist is not monitored".to_owned())]

@@ -244,7 +244,10 @@ mod tests {
         assert_eq!(info.ip, Some(address("203.0.113.9")));
         assert_eq!(info.scheme, "http");
         assert_eq!(info.host.as_deref(), Some("real.example"));
-        assert!(!info.via_trusted_proxy);
+        assert!(
+            !info.via_trusted_proxy,
+            "a peer that isn't trusted is no proxy: {info:?}"
+        );
     }
 
     #[test]
@@ -258,7 +261,10 @@ mod tests {
         assert_eq!(info.ip, Some(address("198.51.100.7")));
         assert_eq!(info.scheme, "https");
         assert_eq!(info.host.as_deref(), Some("tv.example"));
-        assert!(info.via_trusted_proxy);
+        assert!(
+            info.via_trusted_proxy,
+            "a loopback peer is a trusted proxy: {info:?}"
+        );
     }
 
     #[test]
@@ -270,7 +276,10 @@ mod tests {
         let info = resolve(tcp("127.0.0.1"), &h, &trusting(&[]));
         assert_eq!(info.host.as_deref(), Some("localhost"));
         assert_eq!(info.named_hosts, ["rebind.example:8989", "localhost"]);
-        assert!(!info.unix_socket);
+        assert!(
+            !info.unix_socket,
+            "a TCP peer is not the Unix socket: {info:?}"
+        );
         let info = resolve(tcp("203.0.113.9"), &h, &trusting(&[]));
         assert_eq!(
             info.named_hosts,
@@ -278,7 +287,7 @@ mod tests {
             "untrusted: Host only"
         );
         let info = resolve(Some(Peer::Unix), &h, &trusting(&[]));
-        assert!(info.unix_socket);
+        assert!(info.unix_socket, "a Unix socket peer says so: {info:?}");
     }
 
     #[test]
@@ -286,7 +295,10 @@ mod tests {
         let h = headers(&[("x-forwarded-for", "198.51.100.7")]);
         let info = resolve(Some(Peer::Unix), &h, &trusting(&[]));
         assert_eq!(info.ip, Some(address("198.51.100.7")));
-        assert!(info.via_trusted_proxy);
+        assert!(
+            info.via_trusted_proxy,
+            "the Unix socket's peer is a trusted proxy: {info:?}"
+        );
     }
 
     #[test]
@@ -332,9 +344,18 @@ mod tests {
             Some(address("10.0.0.1"))
         );
         let trusted = trusting(&["10.0.0.0/8"]);
-        assert!(trusted.is_trusted(address("::ffff:10.1.2.3")));
-        assert!(trusted.is_trusted(address("::1")));
-        assert!(!trusted.is_trusted(address("11.0.0.1")));
+        assert!(
+            trusted.is_trusted(address("::ffff:10.1.2.3")),
+            "an IPv4 address mapped into IPv6 is checked as IPv4"
+        );
+        assert!(
+            trusted.is_trusted(address("::1")),
+            "loopback is trusted beside the networks named"
+        );
+        assert!(
+            !trusted.is_trusted(address("11.0.0.1")),
+            "an address outside the networks named is not trusted"
+        );
     }
 
     #[test]

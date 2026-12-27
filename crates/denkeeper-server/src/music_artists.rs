@@ -1384,28 +1384,34 @@ mod tests {
     #[test]
     fn artists_refresh_by_lidarrs_rules() {
         let now = now();
-        assert!(should_refresh_artist(&artist(None, "ended", None), now));
-        assert!(should_refresh_artist(&artist(Some(31), "ended", None), now));
-        assert!(!should_refresh_artist(
-            &artist(Some(0), "continuing", None),
-            now
-        ));
-        assert!(should_refresh_artist(
-            &artist(Some(3), "continuing", None),
-            now
-        ));
-        assert!(!should_refresh_artist(
-            &artist(Some(1), "continuing", None),
-            now
-        ));
-        assert!(!should_refresh_artist(
-            &artist(Some(10), "ended", Some("2020-01-01")),
-            now
-        ));
-        assert!(should_refresh_artist(
-            &artist(Some(10), "ended", Some("2026-12-10")),
-            now
-        ));
+        assert!(
+            should_refresh_artist(&artist(None, "ended", None), now),
+            "an artist never refreshed is refreshed"
+        );
+        assert!(
+            should_refresh_artist(&artist(Some(31), "ended", None), now),
+            "an artist refreshed over 30 days ago is refreshed"
+        );
+        assert!(
+            !should_refresh_artist(&artist(Some(0), "continuing", None), now),
+            "an artist refreshed within 12 hours waits"
+        );
+        assert!(
+            should_refresh_artist(&artist(Some(3), "continuing", None), now),
+            "a continuing artist refreshed over 2 days ago is refreshed"
+        );
+        assert!(
+            !should_refresh_artist(&artist(Some(1), "continuing", None), now),
+            "a continuing artist refreshed a day ago waits"
+        );
+        assert!(
+            !should_refresh_artist(&artist(Some(10), "ended", Some("2020-01-01")), now),
+            "an ended artist refreshed 10 days ago, with no recent album, waits"
+        );
+        assert!(
+            should_refresh_artist(&artist(Some(10), "ended", Some("2026-12-10")), now),
+            "an album out within 30 days makes the artist refresh"
+        );
     }
 
     #[test]

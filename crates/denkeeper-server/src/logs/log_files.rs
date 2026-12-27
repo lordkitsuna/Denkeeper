@@ -296,14 +296,23 @@ mod tests {
 
     #[test]
     fn names_follow_upstreams_rule() {
-        assert!(valid_name("denkeeper.2026-12-01.txt"));
+        assert!(
+            valid_name("denkeeper.2026-12-01.txt"),
+            "a day's log file has a valid name"
+        );
         assert_eq!(
             file_day("sonarr-rs.2026-12-01.txt"),
             NaiveDate::from_ymd_opt(2026, 12, 1),
             "files from before the rename"
         );
-        assert!(!valid_name("../secret.txt"));
-        assert!(!valid_name("archive.log.zst"));
+        assert!(
+            !valid_name("../secret.txt"),
+            "a name that climbs out of the folder is refused"
+        );
+        assert!(
+            !valid_name("archive.log.zst"),
+            "a file that isn't a day's log is refused"
+        );
         assert_eq!(
             file_day("denkeeper.2026-12-01.txt"),
             NaiveDate::from_ymd_opt(2026, 12, 1)
@@ -334,8 +343,14 @@ mod tests {
         if installed {
             assert_eq!(report.fallback, 0, "the zstd program compressed");
         }
-        assert!(!folder.path().join("denkeeper.2026-11-01.txt").exists());
-        assert!(folder.path().join("denkeeper.2026-12-06.txt").exists());
+        assert!(
+            !folder.path().join("denkeeper.2026-11-01.txt").exists(),
+            "an old day's text file is gone once archived"
+        );
+        assert!(
+            folder.path().join("denkeeper.2026-12-06.txt").exists(),
+            "a recent day's text file stays"
+        );
         let names: Vec<(String, bool)> = files
             .list()
             .await
@@ -360,7 +375,8 @@ mod tests {
         assert!(
             String::from_utf8(text)
                 .unwrap()
-                .starts_with("2026-11-01T10:00:00Z")
+                .starts_with("2026-11-01T10:00:00Z"),
+            "an archived day still opens, with its lines"
         );
         assert_eq!(files.read("denkeeper.2020-01-01.txt").await.unwrap(), None);
         assert_eq!(files.read("../etc/passwd").await.unwrap(), None);
@@ -384,7 +400,8 @@ mod tests {
         assert!(
             String::from_utf8(text)
                 .unwrap()
-                .contains("line for 2026-11-02")
+                .contains("line for 2026-11-02"),
+            "a day the built-in encoder archived still opens, with its lines"
         );
     }
 
@@ -398,7 +415,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(report.archived, 0);
-        assert!(!folder.path().join("denkeeper.2026-11-01.txt").exists());
+        assert!(
+            !folder.path().join("denkeeper.2026-11-01.txt").exists(),
+            "a day already in the archive only loses its text file"
+        );
         let index = log_archive::read_index(&folder.path().join(ARCHIVE_NAME)).unwrap();
         assert_eq!(index.days.len(), 2, "no duplicate day");
     }

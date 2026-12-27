@@ -473,10 +473,14 @@ mod tests {
             None,
             "not Kodi's"
         );
-        assert!(holds_kodi_tags(
-            "<?xml?><episodedetails><title>x</title></episodedetails>"
-        ));
-        assert!(!holds_kodi_tags("Release notes"));
+        assert!(
+            holds_kodi_tags("<?xml?><episodedetails><title>x</title></episodedetails>"),
+            "an .nfo holding Kodi's tags is Kodi's"
+        );
+        assert!(
+            !holds_kodi_tags("Release notes"),
+            "plain text is not Kodi's"
+        );
     }
 
     fn settings() -> KodiSettings {
@@ -553,14 +557,20 @@ mod tests {
             ..settings()
         };
         let nfo = series_nfo(&with_tvdb, &all).unwrap();
-        assert!(nfo.contains(r#"<uniqueid type="tvdb" default="true">81189</uniqueid>"#));
+        assert!(
+            nfo.contains(r#"<uniqueid type="tvdb" default="true">81189</uniqueid>"#),
+            "the TVDB id is the default unique id: {nfo}"
+        );
         assert!(
             nfo.contains(
                 r#"<episodeguide>{"tvdb":"81189","tmdb":"900001","imdb":"tt123"}</episodeguide>"#
             ),
             "{nfo}"
         );
-        assert!(nfo.ends_with("</tvshow>\nhttps://www.thetvdb.com/?tab=series&id=81189"));
+        assert!(
+            nfo.ends_with("</tvshow>\nhttps://www.thetvdb.com/?tab=series&id=81189"),
+            "the series URL follows the closing tag: {nfo}"
+        );
         let url_only = KodiSettings {
             series_metadata: false,
             series_metadata_url: true,
@@ -630,7 +640,10 @@ mod tests {
   <watched>true</watched>
 </episodedetails>"#
         );
-        assert!(is_watched(&nfo));
+        assert!(
+            is_watched(&nfo),
+            "a watched mark in the file is read back: {nfo}"
+        );
         let with_thumbs = KodiSettings {
             episode_image_thumb: true,
             ..settings()
@@ -661,8 +674,17 @@ mod tests {
         assert_eq!(season_poster_path(1), "season01-poster.jpg");
         assert_eq!(season_poster_path(112), "season112-poster.jpg");
         assert_eq!(season_poster_path(0), "season-specials-poster.jpg");
-        assert!(own_season_name(2, "The Return"));
-        assert!(!own_season_name(2, "Season 2"));
-        assert!(!own_season_name(0, "Specials"));
+        assert!(
+            own_season_name(2, "The Return"),
+            "a season titled otherwise has its own name"
+        );
+        assert!(
+            !own_season_name(2, "Season 2"),
+            "\"Season 2\" is season 2's default name"
+        );
+        assert!(
+            !own_season_name(0, "Specials"),
+            "\"Specials\" is season 0's default name"
+        );
     }
 }

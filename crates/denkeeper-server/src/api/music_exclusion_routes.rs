@@ -173,12 +173,18 @@ mod tests {
     #[test]
     fn guids_are_read_as_dotnet_reads_them() {
         let d = "11111111-2222-3333-4444-555555555555";
-        assert!(is_guid(d));
-        assert!(is_guid(&format!("{{{d}}}")));
-        assert!(is_guid(&format!("({d})")));
-        assert!(is_guid(&d.replace('-', "")));
-        assert!(!is_guid(&format!("{{{}}}", d.replace('-', ""))));
-        assert!(!is_guid("not-a-guid"));
-        assert!(!is_guid("11111111-2222-3333-4444-55555555555g"));
+        assert!(is_guid(d), "a GUID with hyphens is one");
+        assert!(is_guid(&format!("{{{d}}}")), "a GUID in braces is one");
+        assert!(is_guid(&format!("({d})")), "a GUID in parentheses is one");
+        assert!(is_guid(&d.replace('-', "")), "a GUID of bare digits is one");
+        assert!(
+            !is_guid(&format!("{{{}}}", d.replace('-', ""))),
+            "bare digits in braces are no GUID"
+        );
+        assert!(!is_guid("not-a-guid"), "words are no GUID");
+        assert!(
+            !is_guid("11111111-2222-3333-4444-55555555555g"),
+            "a letter past f is no GUID"
+        );
     }
 }

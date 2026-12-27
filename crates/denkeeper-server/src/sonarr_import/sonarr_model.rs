@@ -798,9 +798,15 @@ mod tests {
         assert_eq!(data.quality_definitions[1].min_size, Some(4.5));
 
         let format = &data.custom_formats[0];
-        assert!(format.include_when_renaming);
+        assert!(
+            format.include_when_renaming,
+            "the format's rename flag is read"
+        );
         assert_eq!(format.specifications.len(), 2);
-        assert!(format.specifications[0].required);
+        assert!(
+            format.specifications[0].required,
+            "a specification's required flag is read"
+        );
         for specification in &format.specifications {
             assert_eq!(specification.to_specification().map(|_| ()), Ok(()));
         }
@@ -832,7 +838,10 @@ mod tests {
         assert_eq!(kim.imdb_id.as_deref(), Some("tt0279600"));
         assert_eq!(kim.seasons, [(0, false), (1, true)]);
         assert_eq!(kim.tags, [2]);
-        assert!(kim.monitor_new_seasons && kim.season_folder);
+        assert!(
+            kim.monitor_new_seasons && kim.season_folder,
+            "the series' new-season monitoring and season folders are read"
+        );
         assert_eq!(kim.series_type, SonarrSeriesType::Standard);
         assert_eq!(
             kim.added.map(|added| added.to_rfc3339()).as_deref(),
@@ -843,7 +852,10 @@ mod tests {
             (piece.tmdb_id, piece.series_type),
             (None, SonarrSeriesType::Anime)
         );
-        assert!(!piece.monitor_new_seasons);
+        assert!(
+            !piece.monitor_new_seasons,
+            "a series that doesn't monitor new seasons reads so"
+        );
 
         assert_eq!(data.episodes.len(), 4);
         assert_eq!(data.episodes[1].title.as_deref(), Some("Bueller's Day Off"));
@@ -880,10 +892,16 @@ mod tests {
         let jackett = &data.indexers[0];
         assert_eq!(jackett.implementation, "Torznab");
         assert_eq!(jackett.settings["seedCriteria.seedRatio"], 1.5);
-        assert!(jackett.enable_rss && jackett.download_client_id.is_none());
+        assert!(
+            jackett.enable_rss && jackett.download_client_id.is_none(),
+            "the indexer's RSS flag is read and its missing client stays none"
+        );
         let transmission = &data.download_clients[0];
         assert_eq!(transmission.settings["olderTvPriority"], "first");
-        assert!(transmission.remove_completed_downloads && !transmission.remove_failed_downloads);
+        assert!(
+            transmission.remove_completed_downloads && !transmission.remove_failed_downloads,
+            "the client's two removal flags are read apart"
+        );
 
         let discord = &data.connections[0];
         assert_eq!(discord.implementation, "Discord");
@@ -891,7 +909,10 @@ mod tests {
             discord.events,
             ["Grab", "Download", "Upgrade", "HealthIssue"]
         );
-        assert!(!discord.include_health_warnings);
+        assert!(
+            !discord.include_health_warnings,
+            "the connection's health warnings flag is read"
+        );
         assert_eq!(discord.settings["grabFields"], js!([0, 1, 2]));
 
         let delays: Vec<(i32, i32, &str, Vec<i32>)> = data

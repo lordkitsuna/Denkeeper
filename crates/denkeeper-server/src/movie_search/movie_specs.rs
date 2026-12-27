@@ -1169,7 +1169,11 @@ pub(crate) mod tests {
         };
         assert_eq!(case.rejections(), ["minimumAgeDelayPushed"]);
         case.mode = Mode::Interactive;
-        assert!(case.rejections().is_empty());
+        assert!(
+            case.rejections().is_empty(),
+            "the user's own search doesn't wait for a pending release: {:?}",
+            case.rejections()
+        );
     }
 
     #[test]
@@ -1195,7 +1199,11 @@ pub(crate) mod tests {
         );
         case.title = "Another.Name.2020.1080p.BluRay.x264-GROUP".to_owned();
         case.info_hash = Some("abcdef".to_owned());
-        assert!(case.rejections().contains(&"alreadyImportedSameHash"));
+        assert!(
+            case.rejections().contains(&"alreadyImportedSameHash"),
+            "a grab imported under another name is still known by its hash: {:?}",
+            case.rejections()
+        );
     }
 
     #[test]
@@ -1250,7 +1258,11 @@ pub(crate) mod tests {
     #[test]
     fn availability_follows_the_minimum_and_the_delay() {
         let mut case = Case::new();
-        assert!(case.rejections().is_empty());
+        assert!(
+            case.rejections().is_empty(),
+            "the default case passes every check: {:?}",
+            case.rejections()
+        );
         case.settings.availability_delay = 11;
         assert_eq!(
             case.failures(),
@@ -1266,7 +1278,11 @@ pub(crate) mod tests {
         case.movie.in_cinemas = Some(now() + Duration::days(1));
         assert_eq!(case.rejections(), ["availability"]);
         case.movie.minimum_availability = Availability::Announced;
-        assert!(case.rejections().is_empty());
+        assert!(
+            case.rejections().is_empty(),
+            "a movie wanted once announced is available before cinemas: {:?}",
+            case.rejections()
+        );
         let mut case = Case::new();
         case.movie.physical_release = None;
         assert_eq!(
@@ -1303,7 +1319,11 @@ pub(crate) mod tests {
             "' korsub' doesn't match"
         );
         case.settings.whitelisted_hardcoded_subs = "nlsub,korsub".to_owned();
-        assert!(case.rejections().is_empty());
+        assert!(
+            case.rejections().is_empty(),
+            "korsub is allowed once whitelisted: {:?}",
+            case.rejections()
+        );
         let mut case = Case::new();
         case.required_flags = vec![1, 8];
         case.flags = 2;
@@ -1312,7 +1332,11 @@ pub(crate) mod tests {
             "None of the required indexer flags G_Freeleech, PTP_Golden where found. Found flags: G_Halfleech"
         );
         case.flags = 8 | 2;
-        assert!(case.rejections().is_empty());
+        assert!(
+            case.rejections().is_empty(),
+            "a release with one of the required flags passes: {:?}",
+            case.rejections()
+        );
     }
 
     fn file(quality: Q, group: Option<&str>) -> MovieFileFacts {
@@ -1375,7 +1399,11 @@ pub(crate) mod tests {
             )]
         );
         case.file = Some(file(Q::SDTV, None));
-        assert!(case.rejections().is_empty());
+        assert!(
+            case.rejections().is_empty(),
+            "an SDTV file is upgraded by the release: {:?}",
+            case.rejections()
+        );
         case.profile.upgrade_allowed = false;
         assert_eq!(
             case.rejections(),

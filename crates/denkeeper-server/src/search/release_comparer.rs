@@ -269,18 +269,26 @@ mod tests {
     #[test]
     fn an_nzb_is_the_same_by_date_or_as_a_repost_elsewhere() {
         let nzb = release(DownloadProtocol::Usenet, None);
-        assert!(blocklisted([row("usenet", "Other", 0, 0)], &nzb, "Mine"));
-        assert!(blocklisted(
-            [row("usenet", "Other", 1, 8_001_000_000)],
-            &nzb,
-            "Mine"
-        ));
+        assert!(
+            blocklisted([row("usenet", "Other", 0, 0)], &nzb, "Mine"),
+            "another indexer's copy published at the same time is the same release"
+        );
+        assert!(
+            blocklisted([row("usenet", "Other", 1, 8_001_000_000)], &nzb, "Mine"),
+            "another indexer's repost within minutes and of near the size is the same release"
+        );
         assert!(
             !blocklisted([row("usenet", "Mine", 1, 8_000_000_000)], &nzb, "Mine"),
             "the same indexer must match the date exactly"
         );
-        assert!(!blocklisted([row("usenet", "Other", 3, 0)], &nzb, "Mine"));
-        assert!(!blocklisted([row("torrent", "Mine", 0, 0)], &nzb, "Mine"));
+        assert!(
+            !blocklisted([row("usenet", "Other", 3, 0)], &nzb, "Mine"),
+            "another indexer's copy three minutes later, of no known size, is another release"
+        );
+        assert!(
+            !blocklisted([row("torrent", "Mine", 0, 0)], &nzb, "Mine"),
+            "a torrent on the blocklist never matches an NZB"
+        );
     }
 
     #[test]
@@ -288,22 +296,22 @@ mod tests {
         let mut hashed = row("torrent", "Other", 0, 0);
         hashed.torrent_info_hash = Some("ABCDEF");
         let torrent = release(DownloadProtocol::Torrent, Some("abcdef"));
-        assert!(blocklisted([hashed], &torrent, "Mine"));
-        assert!(!blocklisted(
-            [row("torrent", "Mine", 0, 0)],
-            &torrent,
-            "Mine"
-        ));
+        assert!(
+            blocklisted([hashed], &torrent, "Mine"),
+            "a torrent matches by its info hash, case ignored, whatever the indexer"
+        );
+        assert!(
+            !blocklisted([row("torrent", "Mine", 0, 0)], &torrent, "Mine"),
+            "a hashed torrent never matches an entry without the hash"
+        );
         let unhashed = release(DownloadProtocol::Torrent, None);
-        assert!(blocklisted(
-            [row("torrent", "Mine", 9, 0)],
-            &unhashed,
-            "mine"
-        ));
-        assert!(!blocklisted(
-            [row("torrent", "Other", 0, 0)],
-            &unhashed,
-            "Mine"
-        ));
+        assert!(
+            blocklisted([row("torrent", "Mine", 9, 0)], &unhashed, "mine"),
+            "a torrent without a hash matches by the indexer, case ignored"
+        );
+        assert!(
+            !blocklisted([row("torrent", "Other", 0, 0)], &unhashed, "Mine"),
+            "a torrent without a hash from another indexer is another release"
+        );
     }
 }

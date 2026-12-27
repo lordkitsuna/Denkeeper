@@ -327,7 +327,11 @@ mod tests {
             available: 1000,
             minimum: 50,
         });
-        assert!(release_rejections(&release).is_empty());
+        assert!(
+            release_rejections(&release).is_empty(),
+            "900 bytes with 1000 free leaves more than the 50 kept: {:?}",
+            release_rejections(&release)
+        );
         release.free_space = Some(FreeSpace {
             available: 1000,
             minimum: 200,
@@ -368,7 +372,11 @@ mod tests {
         assert_eq!(reasons(&release), ["maximumAge"]);
         assert_eq!(minimum_age(&release), None, "old enough");
         release.publish_date = release.now - Duration::minutes(30);
-        assert!(reasons(&release).is_empty());
+        assert!(
+            reasons(&release).is_empty(),
+            "a release from 30 minutes ago is within the maximum age: {:?}",
+            reasons(&release)
+        );
         assert_eq!(
             minimum_age(&release).as_deref(),
             Some("Only 30.0 minutes old, minimum age is 60 minutes")
@@ -391,7 +399,10 @@ mod tests {
             reasons(&facts(Mode::Rss, &one, &[])),
             ["episodeNotMonitored"]
         );
-        assert!(reasons(&facts(Mode::Interactive, &one, &[])).is_empty());
+        assert!(
+            reasons(&facts(Mode::Interactive, &one, &[])).is_empty(),
+            "the user's own search takes unmonitored episodes"
+        );
         assert!(
             reasons(&facts(
                 Mode::Search {
@@ -401,7 +412,8 @@ mod tests {
                 &one,
                 &[]
             ))
-            .is_empty()
+            .is_empty(),
+            "a search not limited to monitored episodes takes unmonitored ones"
         );
         let both = [&watched, &skipped];
         let found = release_rejections(&facts(
@@ -437,7 +449,11 @@ mod tests {
         tagged.indexer_tags = &[4];
         assert_eq!(reasons(&tagged), ["noMatchingTag"]);
         tagged.series_tags = &[4, 5];
-        assert!(reasons(&tagged).is_empty());
+        assert!(
+            reasons(&tagged).is_empty(),
+            "a series carrying the indexer's tag may use it: {:?}",
+            reasons(&tagged)
+        );
         tagged.multi_season = true;
         assert_eq!(reasons(&tagged), ["multiSeason"]);
     }
@@ -456,7 +472,11 @@ mod tests {
         let mut pack = facts(Mode::Interactive, &season, &[]);
         pack.full_season = true;
         pack.release_profiles = &both;
-        assert!(reasons(&pack).is_empty());
+        assert!(
+            reasons(&pack).is_empty(),
+            "a release profile allowing early packs lets a season pack through before every episode airs: {:?}",
+            reasons(&pack)
+        );
 
         let only_aired = [&aired];
         let restricted = ReleaseProfile {
@@ -478,7 +498,11 @@ mod tests {
         release.publish_date = Utc::now() + Duration::days(2);
         assert_eq!(reasons(&release), ["mustContainMissing"]);
         release.title = "Show.S01E01.720p.WEB-GRP";
-        assert!(reasons(&release).is_empty());
+        assert!(
+            reasons(&release).is_empty(),
+            "a 720p WEB release meets the profile's terms: {:?}",
+            reasons(&release)
+        );
     }
 
     #[test]
