@@ -10,11 +10,11 @@ use axum::response::{IntoResponse, Response};
 use denkeeper_api::{UiSettingsResource, ValidationFailure};
 use denkeeper_db::client_settings;
 use denkeeper_parser::language::Language;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::body::read_body;
+use crate::api::body::{laid_over, read_body};
 
 pub async fn get(State(api): State<ApiState>) -> Result<Json<UiSettingsResource>, ApiError> {
     get_by_id(State(api), Path(1)).await
@@ -35,15 +35,18 @@ pub async fn get_by_id(
     Ok(Json(settings))
 }
 
-/// 202 with the settings saved; upstream's rules on the language and the
-/// header colour.
+/// 202 with the settings saved, the fields sent laid over the stored ones
+/// (a field left out keeps its value); upstream's rules on the language
+/// and the header colour.
 pub async fn update(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let mut request: UiSettingsResource = read_body(&headers, &body, "UI settings")?;
+    let sent: Value = read_body(&headers, &body, "UI settings")?;
+    let Json(current) = get_by_id(State(api.clone()), Path(id)).await?;
+    let mut request: UiSettingsResource = laid_over(&current, &sent, "UI settings")?;
     let mut failures = Vec::new();
     if Language::by_id(request.ui_language).is_none() {
         failures.push(ValidationFailure::rule(

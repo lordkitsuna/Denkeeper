@@ -26,7 +26,7 @@ use serde_json::json;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::body::read_body;
+use crate::api::body::{laid_over, read_body};
 use crate::config::normalize_url_base;
 use crate::config_file::{self, GeneralChange, RunningGeneral, SaveError};
 use crate::credentials;
@@ -177,6 +177,28 @@ fn keep_unsent(
     }
     if !given("logLevel") {
         request.log_level = Some(saved.log_level.clone());
+    }
+}
+
+/// Upstream's `PrivateValue`, the mask its `GET` shows for a secret.
+const MASK: &str = "********";
+
+/// Upstream's `SaveSettings`: a secret sent back as the mask keeps its
+/// stored value (`current`'s), and a password sent as the mask changes
+/// nothing (its `IsMatchingPassword` passes it without the confirmation).
+fn keep_masked(request: &mut GeneralSettingsResource, current: &GeneralSettingsResource) {
+    if request.password.as_deref() == Some(MASK) {
+        request.password = Some(String::new());
+        request.password_confirmation = Some(String::new());
+    }
+    for (sent, stored) in [
+        (&mut request.proxy_password, &current.proxy_password),
+        (&mut request.ssl_cert_password, &current.ssl_cert_password),
+        (&mut request.oidc_client_secret, &current.oidc_client_secret),
+    ] {
+        if sent.as_deref() == Some(MASK) {
+            sent.clone_from(stored);
+        }
     }
 }
 
@@ -340,11 +362,14 @@ pub async fn update(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let sent: serde_json::Value = read_body(&headers, &body, "general settings")?;
-    let mut request: GeneralSettingsResource =
-        denkeeper_api::case_insensitive::from_value(sent.clone())
-            .map_err(|error| ApiError::BadRequest(format!("Invalid general settings: {error}")))?;
+    // Laid over what is stored and in the file, so a field left out keeps
+    // its value: the host settings in the database (proxy, backups,
+    // instance name, sign-in) too, not only the config file's.
+    let shown = current(&api, id).await?;
+    let mut request: GeneralSettingsResource = laid_over(&shown, &sent, "general settings")?;
     let saved = saved(&api).await?;
     keep_unsent(&mut request, &sent, &saved);
+    keep_masked(&mut request, &shown);
     let mut failures = Vec::new();
     if let Some(key) = request.api_key.as_deref().filter(|key| !key.is_empty())
         && key != api.api_key.expose()

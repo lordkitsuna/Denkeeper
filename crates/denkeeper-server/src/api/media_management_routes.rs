@@ -1,6 +1,7 @@
 //! `/api/v5/settings/mediamanagement` (upstream's v5
 //! `MediaManagementSettingsController`; D54): the options as JSON over
-//! upstream's defaults, validated as upstream validates them.
+//! upstream's defaults, validated as upstream validates them. A `PUT`
+//! changes only the fields it sends.
 
 use std::path::Path as FilePath;
 
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::body::read_body;
+use crate::api::body::{laid_over, read_body};
 use crate::disk;
 use crate::import::file_attributes;
 use crate::import::media_files::is_video;
@@ -186,15 +187,19 @@ fn rejected_extension_failures(sent: &str) -> Vec<ValidationFailure> {
     failures
 }
 
-/// 202 with the settings saved.
+/// 202 with the settings saved. The fields sent are laid over the stored
+/// ones, so a field left out keeps its value (an omitted `recycleBin` had
+/// turned the recycle bin off).
 pub async fn update(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let mut request: MediaManagementSettingsResource =
-        read_body(&headers, &body, "media management settings")?;
+    let what = "media management settings";
+    let sent: Value = read_body(&headers, &body, what)?;
+    let current = media_settings::media_management(&api.pool).await?;
+    let mut request: MediaManagementSettingsResource = laid_over(&current, &sent, what)?;
     request.download_propers_and_repacks = named(
         "downloadPropersAndRepacks",
         &request.download_propers_and_repacks,

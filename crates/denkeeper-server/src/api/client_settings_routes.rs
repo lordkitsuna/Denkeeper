@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::body::read_body;
+use crate::api::body::{laid_over, read_body};
 
 fn indexer_resource(id: i32, settings: IndexerSettings) -> IndexerSettingsResource {
     IndexerSettingsResource {
@@ -60,14 +60,18 @@ fn at_least_zero(property: &str, label: &str, value: i32) -> Option<ValidationFa
     })
 }
 
-/// 202 with the settings saved; the RSS sync is scheduled anew at once.
+/// 202 with the settings saved, the fields sent laid over the stored ones
+/// (a field left out keeps its value); the RSS sync is scheduled anew at
+/// once.
 pub async fn update_indexer(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: IndexerSettingsResource = read_body(&headers, &body, "indexer settings")?;
+    let sent: Value = read_body(&headers, &body, "indexer settings")?;
+    let current = indexer_resource(id, client_settings::indexer_settings(&api.pool).await?);
+    let request: IndexerSettingsResource = laid_over(&current, &sent, "indexer settings")?;
     let settings = IndexerSettings {
         minimum_age: request.minimum_age,
         retention: request.retention,
@@ -141,15 +145,23 @@ pub async fn get_movie_indexer_by_id(
     Ok(Json(movie_indexer_resource(id, shared, movies)))
 }
 
-/// 202 with the settings saved, the shared ones for the shows too; a
-/// missing allowed-subs list keeps the stored one.
+/// 202 with the settings saved, the shared ones for the shows too; the
+/// fields sent are laid over the stored ones, so a field left out (or a
+/// null allowed-subs list) keeps its value.
 pub async fn update_movie_indexer(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: IndexerConfigResource = read_body(&headers, &body, "indexer config")?;
+    let sent: Value = read_body(&headers, &body, "indexer config")?;
+    let stored = client_settings::movie_indexer_settings(&api.pool).await?;
+    let current = movie_indexer_resource(
+        id,
+        client_settings::indexer_settings(&api.pool).await?,
+        stored.clone(),
+    );
+    let request: IndexerConfigResource = laid_over(&current, &sent, "indexer config")?;
     let shared = IndexerSettings {
         minimum_age: request.minimum_age,
         retention: request.retention,
@@ -157,7 +169,6 @@ pub async fn update_movie_indexer(
         rss_sync_interval: request.rss_sync_interval,
     };
     validate_indexer(&shared)?;
-    let stored = client_settings::movie_indexer_settings(&api.pool).await?;
     let movies = MovieIndexerSettings {
         availability_delay: request.availability_delay,
         prefer_indexer_flags: request.prefer_indexer_flags,
@@ -276,17 +287,20 @@ pub async fn update_movie_download_client(
         .into_response())
 }
 
-/// 202 with the settings saved. Upstream has no rules here; a missing
-/// working folders value keeps the stored one.
+/// 202 with the settings saved, the fields sent laid over the stored ones
+/// (a field left out keeps its value, a null working folders value too).
+/// Upstream has no rules here.
 pub async fn update_download_client(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: DownloadClientSettingsResource =
-        read_body(&headers, &body, "download client settings")?;
+    let what = "download client settings";
+    let sent: Value = read_body(&headers, &body, what)?;
     let stored = client_settings::download_client_settings(&api.pool).await?;
+    let current = client_resource(id, stored.clone());
+    let request: DownloadClientSettingsResource = laid_over(&current, &sent, what)?;
     let settings = DownloadClientSettings {
         download_client_working_folders: request
             .download_client_working_folders

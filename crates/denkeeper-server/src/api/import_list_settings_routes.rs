@@ -9,11 +9,11 @@ use axum::response::{IntoResponse, Response};
 use denkeeper_api::{ImportListSettingsResource, ValidationFailure};
 use denkeeper_db::import_lists::{self, ListSyncConfig};
 use denkeeper_db::library;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::body::read_body;
+use crate::api::body::{laid_over, read_body};
 
 /// Upstream's `ListSyncLevelType` names.
 const LEVELS: [&str; 4] = ["disabled", "logOnly", "keepAndUnmonitor", "keepAndTag"];
@@ -50,7 +50,8 @@ pub async fn get_by_id(
     Ok(Json(resource(id, &config)))
 }
 
-/// 202 with the settings saved. A tag is required for `keepAndTag`
+/// 202 with the settings saved, the fields sent laid over the stored ones
+/// (a field left out keeps its value). A tag is required for `keepAndTag`
 /// (upstream's `ValidId`, "Tag must be specified"); a tag that doesn't
 /// exist counts as none, since the column refers to `tags`.
 pub async fn update(
@@ -59,7 +60,10 @@ pub async fn update(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: ImportListSettingsResource = read_body(&headers, &body, "import list settings")?;
+    let what = "import list settings";
+    let sent: Value = read_body(&headers, &body, what)?;
+    let current = resource(id, &import_lists::list_sync_config(&api.pool).await?);
+    let request: ImportListSettingsResource = laid_over(&current, &sent, what)?;
     let level = level(&request.list_sync_level)?;
     let tag = if request.list_sync_tag > 0
         && library::tag(&api.pool, request.list_sync_tag)

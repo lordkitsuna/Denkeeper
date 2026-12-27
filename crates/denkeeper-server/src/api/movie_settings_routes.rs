@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::body::read_body;
+use crate::api::body::{lay_over, read_body};
 use crate::api::{general_settings_routes, media_management_routes, ui_settings_routes};
 
 /// What a Radarr (or Lidarr) resource adds or leaves out.
@@ -187,6 +187,7 @@ pub(crate) fn split(
     let Value::Object(current) = &mut shared else {
         return Ok((shared, own));
     };
+    let mut rest = Map::new();
     for (key, value) in fields {
         if let Some(field) = shape
             .own
@@ -203,14 +204,9 @@ pub(crate) fn split(
         {
             continue;
         }
-        let known = current
-            .keys()
-            .find(|name| name.eq_ignore_ascii_case(key))
-            .cloned();
-        if let Some(name) = known {
-            current.insert(name, value.clone());
-        }
+        rest.insert(key.clone(), value.clone());
     }
+    lay_over(current, &rest);
     Ok((shared, own))
 }
 

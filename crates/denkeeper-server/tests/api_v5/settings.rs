@@ -835,6 +835,8 @@ async fn general_settings_follow_option_b(pool: PgPool) {
     chosen["password"] = json!("new secret");
     chosen["passwordConfirmation"] = json!("new secret");
     chosen["updateAutomatically"] = json!(true);
+    chosen["proxyPassword"] = json!("proxy secret");
+    chosen["backupRetention"] = json!(14);
     let saved = send(&app, "PUT", "/api/v5/settings/general/1", Some(chosen)).await;
     assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
     spec.check(
@@ -876,5 +878,141 @@ async fn general_settings_follow_option_b(pool: PgPool) {
     assert!(
         hash.starts_with("$argon2id$"),
         "the password changed: {hash}"
+    );
+
+    // A partial body keeps the stored host settings it leaves out, not only
+    // the config file's: the proxy, backups and sign-in stay as saved.
+    let partial = json!({"instanceName": "Home Two"});
+    let kept = send(&app, "PUT", "/api/v5/settings/general/1", Some(partial)).await;
+    assert_eq!(kept.status, StatusCode::ACCEPTED, "{}", kept.body);
+    let shown = send(&app, "GET", "/api/v5/settings/general", None).await;
+    assert_eq!(
+        (
+            shown.body["instanceName"].clone(),
+            shown.body["proxyEnabled"].clone(),
+            shown.body["proxyHostname"].clone(),
+            shown.body["proxyPassword"].clone(),
+            shown.body["backupRetention"].clone(),
+            shown.body["authenticationRequired"].clone(),
+        ),
+        (
+            json!("Home Two"),
+            json!(true),
+            json!("proxy.local"),
+            json!("proxy secret"),
+            json!(14),
+            json!("disabledForLocalAddresses"),
+        ),
+        "only the instance name changed: {}",
+        shown.body
+    );
+
+    // Upstream's mask sent back for a secret keeps it: the proxy password
+    // as stored, the account's password unchanged (no confirmation needed).
+    let masked = json!({"password": "********", "proxyPassword": "********"});
+    let kept = send(&app, "PUT", "/api/v5/settings/general/1", Some(masked)).await;
+    assert_eq!(kept.status, StatusCode::ACCEPTED, "{}", kept.body);
+    let shown = send(&app, "GET", "/api/v5/settings/general", None).await;
+    assert_eq!(
+        shown.body["proxyPassword"], "proxy secret",
+        "the mask isn't stored as the password"
+    );
+    let unchanged: String =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE username = 'owner'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(unchanged, hash, "the mask changes no password");
+}
+
+/// A settings `PUT` changes only the fields it sends; the others keep
+/// their stored values. Upstream's binder (and Denkeeper before) gave them
+/// the type's defaults: an omitted `recycleBin` turned the bin off.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn settings_left_out_of_a_put_keep_their_values(pool: PgPool) {
+    let app = app(pool.clone());
+    let bin_disk = tempfile::tempdir().unwrap();
+    let bin = bin_disk.path().to_str().unwrap().to_owned();
+    let put = |path: &'static str, body: Value| {
+        let app = app.clone();
+        async move {
+            let reply = send(&app, "PUT", path, Some(body)).await;
+            assert_eq!(reply.status, StatusCode::ACCEPTED, "{path}: {}", reply.body);
+            send(&app, "GET", path.trim_end_matches("/1"), None)
+                .await
+                .body
+        }
+    };
+
+    let mut media = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    media["recycleBin"] = json!(bin);
+    media["recycleBinCleanupDays"] = json!(3);
+    put("/api/v5/settings/mediamanagement/1", media).await;
+    let media = put(
+        "/api/v5/settings/mediamanagement/1",
+        json!({"autoUnmonitorPreviouslyDownloadedEpisodes": true}),
+    )
+    .await;
+    assert_eq!(
+        (
+            media["recycleBin"].clone(),
+            media["recycleBinCleanupDays"].clone(),
+            media["autoUnmonitorPreviouslyDownloadedEpisodes"].clone(),
+        ),
+        (json!(bin), json!(3), json!(true)),
+        "the recycle bin stays on: {media}"
+    );
+
+    let mut ui = send(&app, "GET", "/api/v5/settings/ui", None).await.body;
+    ui["firstDayOfWeek"] = json!(1);
+    put("/api/v5/settings/ui/1", ui).await;
+    let ui = put("/api/v5/settings/ui/1", json!({"THEME": "dark"})).await;
+    assert_eq!(
+        (ui["firstDayOfWeek"].clone(), ui["theme"].clone()),
+        (json!(1), json!("dark")),
+        "{ui}"
+    );
+
+    put(
+        "/api/v5/settings/indexer/1",
+        json!({"minimumAge": 0, "retention": 0, "maximumSize": 512, "rssSyncInterval": 15}),
+    )
+    .await;
+    let indexer = put("/api/v5/settings/indexer/1", json!({"rssSyncInterval": 30})).await;
+    assert_eq!(
+        (
+            indexer["maximumSize"].clone(),
+            indexer["rssSyncInterval"].clone()
+        ),
+        (json!(512), json!(30)),
+        "{indexer}"
+    );
+
+    put(
+        "/api/v5/settings/importlist/1",
+        json!({"listSyncLevel": "logOnly"}),
+    )
+    .await;
+    let lists = put("/api/v5/settings/importlist/1", json!({"id": 1})).await;
+    assert_eq!(lists["listSyncLevel"], "logOnly", "{lists}");
+
+    let naming = send(&app, "GET", "/api/v5/settings/naming", None)
+        .await
+        .body;
+    let renamed = put("/api/v5/settings/naming/1", json!({"renameEpisodes": true})).await;
+    assert_eq!(
+        (
+            renamed["renameEpisodes"].clone(),
+            renamed["standardEpisodeFormat"].clone(),
+            renamed["seriesFolderFormat"].clone(),
+        ),
+        (
+            json!(true),
+            naming["standardEpisodeFormat"].clone(),
+            naming["seriesFolderFormat"].clone(),
+        ),
+        "the formats stay: {renamed}"
     );
 }
