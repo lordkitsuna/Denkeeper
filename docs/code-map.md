@@ -155,7 +155,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `CandidateService`, by AcoustID's recordings too), `music_import_decision.rs` (Lidarr's
     `ImportDecisionMaker` and its import specifications),
     `music_import_approved.rs` (Lidarr's `ImportApprovedTracks`:
-    placing, upgrades, track files and their history),
+    placing, upgrades, track files and their history; an album's files
+    replaced only once the new ones are in, D205),
     `music_import_download.rs` (finished music downloads imported:
     Lidarr's `CompletedDownloadService.Import` and `VerifyImport`),
     `downloaded_albums_scan.rs` (`DownloadedAlbumsScan`: Lidarr's
@@ -223,7 +224,7 @@ file updates its line here. Decision numbers (`D186`) point into
     resolve and connect, kept five minutes; D203).
   - `src/import/`: `media_files.rs` (video and audio files of a folder, samples;
     a download's without its links, D181; a library's through linked
-    folders, D182),
+    folders, D182, keeping what broken links hide, `LibraryListing`, D205),
     `scene_name.rs` (upstream's scene name; D43), `series_folder.rs`
     (`MoveSeries`, `MoveMovie` and `MoveArtist`, D49, D145, D177;
     deleting a deleted series', movie's or artist's folder; `move_refused`
@@ -700,7 +701,8 @@ file updates its line here. Decision numbers (`D186`) point into
 - `crates/denkeeper-download/`: download clients (D22). `src/download_client.rs`
   (the client enum), `src/implementation.rs` (what `schema` lists),
   `src/download_client_item.rs` (one download as a client reports it),
-  `src/download_client_error.rs`, `src/os_path.rs` (comparing a client's
+  `src/download_client_error.rs`, `src/fetch_error.rs` (a release's torrent
+  or NZB gone, 404 or 410, or another fetch failure; D205), `src/os_path.rs` (comparing a client's
   paths, which may be another machine's),
   `src/transmission/` (RPC, settings and validator, item mapping),
   `src/qbittorrent/` (Web API v2, settings and validator, item mapping;
@@ -834,7 +836,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `pending_release.rs` (D38), `remote_path_mapping.rs`.
   - `src/indexers/`: indexer rows, one copy per library, linked (D129),
     and back-off status (`indexer_status.rs`); `src/history/`:
-    history rows (`history_entry.rs`; (event type an enum, quality as id and
+    history rows (`history_entry.rs`, incl. a download's grabs for a lost
+    tracked row, D205; (event type an enum, quality as id and
     revision, JSON rebuilt from `qualities`, migration 23; older rows
     packed per series and year in `history_archive`, migration 24, read
     together with recent ones; filtered and sorted pages scan both, D203); `src/blocklist/`: blocklist rows

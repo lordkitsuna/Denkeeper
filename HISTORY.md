@@ -3723,3 +3723,15 @@ An audit checked that settings and functions do what they say and are called whe
 - Music Library Import lists another copy's files only for tracks the library has; a kept-back file reads "The library already has this track"; leftovers are checked again before removal and go to the recycle bin (migration 134 drops the older unchecked rows).
 - A folder or file moved onto itself through a symlink, bind mount or letter case is left in place; symlinks in moved folders move as links.
 - Written by four worktree agents without builds, merged and tested once. Against the old code (or with each fix taken out), the restore, both Cleanup, both move and the leftover re-check tests fail.
+
+## 2026-12-26: Data safety audit, second round (D205)
+
+- A music import replacing an album keeps the old files until the new ones are in.
+- A download grabbed again after its file was deleted is imported again, not removed as settled.
+- A held release survives a temporary indexer error; only a 404 or 410 drops it.
+- A music refresh moves track files with a release MusicBrainz moves to another album, and hands a dropped release's files to a matching one (or keeps it).
+- Disk scans keep the records of files behind broken symlinks (an offline disk).
+- Cleanup and RemoveDeletedDownloads see version files (migration 135 links a download's files to them).
+- A tracked download lost with its client is rebuilt from its grab history, for the shows too; movie rows get their version link back.
+- A held release dated to the nanosecond (a push) now matches its held row, so it is dropped when rejected (all three libraries).
+- Written by six worktree agents without builds, merged and tested once. The 13 new HTTP and refresh tests fail on the old code on their assertions.

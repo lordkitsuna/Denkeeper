@@ -1273,7 +1273,10 @@ and the UI with tags (14c).
   `fallback` when something in the run already took or holds its
   episodes) and releases no client took (`downloadClientUnavailable`).
   Each RSS sync judges them again with the feeds (indexers gone or
-  backing off left out); one now rejected for good goes, and a grab drops
+  backing off left out); one now rejected for good, or whose torrent or
+  NZB its indexer answers 404 or 410 for (upstream's
+  `ReleaseUnavailableException`), goes; any other fetch failure skips it
+  and it stays held (D205); and a grab drops
   held releases for its episodes at its quality or lower. Series and
   indexer deletes take theirs with them.
 - In the queue (14c), as upstream's `GetPendingQueue`: held releases but
@@ -7170,3 +7173,65 @@ destroy data:
   inside that the destination reaches again is refused. Symbolic links in
   a folder moved file by file move as links, never over something there,
   and a link left behind keeps its folder.
+
+## D205. Data safety audit, second round (2026-12-26)
+
+The audit's medium findings (D204):
+- **A music import replacing an album's files keeps them until the new
+  ones are in**, as D181's shows and movies. Lidarr's
+  `RemoveExistingTrackFiles` recycled the album's files before any new
+  one was placed, so a failure (Hardlinks Only across filesystems, a file
+  at the name, a full disk) left neither copy, and a manual import of the
+  album's own file recycled it. Now each new file replaces the files
+  holding its tracks (and, when replacing, an album file at its name,
+  never one the import was given), set aside and recycled after its
+  commit; once all are in, the album's other earlier files are recycled
+  with `Upgrade` history. Nothing more goes when no file imported or an
+  approved one failed, and a file holding a rejected file's track stays
+  (Lidarr loses the track). Notices name no replaced files, as Lidarr's.
+- **A download grabbed again starts over.** A grab of a download already
+  tracked (same client and id, gone or still listed) resets it as a new
+  grab in the grab's transaction: downloading, no messages, the D201
+  mark and the manual-interaction notice cleared, the stall clock
+  restarted, its `download_files` outcomes deleted. Before, a re-grab
+  after its file was deleted found every file settled (D8) and the
+  download was removed without importing. Upstream's
+  `TrackedDownloadAlreadyImported` reads the latest history event, then
+  the grab. History stays.
+- **A held release goes only when its indexer says it's gone** (404 or
+  410, D38); a timeout, 429 or 5xx skips it for the pass. The grab's
+  fetch failure doesn't yet put the indexer in back-off as upstream's
+  `DownloadService` does. A held release's date is matched to the microsecond, as
+  the column keeps it (a push dated to the nanosecond never matched).
+- **A music refresh keeps track files with their tracks.** A release
+  MusicBrainz moves to another album takes its files' album with it
+  (Lidarr's `GetLocalChildren`), whichever album is written first, so
+  deleting the old album with its files leaves them. A release or track
+  MusicBrainz drops first hands its files, Library Import's leftovers and
+  history to the album's listed release (by recording, else by medium and
+  position; only tracks without a file), which becomes monitored if the
+  dropped one was. One that no listed release takes whole is kept, so no
+  file loses its track (Lidarr merges through old ids, which MusicBrainz
+  doesn't give). A single-album refresh doesn't see a release moved to an
+  album it doesn't write.
+- **Library scans keep what a broken link hides**, as upstream's
+  `GetFiles` lists links without reading them: a record behind a link
+  whose target can't be read (a disk offline), file or folder, is kept
+  at its recorded size, and an unrecorded one isn't imported. A series,
+  movie or music folder that is itself a broken link isn't scanned.
+  Download listings still skip links.
+- **Version downloads are judged by their version file.**
+  `download_files` links a version import to its `episode_version_files`
+  or `movie_version_files` row (migration 135, backfilled from the
+  import's history); Cleanup counts it in the library, and its hardlink
+  guard and RemoveDeletedDownloads' kept files include version files.
+  Before, a seeding version's download read "Superseded" and could be
+  removed with its data.
+- **A lost tracked download takes its grab from history.** A download
+  with no grab time whose grab is in the history (its row went with a
+  deleted client, D129-D131) takes the grab's series and episodes
+  (declared ones too, D14), movie, or artist and albums, with the grab's
+  time, indexer and version link (D186), as upstream's `TrackDownload`.
+  Ambiguity comes from the title only when it names the same series.
+  Grabs already archived and the finished state (imported, failed,
+  ignored) aren't restored.
