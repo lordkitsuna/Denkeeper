@@ -233,7 +233,9 @@ pub(crate) async fn record_deleted(
 
 /// Lidarr's "Delete Empty Folders" after files are deleted: an artist
 /// folder without a file at any depth goes whole; else the empty folders
-/// under the album's folder. Blocking.
+/// under the album's folder. Folders go bottom-up, each only while empty
+/// (`remove_dir` refuses one that isn't), so a file an import places
+/// there meanwhile stays with its folders. Blocking.
 pub fn remove_empty_music_folders(artist_path: &Path, album_folder: Option<&Path>) {
     if crate::dry_run::active() {
         return;
@@ -242,12 +244,19 @@ pub fn remove_empty_music_folders(artist_path: &Path, album_folder: Option<&Path
         return;
     }
     if !has_files(artist_path) {
-        if let Err(error) = fs::remove_dir_all(artist_path) {
-            tracing::warn!(path = %artist_path.display(), %error, "unable to delete empty artist folder");
-        }
+        remove_artist_folder(artist_path);
     } else if let Some(folder) = album_folder.filter(|folder| folder.is_dir() && !has_files(folder))
     {
         remove_empty_subfolders(folder);
+    }
+}
+
+/// The artist folder found without files: its folders bottom-up, then
+/// itself, each only while empty.
+fn remove_artist_folder(artist_path: &Path) {
+    remove_empty_subfolders(artist_path);
+    if let Err(error) = fs::remove_dir(artist_path) {
+        tracing::warn!(path = %artist_path.display(), %error, "unable to delete empty artist folder");
     }
 }
 
@@ -309,6 +318,22 @@ mod tests {
         fs::create_dir_all(artist.join("Album/CD1")).unwrap();
         remove_empty_music_folders(&artist, Some(&artist.join("Album")));
         assert!(!artist.exists());
+    }
+
+    #[test]
+    fn an_artist_folder_goes_only_folder_by_folder_while_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let artist = dir.path().join("Artist");
+        fs::create_dir_all(artist.join("Album/CD1")).unwrap();
+        fs::create_dir_all(artist.join("Album/CD2")).unwrap();
+        // An import placed a file after the folder was found without any.
+        fs::write(artist.join("Album/CD2/01.flac"), b"x").unwrap();
+        remove_artist_folder(&artist);
+        assert!(
+            artist.join("Album/CD2/01.flac").is_file(),
+            "the placed file stays"
+        );
+        assert!(!artist.join("Album/CD1").exists(), "the empty folder goes");
     }
 
     #[test]
