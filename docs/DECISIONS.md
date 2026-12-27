@@ -236,6 +236,7 @@ Decisions:
 - D208. Maintainability, first round (2026-12-27)
 - D209. Maintainability, second round: types and the database (2026-12-27)
 - D210. Maintainability, third round: structure (2026-12-27)
+- D211. Maintainability, fourth round: tests (2026-12-27)
 
 ## Gotchas
 
@@ -7790,3 +7791,28 @@ takes the bugs and quick wins:
 - Left: a cycle through `api` (routes call domain code that calls the
   API's provider kinds, naming rules and metadata field lists), and the
   importers with `import_job`. A crate split waits on those.
+
+## D211. Maintainability, fourth round: tests (2026-12-27)
+
+- **Shared helpers in two dev-only crates.** `denkeeper-fakes` holds
+  the fake TMDB, MusicBrainz, Transmission, indexer and webhook servers.
+  It has no workspace dependencies, so the lower crates' tests use it
+  without a cycle; it replaces 23 `#[path]` includes. `denkeeper-test-support`
+  sits on the server: `TestApp` (the one app builder), the API and page
+  requests, one `Spec` (prepared once per binary), shared fixtures and
+  `html`, which reads pages by element, so attribute order and
+  whitespace don't break a check. Data that tests check stays in each
+  binary.
+- **No process-wide test hooks.** The covers root and the restore
+  staging folder are `Folders` on the app state and the command
+  context, built once at start from the config file's folder, the same
+  folders as before. Each test gets its own temporary folder, so no
+  test moves id sequences to keep clear of another's covers.
+- **The four big suites are folders**: `tests/api_v5/`, `api_v3/`,
+  `api_v1/` and `ui/` are each one binary with a module per area. The
+  three longest tests are split into named parts, and each part replays
+  the earlier requests it depends on. Sections whose steps read the state
+  the step before left stay together.
+- Test asserts: clippy's `missing_assert_message` doesn't look at test
+  code. `assert_eq!` prints both values, so a message adds little;
+  a bare `assert!` prints only its expression.

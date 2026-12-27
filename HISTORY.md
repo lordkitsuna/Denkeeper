@@ -3802,3 +3802,9 @@ An audit checked that settings and functions do what they say and are called whe
 - The importers' shared code in `upstream_import/`, one reader per table; search no longer depends on import.
 - The API and UI routers split by program and area (route set compared); commands registered by area; the series and movie commands in their own modules; the start as named steps.
 - Six worktree agents without builds, merged and tested once; 97 binaries, 1,786 tests.
+
+## 2026-12-27: Maintainability, fourth round (D211)
+
+- `denkeeper-fakes` (the fake servers, no workspace dependencies) and `denkeeper-test-support` (`TestApp`, requests, `Spec`, fixtures, `html` element checks) replace the copied helpers and 23 `#[path]` includes.
+- The covers root and the restore staging folder are explicit state (`Folders`); tests no longer shift id sequences.
+- `api_v5`, `api_v3`, `api_v1` and `ui` are folders of modules, one binary each; the three longest tests split into named parts; 189 raw-markup checks read by element.
