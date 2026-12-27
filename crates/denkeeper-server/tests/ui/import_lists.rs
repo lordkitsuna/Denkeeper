@@ -3,6 +3,7 @@
 
 use axum::http::StatusCode;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::json;
 
@@ -73,12 +74,10 @@ async fn import_list_sync_options_are_saved_and_sync_now_queues(pool: PgPool) {
     let page = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
     assert!(
         page.body.contains("Clean Library Level")
-            && page
-                .body
-                .contains(r#"<option value="disabled" selected>Disabled</option>"#)
-            && page
-                .body
-                .contains(&format!(r#"<option value="{tag}">gone</option>"#)),
+            && html::selected_option(&page.body, "listSyncLevel")
+                == Some(("disabled".to_owned(), "Disabled".to_owned()))
+            && html::option(&page.body, "listSyncTag", &tag.to_string())
+                .is_some_and(|choice| !choice.selected && choice.label == "gone"),
         "{}",
         page.body
     );
@@ -114,11 +113,10 @@ async fn import_list_sync_options_are_saved_and_sync_now_queues(pool: PgPool) {
     assert_eq!(stored, ("keepAndTag".to_owned(), Some(tag)));
     let page = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
     assert!(
-        page.body
-            .contains(r#"<option value="keepAndTag" selected>Keep and Tag</option>"#)
-            && page
-                .body
-                .contains(&format!(r#"<option value="{tag}" selected>gone</option>"#)),
+        html::selected_option(&page.body, "listSyncLevel")
+            == Some(("keepAndTag".to_owned(), "Keep and Tag".to_owned()))
+            && html::selected_option(&page.body, "listSyncTag")
+                == Some((tag.to_string(), "gone".to_owned())),
         "{}",
         page.body
     );
@@ -267,9 +265,9 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
     }
     let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
     assert!(
-        settings
-            .body
-            .contains(r#"href="/settings/movies/importlists""#)
+        html::has_link(&settings.body, "/settings/movies/importlists"),
+        "the movies' settings link their lists: {}",
+        settings.body
     );
 
     let new = signed_in(
@@ -281,12 +279,22 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
     )
     .await;
     assert_eq!(new.status, StatusCode::OK);
-    assert!(
-        new.body.contains(r#"<option value="movieOnly" selected>"#),
+    assert_eq!(
+        html::selected_option(&new.body, "monitor")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("movieOnly"),
         "{}",
         new.body
     );
-    assert!(new.body.contains(r#"<option value="released" selected>"#));
+    assert_eq!(
+        html::selected_option(&new.body, "minimumAvailability")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("released"),
+        "{}",
+        new.body
+    );
     let saved = signed_in(
         &app,
         "POST",
@@ -423,9 +431,9 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
     }
     let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
     assert!(
-        settings
-            .body
-            .contains(r#"href="/settings/music/importlists""#)
+        html::has_link(&settings.body, "/settings/music/importlists"),
+        "the music settings link their lists: {}",
+        settings.body
     );
 
     let new = signed_in(
@@ -437,12 +445,15 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
     )
     .await;
     assert_eq!(new.status, StatusCode::OK);
-    for text in [
-        r#"<option value="entireArtist" selected>"#,
-        r#"<option value="all" selected>"#,
-        "Monitor existing albums",
-        "Metadata Profile",
-    ] {
+    assert!(
+        html::selected_option(&new.body, "shouldMonitor")
+            .is_some_and(|(value, _)| value == "entireArtist")
+            && html::selected_option(&new.body, "monitorNewItems")
+                .is_some_and(|(value, _)| value == "all"),
+        "{}",
+        new.body
+    );
+    for text in ["Monitor existing albums", "Metadata Profile"] {
         assert!(new.body.contains(text), "{text}: {}", new.body);
     }
     // Lidarr tests an enabled list as it saves it: a list served here.
@@ -496,9 +507,13 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
     let edit = signed_in(&app, "GET", &format!("{here}/{id}"), &cookie, None).await;
     assert_eq!(edit.status, StatusCode::OK);
     assert!(edit.body.contains("Friends"));
-    assert!(
+    assert_eq!(
+        html::selected_option(&edit.body, "shouldMonitor")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("specificAlbum"),
+        "{}",
         edit.body
-            .contains(r#"<option value="specificAlbum" selected>"#)
     );
     let movies = signed_in(&app, "GET", "/settings/movies/importlists", &cookie, None).await;
     assert!(

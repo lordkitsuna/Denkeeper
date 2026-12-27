@@ -6,10 +6,19 @@ use axum::http::StatusCode;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_test_support::fixtures::{SHOW, tmdb_client};
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::{Call, send, sign_in};
 use serde_json::json;
 
 use crate::{add_series, api_json, api_post, app, app_with_tmdb, serve_show, setup, signed_in};
+
+/// Whether the checkbox labelled `label` (select mode's box for one
+/// series) is checked.
+fn box_checked(body: &str, label: &str) -> bool {
+    html::elements(body, "input")
+        .iter()
+        .any(|input| input.attribute("aria-label") == Some(label) && input.has_attribute("checked"))
+}
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn organize_shows_the_renames_and_queues_them(pool: PgPool) {
@@ -19,9 +28,7 @@ async fn organize_shows_the_renames_and_queues_them(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     let details = signed_in(&app, "GET", "/series/kim-possible", &cookie, None).await;
     assert!(
-        details
-            .body
-            .contains(r#"href="/series/kim-possible/organize""#),
+        html::has_link(&details.body, "/series/kim-possible/organize"),
         "{}",
         details.body
     );
@@ -72,7 +79,7 @@ async fn the_series_index_lists_and_searches(pool: PgPool) {
     assert!(alpha < zebra, "by sort title");
     assert!(page.body.contains(r#"class="unmonitored""#));
     assert!(
-        page.body.contains("<td class=\"hide-small\">Any</td>"),
+        html::has_text(&page.body, "td", "hide-small", "Any"),
         "profile name: {}",
         page.body
     );
@@ -82,8 +89,9 @@ async fn the_series_index_lists_and_searches(pool: PgPool) {
     let page = send(&app, call).await;
     assert!(page.body.contains("Zebra"));
     assert!(!page.body.contains("Alpha &#38; Omega"));
-    assert!(
-        page.body.contains(r#"value="ZEBRA""#),
+    assert_eq!(
+        html::input_value(&page.body, "q").as_deref(),
+        Some("ZEBRA"),
         "the search box keeps the term"
     );
 }
@@ -105,8 +113,9 @@ async fn the_series_index_views_filters_and_sorts(pool: PgPool) {
     assert!(page.body.contains("Filter: Unmonitored Only"));
     let page = get("/series?filter=monitored", cookie.clone()).await;
     assert!(page.body.contains("Zebra Show") && !page.body.contains("Alpha Show"));
-    assert!(
-        page.body.contains("<dt>Series</dt><dd>1</dd>"),
+    assert_eq!(
+        html::description(&page.body, "Series").as_deref(),
+        Some("1"),
         "the footer counts what is shown: {}",
         page.body
     );
@@ -195,8 +204,9 @@ async fn the_series_table_columns_can_be_chosen(pool: PgPool) {
     let page = signed_in(&app, "GET", "/series", &cookie, None).await;
     let columns = head(&page.body);
     assert!(columns.contains("Size on Disk") && !columns.contains("Path"));
-    assert!(
-        page.body.contains(r#"name="col" value="path">"#),
+    assert_eq!(
+        html::choice_checked(&page.body, "col", "path"),
+        Some(false),
         "offered, off"
     );
 
@@ -212,11 +222,11 @@ async fn the_series_table_columns_can_be_chosen(pool: PgPool) {
     let page = signed_in(&app, "GET", &back, &cookie, None).await;
     let columns = head(&page.body);
     assert!(
-        columns.contains(">Path</a>"),
+        html::has_text(&columns, "a", "", "Path"),
         "a sortable header: {columns}"
     );
     assert!(
-        page.body.contains("<td>/tv/Zebra Show</td>"),
+        html::has_cell(&page.body, "/tv/Zebra Show"),
         "{}",
         page.body
     );
@@ -269,14 +279,15 @@ async fn select_mode_edits_tags_monitors_renames_and_deletes(pool: PgPool) {
 
     let page = signed_in(&app, "GET", "/series?select=1", &cookie, None).await;
     assert!(
-        page.body
-            .contains(&format!(r#"name="ids" value="{zebra}""#)),
+        html::input_values(&page.body, "ids").contains(&zebra.to_string()),
         "{}",
         page.body
     );
     assert!(
         page.body.contains(r#"id="series-select""#)
-            && !page.body.contains(r#"Select Zebra Show" checked>"#)
+            && !box_checked(&page.body, "Select Zebra Show"),
+        "select mode's form, nothing picked: {}",
+        page.body
     );
     let page = signed_in(
         &app,
@@ -287,8 +298,12 @@ async fn select_mode_edits_tags_monitors_renames_and_deletes(pool: PgPool) {
     )
     .await;
     assert!(
-        page.body.contains(r#"<label class="poster-card"#)
-            && page.body.contains(r#"Select Zebra Show" checked>"#)
+        html::elements(&page.body, "label")
+            .iter()
+            .any(|label| label.has_classes("poster-card"))
+            && box_checked(&page.body, "Select Zebra Show"),
+        "posters to pick, all picked: {}",
+        page.body
     );
     assert!(
         !page.set_cookie.iter().any(|c| c.contains("select")),
@@ -517,10 +532,10 @@ async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
     );
     let id = saved[0]["id"].as_i64().unwrap();
     let page = signed_in(&app, "GET", &format!("/series/filters/{id}"), &cookie, None).await;
-    assert!(
-        page.body
-            .contains(r#"<option value="or" selected>or (starts a new group)</option>"#),
-        "{}",
+    assert_eq!(
+        html::selected_option(&page.body, "join_2"),
+        Some(("or".to_owned(), "or (starts a new group)".to_owned())),
+        "the third row starts the second group: {}",
         page.body
     );
 
@@ -587,9 +602,9 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     let page = signed_in(&app, "GET", "/add/new?term=possible+agents", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Possible Agents"), "{}", page.body);
-    assert!(
-        page.body
-            .contains(&format!(r#"<option value="{root}" selected>"#)),
+    assert_eq!(
+        html::selected_option(&page.body, "rootFolderPath").map(|(value, _)| value),
+        Some(root.clone()),
         "{}",
         page.body
     );
@@ -608,7 +623,9 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     assert!(
-        refused.body.contains("<details open>"),
+        html::elements(&refused.body, "details")
+            .iter()
+            .any(|details| details.has_attribute("open")),
         "the failed form stays open"
     );
     assert!(refused.body.contains("alert danger"), "{}", refused.body);
@@ -666,7 +683,7 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     );
     let found = signed_in(&app, "GET", "/series", &cookie, None).await;
     assert!(
-        found.body.contains(r#"href="/series/possible-agents""#),
+        html::has_link(&found.body, "/series/possible-agents"),
         "the index links here"
     );
 
@@ -780,17 +797,19 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     );
     let with_version = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
     assert!(
-        with_version
-            .body
-            .contains("Remux <span class=\"badge muted\">Unmonitored</span>")
+        html::has_cell(&with_version.body, "Remux Unmonitored")
+            && html::has_text(&with_version.body, "span", "badge muted", "Unmonitored")
             && with_version.body.contains("0 files"),
         "{}",
         with_version.body
     );
-    assert!(
-        with_version.body.contains(&format!(
-            r#"action="/series/possible-agents/versions/{version}/search" method="get""#
-        )),
+    assert_eq!(
+        html::form_method(
+            &with_version.body,
+            &format!("/series/possible-agents/versions/{version}/search")
+        )
+        .as_deref(),
+        Some("get"),
         "{}",
         with_version.body
     );
@@ -873,9 +892,13 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
             .is_empty()
     );
     let page = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
+    assert!(
+        html::has_text(&page.body, "span", "badge", "Bluray-1080p")
+            && html::has_text(&page.body, "td", "numeric hide-small", "1.5 GiB"),
+        "the file's quality and size: {}",
+        page.body
+    );
     for text in [
-        ">Bluray-1080p</span>",
-        "<td class=\"numeric hide-small\">1.5 GiB</td>",
         "Release group: GRP",
         r#"<details class="season" id="season-1""#,
         "https://www.themoviedb.org/tv/",
@@ -884,8 +907,9 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
     assert!(
+        html::has_link(&page.body, "/series/possible-agents/organize?season=1"),
+        "one season's renames: {}",
         page.body
-            .contains(r#"href="/series/possible-agents/organize?season=1""#)
     );
 
     // The episode's details, the series' history and one season's renames.
@@ -1023,9 +1047,9 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
 
     // Edit: the API's validation shows on the form, then a good save.
     let page = signed_in(&app, "GET", "/series/possible-agents/edit", &cookie, None).await;
-    assert!(
-        page.body
-            .contains(r#"<option value="1" selected>Any</option>"#),
+    assert_eq!(
+        html::selected_option(&page.body, "qualityProfileId"),
+        Some(("1".to_owned(), "Any".to_owned())),
         "{}",
         page.body
     );
@@ -1046,8 +1070,9 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert!(bad.body.contains("alert danger"), "{}", bad.body);
     assert!(
-        bad.body.contains(r#"<option value="anime"#)
-            && !bad.body.contains(r#"<option value="1" selected>"#),
+        html::option(&bad.body, "seriesType", "anime").is_some()
+            && html::option(&bad.body, "qualityProfileId", "1")
+                .is_none_or(|choice| !choice.selected),
         "the form keeps what was sent (profile 999), not the stored profile"
     );
     let good = signed_in(
@@ -1079,9 +1104,9 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     // Delete.
     let page = signed_in(&app, "GET", "/series/possible-agents/delete", &cookie, None).await;
     assert!(
-        page.body.contains(
-            r#"<input type="checkbox" name="deleteFiles" value="on"> Delete Series Folder"#
-        ),
+        html::input_value(&page.body, "deleteFiles").as_deref() == Some("on")
+            && html::checkbox_checked(&page.body, "deleteFiles") == Some(false)
+            && html::has_text(&page.body, "label", "", "Delete Series Folder"),
         "{}",
         page.body
     );

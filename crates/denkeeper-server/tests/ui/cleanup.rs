@@ -4,6 +4,7 @@
 use axum::http::StatusCode;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_fakes::transmission::FakeTransmission;
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::json;
 
@@ -86,7 +87,7 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
     assert!(
-        page.body.contains(r#"href="/activity/cleanup""#),
+        html::has_link(&page.body, "/activity/cleanup"),
         "in the sidebar"
     );
 
@@ -511,18 +512,33 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
     assert_eq!(boxes(&first.body), 50, "a page holds 50");
     assert!(first.body.contains("Page 1 of 2"), "{}", first.body);
     assert!(
-        first.body.contains(r#"href="/activity/cleanup?page=2""#),
+        html::has_link(&first.body, "/activity/cleanup?page=2"),
         "{}",
         first.body
     );
-    for text in [
-        r#"<span class="count">61</span>"#,
-        "<strong>All (61)</strong>",
-        r#"href="/activity/cleanup?reason=leftover">Leftover in the download folder (60)</a>"#,
-        r#"href="/activity/cleanup?reason=unknown">Not grabbed by Denkeeper (1)</a>"#,
-        "Clean All 61",
-        r#"href="/activity/cleanup?pick=page">Pick All on This Page</a>"#,
+    for (href, text) in [
+        (
+            "/activity/cleanup?reason=leftover",
+            "Leftover in the download folder (60)",
+        ),
+        (
+            "/activity/cleanup?reason=unknown",
+            "Not grabbed by Denkeeper (1)",
+        ),
+        ("/activity/cleanup?pick=page", "Pick All on This Page"),
     ] {
+        assert!(
+            html::has_link_text(&first.body, href, text),
+            "{href} {text}\n{}",
+            first.body
+        );
+    }
+    assert!(
+        html::has_text(&first.body, "span", "count", "61"),
+        "{}",
+        first.body
+    );
+    for text in ["<strong>All (61)</strong>", "Clean All 61"] {
         assert!(first.body.contains(text), "{text}\n{}", first.body);
     }
     assert!(!first.body.contains(" checked"), "nothing picked yet");
@@ -553,9 +569,7 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
         picked.body
     );
     assert!(
-        picked
-            .body
-            .contains(r#"href="/activity/cleanup?page=2">Unpick This Page</a>"#),
+        html::has_link_text(&picked.body, "/activity/cleanup?page=2", "Unpick This Page"),
         "{}",
         picked.body
     );
@@ -569,8 +583,8 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
     )
     .await;
     assert!(
-        leftovers.body.contains(r#"<span class="count">60</span>"#)
-            && leftovers.body.contains(r#"name="reason" value="leftover""#)
+        html::has_text(&leftovers.body, "span", "count", "60")
+            && html::input_value(&leftovers.body, "reason").as_deref() == Some("leftover")
             && leftovers
                 .body
                 .contains(r#"href="/activity/cleanup?reason=leftover&#38;page=2""#)
@@ -775,14 +789,14 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
 
     let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    for text in [
-        // One reason only: the filter isn't shown (D197).
-        r#"<span class="count">2</span>"#,
-        "<td>A better copy is in the library</td>",
-        "Music library",
-        "01.opus",
-        "02.opus",
-    ] {
+    // One reason only: the filter isn't shown (D197).
+    assert!(
+        html::has_text(&page.body, "span", "count", "2")
+            && html::has_cell(&page.body, "A better copy is in the library"),
+        "{}",
+        page.body
+    );
+    for text in ["Music library", "01.opus", "02.opus"] {
         assert!(page.body.contains(text), "{text}\n{}", page.body);
     }
     assert!(!page.body.contains("03.opus"), "its file is gone");
@@ -807,9 +821,7 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
     );
     for id in &ids {
         assert!(
-            confirm
-                .body
-                .contains(&format!(r#"type="hidden" name="item" value="m:{id}""#)),
+            html::input_values(&confirm.body, "item").contains(&format!("m:{id}")),
             "{}",
             confirm.body
         );

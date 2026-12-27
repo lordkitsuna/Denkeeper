@@ -7,6 +7,7 @@ use denkeeper_fakes::indexer::FakeIndexer;
 use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_fakes::transmission::FakeTransmission;
 use denkeeper_test_support::fixtures::{SHOW, tmdb_client};
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::{Call, send, sign_in};
 use serde_json::json;
 
@@ -77,7 +78,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     .await;
     assert!(
         unsearched.body.contains("No indexers to search")
-            && unsearched.body.contains(r#"href="/settings/indexers""#),
+            && html::has_link(&unsearched.body, "/settings/indexers"),
         "says where to add one: {}",
         unsearched.body
     );
@@ -154,13 +155,18 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{created}");
 
     let details = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
-    assert!(details.body.contains(&format!(
-        r#"href="/series/possible-agents/search?episode={first}""#
-    )));
     assert!(
-        details
-            .body
-            .contains(r#"href="/series/possible-agents/search?season=1""#)
+        html::has_link(
+            &details.body,
+            &format!("/series/possible-agents/search?episode={first}")
+        ),
+        "the episode's search: {}",
+        details.body
+    );
+    assert!(
+        html::has_link(&details.body, "/series/possible-agents/search?season=1"),
+        "the season's search: {}",
+        details.body
     );
 
     let page = signed_in(
@@ -254,10 +260,13 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         .find(|e| e["seasonNumber"] == 1 && e["episodeNumber"] == 2)
         .expect("the show has a second episode")["id"]
         .clone();
+    let next = format!("/series/possible-agents/search?episode={next_id}");
     assert!(
-        again.body.contains(&format!(
-            r#"href="/series/possible-agents/search?episode={next_id}" rel="next""#
-        )) && !again.body.contains(r#"rel="prev""#),
+        html::elements(&again.body, "a")
+            .iter()
+            .any(|link| link.attribute("href") == Some(next.as_str())
+                && link.attribute("rel") == Some("next"))
+            && !again.body.contains(r#"rel="prev""#),
         "{}",
         again.body
     );

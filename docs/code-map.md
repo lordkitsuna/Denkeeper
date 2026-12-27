@@ -639,8 +639,10 @@ file updates its line here. Decision numbers (`D186`) point into
     `TestApp` (none writes an `AppState` itself), send API and page
     requests with its `http` and `page` modules (`dry_run.rs` keeps its
     own: Unix-socket requests to both), take shared fixtures from its
-    `fixtures` (each keeps the shows, movies and artists it serves), and
-    use `denkeeper-fakes`' fakes.
+    `fixtures` (each keeps the shows, movies and artists it serves), read
+    the pages' markup with its `html` (the option selected, a cell, a
+    link, an input's value; not raw markup), and use `denkeeper-fakes`'
+    fakes.
 - `crates/denkeeper-api/`: API v5 resources and JSON rules.
   - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`);
     `openapi/radarr-v3.json`: Radarr's (D101); `openapi/lidarr-v1.json`:
@@ -881,7 +883,13 @@ file updates its line here. Decision numbers (`D186`) point into
   own `static SPEC` with its spec and patches); `src/fixtures.rs` (the
   made-up ids `SHOW`, `MOVIE`, `ARTIST`; `tmdb_client` of the fake;
   `command`, a command as the worker hands it out; `tagged_flac` with
-  `FlacTags`, a minimal tagged FLAC file).
+  `FlacTags`, a minimal tagged FLAC file); `src/html.rs` (a page's
+  markup read by element, whatever the attributes' order, quoting or
+  whitespace: `elements` and `Element`, `selected_option`, `option`,
+  `select_options`, `has_option_value`, `has_cell`, `has_text`,
+  `has_link`, `has_link_text`, `input_value(s)`, `checkbox_checked`,
+  `choice_checked`, `textarea_value`, `form_method`, `description`;
+  plain string scanning, no parser dependency).
 - `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
     `connect_then` runs a step before the migrations).

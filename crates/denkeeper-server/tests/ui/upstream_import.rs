@@ -3,6 +3,7 @@
 
 use axum::http::StatusCode;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::Value;
 
@@ -17,12 +18,17 @@ async fn the_import_page_queues_an_import_and_shows_its_report(pool: PgPool) {
     let page = signed_in(&app, "GET", "/settings/import", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Dry Run") && page.body.contains("/var/lib/sonarr/sonarr.db"));
-    for option in [
-        r#"<option value="sonarr" selected>Sonarr (sonarr.db)</option>"#,
-        r#"<option value="radarr">Radarr (radarr.db)</option>"#,
-        r#"<option value="lidarr">Lidarr (lidarr.db)</option>"#,
+    for (value, label, selected) in [
+        ("sonarr", "Sonarr (sonarr.db)", true),
+        ("radarr", "Radarr (radarr.db)", false),
+        ("lidarr", "Lidarr (lidarr.db)", false),
     ] {
-        assert!(page.body.contains(option), "{option}\n{}", page.body);
+        assert!(
+            html::option(&page.body, "program", value)
+                .is_some_and(|choice| choice.label == label && choice.selected == selected),
+            "{value}\n{}",
+            page.body
+        );
     }
     let index = signed_in(&app, "GET", "/settings", &cookie, None).await;
     assert!(
@@ -82,8 +88,9 @@ async fn the_import_page_queues_an_import_and_shows_its_report(pool: PgPool) {
         "{}",
         waiting.body
     );
-    assert!(
-        waiting.body.contains(r#"value="/srv/sonarr/sonarr.db""#),
+    assert_eq!(
+        html::input_value(&waiting.body, "path").as_deref(),
+        Some("/srv/sonarr/sonarr.db"),
         "the path is kept"
     );
 
@@ -163,8 +170,7 @@ async fn the_import_page_queues_radarrs_and_lidarrs_commands(pool: PgPool) {
         .await;
         assert_eq!(page.status, StatusCode::OK, "{}", page.body);
         assert!(
-            page.body
-                .contains(&format!(r#"<option value="{program}" selected>"#))
+            html::selected_option(&page.body, "program").is_some_and(|(value, _)| value == program)
                 && page.body.contains(&format!("/var/lib/{program}/{file}"))
                 && page.body.contains(needs),
             "{}",
@@ -224,9 +230,8 @@ async fn the_import_page_queues_radarrs_and_lidarrs_commands(pool: PgPool) {
             waiting.body
         );
         assert!(
-            waiting
-                .body
-                .contains(&format!(r#"<option value="{program}" selected>"#)),
+            html::selected_option(&waiting.body, "program")
+                .is_some_and(|(value, _)| value == program),
             "the command's program is chosen"
         );
     }
@@ -343,8 +348,7 @@ async fn the_import_page_shows_a_runs_progress(pool: PgPool) {
     assert!(page.body.contains(r#"data-live="imports""#));
     assert!(!page.body.contains("data-live-every"), "{}", page.body);
     assert!(
-        page.body
-            .contains(&format!(r#"href="/settings/import?run={run}""#)),
+        html::has_link(&page.body, &format!("/settings/import?run={run}")),
         "{}",
         page.body
     );

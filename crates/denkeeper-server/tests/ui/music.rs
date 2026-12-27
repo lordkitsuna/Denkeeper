@@ -11,6 +11,7 @@ use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_server::ui::ui_state::UiState;
 use denkeeper_test_support::fixtures::{self, ARTIST, FlacTags};
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::{Value, json};
 
@@ -75,7 +76,11 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
 
     // Settings > Music holds the music root folders and their defaults.
     let settings = signed_in(&app, "GET", "/settings", &cookie, None).await;
-    assert!(settings.body.contains(r#"href="/settings/music""#));
+    assert!(
+        html::has_link(&settings.body, "/settings/music"),
+        "{}",
+        settings.body
+    );
     let quality = api_json(&app, "/api/v1/qualityprofile").await[0]["id"].clone();
     let metadata = api_json(&app, "/api/v1/metadataprofile").await[0]["id"].clone();
     let disk = tempfile::tempdir().unwrap();
@@ -117,10 +122,9 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     assert!(!movies.body.contains(&root), "not a movie root folder");
 
     // D181: writing audio tags is set here, as the retag page says.
-    assert!(
-        settings
-            .body
-            .contains(r#"<option value="no" selected>Never</option>"#),
+    assert_eq!(
+        html::selected_option(&settings.body, "writeAudioTags"),
+        Some(("no".to_owned(), "Never".to_owned())),
         "{}",
         settings.body
     );
@@ -173,13 +177,19 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     let page = signed_in(&app, "GET", "/music/add?term=made+up+band", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Made Up Band"), "{}", page.body);
-    assert!(
-        page.body.contains(r#"<option value="latest" selected>"#),
+    assert_eq!(
+        html::selected_option(&page.body, "monitor")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("latest"),
         "{}",
         page.body
     );
-    assert!(
-        page.body.contains(r#"<option value="new" selected>"#),
+    assert_eq!(
+        html::selected_option(&page.body, "monitorNewItems")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("new"),
         "{}",
         page.body
     );
@@ -205,7 +215,11 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
 
     let index = signed_in(&app, "GET", "/music", &cookie, None).await;
     assert!(index.body.contains("Made Up Band"), "{}", index.body);
-    assert!(index.body.contains(&format!(r#"href="/music/{ARTIST}""#)));
+    assert!(
+        html::has_link(&index.body, &format!("/music/{ARTIST}")),
+        "{}",
+        index.body
+    );
     let again = signed_in(&app, "GET", "/music/add?term=made+up+band", &cookie, None).await;
     assert!(
         again.body.contains("Already in your library"),
@@ -268,7 +282,9 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     assert!(
         page.body
             .contains(&format!(r#"action="/music/{ARTIST}/albums/monitor""#))
-            && page.body.contains(r#"name="albumType" value="EP""#),
+            && html::input_values(&page.body, "albumType")
+                .iter()
+                .any(|kind| kind == "EP"),
         "{}",
         page.body
     );
@@ -321,7 +337,7 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     .unwrap();
     let page = signed_in(&app, "GET", &format!("/music/{ARTIST}"), &cookie, None).await;
     assert!(
-        page.body.contains(r#"href="/music/album/a1""#),
+        html::has_link(&page.body, "/music/album/a1"),
         "{}",
         page.body
     );
@@ -335,15 +351,16 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         "{}",
         page.body
     );
-    assert!(page.body.contains(&format!(r#"href="/music/{ARTIST}""#)));
+    assert!(
+        html::has_link(&page.body, &format!("/music/{ARTIST}")),
+        "{}",
+        page.body
+    );
     // Its searches, Manual Import on the artist's folder, each track's state.
     assert!(
-        page.body
-            .contains(r#"href="/music/album/a1/search">Interactive Search"#)
+        html::has_link_text(&page.body, "/music/album/a1/search", "Interactive Search")
             && page.body.contains(r#"href="/music/import?folder="#)
-            && page
-                .body
-                .contains(r#"<span class="episode-state missing">Missing</span>"#),
+            && html::has_text(&page.body, "span", "episode-state missing", "Missing"),
         "{}",
         page.body
     );
@@ -373,8 +390,9 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     .unwrap();
     let page = signed_in(&app, "GET", "/music/album/a1", &cookie, None).await;
     assert!(
-        page.body
-            .contains(r#"<span class="episode-state downloaded">"#)
+        html::elements(&page.body, "span")
+            .iter()
+            .any(|state| state.has_classes("episode-state downloaded"))
             && page.body.contains(kept_path.to_str().unwrap())
             && page
                 .body
@@ -553,15 +571,14 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     .await;
     assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
     assert!(
-        listed.body.contains(r#"href="/music/import""#),
+        html::has_link(&listed.body, "/music/import"),
         "in the sidebar"
     );
     assert!(listed.body.contains("01 Song 1"), "{}", listed.body);
     assert!(listed.body.contains("1. Song 1"), "{}", listed.body);
-    assert!(
-        listed.body.contains(&format!(
-            r#"<option value="{album}" selected>Made Up Album (2004)</option>"#
-        )),
+    assert_eq!(
+        html::selected_option(&listed.body, "album_0"),
+        Some((album.to_string(), "Made Up Album (2004)".to_owned())),
         "{}",
         listed.body
     );
@@ -604,8 +621,11 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
 
     // Edit, with the API's validation on the form.
     let edit = signed_in(&app, "GET", &format!("/music/{ARTIST}/edit"), &cookie, None).await;
-    assert!(
-        edit.body.contains(r#"<option value="new" selected>"#),
+    assert_eq!(
+        html::selected_option(&edit.body, "monitorNewItems")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("new"),
         "{}",
         edit.body
     );
@@ -668,9 +688,7 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         .unwrap()
         .to_owned();
     assert!(
-        again
-            .body
-            .contains(&format!(r#"name="path" value="{artist_path}""#)),
+        html::input_values(&again.body, "path").contains(&artist_path),
         "{}",
         again.body
     );
@@ -712,9 +730,7 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     .await;
     assert_eq!(calendar.status, StatusCode::OK, "{}", calendar.body);
     assert!(
-        calendar
-            .body
-            .contains(r#"<a href="/music/album/a5">Fifth</a>"#)
+        html::has_link_text(&calendar.body, "/music/album/a5", "Fifth")
             && calendar
                 .body
                 .contains("/feed/v1/calendar/lidarr.ics?apikey="),
@@ -750,21 +766,21 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     // Wanted: the episodes' and movies' lists link the music's.
     let page = signed_in(&app, "GET", "/wanted/missing", &cookie, None).await;
     assert!(
+        html::has_link_text(&page.body, "/wanted/music/missing", "Music"),
+        "{}",
         page.body
-            .contains(r#"href="/wanted/music/missing">Music</a>"#)
     );
     let page = signed_in(&app, "GET", "/wanted/movies/cutoffunmet", &cookie, None).await;
     assert!(
+        html::has_link_text(&page.body, "/wanted/music/cutoffunmet", "Music"),
+        "{}",
         page.body
-            .contains(r#"href="/wanted/music/cutoffunmet">Music</a>"#)
     );
     let page = signed_in(&app, "GET", "/wanted/music/missing", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
-        page.body.contains(r#"<a href="/music/album/a5">Fifth</a>"#)
-            && page
-                .body
-                .contains(&format!(r#"<a href="/music/{ARTIST}">Made Up Band</a>"#)),
+        html::has_link_text(&page.body, "/music/album/a5", "Fifth")
+            && html::has_link_text(&page.body, &format!("/music/{ARTIST}"), "Made Up Band"),
         "{}",
         page.body
     );
@@ -809,9 +825,11 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     // here), each queuing its command for the checked files.
     let page = signed_in(&app, "GET", &format!("/music/{ARTIST}"), &cookie, None).await;
     assert!(
-        page.body.contains(&format!(
-            r#"href="/music/{ARTIST}/retag">Preview Retag</a>"#
-        )),
+        html::has_link_text(
+            &page.body,
+            &format!("/music/{ARTIST}/retag"),
+            "Preview Retag"
+        ),
         "{}",
         page.body
     );
@@ -953,18 +971,17 @@ async fn the_music_library_import_page_reviews_albums_before_adding(pool: PgPool
     let index = signed_in(&app, "GET", "/music/libraryimport", &cookie, None).await;
     assert_eq!(index.status, StatusCode::OK, "{}", index.body);
     assert!(
-        index.body.contains(r#"href="/music/libraryimport""#)
-            && index
-                .body
-                .contains(&format!(r#"href="/music/libraryimport?root={root_id}""#)),
+        html::has_link(&index.body, "/music/libraryimport")
+            && html::has_link(&index.body, &format!("/music/libraryimport?root={root_id}")),
         "{}",
         index.body
     );
     let music_index = signed_in(&app, "GET", "/music", &cookie, None).await;
     assert!(
-        music_index
-            .body
-            .contains(r#"class="tool-button" href="/music/libraryimport""#),
+        html::elements(&music_index.body, "a").iter().any(|link| {
+            link.has_classes("tool-button")
+                && link.attribute("href") == Some("/music/libraryimport")
+        }),
         "{}",
         music_index.body
     );

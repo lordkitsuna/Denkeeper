@@ -2,6 +2,7 @@
 
 use axum::http::StatusCode;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::{Value, json};
 
@@ -60,7 +61,7 @@ async fn the_tags_page_shows_what_uses_each_tag_and_deletes_unused_ones(pool: Pg
         kids_card.contains("1 delay profile")
             && kids_card.contains("1 release profile")
             && kids_card.contains("Prefer Torrent · Usenet: 2 hours · Torrent: No Delay")
-            && kids_card.contains(r#"href="/settings/profiles/release/1">HD</a>"#)
+            && html::has_link_text(kids_card, "/settings/profiles/release/1", "HD")
             && kids_card.contains("can't be deleted"),
         "{kids_card}"
     );
@@ -71,7 +72,7 @@ async fn the_tags_page_shows_what_uses_each_tag_and_deletes_unused_ones(pool: Pg
         "{spare_card}"
     );
     assert!(
-        body.contains(r#"href="/settings/tags""#),
+        html::has_link(body, "/settings/tags"),
         "the sidebar links the page"
     );
 
@@ -123,8 +124,12 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     let page = signed_in(&app, "GET", "/settings/tags/autotagging/new", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(
-        page.body
-            .contains(r#"<option value="QualityProfileSpecification">Quality Profile</option>"#),
+        html::option(
+            &page.body,
+            "addImplementation",
+            "QualityProfileSpecification"
+        )
+        .is_some_and(|choice| !choice.selected && choice.label == "Quality Profile"),
         "{}",
         page.body
     );
@@ -141,7 +146,7 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     .await;
     assert!(
         page.body.contains(r#"name="spec.0.field.value""#)
-            && page.body.contains(r#"value="drama""#),
+            && html::input_value(&page.body, "tags").as_deref() == Some("drama"),
         "{}",
         page.body
     );
@@ -200,14 +205,12 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     let body = &page.body;
     assert!(body.contains("Auto tag saved."), "{body}");
     assert!(
-        body.contains(&format!(r#"href="/settings/tags/autotagging/{id}""#))
+        html::has_link(body, &format!("/settings/tags/autotagging/{id}"))
             && body.contains("2 conditions")
-            && body.contains(r#"<span class="badge info">drama</span>"#)
-            && body.contains(r#"<span class="badge success">Profile</span>"#)
+            && html::has_text(body, "span", "badge info", "drama")
+            && html::has_text(body, "span", "badge success", "Profile")
             && body.contains("1 auto tagging")
-            && body.contains(&format!(
-                r#"<a href="/settings/tags/autotagging/{id}">Dramas</a>"#
-            )),
+            && html::has_link_text(body, &format!("/settings/tags/autotagging/{id}"), "Dramas"),
         "{body}"
     );
 
@@ -223,8 +226,9 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     assert!(
         page.body.contains(r#"value="Drama, Crime""#)
             && page.body.contains(r#"<select name="spec.1.field.value">"#)
-            && page.body.contains(r#"<option value="1" selected>"#)
-            && page.body.contains(r#"name="tags" value="drama""#),
+            && html::selected_option(&page.body, "spec.1.field.value")
+                .is_some_and(|(value, _)| value == "1")
+            && html::input_value(&page.body, "tags").as_deref() == Some("drama"),
         "{}",
         page.body
     );
@@ -241,8 +245,8 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     .await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(
-        page.body
-            .contains(r#"<option value="KeywordSpecification">Keyword</option>"#)
+        html::option(&page.body, "addImplementation", "KeywordSpecification")
+            .is_some_and(|choice| !choice.selected && choice.label == "Keyword")
             && !page.body.contains("NetworkSpecification")
             && page.body.contains("A movie matches when"),
         "{}",
@@ -280,13 +284,16 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     let page = signed_in(&app, "GET", "/settings/tags", &cookie, None).await;
     assert!(
         page.body.contains("Movie Auto Tagging")
-            && page.body.contains(&format!(
-                r#"href="/settings/tags/movieautotagging/{movie_rule}""#
-            ))
+            && html::has_link(
+                &page.body,
+                &format!("/settings/tags/movieautotagging/{movie_rule}")
+            )
             && page.body.contains("2 auto tagging")
-            && page.body.contains(&format!(
-                r#"<a href="/settings/tags/movieautotagging/{movie_rule}">Long</a>"#
-            )),
+            && html::has_link_text(
+                &page.body,
+                &format!("/settings/tags/movieautotagging/{movie_rule}"),
+                "Long"
+            ),
         "{}",
         page.body
     );
@@ -317,8 +324,12 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     .await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(
-        page.body
-            .contains(r#"<option value="MetadataProfileSpecification">Metadata Profile</option>"#)
+        html::option(
+            &page.body,
+            "addImplementation",
+            "MetadataProfileSpecification"
+        )
+        .is_some_and(|choice| !choice.selected && choice.label == "Metadata Profile")
             && !page.body.contains("NetworkSpecification")
             && page.body.contains("An artist matches when"),
         "{}",
@@ -351,9 +362,10 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     let page = signed_in(&app, "GET", "/settings/tags", &cookie, None).await;
     assert!(
         page.body.contains("Music Auto Tagging")
-            && page.body.contains(&format!(
-                r#"href="/settings/tags/musicautotagging/{music_rule}""#
-            )),
+            && html::has_link(
+                &page.body,
+                &format!("/settings/tags/musicautotagging/{music_rule}")
+            ),
         "{}",
         page.body
     );

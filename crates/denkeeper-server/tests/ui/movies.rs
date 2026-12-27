@@ -10,6 +10,7 @@ use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_server::ui::ui_state::UiState;
 use denkeeper_test_support::app::TestFolders;
 use denkeeper_test_support::fixtures::{MOVIE, command, tmdb_client};
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -50,7 +51,11 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
 
     // Settings > Movies holds the movie root folders.
     let settings = signed_in(&app, "GET", "/settings", &cookie, None).await;
-    assert!(settings.body.contains(r#"href="/settings/movies""#));
+    assert!(
+        html::has_link(&settings.body, "/settings/movies"),
+        "{}",
+        settings.body
+    );
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path().to_str().unwrap().to_owned();
     let added_root = signed_in(
@@ -83,7 +88,8 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Possible Heist"), "{}", page.body);
     assert!(
-        page.body.contains(r#"selected>HD-1080p</option>"#),
+        html::selected_option(&page.body, "qualityProfileId")
+            .is_some_and(|(_, label)| label == "HD-1080p"),
         "Radarr's starting profile"
     );
     let form = format!(
@@ -186,7 +192,8 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     .unwrap();
     let edit = signed_in(&app, "GET", &format!("/movies/{slug}/edit"), &cookie, None).await;
     assert!(
-        edit.body.contains(r#"<option value="Le Casse Possible">"#)
+        html::option(&edit.body, "title", "Le Casse Possible")
+            .is_some_and(|choice| !choice.selected)
             && edit.body.contains("Possible Heist (TMDB)"),
         "{}",
         edit.body
@@ -227,9 +234,11 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         "Le Casse Possible"
     );
     let edit = signed_in(&app, "GET", &format!("/movies/{slug}/edit"), &cookie, None).await;
-    assert!(
-        edit.body
-            .contains(r#"<option value="Le Casse Possible" selected>"#),
+    assert_eq!(
+        html::selected_option(&edit.body, "title")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("Le Casse Possible"),
         "{}",
         edit.body
     );
@@ -398,10 +407,8 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert!(bad.body.contains("1 to 32 letters"), "{}", bad.body);
     let page = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
     assert!(
-        page.body.contains("<td>2160p</td>")
-            && page
-                .body
-                .contains(r#"<span class="episode-state missing">Missing</span>"#),
+        html::has_cell(&page.body, "2160p")
+            && html::has_text(&page.body, "span", "episode-state missing", "Missing"),
         "{}",
         page.body
     );
@@ -622,8 +629,8 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     );
     let form = signed_in(&app, "GET", "/movies/filters/new", &cookie, None).await;
     assert!(
-        form.body
-            .contains(r#"<option value="imdbRating">IMDb Rating</option>"#),
+        html::option(&form.body, "key_0", "imdbRating")
+            .is_some_and(|choice| !choice.selected && choice.label == "IMDb Rating"),
         "Radarr's fields: {}",
         form.body
     );
@@ -681,9 +688,13 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     );
     let selecting = signed_in(&app, "GET", "/movies?select=1", &cookie, None).await;
     assert!(
-        selecting
-            .body
-            .contains(&format!(r#"name="ids" value="{id}" form="movie-select""#)),
+        html::elements(&selecting.body, "input")
+            .iter()
+            .any(|input| {
+                input.attribute("name") == Some("ids")
+                    && input.attribute("value") == Some(id.to_string().as_str())
+                    && input.attribute("form") == Some("movie-select")
+            }),
         "{}",
         selecting.body
     );
@@ -787,7 +798,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     .await;
     assert!(
         preview.body.contains("Rename Files")
-            && preview.body.contains("<td>odd name.mkv</td>")
+            && html::has_cell(&preview.body, "odd name.mkv")
             && preview.body.contains("Possible Heist (2021)"),
         "{}",
         preview.body
@@ -883,7 +894,7 @@ async fn movies_are_discovered_added_and_excluded_through_the_page(pool: PgPool)
         .collect();
     assert!(order.is_sorted(), "by popularity, descending: {order:?}");
     assert!(
-        page.body.contains(r#"href="/movies/discover""#),
+        html::has_link(&page.body, "/movies/discover"),
         "the sidebar"
     );
     let trending = signed_in(
@@ -951,8 +962,7 @@ async fn movies_are_discovered_added_and_excluded_through_the_page(pool: PgPool)
     .await;
     assert!(all.body.contains("Excluded"));
     assert!(
-        all.body
-            .contains(r#"<a href="/movies/trendy-heist-920030">Trendy Heist</a>"#),
+        html::has_link_text(&all.body, "/movies/trendy-heist-920030", "Trendy Heist"),
         "{}",
         all.body
     );
@@ -1000,9 +1010,12 @@ async fn movies_show_on_the_calendar_and_wanted_pages(pool: PgPool) {
     .await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
-        page.body.contains(&format!(
-            r#"<a class="calendar-event movie missing" href="/movies/possible-heist-{MOVIE}" title="Possible Heist (Cinemas)">"#
-        )) && page.body.contains("Search for Missing (1)")
+        html::elements(&page.body, "a").iter().any(|event| {
+            event.has_classes("calendar-event movie missing")
+                && event.attribute("href")
+                    == Some(format!("/movies/possible-heist-{MOVIE}").as_str())
+                && event.attribute("title") == Some("Possible Heist (Cinemas)")
+        }) && page.body.contains("Search for Missing (1)")
             && page.body.contains("/feed/v3/calendar/radarr.ics?apikey="),
         "{}",
         page.body
@@ -1016,9 +1029,10 @@ async fn movies_show_on_the_calendar_and_wanted_pages(pool: PgPool) {
     )
     .await;
     assert!(
-        page.body
-            .contains(r#"<li class="agenda-episode movie missing">"#)
-            && page.body.contains(r#"<span class="muted">Digital</span>"#),
+        html::elements(&page.body, "li")
+            .iter()
+            .any(|item| item.has_classes("agenda-episode movie missing"))
+            && html::has_text(&page.body, "span", "muted", "Digital"),
         "{}",
         page.body
     );
@@ -1045,15 +1059,18 @@ async fn movies_show_on_the_calendar_and_wanted_pages(pool: PgPool) {
     // Wanted: the episodes' list links the movies'.
     let page = signed_in(&app, "GET", "/wanted/missing", &cookie, None).await;
     assert!(
+        html::has_link_text(&page.body, "/wanted/movies/missing", "Movies"),
+        "{}",
         page.body
-            .contains(r#"href="/wanted/movies/missing">Movies</a>"#)
     );
     let page = signed_in(&app, "GET", "/wanted/movies/missing", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
-        page.body.contains(&format!(
-            r#"<a href="/movies/possible-heist-{MOVIE}">Possible Heist</a>"#
-        )) && page.body.contains("Mar 5 2021")
+        html::has_link_text(
+            &page.body,
+            &format!("/movies/possible-heist-{MOVIE}"),
+            "Possible Heist"
+        ) && page.body.contains("Mar 5 2021")
             && page.body.contains("Apr 20 2021"),
         "{}",
         page.body
@@ -1185,15 +1202,17 @@ async fn movie_collections_are_shown_and_edited_through_the_pages(pool: PgPool) 
     assert!(page.body.contains("Unmonitored"));
     assert!(page.body.contains("1 missing"));
     assert!(
-        page.body.contains(&format!(
-            r#"<a href="/movies/possible-heist-{MOVIE}">Possible Heist</a>"#
-        )),
+        html::has_link_text(
+            &page.body,
+            &format!("/movies/possible-heist-{MOVIE}"),
+            "Possible Heist"
+        ),
         "{}",
         page.body
     );
     assert!(page.body.contains("Possible Heist 2"));
     assert!(
-        page.body.contains(r#"href="/movies/collections""#),
+        html::has_link(&page.body, "/movies/collections"),
         "the sidebar"
     );
 
@@ -1201,9 +1220,9 @@ async fn movie_collections_are_shown_and_edited_through_the_pages(pool: PgPool) 
     let edit_uri = format!("/movies/collections/{id}/edit");
     let edit = signed_in(&app, "GET", &edit_uri, &cookie, None).await;
     assert_eq!(edit.status, StatusCode::OK);
-    assert!(
-        edit.body
-            .contains(&format!(r#"<option value="{root}" selected>"#)),
+    assert_eq!(
+        html::selected_option(&edit.body, "rootFolderPath").map(|(value, _)| value),
+        Some(root.clone()),
         "{}",
         edit.body
     );
@@ -1325,11 +1344,14 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
 
     // Settings > Movies > Naming, with Radarr's examples.
     let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
-    assert!(settings.body.contains(r#"href="/settings/movies/naming""#));
     assert!(
-        settings
-            .body
-            .contains(r#"<option value="us" selected>United States</option>"#),
+        html::has_link(&settings.body, "/settings/movies/naming"),
+        "{}",
+        settings.body
+    );
+    assert_eq!(
+        html::selected_option(&settings.body, "certificationCountry"),
+        Some(("us".to_owned(), "United States".to_owned())),
         "{}",
         settings.body
     );
@@ -1354,8 +1376,11 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     let naming = signed_in(&app, "GET", "/settings/movies/naming", &cookie, None).await;
     assert_eq!(naming.status, StatusCode::OK, "{}", naming.body);
     assert!(naming.body.contains("Rename Movies"), "{}", naming.body);
-    assert!(
-        naming.body.contains(r#"value="smart" selected"#),
+    assert_eq!(
+        html::selected_option(&naming.body, "colonReplacementFormat")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("smart"),
         "{}",
         naming.body
     );
@@ -1399,9 +1424,7 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     assert!(details.body.contains("No file yet."), "{}", details.body);
     let movie_id = added["id"].as_i64().unwrap();
     assert!(
-        details
-            .body
-            .contains(&format!(r#"href="/movies/import?movieId={movie_id}""#)),
+        html::has_link(&details.body, &format!("/movies/import?movieId={movie_id}")),
         "{}",
         details.body
     );
@@ -1452,10 +1475,7 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     .unwrap();
     let path = downloads.path().to_str().unwrap().to_owned();
     let index = signed_in(&app, "GET", "/movies", &cookie, None).await;
-    assert!(
-        index.body.contains(r#"href="/movies/import""#),
-        "the sidebar"
-    );
+    assert!(html::has_link(&index.body, "/movies/import"), "the sidebar");
     let listed = signed_in(
         &app,
         "GET",
@@ -1470,10 +1490,9 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
         "{}",
         listed.body
     );
-    assert!(
-        listed.body.contains(&format!(
-            r#"<option value="{movie_id}" selected>Possible Heist (2021)</option>"#
-        )),
+    assert_eq!(
+        html::selected_option(&listed.body, "movie_1"),
+        Some((movie_id.to_string(), "Possible Heist (2021)".to_owned())),
         "{}",
         listed.body
     );
@@ -1510,10 +1529,9 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
         "{}",
         rechecked.body
     );
-    assert!(
-        rechecked
-            .body
-            .contains(r#"<input type="hidden" name="indexerFlags_0" value="9">"#),
+    assert_eq!(
+        html::input_value(&rechecked.body, "indexerFlags_0").as_deref(),
+        Some("9"),
         "the rechecked row keeps its indexer flags: {}",
         rechecked.body
     );
@@ -1571,9 +1589,12 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     assert!(details.body.contains("GROUP"), "{}", details.body);
     let index = signed_in(&app, "GET", "/movies", &cookie, None).await;
     assert!(
-        index
-            .body
-            .contains(r#"<span class="episode-state downloaded">Downloaded</span>"#),
+        html::has_text(
+            &index.body,
+            "span",
+            "episode-state downloaded",
+            "Downloaded"
+        ),
         "the index shows the file: {}",
         index.body
     );

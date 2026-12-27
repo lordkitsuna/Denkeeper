@@ -13,6 +13,7 @@ use denkeeper_server::folders::Folders;
 use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::ui::ui_state::UiState;
 use denkeeper_test_support::fixtures::{SHOW, tmdb_client};
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::{REMOTE, sign_in};
 use serde_json::json;
 use tower::ServiceExt;
@@ -49,10 +50,13 @@ async fn system_events_list_filter_and_clear(pool: PgPool) {
     let page = signed_in(&app, "GET", "/system/events", &cookie, None).await;
     let body = &page.body;
     assert!(
-        body.contains(r#"<span class="badge danger" title="error">error</span>"#)
-            && body.contains("import failed &#60;b&#62;")
+        html::elements(body, "span").iter().any(|badge| {
+            badge.has_classes("badge danger")
+                && badge.attribute("title") == Some("error")
+                && badge.text() == "error"
+        }) && body.contains("import failed &#60;b&#62;")
             && body.contains("Page 1 of 2")
-            && body.contains(r#"href="/system/events?page=2""#)
+            && html::has_link(body, "/system/events?page=2")
             && body.contains("Filter: All"),
         "{body}"
     );
@@ -87,7 +91,8 @@ async fn dry_run_mode_is_chosen_with_a_restart_and_its_plans_listed(pool: PgPool
     let cookie = sign_in(&app, false).await;
     let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
     assert!(
-        page.body.contains(r#"name="dryRun" value="on">"#),
+        html::input_value(&page.body, "dryRun").as_deref() == Some("on")
+            && html::checkbox_checked(&page.body, "dryRun") == Some(false),
         "off at first: {}",
         page.body
     );
@@ -110,7 +115,8 @@ async fn dry_run_mode_is_chosen_with_a_restart_and_its_plans_listed(pool: PgPool
     assert!(denkeeper_db::host_settings::dry_run(&pool).await.unwrap());
     let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
     assert!(
-        page.body.contains(r#"name="dryRun" value="on" checked>"#)
+        html::input_value(&page.body, "dryRun").as_deref() == Some("on")
+            && html::checkbox_checked(&page.body, "dryRun") == Some(true)
             && page.body.contains("starts with the next restart")
             && !page.body.contains("<strong>Dry run mode:</strong>"),
         "chosen, not yet in effect: {}",
@@ -136,7 +142,7 @@ async fn dry_run_mode_is_chosen_with_a_restart_and_its_plans_listed(pool: PgPool
     assert!(
         page.body.contains("Dry run mode is off")
             && page.body.contains("/tv/Made Up Show/Season 1/e1.mkv")
-            && page.body.contains(r#"<td class="hide-small">2</td>"#),
+            && html::has_text(&page.body, "td", "hide-small", "2"),
         "{}",
         page.body
     );
@@ -281,7 +287,7 @@ async fn system_and_calendar_pages(pool: PgPool) {
     );
     // Health comes first; a fresh setup has no download client or indexer.
     assert!(
-        page.body.contains("<h2>Health</h2>")
+        html::has_text(&page.body, "h2", "", "Health")
             && page.body.contains("No download client is available")
             && page
                 .body
@@ -380,7 +386,7 @@ async fn system_and_calendar_pages(pool: PgPool) {
     );
     let page = signed_in(&app, "GET", "/system/tasks?queued=RssSync", &cookie, None).await;
     assert!(
-        page.body.contains("RssSync queued.") && page.body.contains(">queued</span>"),
+        page.body.contains("RssSync queued.") && html::has_text(&page.body, "span", "", "queued"),
         "{}",
         page.body
     );
@@ -635,8 +641,7 @@ async fn log_files_list_live_and_archived_days(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     let page = signed_in(&app, "GET", "/system/logs/files", &cookie, None).await;
     assert!(
-        page.body
-            .contains(r#"href="/system/logs/files/denkeeper.2026-11-01.txt""#),
+        html::has_link(&page.body, "/system/logs/files/denkeeper.2026-11-01.txt"),
         "{}",
         page.body
     );
@@ -691,8 +696,7 @@ async fn backups_are_listed_downloaded_and_deleted(pool: PgPool) {
     let page = signed_in(&app, "GET", "/system/backup", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(
-        page.body
-            .contains(&format!(r#"href="/backup/manual/{name}""#)),
+        html::has_link(&page.body, &format!("/backup/manual/{name}")),
         "{}",
         page.body
     );

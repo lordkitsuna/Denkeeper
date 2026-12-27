@@ -4,6 +4,7 @@
 use axum::http::StatusCode;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_fakes::webhook::FakeReceiver;
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::{Value, json};
 
@@ -20,7 +21,7 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Add Connection") && page.body.contains("Webhook"));
     assert!(
-        page.body.contains(r#"href="/settings/connect""#),
+        html::has_link(&page.body, "/settings/connect"),
         "in the sidebar"
     );
 
@@ -35,7 +36,7 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
     assert!(
         form.body.contains("On Grab")
             && form.body.contains("Include Health Warnings")
-            && form.body.contains(r#"<textarea name="field.headers""#)
+            && html::textarea_value(&form.body, "field.headers").is_some()
             && !form.body.contains(r#"name="priority""#),
         "{}",
         form.body
@@ -137,7 +138,7 @@ async fn a_connection_is_kept_for_both_libraries_from_one_form(pool: PgPool) {
     let page = signed_in(&app, "GET", "/settings/connect", &cookie, None).await;
     assert_eq!(page.body.matches(">Hook<").count(), 1, "{}", page.body);
     assert!(
-        page.body.contains(r#"<span class="badge">Movies</span>"#),
+        html::has_text(&page.body, "span", "badge", "Movies"),
         "{}",
         page.body
     );
@@ -151,9 +152,7 @@ async fn a_connection_is_kept_for_both_libraries_from_one_form(pool: PgPool) {
     .await;
     assert!(
         movie_form.body.contains("On Movie Added")
-            && movie_form
-                .body
-                .contains(&format!(r#"href="/settings/connect/{show_id}""#))
+            && html::has_link(&movie_form.body, &format!("/settings/connect/{show_id}"))
             && movie_form.body.contains(r#"value="movies""#),
         "{}",
         movie_form.body
@@ -279,7 +278,7 @@ async fn an_indexer_is_kept_for_all_three_libraries_from_one_form(pool: PgPool) 
     let page = signed_in(&app, "GET", "/settings/indexers", &cookie, None).await;
     assert_eq!(page.body.matches(">Tracker<").count(), 1, "{}", page.body);
     assert!(
-        page.body.contains(r#"<span class="badge">Music</span>"#)
+        html::has_text(&page.body, "span", "badge", "Music")
             && page.body.contains("library=music\">Music</a>"),
         "{}",
         page.body
@@ -293,15 +292,10 @@ async fn an_indexer_is_kept_for_all_three_libraries_from_one_form(pool: PgPool) 
     )
     .await;
     assert!(
-        music_form
-            .body
-            .contains(r#"name="copy.series" value="on" checked"#)
-            && music_form
-                .body
-                .contains(r#"name="copy.movies" value="on" checked"#)
-            && music_form
-                .body
-                .contains(&format!(r#"href="/settings/indexers/{show_id}""#))
+        ["copy.series", "copy.movies"].iter().all(|name| {
+            html::input_value(&music_form.body, name).as_deref() == Some("on")
+                && html::checkbox_checked(&music_form.body, name) == Some(true)
+        }) && html::has_link(&music_form.body, &format!("/settings/indexers/{show_id}"))
             && music_form.body.contains("Early Download Limit"),
         "{}",
         music_form.body
@@ -411,7 +405,12 @@ async fn remote_path_mappings_are_added_and_removed(pool: PgPool) {
         None,
     )
     .await;
-    assert!(edit.body.contains(r#"value="seedbox""#), "{}", edit.body);
+    assert_eq!(
+        html::input_value(&edit.body, "host").as_deref(),
+        Some("seedbox"),
+        "{}",
+        edit.body
+    );
     // A delete the API refuses says so, not "Removed.".
     for statement in [
         "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \

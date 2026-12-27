@@ -4,6 +4,7 @@
 
 use axum::http::StatusCode;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::json;
 
@@ -16,7 +17,7 @@ async fn profile_and_quality_settings_save_through_the_api(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     let page = signed_in(&app, "GET", "/settings/profiles", &cookie, None).await;
     assert!(
-        page.body.contains(">HD-720p</a>"),
+        html::has_text(&page.body, "a", "", "HD-720p"),
         "the default profiles: {}",
         page.body
     );
@@ -34,7 +35,8 @@ async fn profile_and_quality_settings_save_through_the_api(pool: PgPool) {
     .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     assert!(
-        refused.body.contains("alert danger") && refused.body.contains(r#"value="Mine""#),
+        refused.body.contains("alert danger")
+            && html::input_value(&refused.body, "name").as_deref() == Some("Mine"),
         "{}",
         refused.body
     );
@@ -79,9 +81,9 @@ async fn profile_and_quality_settings_save_through_the_api(pool: PgPool) {
         None,
     )
     .await;
-    assert!(
-        page.body
-            .contains(r#"<option value="4" selected>HDTV-720p</option>"#),
+    assert_eq!(
+        html::selected_option(&page.body, "cutoff"),
+        Some(("4".to_owned(), "HDTV-720p".to_owned())),
         "{}",
         page.body
     );
@@ -138,8 +140,8 @@ async fn custom_formats_are_built_condition_by_condition(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     let page = signed_in(&app, "GET", "/settings/customformats/new", &cookie, None).await;
     assert!(
-        page.body
-            .contains(r#"<option value="ReleaseTitleSpecification">"#),
+        html::option(&page.body, "addImplementation", "ReleaseTitleSpecification")
+            .is_some_and(|choice| !choice.selected),
         "{}",
         page.body
     );
@@ -153,7 +155,11 @@ async fn custom_formats_are_built_condition_by_condition(pool: PgPool) {
         "{}",
         added.body
     );
-    assert!(added.body.contains(r#"value="x265""#), "the name is kept");
+    assert_eq!(
+        html::input_value(&added.body, "name").as_deref(),
+        Some("x265"),
+        "the name is kept"
+    );
     assert_eq!(api_json(&app, "/api/v5/customformat").await, json!([]));
 
     // A bad pattern is the API's to refuse.
@@ -194,8 +200,9 @@ async fn custom_formats_are_built_condition_by_condition(pool: PgPool) {
         None,
     )
     .await;
-    assert!(
-        page.body.contains(r#"name="conditionCount" value="1""#),
+    assert_eq!(
+        html::input_value(&page.body, "conditionCount").as_deref(),
+        Some("1"),
         "{}",
         page.body
     );
@@ -277,7 +284,7 @@ async fn release_profiles_are_added_edited_and_removed(pool: PgPool) {
     assert_eq!(required, ["1080p", "720p"]);
     let page = signed_in(&app, "GET", "/settings/profiles", &cookie, None).await;
     assert!(
-        page.body.contains(">720p</span>") && page.body.contains("not kids"),
+        html::has_text(&page.body, "span", "", "720p") && page.body.contains("not kids"),
         "{}",
         page.body
     );
@@ -290,7 +297,8 @@ async fn release_profiles_are_added_edited_and_removed(pool: PgPool) {
     )
     .await;
     assert!(
-        edit.body.contains(r#"value="kids""#) && edit.body.contains("1080p\n720p</textarea>"),
+        html::input_value(&edit.body, "excludedTags").as_deref() == Some("kids")
+            && html::textarea_value(&edit.body, "required").as_deref() == Some("1080p\n720p"),
         "{}",
         edit.body
     );
@@ -376,7 +384,11 @@ async fn delay_profiles_are_listed_added_moved_and_removed(pool: PgPool) {
         "{}",
         page.body
     );
-    assert!(page.body.contains(">kids</span>"), "{}", page.body);
+    assert!(
+        html::has_text(&page.body, "span", "", "kids"),
+        "{}",
+        page.body
+    );
 
     // The second moves up.
     let moved = signed_in(
@@ -403,7 +415,12 @@ async fn delay_profiles_are_listed_added_moved_and_removed(pool: PgPool) {
         None,
     )
     .await;
-    assert!(edit.body.contains(r#"value="kids, docs""#), "{}", edit.body);
+    assert_eq!(
+        html::input_value(&edit.body, "tags").as_deref(),
+        Some("kids, docs"),
+        "{}",
+        edit.body
+    );
     let removed = signed_in(
         &app,
         "POST",
@@ -430,18 +447,21 @@ async fn movie_profiles_and_quality_sizes_save_through_the_api(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
     assert!(
-        settings
-            .body
-            .contains(r#"href="/settings/movies/profiles""#)
+        html::has_link(&settings.body, "/settings/movies/profiles"),
+        "{}",
+        settings.body
     );
 
     let list = signed_in(&app, "GET", "/settings/movies/profiles", &cookie, None).await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.body);
-    assert!(list.body.contains("<h1>Movie Profiles</h1>"));
+    assert!(
+        html::has_text(&list.body, "h1", "", "Movie Profiles"),
+        "{}",
+        list.body
+    );
     assert!(list.body.contains("Ultra-HD"));
     assert!(
-        list.body
-            .contains(r#"href="/settings/movies/profiles/delay/1""#),
+        html::has_link(&list.body, "/settings/movies/profiles/delay/1"),
         "the movies' own delay profiles (D105)"
     );
 
@@ -568,22 +588,31 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
     let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
-    assert!(settings.body.contains(r#"href="/settings/music/profiles""#));
     assert!(
-        settings
-            .body
-            .contains(r#"href="/settings/music/profiles/metadata""#)
+        html::has_link(&settings.body, "/settings/music/profiles")
+            && html::has_link(&settings.body, "/settings/music/profiles/metadata"),
+        "{}",
+        settings.body
     );
-    assert!(settings.body.contains(r#"href="/settings/music/quality""#));
+    assert!(
+        html::has_link(&settings.body, "/settings/music/quality"),
+        "{}",
+        settings.body
+    );
 
     // Quality profiles: Lidarr's, without delay or release profiles yet.
     let list = signed_in(&app, "GET", "/settings/music/profiles", &cookie, None).await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.body);
-    assert!(list.body.contains("<h1>Music Profiles</h1>"));
+    assert!(
+        html::has_text(&list.body, "h1", "", "Music Profiles"),
+        "{}",
+        list.body
+    );
     assert!(list.body.contains("Lossless"));
     assert!(
+        html::has_link(&list.body, "/settings/music/profiles/delay/1"),
+        "{}",
         list.body
-            .contains(r#"href="/settings/music/profiles/delay/1""#)
     );
     let form = signed_in(&app, "GET", "/settings/music/profiles/1", &cookie, None).await;
     assert_eq!(form.status, StatusCode::OK);
@@ -766,9 +795,14 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     .await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.body);
     assert!(list.body.contains("Standard"));
-    assert!(!list.body.contains(&format!(
-        r#"href="/settings/music/profiles/metadata/{none}""#
-    )));
+    assert!(
+        !html::has_link(
+            &list.body,
+            &format!("/settings/music/profiles/metadata/{none}")
+        ),
+        "{}",
+        list.body
+    );
     let form = signed_in(
         &app,
         "GET",
@@ -823,13 +857,16 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     )
     .await;
     assert!(
+        html::input_value(&form.body, "secondary.6").as_deref() == Some("on")
+            && html::checkbox_checked(&form.body, "secondary.6") == Some(true),
+        "{}",
         form.body
-            .contains(r#"name="secondary.6" value="on" checked"#)
     );
-    assert!(
-        !form
-            .body
-            .contains(r#"name="secondary.0" value="on" checked"#)
+    assert_ne!(
+        html::checkbox_checked(&form.body, "secondary.0"),
+        Some(true),
+        "{}",
+        form.body
     );
     let kept = signed_in(
         &app,
@@ -862,9 +899,9 @@ async fn music_custom_formats_have_their_own_pages(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
     assert!(
-        settings
-            .body
-            .contains(r#"href="/settings/music/customformats""#)
+        html::has_link(&settings.body, "/settings/music/customformats"),
+        "{}",
+        settings.body
     );
     let page = signed_in(
         &app,
@@ -876,13 +913,13 @@ async fn music_custom_formats_have_their_own_pages(pool: PgPool) {
     .await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
+        html::option(&page.body, "addImplementation", "IndexerFlagSpecification")
+            .is_some_and(|choice| !choice.selected),
+        "{}",
         page.body
-            .contains(r#"<option value="IndexerFlagSpecification">"#)
     );
     assert!(
-        !page
-            .body
-            .contains(r#"<option value="LanguageSpecification">"#),
+        !html::has_option_value(&page.body, "LanguageSpecification"),
         "Lidarr's four kinds only"
     );
     let saved = signed_in(&app, "POST", "/settings/music/customformats/save", &cookie,
@@ -939,17 +976,17 @@ async fn movie_custom_formats_have_their_own_pages(pool: PgPool) {
     .await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
-        page.body.contains(r#"<option value="YearSpecification">"#)
-            && page
-                .body
-                .contains(r#"<option value="EditionSpecification">"#),
+        html::option(&page.body, "addImplementation", "YearSpecification")
+            .is_some_and(|choice| !choice.selected)
+            && html::option(&page.body, "addImplementation", "EditionSpecification")
+                .is_some_and(|choice| !choice.selected),
         "{}",
         page.body
     );
     assert!(
-        !page
-            .body
-            .contains(r#"<option value="ReleaseTypeSpecification">"#)
+        !html::has_option_value(&page.body, "ReleaseTypeSpecification"),
+        "{}",
+        page.body
     );
 
     let added = signed_in(

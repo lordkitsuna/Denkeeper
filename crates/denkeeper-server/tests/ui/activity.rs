@@ -6,6 +6,7 @@ use denkeeper_db::sqlx::PgPool;
 use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_fakes::transmission::FakeTransmission;
 use denkeeper_test_support::fixtures::{SHOW, tmdb_client};
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::{Value, json};
 
@@ -283,7 +284,12 @@ async fn history_filters_details_mark_failed_and_blocklist_bulk(pool: PgPool) {
         "sortable: {}",
         page.body
     );
-    assert!(page.body.contains("<dt>Indexer</dt><dd>Fake Indexer</dd>"));
+    assert_eq!(
+        html::description(&page.body, "Indexer").as_deref(),
+        Some("Fake Indexer"),
+        "the blocked release's facts: {}",
+        page.body
+    );
     let page = signed_in(&app, "GET", "/activity/blocklist?select=1", &cookie, None).await;
     assert!(page.body.contains(r#"id="blocklist-select""#));
     let blocked = api_json(&app, "/api/v5/blocklist").await["records"][0]["id"]
@@ -429,10 +435,9 @@ async fn manual_import_lists_rechecks_and_queues(pool: PgPool) {
         "{}",
         rechecked.body
     );
-    assert!(
-        rechecked.body.contains(&format!(
-            r#"<input type="hidden" name="indexerFlags_{known}" value="9">"#
-        )),
+    assert_eq!(
+        html::input_value(&rechecked.body, &format!("indexerFlags_{known}")).as_deref(),
+        Some("9"),
         "the rechecked row keeps its indexer flags: {}",
         rechecked.body
     );

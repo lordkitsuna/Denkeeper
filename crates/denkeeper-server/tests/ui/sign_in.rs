@@ -5,6 +5,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_server::credentials::{self, InitialUser};
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::{Call, PASSWORD, send, sign_in};
 use tower::ServiceExt;
 
@@ -22,8 +23,9 @@ async fn pages_need_a_session_and_signing_in_returns_to_them(pool: PgPool) {
     );
     let login = send(&app, Call::get("/login?returnUrl=/series")).await;
     assert_eq!(login.status, StatusCode::OK);
-    assert!(
-        login.body.contains(r#"name="returnUrl" value="/series""#),
+    assert_eq!(
+        html::input_value(&login.body, "returnUrl").as_deref(),
+        Some("/series"),
         "{}",
         login.body
     );
@@ -35,7 +37,7 @@ async fn pages_need_a_session_and_signing_in_returns_to_them(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("No series yet"), "{}", page.body);
     assert!(
-        page.body.contains(">denkeeper</span>"),
+        html::has_text(&page.body, "span", "header-user", "denkeeper"),
         "the account is shown"
     );
     assert!(
@@ -72,8 +74,9 @@ async fn wrong_passwords_lock_the_address_out(pool: PgPool) {
         .await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
         assert!(reply.body.contains("Incorrect username or password."));
-        assert!(
-            reply.body.contains(r#"value="denkeeper""#),
+        assert_eq!(
+            html::input_value(&reply.body, "username").as_deref(),
+            Some("denkeeper"),
             "the name is kept"
         );
     }
@@ -157,7 +160,7 @@ async fn local_addresses_and_external_sign_in_skip_the_form(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK, "an allowed name");
     assert!(!page.body.contains("Sign out"), "no account to sign out of");
     assert!(
-        page.body.contains(r#"href="/tv/activity/queue""#),
+        html::has_link(&page.body, "/tv/activity/queue"),
         "links carry the URL base"
     );
     let reply = send(&app, Call::get("/tv/series")).await;

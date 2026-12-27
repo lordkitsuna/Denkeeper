@@ -5,6 +5,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::{Call, PASSWORD, send, sign_in};
 use serde_json::json;
 use tower::ServiceExt;
@@ -18,7 +19,7 @@ async fn media_management_adds_and_removes_root_folders(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     let page = signed_in(&app, "GET", "/settings", &cookie, None).await;
     assert!(
-        page.body.contains(r#"href="/settings/mediamanagement""#),
+        html::has_link(&page.body, "/settings/mediamanagement"),
         "{}",
         page.body
     );
@@ -33,8 +34,9 @@ async fn media_management_adds_and_removes_root_folders(pool: PgPool) {
     .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     assert!(refused.body.contains("alert danger"), "{}", refused.body);
-    assert!(
-        refused.body.contains(r#"value="/no/such/folder""#),
+    assert_eq!(
+        html::input_value(&refused.body, "path").as_deref(),
+        Some("/no/such/folder"),
         "the path stays in the box"
     );
 
@@ -67,7 +69,7 @@ async fn media_management_adds_and_removes_root_folders(pool: PgPool) {
         page.body
     );
     assert!(
-        page.body.contains(r#"<td class="numeric">1</td>"#),
+        html::has_text(&page.body, "td", "numeric", "1"),
         "one unmapped folder: {}",
         page.body
     );
@@ -203,8 +205,11 @@ async fn general_settings_change_sign_in_and_the_account(pool: PgPool) {
         "this app's key isn't the stored one: {}",
         page.body
     );
-    assert!(
-        page.body.contains(r#"<option value="forms" selected>"#),
+    assert_eq!(
+        html::selected_option(&page.body, "method")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("forms"),
         "{}",
         page.body
     );
@@ -385,7 +390,7 @@ async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
         "one per implementation: nothing to add or remove"
     );
     assert!(
-        page.body.contains(r#"href="/settings/metadata""#),
+        html::has_link(&page.body, "/settings/metadata"),
         "in the sidebar"
     );
 
@@ -537,9 +542,7 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
 
     let indexers = signed_in(&app, "GET", "/settings/indexers", &cookie, None).await;
     assert!(
-        indexers
-            .body
-            .contains(r#"href="/settings/indexers/options">Options</a>"#),
+        html::has_link_text(&indexers.body, "/settings/indexers/options", "Options"),
         "{}",
         indexers.body
     );
@@ -547,7 +550,7 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK);
     assert!(
         page.body.contains("Minimum Age")
-            && page.body.contains(r#"name="rssSyncInterval" value="15""#),
+            && html::input_value(&page.body, "rssSyncInterval").as_deref() == Some("15"),
         "{}",
         page.body
     );
@@ -565,8 +568,9 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
         "the error by its field: {}",
         refused.body
     );
-    assert!(
-        refused.body.contains(r#"name="retention" value="30""#),
+    assert_eq!(
+        html::input_value(&refused.body, "retention").as_deref(),
+        Some("30"),
         "what was posted stays"
     );
     let saved = signed_in(
@@ -895,12 +899,10 @@ async fn media_management_options_save_the_movies_and_the_musics_own(pool: PgPoo
     )
     .await;
     assert!(
-        shown
-            .body
-            .contains(r#"name="movies.createEmptyMovieFolders" value="on" checked"#)
-            && shown
-                .body
-                .contains(r#"<option value="albumReleaseDate" selected>"#),
+        html::input_value(&shown.body, "movies.createEmptyMovieFolders").as_deref() == Some("on")
+            && html::checkbox_checked(&shown.body, "movies.createEmptyMovieFolders") == Some(true)
+            && html::selected_option(&shown.body, "music.fileDate")
+                .is_some_and(|(value, _)| value == "albumReleaseDate"),
         "the saved values shown: {}",
         shown.body
     );
@@ -951,15 +953,18 @@ async fn music_naming_is_shown_with_examples_and_saved(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
     assert!(
-        settings.body.contains(r#"href="/settings/music/naming""#),
+        html::has_link(&settings.body, "/settings/music/naming"),
         "{}",
         settings.body
     );
     let naming = signed_in(&app, "GET", "/settings/music/naming", &cookie, None).await;
     assert_eq!(naming.status, StatusCode::OK, "{}", naming.body);
     assert!(naming.body.contains("Rename Tracks"), "{}", naming.body);
-    assert!(
-        naming.body.contains(r#"value="4" selected"#),
+    assert_eq!(
+        html::selected_option(&naming.body, "colonReplacementFormat")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("4"),
         "Lidarr's smart replace: {}",
         naming.body
     );
@@ -1009,8 +1014,11 @@ async fn music_naming_is_shown_with_examples_and_saved(pool: PgPool) {
     )
     .await;
     assert!(shown.body.contains("Naming saved."), "{}", shown.body);
-    assert!(
-        shown.body.contains(r#"value="1" selected"#),
+    assert_eq!(
+        html::selected_option(&shown.body, "colonReplacementFormat")
+            .map(|(value, _)| value)
+            .as_deref(),
+        Some("1"),
         "{}",
         shown.body
     );
