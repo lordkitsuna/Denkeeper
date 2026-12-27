@@ -67,8 +67,15 @@ fn searches_page_and_stop() {
     );
     assert_eq!(chain.tiers.len(), 2);
     let urls = chain.tiers[0][0].urls();
-    assert!(urls[1].contains("&offset=100&") && urls[2].contains("&offset=200&"));
-    assert!(urls.len() < 500);
+    assert!(
+        urls[1].contains("&offset=100&") && urls[2].contains("&offset=200&"),
+        "each page starts a hundred results on: {urls:?}"
+    );
+    assert!(
+        urls.len() < 500,
+        "paging stops at the limit: {} pages",
+        urls.len()
+    );
 }
 
 #[test]
@@ -84,24 +91,45 @@ fn ids_are_searched_as_the_indexer_allows() {
     };
     let urls = search(&["q"], false, &star_wars());
     assert_eq!(urls.len(), 1);
-    assert!(!urls[0].contains("imdbid=0076759") && urls[0].contains("q=Star"));
-    assert!(search(&["q", "imdbid"], false, &star_wars())[0].contains("imdbid=0076759"));
-    assert!(search(&["q", "tmdbid"], false, &star_wars())[0].contains("tmdbid=11"));
+    assert!(
+        !urls[0].contains("imdbid=0076759") && urls[0].contains("q=Star"),
+        "an indexer without imdbid gets the title instead: {urls:?}"
+    );
+    assert!(
+        search(&["q", "imdbid"], false, &star_wars())[0].contains("imdbid=0076759"),
+        "an indexer with imdbid is searched by it"
+    );
+    assert!(
+        search(&["q", "tmdbid"], false, &star_wars())[0].contains("tmdbid=11"),
+        "an indexer with tmdbid is searched by it"
+    );
     let preferred = search(&["q", "tmdbid", "imdbid"], false, &star_wars());
-    assert!(preferred[0].contains("tmdbid=11") && !preferred[0].contains("imdbid"));
+    assert!(
+        preferred[0].contains("tmdbid=11") && !preferred[0].contains("imdbid"),
+        "TMDB's id is preferred to IMDb's: {preferred:?}"
+    );
     let aggregated = search(&["q", "tmdbid", "imdbid"], true, &star_wars());
     assert!(
         aggregated[0].ends_with("&tmdbid=11&imdbid=0076759"),
         "{}",
         aggregated[0]
     );
-    assert!(aggregated[1].contains("q=Star%20Wars%201977") && !aggregated[1].contains("tmdbid"));
+    assert!(
+        aggregated[1].contains("q=Star%20Wars%201977") && !aggregated[1].contains("tmdbid"),
+        "the second search is by title and year, without ids: {aggregated:?}"
+    );
     let no_ids = search(&["q"], true, &star_wars());
     assert_eq!(no_ids.len(), 1);
-    assert!(no_ids[0].contains("q="));
+    assert!(
+        no_ids[0].contains("q="),
+        "without id parameters the search is by text: {no_ids:?}"
+    );
     let mut unknown = star_wars();
     unknown.imdb_id = None;
-    assert!(search(&["q", "imdbid"], true, &unknown)[0].contains("q="));
+    assert!(
+        search(&["q", "imdbid"], true, &unknown)[0].contains("q="),
+        "a movie without its IMDb id falls back to text"
+    );
 }
 
 #[test]
@@ -167,7 +195,10 @@ fn movie_search_capabilities_are_read() {
         caps.movie_search_parameters.as_deref(),
         Some(["q".to_owned(), "imdbid".to_owned(), "tmdbid".to_owned()].as_slice())
     );
-    assert!(caps.supports_aggregate_movie_id_search);
+    assert!(
+        caps.supports_aggregate_movie_id_search,
+        "the capabilities allow both ids in one search"
+    );
     assert_eq!(caps.movie_text_search_engine, "raw");
     let none =
         parse_capabilities(r#"<caps><searching><movie-search available="no"/></searching></caps>"#)

@@ -125,7 +125,8 @@ fn the_feed_uses_all_categories() {
     };
     assert!(
         first_urls(&music_recent_requests(&settings(&[1, 2]), &plain, 100))[0]
-            .contains("?t=search&")
+            .contains("?t=search&"),
+        "an indexer without audio search reads the feed through a plain search"
     );
 }
 

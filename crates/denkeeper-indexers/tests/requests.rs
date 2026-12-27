@@ -426,5 +426,8 @@ fn a_text_search_sends_the_users_words() {
         search_parameters: Some(Vec::new()),
         ..Capabilities::default()
     };
-    assert!(all(&search(&none, &text)).is_empty());
+    assert!(
+        all(&search(&none, &text)).is_empty(),
+        "an indexer with no search parameters gets no text search"
+    );
 }

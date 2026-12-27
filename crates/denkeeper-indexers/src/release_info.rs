@@ -104,8 +104,14 @@ mod tests {
     #[test]
     fn radarr_numbers_read_back() {
         let flags = IndexerFlags::from_radarr_bits(1 | 8 | 128);
-        assert!(flags.contains(IndexerFlags::FREELEECH));
-        assert!(flags.contains(IndexerFlags::SCENE));
+        assert!(
+            flags.contains(IndexerFlags::FREELEECH),
+            "Radarr's freeleech bit reads back"
+        );
+        assert!(
+            flags.contains(IndexerFlags::SCENE),
+            "Radarr's scene bit reads back"
+        );
         assert_eq!(flags.radarr_bits(), 129, "PTP golden has no counterpart");
     }
 
