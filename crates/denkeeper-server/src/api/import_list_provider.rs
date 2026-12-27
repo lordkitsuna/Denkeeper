@@ -66,6 +66,8 @@ struct ImportListBulk {
     enable_automatic_add: Option<bool>,
     root_folder_path: Option<String>,
     quality_profile_id: Option<i32>,
+    language: Option<LanguageBody>,
+    tag_existing: Option<String>,
 }
 
 fn invalid(message: &str) -> ApiError {
@@ -329,6 +331,8 @@ impl ProviderKind for ImportLists {
         options.enable_automatic_add
     }
 
+    /// Upstream's `ImportListBulkResourceMapper`: each property sent
+    /// replaces the list's own; no validation, as upstream.
     fn apply_bulk(options: &mut ImportListOptions, body: &Value) -> Result<(), ApiError> {
         let bulk: ImportListBulk = denkeeper_api::case_insensitive::from_value(body.clone())
             .map_err(|error| invalid(&error.to_string()))?;
@@ -341,6 +345,14 @@ impl ProviderKind for ImportLists {
         options.quality_profile_id = bulk
             .quality_profile_id
             .unwrap_or(options.quality_profile_id);
+        if let Some(language) = bulk.language {
+            options.language_id = language.id;
+        }
+        if let Some(text) = bulk.tag_existing.as_deref() {
+            let tag_existing =
+                parse_tag_existing(text).ok_or_else(|| invalid(&format!("tagExisting {text}")))?;
+            options.tag_existing = tag_existing.to_owned();
+        }
         Ok(())
     }
 

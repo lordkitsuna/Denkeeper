@@ -9105,6 +9105,46 @@ async fn import_lists_are_providers_with_series_options(pool: PgPool) {
     let listed = send(&app, "GET", "/api/v5/importlist", None).await;
     spec.check("get", "/api/v5/importlist", listed.status, &listed.body);
     assert_eq!(listed.body.as_array().unwrap().len(), 1);
+
+    // Upstream's `ImportListBulkResourceMapper` applies the language and
+    // `tagExisting` too, keeping what isn't sent.
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v5/importlist/bulk",
+        Some(json!({"ids": [id], "tagExisting": "add", "language": {"id": 2, "name": "French"}})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    spec.check("put", "/api/v5/importlist/bulk", bulk.status, &bulk.body);
+    assert_eq!(bulk.body[0]["tagExisting"], "add", "{}", bulk.body);
+    assert_eq!(
+        bulk.body[0]["language"],
+        json!({"id": 2, "name": "French"}),
+        "{}",
+        bulk.body
+    );
+    assert_eq!(
+        bulk.body[0]["seriesType"], "anime",
+        "unsent fields are kept"
+    );
+    let stored = send(&app, "GET", &format!("/api/v5/importlist/{id}"), None).await;
+    assert_eq!(stored.body["tagExisting"], "add", "stored: {}", stored.body);
+    assert_eq!(stored.body["language"]["id"], 2, "stored: {}", stored.body);
+    let bad = send(
+        &app,
+        "PUT",
+        "/api/v5/importlist/bulk",
+        Some(json!({"ids": [id], "tagExisting": "sometimes"})),
+    )
+    .await;
+    assert_eq!(
+        bad.status,
+        StatusCode::BAD_REQUEST,
+        "not a TagExistingType: {}",
+        bad.body
+    );
+
     let deleted = send(&app, "DELETE", &format!("/api/v5/importlist/{id}"), None).await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
 }
