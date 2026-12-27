@@ -8,19 +8,16 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use denkeeper_db::downloads::{
-    self, ClientView, DownloadClientRow, GrabbedFrom, MatchUpdate, TrackedState, TrackedUpdate,
-};
+use denkeeper_db::downloads::{self, DownloadClientRow, GrabbedFrom, MatchUpdate, TrackedState};
 use denkeeper_db::music::{self, MusicHistoryRow};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_matching::find_music::{MusicAlbumIdentity, MusicArtistIdentity, map_release};
 use denkeeper_parser::music_title_parser::parse_album_title;
 use denkeeper_profiles::Library;
 
-use crate::downloads::monitor::{
-    PollError, client_view, mark_imported, record_folders, remove_imported,
-};
-use crate::downloads::tracked_state::{HistoryEvent, Known, evaluate_music, history_state};
+use crate::downloads::monitor::PollError;
+use crate::downloads::poll_common::{self, PollHooks, StepFuture};
+use crate::downloads::tracked_state::{HistoryEvent, evaluate_music};
 use crate::search::grab::connect;
 
 /// What matching reads, loaded on the first title that needs it and kept
@@ -49,12 +46,10 @@ pub(crate) async fn poll_music_client(
         .map(|row| (row.view.download_id.as_str(), row))
         .collect();
     // Every item's grabs, read at once (D181).
-    let mut all_grabs: HashMap<String, Vec<music::MusicHistoryRow>> = HashMap::new();
-    for grab in music::music_grabs_of_downloads(pool, &present).await? {
-        if let Some(download_id) = grab.download_id.clone() {
-            all_grabs.entry(download_id).or_default().push(grab);
-        }
-    }
+    let mut all_grabs = poll_common::by_download(
+        music::music_grabs_of_downloads(pool, &present).await?,
+        |grab| grab.download_id.as_deref(),
+    );
     // What became of those that lost their rows since their grab
     // (Lidarr's `GetStateFromHistory`).
     let lost: Vec<String> = present
@@ -67,12 +62,10 @@ pub(crate) async fn poll_music_client(
         })
         .cloned()
         .collect();
-    let mut all_outcomes: HashMap<String, Vec<MusicHistoryRow>> = HashMap::new();
-    for event in music::music_outcomes_of_downloads(pool, &lost).await? {
-        if let Some(download_id) = event.download_id.clone() {
-            all_outcomes.entry(download_id).or_default().push(event);
-        }
-    }
+    let mut all_outcomes = poll_common::by_download(
+        music::music_outcomes_of_downloads(pool, &lost).await?,
+        |event| event.download_id.as_deref(),
+    );
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
         let known = existing.get(item.download_id.as_str()).copied();
@@ -81,17 +74,17 @@ pub(crate) async fn poll_music_client(
         // No grab time but a grab in the history: the row went with a
         // deleted client, and takes what the grab wrote again.
         let from_grab = grabbed.is_some() && known.is_none_or(|row| row.added.is_none());
-        // Only a row starting over takes the history's state.
-        let finished = match grabs.first() {
-            Some(newest)
-                if from_grab && known.is_none_or(|row| row.state == TrackedState::Downloading) =>
-            {
-                let outcomes = all_outcomes.remove(&item.download_id).unwrap_or_default();
-                let events: Vec<HistoryEvent<'_>> = outcomes.iter().map(music_event).collect();
-                history_state(Library::Music, &music_event(newest), &[], &events)
-            }
-            _ => None,
-        };
+        let finished = grabs.first().filter(|_| from_grab).and_then(|newest| {
+            poll_common::state_from_history(
+                Library::Music,
+                known,
+                newest,
+                &[],
+                &mut all_outcomes,
+                &item.download_id,
+                music_event,
+            )
+        });
         // A grabbed download keeps the grab's artist and albums, as the
         // movies keep the grab's movie (D138); others follow their title,
         // then the grab's (Lidarr's history fallback).
@@ -147,55 +140,37 @@ pub(crate) async fn poll_music_client(
         } else {
             None
         };
-        // The same match again writes nothing.
-        let matched = matched.filter(|update| !known.is_some_and(|row| update.same_as(row)));
-        let state = Known {
-            state: known.map_or(TrackedState::Downloading, |row| row.state),
-            grabbed: known.is_some_and(|row| row.added.is_some()) || !grabs.is_empty(),
-        };
         let artist_known = by_title.is_some() || grabbed.is_some();
-        let view: ClientView = client_view(item);
-        let update = match finished.or_else(|| evaluate_music(state, item, artist_known)) {
-            Some(evaluation) => TrackedUpdate {
-                view,
-                state: evaluation.state,
-                status: evaluation.status.to_owned(),
-                status_messages: evaluation.messages,
-                matched,
-                on_hold: item.on_hold,
-                read_state: known.map(|row| row.state),
-            },
-            None => {
-                let row = known.expect("evaluate keeps the state only of stored rows");
-                TrackedUpdate {
-                    view,
-                    state: row.state,
-                    status: row.status.clone(),
-                    status_messages: row.status_messages.clone(),
-                    matched,
-                    on_hold: item.on_hold,
-                    read_state: Some(row.state),
-                }
-            }
-        };
-        updates.push(update);
+        let evaluation = finished.or_else(|| {
+            evaluate_music(
+                poll_common::known_state(known, !grabs.is_empty()),
+                item,
+                artist_known,
+            )
+        });
+        updates.push(poll_common::tracked_update(
+            known, item, evaluation, matched,
+        ));
     }
-    downloads::apply_poll(pool, client.id, &client.definition.protocol, &updates).await?;
-    crate::downloads::music_failed::process_failed_music(pool, client.id).await?;
-    // Lidarr's completed download handling: off leaves finished downloads
-    // for a manual import (D53).
-    if denkeeper_db::client_settings::download_client_settings(pool)
-        .await?
-        .enable_completed_download_handling
-    {
-        crate::music_import::music_import_download::process_music_imports(pool, client.id).await?;
-    }
-    mark_imported(pool, Library::Music, client.id, &connection).await?;
-    if client.definition.remove_completed_downloads {
-        remove_imported(pool, Library::Music, client.id, &connection).await?;
-    }
-    record_folders(pool, client.id, &connection).await?;
-    Ok(())
+    let hooks = PollHooks {
+        fail: fail_music,
+        import: import_music,
+        // Music has no blocked import notice.
+        announce_blocked: None,
+    };
+    poll_common::after_poll(pool, Library::Music, client, &connection, &updates, &hooks).await
+}
+
+/// Lidarr's failed download handling ([`PollHooks::fail`]).
+fn fail_music(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
+    Box::pin(crate::downloads::music_failed::process_failed_music(
+        pool, client_id,
+    ))
+}
+
+/// Lidarr's completed download handling ([`PollHooks::import`]).
+fn import_music(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
+    Box::pin(crate::music_import::music_import_download::process_music_imports(pool, client_id))
 }
 
 /// Lidarr's `ParseAlbumTitle` and `Map` for a download's title: the
@@ -241,7 +216,7 @@ async fn title_match(
     Ok(mapping)
 }
 
-/// A history row as [`history_state`] reads it.
+/// A history row as [`history_state`](super::tracked_state::history_state) reads it.
 fn music_event(row: &MusicHistoryRow) -> HistoryEvent<'_> {
     HistoryEvent {
         event_type: row.event_type.into(),

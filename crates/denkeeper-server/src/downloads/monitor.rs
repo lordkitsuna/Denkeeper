@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use denkeeper_db::commands::{CommandError, HandlerResult};
 use denkeeper_db::downloads::{
     self, ClientView, DownloadClientRow, GrabbedFrom, GrabbedVersion, MatchUpdate, TrackedDownload,
-    TrackedState, TrackedUpdate,
+    TrackedState,
 };
 use denkeeper_db::history::{self, HistoryEntry};
 use denkeeper_db::library;
@@ -19,9 +19,10 @@ use denkeeper_download::{
 use denkeeper_matching::library::SeriesIdentity;
 use denkeeper_profiles::Library;
 
-use crate::client_cache;
+use crate::downloads::poll_common::{self, PollHooks, StepFuture};
 use crate::downloads::release_match::{ReleaseMatch, SeriesFound, match_release};
-use crate::downloads::tracked_state::{HistoryEvent, Known, evaluate, history_state};
+use crate::downloads::tracked_state::{HistoryEvent, evaluate};
+use crate::search::grab::connect;
 
 /// Polls every enabled client. A client that can't be reached keeps its
 /// rows (upstream: "TODO: Stop tracking items for the offline client") and
@@ -141,15 +142,9 @@ async fn poll_client(
     client: &DownloadClientRow,
     identities: &mut Option<Vec<SeriesIdentity>>,
 ) -> Result<(), PollError> {
-    let definition = &client.definition;
-    let connection = client_cache::download_client(
-        client.id,
-        &definition.implementation,
-        &definition.settings,
-        definition.remove_completed_downloads,
-    )
-    .map_err(PollError::Client)?
-    .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
+    let connection = connect(client, Library::Series)
+        .map_err(PollError::Client)?
+        .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
     let items = connection.items().await.map_err(PollError::Client)?;
     let present: Vec<String> = items.iter().map(|item| item.download_id.clone()).collect();
     let existing = downloads::tracked_downloads_for_poll(pool, client.id, &present).await?;
@@ -170,21 +165,17 @@ async fn poll_client(
         })
         .map(|item| item.download_id.clone())
         .collect();
-    let mut all_grabs: HashMap<String, Vec<HistoryEntry>> = HashMap::new();
-    for grab in history::grabbed_history_of_downloads(pool, &ungrabbed).await? {
-        if let Some(download_id) = grab.download_id.clone() {
-            all_grabs.entry(download_id).or_default().push(grab);
-        }
-    }
+    let mut all_grabs = poll_common::by_download(
+        history::grabbed_history_of_downloads(pool, &ungrabbed).await?,
+        |grab| grab.download_id.as_deref(),
+    );
     // And what became of those since: one imported, failed or ignored
     // comes back so (upstream's `GetStateFromHistory`).
     let regrabbed: Vec<String> = all_grabs.keys().cloned().collect();
-    let mut all_outcomes: HashMap<String, Vec<HistoryEntry>> = HashMap::new();
-    for event in history::download_outcomes_of_downloads(pool, &regrabbed).await? {
-        if let Some(download_id) = event.download_id.clone() {
-            all_outcomes.entry(download_id).or_default().push(event);
-        }
-    }
+    let mut all_outcomes = poll_common::by_download(
+        history::download_outcomes_of_downloads(pool, &regrabbed).await?,
+        |event| event.download_id.as_deref(),
+    );
 
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
@@ -192,21 +183,16 @@ async fn poll_client(
         let grab_rows = all_grabs.remove(&item.download_id).unwrap_or_default();
         let grab = series_grab(pool, &grab_rows).await?;
         let from_grab = grab.is_some();
-        // Only a row starting over takes the history's state; one the
-        // user or an import moved on keeps its own.
         let finished = match (&grab, grab_rows.first()) {
-            (Some(grab), Some(newest))
-                if known.is_none_or(|row| row.state == TrackedState::Downloading) =>
-            {
-                let outcomes = all_outcomes.remove(&item.download_id).unwrap_or_default();
-                let events: Vec<HistoryEvent<'_>> = outcomes.iter().map(series_event).collect();
-                history_state(
-                    Library::Series,
-                    &series_event(newest),
-                    &grab.episode_ids,
-                    &events,
-                )
-            }
+            (Some(grab), Some(newest)) => poll_common::state_from_history(
+                Library::Series,
+                known,
+                newest,
+                &grab.episode_ids,
+                &mut all_outcomes,
+                &item.download_id,
+                series_event,
+            ),
             _ => None,
         };
         let stored = known.filter(|row| !from_grab && !needs_match(row, &item.title));
@@ -235,66 +221,43 @@ async fn poll_client(
                 (matched, Some(update))
             }
         };
-        // The same match again writes nothing.
-        let new_match = new_match.filter(|update| !known.is_some_and(|row| update.same_as(row)));
-        let state = Known {
-            state: known.map_or(TrackedState::Downloading, |row| row.state),
-            grabbed: known.is_some_and(|row| row.added.is_some()) || from_grab,
-        };
-        let update = match finished.or_else(|| evaluate(state, item, &matched)) {
-            Some(evaluation) => TrackedUpdate {
-                view: client_view(item),
-                state: evaluation.state,
-                status: evaluation.status.to_owned(),
-                status_messages: evaluation.messages,
-                matched: new_match,
-                on_hold: item.on_hold,
-                read_state: known.map(|row| row.state),
-            },
-            None => {
-                // Past the checks: keep what was decided.
-                let row = known.expect("evaluate keeps the state only of stored rows");
-                TrackedUpdate {
-                    view: client_view(item),
-                    state: row.state,
-                    status: row.status.clone(),
-                    status_messages: row.status_messages.clone(),
-                    matched: new_match,
-                    on_hold: item.on_hold,
-                    read_state: Some(row.state),
-                }
-            }
-        };
-        updates.push(update);
+        let evaluation = finished
+            .or_else(|| evaluate(poll_common::known_state(known, from_grab), item, &matched));
+        updates.push(poll_common::tracked_update(
+            known, item, evaluation, new_match,
+        ));
     }
-    downloads::apply_poll(pool, client.id, &definition.protocol, &updates).await?;
-    crate::downloads::failed::process_failed(pool, client.id).await?;
-    // Upstream's completed download handling: off leaves finished downloads
-    // for a manual import (D53).
-    if denkeeper_db::client_settings::download_client_settings(pool)
-        .await?
-        .enable_completed_download_handling
-    {
-        crate::import::import_download::process_imports(pool, client.id).await?;
-    }
-    crate::notifications::manual_interaction::announce_blocked(
+    let hooks = PollHooks {
+        fail: fail_series,
+        import: import_series,
+        announce_blocked: Some(announce_series),
+    };
+    poll_common::after_poll(pool, Library::Series, client, &connection, &updates, &hooks).await
+}
+
+/// The shows' failed download handling ([`PollHooks::fail`]).
+fn fail_series(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
+    Box::pin(crate::downloads::failed::process_failed(pool, client_id))
+}
+
+/// The shows' completed download handling ([`PollHooks::import`]).
+fn import_series(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
+    Box::pin(crate::import::import_download::process_imports(
+        pool, client_id,
+    ))
+}
+
+/// The shows' blocked imports announced ([`PollHooks::announce_blocked`]).
+fn announce_series<'a>(
+    pool: &'a PgPool,
+    client_id: i32,
+    client_type: &'a str,
+) -> StepFuture<'a, ()> {
+    Box::pin(crate::notifications::manual_interaction::announce_blocked(
         pool,
-        client.id,
-        &definition.implementation,
-    )
-    .await?;
-    mark_imported(pool, Library::Series, client.id, &connection).await?;
-    if definition.remove_completed_downloads {
-        remove_imported(
-            pool,
-            denkeeper_profiles::Library::Series,
-            client.id,
-            &connection,
-        )
-        .await?;
-    }
-    record_folders(pool, client.id, &connection).await?;
-    Ok(())
+        client_id,
+        client_type,
+    ))
 }
 
 /// Upstream's `DownloadEventHub.Handle(DownloadCompletedEvent)` first
@@ -485,7 +448,7 @@ async fn series_grab(
     }))
 }
 
-/// A history row as [`history_state`] reads it.
+/// A history row as [`history_state`](super::tracked_state::history_state) reads it.
 fn series_event(row: &HistoryEntry) -> HistoryEvent<'_> {
     HistoryEvent {
         event_type: row.event_type.into(),

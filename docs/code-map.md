@@ -219,6 +219,10 @@ file updates its line here. Decision numbers (`D186`) point into
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `failed_common.rs` (what failing a download does in every library:
     the message, removal from the client, the redownload gate; D200),
+    `poll_common.rs` (what the three polls share: history rows by
+    download, a lost download's state from its history, D206, the row
+    written for each download, and the steps after a poll, each
+    library's own given as `PollHooks`; D200),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22),
     `cleanup.rs` (the download folder cleanup list, D15; each copy by its

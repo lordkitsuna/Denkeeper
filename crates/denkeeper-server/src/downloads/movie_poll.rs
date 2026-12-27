@@ -5,8 +5,7 @@
 //! ones imported (D142).
 
 use denkeeper_db::downloads::{
-    self, ClientView, DownloadClientRow, GrabbedFrom, GrabbedVersion, MatchUpdate, TrackedState,
-    TrackedUpdate,
+    self, DownloadClientRow, GrabbedFrom, GrabbedVersion, MatchUpdate, TrackedState,
 };
 use denkeeper_db::movies;
 use denkeeper_db::sqlx::PgPool;
@@ -14,12 +13,9 @@ use denkeeper_matching::find_movie::{MovieIdentity, MovieMatch, find_movie};
 use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_profiles::Library;
 
-use crate::downloads::monitor::{
-    PollError, client_view, mark_imported, record_folders, remove_imported,
-};
-use crate::downloads::tracked_state::{
-    HistoryEvent, Known, MovieTrack, evaluate_movie, history_state,
-};
+use crate::downloads::monitor::PollError;
+use crate::downloads::poll_common::{self, PollHooks, StepFuture};
+use crate::downloads::tracked_state::{HistoryEvent, MovieTrack, evaluate_movie};
 use crate::search::grab::connect;
 
 /// Polls one movie client. `identities` is loaded once per command, on the
@@ -59,13 +55,10 @@ pub(crate) async fn poll_movie_client(
         })
         .map(|item| item.download_id.clone())
         .collect();
-    let mut all_outcomes: std::collections::HashMap<String, Vec<movies::MovieHistoryRow>> =
-        std::collections::HashMap::new();
-    for event in movies::movie_outcomes_of_downloads(pool, &lost).await? {
-        if let Some(download_id) = event.download_id.clone() {
-            all_outcomes.entry(download_id).or_default().push(event);
-        }
-    }
+    let mut all_outcomes = poll_common::by_download(
+        movies::movie_outcomes_of_downloads(pool, &lost).await?,
+        |event| event.download_id.as_deref(),
+    );
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
         let known = existing.get(item.download_id.as_str()).copied();
@@ -110,15 +103,17 @@ pub(crate) async fn poll_movie_client(
             Some(grab) => Some(grabbed_from(pool, grab).await?),
             None => None,
         };
-        // Only a row starting over takes the history's state.
-        let finished = match grab.as_ref().filter(|_| from_grab) {
-            Some(grab) if known.is_none_or(|row| row.state == TrackedState::Downloading) => {
-                let outcomes = all_outcomes.remove(&item.download_id).unwrap_or_default();
-                let events: Vec<HistoryEvent<'_>> = outcomes.iter().map(movie_event).collect();
-                history_state(Library::Movies, &movie_event(grab), &[], &events)
-            }
-            _ => None,
-        };
+        let finished = grab.as_ref().filter(|_| from_grab).and_then(|grab| {
+            poll_common::state_from_history(
+                Library::Movies,
+                known,
+                grab,
+                &[],
+                &mut all_outcomes,
+                &item.download_id,
+                movie_event,
+            )
+        });
         let matched = rematch.then(|| MatchUpdate {
             title: item.title.clone(),
             series_id: None,
@@ -135,63 +130,52 @@ pub(crate) async fn poll_movie_client(
             ambiguous: false,
             grabbed,
         });
-        // The same match again writes nothing.
-        let matched = matched.filter(|update| !known.is_some_and(|row| update.same_as(row)));
-        let state = Known {
-            state: known.map_or(TrackedState::Downloading, |row| row.state),
-            grabbed: known.is_some_and(|row| row.added.is_some()) || grab.is_some(),
-        };
-        let view: ClientView = client_view(item);
-        let update = match finished.or_else(|| evaluate_movie(state, item, track)) {
-            Some(evaluation) => TrackedUpdate {
-                view,
-                state: evaluation.state,
-                status: evaluation.status.to_owned(),
-                status_messages: evaluation.messages,
-                matched,
-                on_hold: item.on_hold,
-                read_state: known.map(|row| row.state),
-            },
-            None => {
-                let row = known.expect("evaluate keeps the state only of stored rows");
-                TrackedUpdate {
-                    view,
-                    state: row.state,
-                    status: row.status.clone(),
-                    status_messages: row.status_messages.clone(),
-                    matched,
-                    on_hold: item.on_hold,
-                    read_state: Some(row.state),
-                }
-            }
-        };
-        updates.push(update);
+        let evaluation = finished.or_else(|| {
+            evaluate_movie(poll_common::known_state(known, grab.is_some()), item, track)
+        });
+        updates.push(poll_common::tracked_update(
+            known, item, evaluation, matched,
+        ));
     }
-    downloads::apply_poll(pool, client.id, &client.definition.protocol, &updates).await?;
-    crate::downloads::movie_failed::process_failed_movies(pool, client.id).await?;
-    // Radarr's completed download handling: off leaves finished downloads
-    // for a manual import (D53).
-    if denkeeper_db::client_settings::download_client_settings(pool)
-        .await?
-        .enable_completed_download_handling
-    {
-        crate::import::movie_import_download::process_movie_imports(pool, client.id).await?;
-    }
-    crate::notifications::manual_interaction::announce_blocked_movies(
-        pool,
-        client.id,
-        &client.definition.implementation,
-    )
-    .await?;
-    mark_imported(pool, Library::Movies, client.id, &connection).await?;
-    if client.definition.remove_completed_downloads {
-        remove_imported(pool, Library::Movies, client.id, &connection).await?;
-    }
-    record_folders(pool, client.id, &connection).await?;
-    Ok(())
+    let hooks = PollHooks {
+        fail: fail_movies,
+        import: import_movies,
+        announce_blocked: Some(announce_movies),
+    };
+    poll_common::after_poll(pool, Library::Movies, client, &connection, &updates, &hooks).await
 }
 
-/// A history row as [`history_state`] reads it.
+/// Radarr's failed download handling ([`PollHooks::fail`]).
+fn fail_movies(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
+    Box::pin(crate::downloads::movie_failed::process_failed_movies(
+        pool, client_id,
+    ))
+}
+
+/// Radarr's completed download handling ([`PollHooks::import`]).
+fn import_movies(pool: &PgPool, client_id: i32) -> StepFuture<'_, usize> {
+    Box::pin(crate::import::movie_import_download::process_movie_imports(
+        pool, client_id,
+    ))
+}
+
+/// The movies' blocked imports announced (D166;
+/// [`PollHooks::announce_blocked`]).
+fn announce_movies<'a>(
+    pool: &'a PgPool,
+    client_id: i32,
+    client_type: &'a str,
+) -> StepFuture<'a, ()> {
+    Box::pin(
+        crate::notifications::manual_interaction::announce_blocked_movies(
+            pool,
+            client_id,
+            client_type,
+        ),
+    )
+}
+
+/// A history row as [`history_state`](super::tracked_state::history_state) reads it.
 fn movie_event(row: &movies::MovieHistoryRow) -> HistoryEvent<'_> {
     HistoryEvent {
         event_type: row.event_type.into(),
