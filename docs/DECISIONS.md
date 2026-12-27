@@ -1,6 +1,69 @@
 # Decisions
 
 Each entry: the decision, why, and what it rules out. Newest at the bottom.
+The gotchas (`G1`, ...) come first, in their own section; the decisions
+(`D1`, ...) follow in number order. A new gotcha goes at the end of its
+section, a new decision at the end of the file.
+
+## Gotchas
+
+### G1. Don't use `Router::nest` for the URL base (2026-12-06)
+axum 0.8's `nest("/sonarr", ..)` matches `/sonarr` but not `/sonarr/`, so the
+trailing-slash form fell through to the "outside the base" redirect and went to
+`/sonarr/sonarr/`. The base is stripped by `app::url_base_layer` before routing
+instead. Regression test: `app::tests::url_base_itself_is_inside_the_base`.
+
+### G2. Cascades are checked step by step, not per statement (2026-12-06)
+`NO ACTION` foreign keys are not checked only at the end of a statement when
+cascades are involved: each cascade runs as its own step. Deleting a series
+cascades to `episodes` while `episode_file_coverage` still holds rows (they go
+with `episode_files`, a different cascade), so a plain `NO ACTION` key on
+coverage → episodes failed. That key is `DEFERRABLE INITIALLY DEFERRED`: checked
+at commit, where only the end state counts. Deleting a single episode that has a
+file still fails, at commit. Test: `tests/library.rs`,
+`episodes_with_files_survive_and_series_deletion_cleans_up`.
+
+### G3. rustls deprecates ring's provider (2026-12-06)
+rustls 0.23.48 marks `rustls::crypto::ring::default_provider` deprecated: ring
+has no post-quantum key exchange; only aws-lc-rs (a C library) does. There is no
+other way to get a ring provider, so `sonarr-metadata` uses it under one
+`#[allow(deprecated)]` with the reason. The cost is classical key exchange for
+TLS to TMDB (public metadata); sqlx's rustls/ring setup makes the same choice
+(D9). Revisit when ring gains post-quantum support or when a C dependency is
+acceptable; switching is a one-line provider change plus reqwest's `rustls`
+feature.
+
+### G4. Generic plans can't use an index for optional filters (2026-12-07)
+Reads take optional filters as `($1 IS NULL OR column = ANY($1))`. sqlx
+prepares every statement, and after five runs PostgreSQL may cache a
+generic plan, which can't know `$1` is set and so scans: the queue's read of
+150 episodes went through all 198,000. Every server connection starts with
+`plan_cache_mode = force_custom_plan` (`sonarr_db::SESSION_SETTINGS`), so
+each run is planned with its values. A test pool from `#[sqlx::test]`
+doesn't get the setting; the bench (`tests/db_bench.rs`) does. Planning is
+well under a millisecond for these queries; if one ever plans slowly, give
+it a fixed shape instead of dropping the setting.
+
+### G5. A new migration file doesn't rebuild the migrator (2026-12-16)
+`denkeeper_db::MIGRATOR` is `sqlx::migrate!("./migrations")`, embedded at
+compile time, and cargo doesn't watch the folder: after adding a migration,
+the `#[sqlx::test]` databases kept the old set until
+`crates/denkeeper-db/src/database.rs` was touched (D91's seed rows were
+missing). Touch it, or anything in the crate, after adding a migration.
+
+### G6. `psql --single-transaction` commits whatever came before EOF (2026-12-26)
+psql wraps its input in `BEGIN`/`COMMIT` and sends the `COMMIT` when the
+input ends without a failed statement. Piped from a `pg_restore` that
+failed, it committed the restore's `DROP SCHEMA` with nothing after it.
+A restore opens its own transaction and writes `COMMIT` only once
+`pg_restore` has exited successfully (D204); an input that ends without
+one is rolled back when psql disconnects.
+
+### G7. A `pg_restore` script resets the session's timeouts (2026-12-27)
+Its preamble sets `lock_timeout`, `statement_timeout` and
+`transaction_timeout` to 0, so a timeout for a restore must come before
+the script and only covers what runs before it: the restore's drops take
+`SET LOCAL lock_timeout = '30s'` ahead of the script (D206).
 
 ## D1. License: GPL-3.0-only (2026-12-06)
 Sonarr is GPLv3 (plain v3 text, no "or later" notice), and we port its
@@ -554,456 +617,6 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
   are never rejected again.
 - The disk scan only adds files whose episodes have no file and removes rows
   whose file is gone; it doesn't re-judge or replace existing files.
-
-## D107. Radarr's title parser (2026-12-16)
-Step 17e2. `movie_title_parser.rs` in denkeeper-parser ports Radarr's
-`Parser.ParseMovieTitle`, `ParseMoviePath`, `ParseEdition`,
-`ParseHardcodeSubs`, `ParseImdbId`, `ParseTmdbId`, `CleanMovieTitle`,
-`ToUrlSlug` and `SceneChecker`; `movie_release_group_parser.rs` its
-`ReleaseGroupParser`; `parsed_movie_info.rs` its `ParsedMovieInfo`.
-- Ports of their own beside the shows' (D106's reasons): Radarr's title,
-  normalize, simple title, hash and release group patterns all differ
-  from Sonarr's. The patterns Radarr's `ParserCommon` shares (website
-  prefixes, torrent suffixes, request info, quality brackets, file
-  extensions) are reused from the generated `patterns.rs`; its
-  pre-substitution list is empty, so none run.
-- Reversed titles (`p0801`): upstream formats the reversed `char[]`
-  (`System.Char[]`) instead of the string, so it never parses one; the
-  port reverses them, which is what upstream's code sets out to do.
-- `RemoveAccent` (canonical decomposition, combining marks dropped) is
-  kept apart from the shows' `RemoveDiacritics`, which also folds `ø`,
-  `æ` and the like; `CleanMovieTitle` spells German umlauts out first.
-- Where upstream's title replacement throws (a title position past the
-  release title's end) and its catch-all returns null, the port returns
-  `None`.
-- `ParsedMovieInfo.languages` comes with Radarr's language parser
-  (17e3); the seven cases checking it run then (corpus/DIFFERENCES.md).
-- Stored movies' clean titles still use the approximation from D99;
-  matching (17e4) switches them to `clean_movie_title`.
-- Radarr's fixtures (`ParserFixture`, `EditionParserFixture`,
-  `ReleaseGroupParserFixture`, `CrapParserFixture`,
-  `HashedReleaseFixture`, `NormalizeTitleFixture`, `UrlFixture`,
-  `SlugParserFixture`, `SceneCheckerFixture`) are converted into
-  `corpus/radarr/`; all 508 cases and the hand-ported `[Test]`s run.
-
-## D108. Sonarr's UI tools before the movie work goes on (2026-12-16)
-The owner, using the live instance: the series pages lack much of
-upstream's frontend (card views, filters, the mass editor, episode file
-details, interactive search, calendar views). PLAN.md step 18 adds them
-before 17e3, one PR per area; the plain table stays the default view.
-- 18a: TMDB gives air dates without times (D13), so `airDateUtc` is
-  null for every episode; the Wanted pages show `airDate` then, and ask
-  for upstream's default order (`episodes.airDateUtc` descending, newest
-  first).
-- Release groups such as `E01-Pilot` on files imported from Sonarr come
-  from the owner's Sonarr database as stored (D35 copies them); the
-  parser reads none from those names.
-
-## D109. The series index's views, filters and sorting (2026-12-16)
-Step 18b1. `/series` takes `view` (`table`, the default by the owner's
-choice; `posters`; `overview`), `filter` (upstream's predefined keys:
-`all`, `monitored`, `unmonitored`, `continuing`, `ended`, `missing`),
-`sort` (upstream's sort keys the resource has) and `dir` (`asc`,
-`desc`), filtered and sorted on the server as upstream's
-`clientSideFilterAndSort` does: the key, then sort title ascending;
-series without a next or previous airing last either way.
-- Upstream keeps these choices in the browser's local storage; here a
-  request with options sets the `denkeeper-series-index` cookie (a year,
-  HttpOnly, the URL base's path) and one without them uses it.
-- The footer counts the series shown, as upstream's (anything not ended
-  counts as continuing). Update All queues `RefreshSeries` for every
-  series and RSS Sync `RssSync`, through `POST /series/command`.
-- The header search filters any view as you type (`data-series-list`).
-
-## D110. Custom filters (2026-12-16)
-Step 18b2. `/api/v5/customfilter` serves upstream's `CustomFilterController`
-from the `custom_filters` table (migration 54): `type`, `label` and
-`filters`, the frontend's `{key, value, type}` objects kept as sent
-(`jsonb`, an array by a check), so any client's filters round-trip.
-- The series index applies a `series` filter on the server
-  (`ui/series_custom_filter.rs`): upstream's `clientSideFilterAndSort`
-  filter step with `useSeries.ts`' predicates over the series resource
-  as JSON, with JavaScript's comparisons (`===`, numbers and strings).
-  `filter=<id>` picks one; a deleted one falls back to all.
-- One difference: upstream's date "is before" (`lessThan`) tests
-  `isSame`, keeping only series on exactly that instant; here it is
-  before, as its label says.
-- The builder (`/series/filters`) is a server-rendered form: rows of
-  field, type and value typed as text (lists comma-separated, sizes as
-  upstream's `10G`, dates as `2024-05-01` or `7 days`, profiles and tags
-  by name), a blank row to add one, saved through the API. It offers
-  upstream's `FILTER_BUILDER` fields except `releaseTypes`,
-  `episodeFileQualities` and `originalLanguage`, which the series
-  resource leaves empty here.
-
-## D111. The series table's columns (2026-12-16)
-Step 18b3. The table's Options menu turns upstream's columns on and off
-(`Column` in `ui/series_index_options.rs`, upstream's order); the title
-and status always show. The choice rides with the other options as
-`cols=` (comma-separated keys, left out when it is the default) in the
-query and the `denkeeper-series-index` cookie; the menu's form posts to
-`POST /series/columns`, which redirects back with it.
-- The default stays the table the owner kept (network, quality profile,
-  next airing, seasons, episodes, size on disk); upstream hides size.
-- Columns with one of the index's sort keys sort from their header;
-  the rest (type, country, season folder, latest season, genres,
-  certification, release groups, tags, scene numbering, monitor new
-  seasons) have plain headers. No reordering (upstream drags them).
-- Upstream's `originalLanguage`, `releaseTypes` and
-  `episodeFileQualities` are left out: the series resource leaves them
-  empty here.
-
-## D112. Series details: files, seasons and links (2026-12-16)
-Step 18c1. The details page reads `/api/v5/episodefile?seriesId=` and
-shows each episode's file as upstream's `EpisodeStatus` does: a quality
-badge (amber when `qualityCutoffNotMet`), with the languages, release
-group, formats and relative path in its title. A Size column shows too
-(upstream hides it by default; the owner's audit asked for it).
-- Seasons fold (`<details>`), open at first as upstream's
-  `SeriesDetailsSeason`: a season other than specials with an episode
-  airing after 30 days ago, or with no dated episode. TMDB gives dates
-  only, so the air date counts where upstream reads `airDateUtc`.
-  Each season shows its files' size.
-- The header adds certification, TMDB's rating (when it has votes),
-  tags, alternate titles (folded) and upstream's `SeriesDetailsLinks`
-  for the ids the series has (TheTVDB, TV Maze, IMDb, Trakt, MDBList,
-  TMDB).
-
-## D113. Episode details and series history (2026-12-16)
-Step 18c2. Upstream's modals are pages here:
-- `/series/{slug}/episode/{id}` (`EpisodeDetailsModal`): the summary,
-  the file (path, size, quality, languages, release group, formats with
-  their score, scene name, added) and the episode's history
-  (`/api/v5/history/episode`). An episode of another series is a 404.
-  Delete File, behind a fold to confirm, deletes it through
-  `DELETE /api/v5/episodefile/{id}`, so the API's rules hold (an empty
-  root folder is refused; the recycle bin is used).
-- `/series/{slug}/history` (`SeriesHistoryModal`): the series' records
-  (`/api/v5/history/series`), newest first.
-- Each season has Preview Rename: the Organize page with `?season=`
-  (`/api/v5/rename?seasonNumber=`).
-- History tables share `activity_pages::history_row` and
-  `history_rows.html`.
-
-## D114. Interactive search (2026-12-16)
-Step 18c3. Upstream's `InteractiveSearch` modal is a page:
-`/series/{slug}/search?episode=<id>` or `?season=<n>`, linked from each
-episode row (beside the automatic search) and each season header. It
-runs `GET /api/v5/release` while the page loads (no spinner: the browser
-waits) and lists the results in the API's order, upstream's default
-(release weight): protocol, age (upstream's `formatAge`), title (linked
-to the indexer's page when it gives one), indexer, size, peers,
-languages, quality, format score, and the decision with every
-rejection written out. Grab posts `POST /api/v5/release` with the
-search info and returns to the series with a notice; rejected releases
-can be grabbed too, as upstream's. Not here: upstream's result filters
-and column sorting, and grabbing with an override (series, episodes,
-quality, client).
-
-## D115. Season Pass (2026-12-16)
-Step 18d1. `POST /api/v5/seasonpass` serves upstream's
-`SeasonPassController.UpdateAll`: for each series the sent `monitored`
-and seasons' flags (episodes untouched), then with `monitoringOptions`
-upstream's `SetEpisodeMonitoredStatus` through the same rules as adding
-(`plan_monitoring`, D18) over the current season flags: `none` also
-unmonitors the series, `skip` changes no episode, a missing `monitor`
-is `unknown` (the older rules). All series change in one transaction;
-an unknown id is a 404 and changes nothing (upstream throws on it).
-
-## D116. Series select mode (2026-12-16)
-Step 18d2. `/series?select=1` adds a checkbox per series (every view;
-`&all=1` checks them all) and upstream's select footer. Without
-JavaScript the boxes post with the pressed button to `POST
-/series/select`, which shows that action's options for the checked
-series; `POST /series/select/apply` carries them out through the API:
-Edit and Set Tags as `PUT /series/editor` (only fields not left at "No
-Change"; tags by label, created when adding or replacing, removing
-names only existing ones), Update Monitoring as `/seasonpass` (D115),
-Rename Files as the `RenameSeries` command, Delete (with files, list
-exclusion) as `DELETE /series/editor`. Upstream's separate Delete Files
-button is Delete with files checked. Select mode is not remembered in
-the index cookie; after an action the index stays in it with a notice.
-
-## D117. Calendar views (2026-12-17)
-Step 18e. `ui/calendar_page.rs` serves upstream's five views over
-`GET /api/v5/calendar`: Day, Week and Month (a grid of weeks starting on
-the UI settings' `firstDayOfWeek`), Forecast (seven days from
-yesterday) and Agenda (yesterday to a month on, days with episodes
-only), stepping as upstream's `useCalendar`. Statuses follow
-`getStatusStyle` (downloaded, downloading from the queue's episode ids,
-unmonitored, on air, missing, unaired); TMDB gives most episodes only a
-date (D25), so a date-only episode is missing once its local day is over
-and never on air. Premieres (episode 1), finales (`finaleType`) and
-specials are marked, with a legend. Search for Missing pushes one
-`EpisodeSearch` for the range's episodes aired without a file and not
-downloading. The view and the unmonitored filter are kept in the
-`denkeeper-calendar` cookie; the old `?week=` link still opens that week.
-Colours: upstream's gray for unmonitored, a new `--statusDownloading`
-purple for downloading.
-
-## D118. Queue tools (2026-12-17)
-Step 18f1. Activity > Queue sorts by upstream's sortable columns (the
-API's `sortKey`, time left by default), shows custom formats, hides
-items of no known series on request (`includeUnknownSeriesItems`,
-shown by default as upstream), and has Refresh (the
-`RefreshMonitoredDownloads` command) and a select mode whose footer
-grabs or removes the checked items through `/api/v5/queue/grab/bulk`
-and `DELETE /api/v5/queue/bulk` with the remove dialog's choices. The
-options live in the query only (upstream keeps them in its options
-store); forms carry them in `back`, which must be a queue list path.
-Status messages and manual import of a stuck item were already there
-(D64).
-
-## D119. History and blocklist tools (2026-12-17)
-Step 18f2. Activity > History gains upstream's filters (All, Grabbed,
-Imported, Failed, Deleted, Renamed, Ignored as the API's `eventType`
-numbers) and, on every history table (the series' and episode's too),
-a details popover with upstream's `HistoryDetails` fields per event.
-Grabs get Mark as Failed (`POST /api/v5/history/failed/{id}`), which
-returns to the page it was pressed on: the `Referer` when it is ours
-(same host, under the URL base), else the history list; the history
-tables are included from several pages, so a hidden field could not
-say which. The blocklist sorts by upstream's columns, shows
-`BlocklistDetails` and has a select mode removing the checked items
-through `DELETE /api/v5/blocklist/bulk`. The queue and blocklist share
-the sortable header builder.
-
-## D120. Wanted tools (2026-12-17)
-Step 18f3. Missing and Cutoff Unmet sort by upstream's sortable columns
-(series, air date, last searched, and quality on cutoff unmet, which
-also shows each file's quality from one `episodefile?episodeFileIds=`
-read per page). A select mode's footer has Search Selected (one
-`EpisodeSearch`) and Unmonitor Selected, or Monitor Selected when
-showing unmonitored episodes (`PUT /api/v5/episode/monitor`). Search All
-asks first with upstream's count and warning, in a popover. Missing
-links to Manual Import. Options stay in the query; forms carry them in
-`back`, accepted only as a Wanted list path. Cutoff Unmet's Search All
-was already there.
-
-## D121. Settings > Tags (2026-12-18)
-Step 18g1. Upstream's Tags settings: a card per tag, by label, with its
-`TagInUse` counts ("2 series", "1 indexer"), and the details upstream
-shows in a modal (series, delay profiles by protocol and delays,
-connections, import lists, release profiles, indexers, download
-clients) as a `<details>` card, each item linked to its page. Tags are
-shared (D98), so the movies and the movies' delay and release profiles
-count and show too; the page reads `library::tag_usage`, which has
-them, where `/api/v5/tag/detail` doesn't. Delete is offered only for an
-unused tag, as upstream; the API's 409 still guards it. Upstream's Auto
-Tagging section on the same page is its own part (18g2): it needs its
-rules, API and applying them.
-
-## D122. Auto tagging (2026-12-18)
-Step 18g2a. Upstream's auto tagging: rules (`auto_tags`, migration 55)
-with tags (`auto_tag_tags`, so a rule's tag can't be deleted) and
-conditions kept as jsonb in the custom formats' shape. `/api/v5/autotagging`
-serves them with upstream's schema, field types and validators. The
-eleven conditions and `GetTagChanges` are ported in
-`auto_tagging/rules.rs`: within a kind of condition one must match and
-no required one may fail; every kind must match. A matching rule adds
-its tags; one that doesn't takes them off only with "remove tags
-automatically". Applied where upstream applies them: after each series
-refresh (failed or not), and after a series is edited alone or in
-bulk, there after the edit's transaction (the rules read the stored
-series). Our differences: TMDB gives alpha-2 country codes where TVDB
-gave upstream alpha-3, so the stored code is mapped (the iso-codes
-table) and the condition keeps upstream's 3-letter rule; an unknown tag
-id is a validation failure instead of a stored dangling id. The UI
-(the Tags page's section and the rule form) is 18g2b.
-
-## D123. Auto tagging on the Tags page (2026-12-18)
-Step 18g2b. The Tags page's Auto Tagging section, as upstream's: a card
-per rule with its condition count, tags and condition labels (red when
-negated, green when required), each opening the rule's form. The form
-works as the custom formats' (conditions added and removed by
-submitting it, no script). The API leaves the quality profile, root
-folder and series tag inputs for the frontend to fill, as upstream's
-does; the page turns them into selects of the profiles, root folders
-and tags. Tags are typed as labels, new ones created, as on the other
-settings forms. A tag's card counts and links the rules that give it.
-
-## D124. The database log and System > Events (2026-12-18)
-Step 18g3, D3's database log at last: upstream's `DatabaseTarget` as a
-`tracing` layer. Info and above (the global filter still applies first)
-go through a bounded channel to a task that writes them in batches,
-pausing half a second between batches as upstream's async wrapper does,
-into `logs.events` (migration 56, its own schema as D3 planned). Events
-from before the database opens wait in the channel; when it is full
-they are dropped, and the log files keep them. sqlx's own events are
-left out, so writing never logs again. A failed write goes to stderr.
-Seven days are kept (upstream's `TrimLogDatabase`), trimmed at start
-and daily. The logger is the event's target without `denkeeper_`, and
-its fields follow the message as `name=value`; there are no exceptions
-in `tracing`, so those columns stay empty. `/api/v5/log` pages them
-newest first by default, with upstream's level filter (that level and
-the ones above it); `ClearLog` empties the table. System > Events shows
-them 50 a page with upstream's All / Info / Warn / Error filter,
-Refresh and Clear. Backups dump every schema, so a restore (D61) now
-drops `logs` along with `public` before replaying the dump.
-
-## D125. The UI settings' style in use (2026-12-19)
-Step 18h. The pages now follow three of the v5 UI settings (D55), as
-upstream's `ApplyTheme` does: `data-theme`, `data-header-color` and
-`data-color-impaired` on `<html>`, read with the sign-in state on every
-page (one small query) and on the sign-in page. This ends D86's "dark
-only".
-- Theme: Auto (upstream's default), Light or Dark. Each Ember token is
-  `light-dark(light, dark)` and the theme sets `color-scheme`, so Auto
-  follows the browser with no script and no flash (the CSP allows no
-  inline script). The brand guide has only dark values; the light ones
-  are Denkeeper's own in the same warm family (cream paper, the same
-  orange fills, darker orange for text and the focus ring so they read
-  on cream), until the guide gains a light set.
-- Header colour: full colour (upstream's default) is the theme's own
-  header; gradient is upstream's look, the accent fading into the bar
-  from the left (at Ember's tint, so the brand text stays readable).
-- Colour-impaired mode: upstream's stripes. Missing and unmonitored
-  progress bars get their patterns, and the calendar's events and legend
-  get straight stripes for on air, missing and unaired, diagonal ones
-  for unmonitored. The patterns are defined only in that mode, so the
-  rules using them fall back to no image elsewhere.
-
-## D126. Radarr's languages and language parser (2026-12-19)
-Step 17e3. `movie_language.rs` in denkeeper-parser holds Radarr's
-`Language` table and ISO 639 table; `movie_language_parser.rs` ports its
-`LanguageParser`. `ParsedMovieInfo.languages` is filled as Radarr's
-`ParseMovieTitle` fills it: the simple release title with the release
-group replaced by `RlsGrp`.
-- A table of its own, as the movie qualities are (D100): Radarr's ids
-  differ from Sonarr's from 26 on (Hindi is 26, not 27; Portuguese
-  (Brazil) 30, not 33), it has languages Sonarr lacks (Bengali, Telugu,
-  Kannada, Albanian, Afrikaans, Marathi, Tagalog, Mongolian) and lacks
-  some of Sonarr's (Azerbaijani, Uzbek, Malay), and it keeps `Any` (-1).
-  Its `All` order isn't its id order (Romanian before Hindi); both are
-  copied, generated from upstream's source.
-- Radarr's ISO table carries English names (`FindByName` reads those,
-  trimmed), adds Norwegian Nynorsk, drops Flemish's duplicate `nl`
-  and gives Portuguese (Brazil) no three-letter code. Its alternate codes
-  (`cn`, `mo`) are checked before anything else, and its 639-2/B map
-  adds `khk`, `mvf` and `mol`.
-- The parser differs from the shows' in keywords, patterns and order:
-  no series-title cut, English checked first by keyword, case-sensitive
-  `EN` and `ES` (every match, not only the first), Telugu, Vietnamese,
-  Korean and Mongolian in the pattern. Upstream also checks a `dutch`
-  group its pattern lacks; that check can never succeed, so it is left
-  out. The subtitle patterns are the same as the shows', so
-  `language_parser`'s subtitle helpers are shared (its
-  `SubtitleTitleInfo` takes the language type as a parameter, the shows'
-  by default).
-- A subtitle named after a language ends-with check tries upstream's
-  whole list, `Any` included, as upstream does.
-- Radarr's `LanguageParserFixture` (199 cases) and `IsoLanguagesFixture`
-  (51) are converted into `corpus/radarr/` and all run; `ParserFixture`'s
-  `should_not_parse_wrong_language_in_title` now checks its languages.
-
-## D127. Movie translations and Radarr's clean titles (2026-12-19)
-Step 17e4a, ahead of matching releases to movies (17e4b), which needs
-both. Ends D99's "not kept: translations" and its clean-title
-approximation.
-- Clean titles of movies, their original titles, alternative titles and
-  translations are Radarr's `CleanMovieTitle` (D107), not the shows'
-  form. Only the program computes it, so migration 57 queues one
-  `RefreshMovie` of every movie (with the flags it is registered with)
-  when there are movies; the refresh stores the new forms and the
-  translations. Until it has run, stored forms are the old ones.
-- Translations come from TMDB (`append_to_response=translations`) into
-  `movie_translations` (migration 57), replaced on each refresh as the
-  TMDB alternative titles are. Radarr's metadata server gives a language
-  code that its `MapTranslation` looks up in its ISO table; TMDB gives a
-  language and a country, so the lookup tries `pt-br` first (Portuguese
-  (Brazil), Spanish (Latino)) and then the language alone (`de-at` is
-  German); a code Radarr's table lacks is stored as Unknown (0), where
-  Radarr stores none. TMDB lists translations of the overview only with
-  an empty title; those are left out, as they can't match a release.
-
-## D128. Matching a release to a movie (2026-12-19)
-Step 17e4b. `find_movie.rs` in denkeeper-matching ports Radarr's
-`ParsingService.Map` and `GetMovie` with `MovieService.FindByTitle` and
-`FindByTitleCandidates`; `movies::movie_identities` loads every movie's
-identity (ids, years, clean titles, alternative and translated titles)
-in one query, as the shows' matching loads series (D21).
-- Upstream asks the database for title candidates; here they are picked
-  from the loaded identities by the same rules, in the same order (movie
-  titles, then alternative titles, then translations), so the result is
-  the same without a query per release.
-- Order as upstream: the indexer's IMDb id, then its TMDB id (each only
-  when the release has no year, one before 1800, or the movie's year or
-  secondary year), then the searched movie when there is one (its titles,
-  numbers 1 to 20 also as lower-case numerals, with the year; or the
-  release's ids), else the library by title, with the year when the
-  release has one after 1800.
-- Several movies fitting is `Ambiguous` where upstream throws
-  `MultipleMoviesFoundException`.
-- Upstream's numeral forms are kept as they behave: each number from 1
-  to 20 is replaced in turn (`12` becomes `I2`, then `III`), and the
-  "arabic" form looks for upper-case numerals in a lower-case title, so
-  it is the clean title itself; a stored `Rocky 2` doesn't match a
-  release named `Rocky II`, while a stored `Rocky II` matches `Rocky 2`.
-- Radarr's `MapFixture`, `FindByTitleFixture` and `GetMovieFixture` mock
-  the movie service; they are ported in `tests/movie_matching.rs` as the
-  same situations checked by their outcome.
-- Nothing calls it yet: the movie decisions, RSS sync, the queue's
-  tracked downloads and Radarr's parse route come with 17g and 17i.
-
-## Gotchas
-
-### G1. Don't use `Router::nest` for the URL base (2026-12-06)
-axum 0.8's `nest("/sonarr", ..)` matches `/sonarr` but not `/sonarr/`, so the
-trailing-slash form fell through to the "outside the base" redirect and went to
-`/sonarr/sonarr/`. The base is stripped by `app::url_base_layer` before routing
-instead. Regression test: `app::tests::url_base_itself_is_inside_the_base`.
-
-### G2. Cascades are checked step by step, not per statement (2026-12-06)
-`NO ACTION` foreign keys are not checked only at the end of a statement when
-cascades are involved: each cascade runs as its own step. Deleting a series
-cascades to `episodes` while `episode_file_coverage` still holds rows (they go
-with `episode_files`, a different cascade), so a plain `NO ACTION` key on
-coverage → episodes failed. That key is `DEFERRABLE INITIALLY DEFERRED`: checked
-at commit, where only the end state counts. Deleting a single episode that has a
-file still fails, at commit. Test: `tests/library.rs`,
-`episodes_with_files_survive_and_series_deletion_cleans_up`.
-
-### G3. rustls deprecates ring's provider (2026-12-06)
-rustls 0.23.48 marks `rustls::crypto::ring::default_provider` deprecated: ring
-has no post-quantum key exchange; only aws-lc-rs (a C library) does. There is no
-other way to get a ring provider, so `sonarr-metadata` uses it under one
-`#[allow(deprecated)]` with the reason. The cost is classical key exchange for
-TLS to TMDB (public metadata); sqlx's rustls/ring setup makes the same choice
-(D9). Revisit when ring gains post-quantum support or when a C dependency is
-acceptable; switching is a one-line provider change plus reqwest's `rustls`
-feature.
-
-### G4. Generic plans can't use an index for optional filters (2026-12-07)
-Reads take optional filters as `($1 IS NULL OR column = ANY($1))`. sqlx
-prepares every statement, and after five runs PostgreSQL may cache a
-generic plan, which can't know `$1` is set and so scans: the queue's read of
-150 episodes went through all 198,000. Every server connection starts with
-`plan_cache_mode = force_custom_plan` (`sonarr_db::SESSION_SETTINGS`), so
-each run is planned with its values. A test pool from `#[sqlx::test]`
-doesn't get the setting; the bench (`tests/db_bench.rs`) does. Planning is
-well under a millisecond for these queries; if one ever plans slowly, give
-it a fixed shape instead of dropping the setting.
-
-### G5. A new migration file doesn't rebuild the migrator (2026-12-16)
-`denkeeper_db::MIGRATOR` is `sqlx::migrate!("./migrations")`, embedded at
-compile time, and cargo doesn't watch the folder: after adding a migration,
-the `#[sqlx::test]` databases kept the old set until
-`crates/denkeeper-db/src/database.rs` was touched (D91's seed rows were
-missing). Touch it, or anything in the crate, after adding a migration.
-
-### G6. `psql --single-transaction` commits whatever came before EOF (2026-12-26)
-psql wraps its input in `BEGIN`/`COMMIT` and sends the `COMMIT` when the
-input ends without a failed statement. Piped from a `pg_restore` that
-failed, it committed the restore's `DROP SCHEMA` with nothing after it.
-A restore opens its own transaction and writes `COMMIT` only once
-`pg_restore` has exited successfully (D204); an input that ends without
-one is rolled back when psql disconnects.
-
-### G7. A `pg_restore` script resets the session's timeouts (2026-12-27)
-Its preamble sets `lock_timeout`, `statement_timeout` and
-`transaction_timeout` to 0, so a timeout for a restore must come before
-the script and only covers what runs before it: the restore's drops take
-`SET LOCAL lock_timeout = '30s'` ahead of the script (D206).
 
 ## D29. Web UI: askama, forms sign-in, sessions in the database (2026-12-07)
 Settles what D5 left open.
@@ -1579,7 +1192,6 @@ exclusions table under Settings > Import Lists and the delete modal's
   TVDB id or already excluded here are skipped.
 - The sync (16d3) will skip a list item when its TVDB or TMDB id is
   excluded.
-
 
 ## D47. The import list sync (2026-12-09)
 Step 16d3. Upstream's `ImportListSyncService`,
@@ -2931,6 +2543,396 @@ detection source).
 - Radarr's fixtures are converted with the same `convert.py` into
   `corpus/radarr/` (GPLv3, Copyright Team Radarr); all 312 cases run.
 
+## D107. Radarr's title parser (2026-12-16)
+Step 17e2. `movie_title_parser.rs` in denkeeper-parser ports Radarr's
+`Parser.ParseMovieTitle`, `ParseMoviePath`, `ParseEdition`,
+`ParseHardcodeSubs`, `ParseImdbId`, `ParseTmdbId`, `CleanMovieTitle`,
+`ToUrlSlug` and `SceneChecker`; `movie_release_group_parser.rs` its
+`ReleaseGroupParser`; `parsed_movie_info.rs` its `ParsedMovieInfo`.
+- Ports of their own beside the shows' (D106's reasons): Radarr's title,
+  normalize, simple title, hash and release group patterns all differ
+  from Sonarr's. The patterns Radarr's `ParserCommon` shares (website
+  prefixes, torrent suffixes, request info, quality brackets, file
+  extensions) are reused from the generated `patterns.rs`; its
+  pre-substitution list is empty, so none run.
+- Reversed titles (`p0801`): upstream formats the reversed `char[]`
+  (`System.Char[]`) instead of the string, so it never parses one; the
+  port reverses them, which is what upstream's code sets out to do.
+- `RemoveAccent` (canonical decomposition, combining marks dropped) is
+  kept apart from the shows' `RemoveDiacritics`, which also folds `ø`,
+  `æ` and the like; `CleanMovieTitle` spells German umlauts out first.
+- Where upstream's title replacement throws (a title position past the
+  release title's end) and its catch-all returns null, the port returns
+  `None`.
+- `ParsedMovieInfo.languages` comes with Radarr's language parser
+  (17e3); the seven cases checking it run then (corpus/DIFFERENCES.md).
+- Stored movies' clean titles still use the approximation from D99;
+  matching (17e4) switches them to `clean_movie_title`.
+- Radarr's fixtures (`ParserFixture`, `EditionParserFixture`,
+  `ReleaseGroupParserFixture`, `CrapParserFixture`,
+  `HashedReleaseFixture`, `NormalizeTitleFixture`, `UrlFixture`,
+  `SlugParserFixture`, `SceneCheckerFixture`) are converted into
+  `corpus/radarr/`; all 508 cases and the hand-ported `[Test]`s run.
+
+## D108. Sonarr's UI tools before the movie work goes on (2026-12-16)
+The owner, using the live instance: the series pages lack much of
+upstream's frontend (card views, filters, the mass editor, episode file
+details, interactive search, calendar views). PLAN.md step 18 adds them
+before 17e3, one PR per area; the plain table stays the default view.
+- 18a: TMDB gives air dates without times (D13), so `airDateUtc` is
+  null for every episode; the Wanted pages show `airDate` then, and ask
+  for upstream's default order (`episodes.airDateUtc` descending, newest
+  first).
+- Release groups such as `E01-Pilot` on files imported from Sonarr come
+  from the owner's Sonarr database as stored (D35 copies them); the
+  parser reads none from those names.
+
+## D109. The series index's views, filters and sorting (2026-12-16)
+Step 18b1. `/series` takes `view` (`table`, the default by the owner's
+choice; `posters`; `overview`), `filter` (upstream's predefined keys:
+`all`, `monitored`, `unmonitored`, `continuing`, `ended`, `missing`),
+`sort` (upstream's sort keys the resource has) and `dir` (`asc`,
+`desc`), filtered and sorted on the server as upstream's
+`clientSideFilterAndSort` does: the key, then sort title ascending;
+series without a next or previous airing last either way.
+- Upstream keeps these choices in the browser's local storage; here a
+  request with options sets the `denkeeper-series-index` cookie (a year,
+  HttpOnly, the URL base's path) and one without them uses it.
+- The footer counts the series shown, as upstream's (anything not ended
+  counts as continuing). Update All queues `RefreshSeries` for every
+  series and RSS Sync `RssSync`, through `POST /series/command`.
+- The header search filters any view as you type (`data-series-list`).
+
+## D110. Custom filters (2026-12-16)
+Step 18b2. `/api/v5/customfilter` serves upstream's `CustomFilterController`
+from the `custom_filters` table (migration 54): `type`, `label` and
+`filters`, the frontend's `{key, value, type}` objects kept as sent
+(`jsonb`, an array by a check), so any client's filters round-trip.
+- The series index applies a `series` filter on the server
+  (`ui/series_custom_filter.rs`): upstream's `clientSideFilterAndSort`
+  filter step with `useSeries.ts`' predicates over the series resource
+  as JSON, with JavaScript's comparisons (`===`, numbers and strings).
+  `filter=<id>` picks one; a deleted one falls back to all.
+- One difference: upstream's date "is before" (`lessThan`) tests
+  `isSame`, keeping only series on exactly that instant; here it is
+  before, as its label says.
+- The builder (`/series/filters`) is a server-rendered form: rows of
+  field, type and value typed as text (lists comma-separated, sizes as
+  upstream's `10G`, dates as `2024-05-01` or `7 days`, profiles and tags
+  by name), a blank row to add one, saved through the API. It offers
+  upstream's `FILTER_BUILDER` fields except `releaseTypes`,
+  `episodeFileQualities` and `originalLanguage`, which the series
+  resource leaves empty here.
+
+## D111. The series table's columns (2026-12-16)
+Step 18b3. The table's Options menu turns upstream's columns on and off
+(`Column` in `ui/series_index_options.rs`, upstream's order); the title
+and status always show. The choice rides with the other options as
+`cols=` (comma-separated keys, left out when it is the default) in the
+query and the `denkeeper-series-index` cookie; the menu's form posts to
+`POST /series/columns`, which redirects back with it.
+- The default stays the table the owner kept (network, quality profile,
+  next airing, seasons, episodes, size on disk); upstream hides size.
+- Columns with one of the index's sort keys sort from their header;
+  the rest (type, country, season folder, latest season, genres,
+  certification, release groups, tags, scene numbering, monitor new
+  seasons) have plain headers. No reordering (upstream drags them).
+- Upstream's `originalLanguage`, `releaseTypes` and
+  `episodeFileQualities` are left out: the series resource leaves them
+  empty here.
+
+## D112. Series details: files, seasons and links (2026-12-16)
+Step 18c1. The details page reads `/api/v5/episodefile?seriesId=` and
+shows each episode's file as upstream's `EpisodeStatus` does: a quality
+badge (amber when `qualityCutoffNotMet`), with the languages, release
+group, formats and relative path in its title. A Size column shows too
+(upstream hides it by default; the owner's audit asked for it).
+- Seasons fold (`<details>`), open at first as upstream's
+  `SeriesDetailsSeason`: a season other than specials with an episode
+  airing after 30 days ago, or with no dated episode. TMDB gives dates
+  only, so the air date counts where upstream reads `airDateUtc`.
+  Each season shows its files' size.
+- The header adds certification, TMDB's rating (when it has votes),
+  tags, alternate titles (folded) and upstream's `SeriesDetailsLinks`
+  for the ids the series has (TheTVDB, TV Maze, IMDb, Trakt, MDBList,
+  TMDB).
+
+## D113. Episode details and series history (2026-12-16)
+Step 18c2. Upstream's modals are pages here:
+- `/series/{slug}/episode/{id}` (`EpisodeDetailsModal`): the summary,
+  the file (path, size, quality, languages, release group, formats with
+  their score, scene name, added) and the episode's history
+  (`/api/v5/history/episode`). An episode of another series is a 404.
+  Delete File, behind a fold to confirm, deletes it through
+  `DELETE /api/v5/episodefile/{id}`, so the API's rules hold (an empty
+  root folder is refused; the recycle bin is used).
+- `/series/{slug}/history` (`SeriesHistoryModal`): the series' records
+  (`/api/v5/history/series`), newest first.
+- Each season has Preview Rename: the Organize page with `?season=`
+  (`/api/v5/rename?seasonNumber=`).
+- History tables share `activity_pages::history_row` and
+  `history_rows.html`.
+
+## D114. Interactive search (2026-12-16)
+Step 18c3. Upstream's `InteractiveSearch` modal is a page:
+`/series/{slug}/search?episode=<id>` or `?season=<n>`, linked from each
+episode row (beside the automatic search) and each season header. It
+runs `GET /api/v5/release` while the page loads (no spinner: the browser
+waits) and lists the results in the API's order, upstream's default
+(release weight): protocol, age (upstream's `formatAge`), title (linked
+to the indexer's page when it gives one), indexer, size, peers,
+languages, quality, format score, and the decision with every
+rejection written out. Grab posts `POST /api/v5/release` with the
+search info and returns to the series with a notice; rejected releases
+can be grabbed too, as upstream's. Not here: upstream's result filters
+and column sorting, and grabbing with an override (series, episodes,
+quality, client).
+
+## D115. Season Pass (2026-12-16)
+Step 18d1. `POST /api/v5/seasonpass` serves upstream's
+`SeasonPassController.UpdateAll`: for each series the sent `monitored`
+and seasons' flags (episodes untouched), then with `monitoringOptions`
+upstream's `SetEpisodeMonitoredStatus` through the same rules as adding
+(`plan_monitoring`, D18) over the current season flags: `none` also
+unmonitors the series, `skip` changes no episode, a missing `monitor`
+is `unknown` (the older rules). All series change in one transaction;
+an unknown id is a 404 and changes nothing (upstream throws on it).
+
+## D116. Series select mode (2026-12-16)
+Step 18d2. `/series?select=1` adds a checkbox per series (every view;
+`&all=1` checks them all) and upstream's select footer. Without
+JavaScript the boxes post with the pressed button to `POST
+/series/select`, which shows that action's options for the checked
+series; `POST /series/select/apply` carries them out through the API:
+Edit and Set Tags as `PUT /series/editor` (only fields not left at "No
+Change"; tags by label, created when adding or replacing, removing
+names only existing ones), Update Monitoring as `/seasonpass` (D115),
+Rename Files as the `RenameSeries` command, Delete (with files, list
+exclusion) as `DELETE /series/editor`. Upstream's separate Delete Files
+button is Delete with files checked. Select mode is not remembered in
+the index cookie; after an action the index stays in it with a notice.
+
+## D117. Calendar views (2026-12-17)
+Step 18e. `ui/calendar_page.rs` serves upstream's five views over
+`GET /api/v5/calendar`: Day, Week and Month (a grid of weeks starting on
+the UI settings' `firstDayOfWeek`), Forecast (seven days from
+yesterday) and Agenda (yesterday to a month on, days with episodes
+only), stepping as upstream's `useCalendar`. Statuses follow
+`getStatusStyle` (downloaded, downloading from the queue's episode ids,
+unmonitored, on air, missing, unaired); TMDB gives most episodes only a
+date (D25), so a date-only episode is missing once its local day is over
+and never on air. Premieres (episode 1), finales (`finaleType`) and
+specials are marked, with a legend. Search for Missing pushes one
+`EpisodeSearch` for the range's episodes aired without a file and not
+downloading. The view and the unmonitored filter are kept in the
+`denkeeper-calendar` cookie; the old `?week=` link still opens that week.
+Colours: upstream's gray for unmonitored, a new `--statusDownloading`
+purple for downloading.
+
+## D118. Queue tools (2026-12-17)
+Step 18f1. Activity > Queue sorts by upstream's sortable columns (the
+API's `sortKey`, time left by default), shows custom formats, hides
+items of no known series on request (`includeUnknownSeriesItems`,
+shown by default as upstream), and has Refresh (the
+`RefreshMonitoredDownloads` command) and a select mode whose footer
+grabs or removes the checked items through `/api/v5/queue/grab/bulk`
+and `DELETE /api/v5/queue/bulk` with the remove dialog's choices. The
+options live in the query only (upstream keeps them in its options
+store); forms carry them in `back`, which must be a queue list path.
+Status messages and manual import of a stuck item were already there
+(D64).
+
+## D119. History and blocklist tools (2026-12-17)
+Step 18f2. Activity > History gains upstream's filters (All, Grabbed,
+Imported, Failed, Deleted, Renamed, Ignored as the API's `eventType`
+numbers) and, on every history table (the series' and episode's too),
+a details popover with upstream's `HistoryDetails` fields per event.
+Grabs get Mark as Failed (`POST /api/v5/history/failed/{id}`), which
+returns to the page it was pressed on: the `Referer` when it is ours
+(same host, under the URL base), else the history list; the history
+tables are included from several pages, so a hidden field could not
+say which. The blocklist sorts by upstream's columns, shows
+`BlocklistDetails` and has a select mode removing the checked items
+through `DELETE /api/v5/blocklist/bulk`. The queue and blocklist share
+the sortable header builder.
+
+## D120. Wanted tools (2026-12-17)
+Step 18f3. Missing and Cutoff Unmet sort by upstream's sortable columns
+(series, air date, last searched, and quality on cutoff unmet, which
+also shows each file's quality from one `episodefile?episodeFileIds=`
+read per page). A select mode's footer has Search Selected (one
+`EpisodeSearch`) and Unmonitor Selected, or Monitor Selected when
+showing unmonitored episodes (`PUT /api/v5/episode/monitor`). Search All
+asks first with upstream's count and warning, in a popover. Missing
+links to Manual Import. Options stay in the query; forms carry them in
+`back`, accepted only as a Wanted list path. Cutoff Unmet's Search All
+was already there.
+
+## D121. Settings > Tags (2026-12-18)
+Step 18g1. Upstream's Tags settings: a card per tag, by label, with its
+`TagInUse` counts ("2 series", "1 indexer"), and the details upstream
+shows in a modal (series, delay profiles by protocol and delays,
+connections, import lists, release profiles, indexers, download
+clients) as a `<details>` card, each item linked to its page. Tags are
+shared (D98), so the movies and the movies' delay and release profiles
+count and show too; the page reads `library::tag_usage`, which has
+them, where `/api/v5/tag/detail` doesn't. Delete is offered only for an
+unused tag, as upstream; the API's 409 still guards it. Upstream's Auto
+Tagging section on the same page is its own part (18g2): it needs its
+rules, API and applying them.
+
+## D122. Auto tagging (2026-12-18)
+Step 18g2a. Upstream's auto tagging: rules (`auto_tags`, migration 55)
+with tags (`auto_tag_tags`, so a rule's tag can't be deleted) and
+conditions kept as jsonb in the custom formats' shape. `/api/v5/autotagging`
+serves them with upstream's schema, field types and validators. The
+eleven conditions and `GetTagChanges` are ported in
+`auto_tagging/rules.rs`: within a kind of condition one must match and
+no required one may fail; every kind must match. A matching rule adds
+its tags; one that doesn't takes them off only with "remove tags
+automatically". Applied where upstream applies them: after each series
+refresh (failed or not), and after a series is edited alone or in
+bulk, there after the edit's transaction (the rules read the stored
+series). Our differences: TMDB gives alpha-2 country codes where TVDB
+gave upstream alpha-3, so the stored code is mapped (the iso-codes
+table) and the condition keeps upstream's 3-letter rule; an unknown tag
+id is a validation failure instead of a stored dangling id. The UI
+(the Tags page's section and the rule form) is 18g2b.
+
+## D123. Auto tagging on the Tags page (2026-12-18)
+Step 18g2b. The Tags page's Auto Tagging section, as upstream's: a card
+per rule with its condition count, tags and condition labels (red when
+negated, green when required), each opening the rule's form. The form
+works as the custom formats' (conditions added and removed by
+submitting it, no script). The API leaves the quality profile, root
+folder and series tag inputs for the frontend to fill, as upstream's
+does; the page turns them into selects of the profiles, root folders
+and tags. Tags are typed as labels, new ones created, as on the other
+settings forms. A tag's card counts and links the rules that give it.
+
+## D124. The database log and System > Events (2026-12-18)
+Step 18g3, D3's database log at last: upstream's `DatabaseTarget` as a
+`tracing` layer. Info and above (the global filter still applies first)
+go through a bounded channel to a task that writes them in batches,
+pausing half a second between batches as upstream's async wrapper does,
+into `logs.events` (migration 56, its own schema as D3 planned). Events
+from before the database opens wait in the channel; when it is full
+they are dropped, and the log files keep them. sqlx's own events are
+left out, so writing never logs again. A failed write goes to stderr.
+Seven days are kept (upstream's `TrimLogDatabase`), trimmed at start
+and daily. The logger is the event's target without `denkeeper_`, and
+its fields follow the message as `name=value`; there are no exceptions
+in `tracing`, so those columns stay empty. `/api/v5/log` pages them
+newest first by default, with upstream's level filter (that level and
+the ones above it); `ClearLog` empties the table. System > Events shows
+them 50 a page with upstream's All / Info / Warn / Error filter,
+Refresh and Clear. Backups dump every schema, so a restore (D61) now
+drops `logs` along with `public` before replaying the dump.
+
+## D125. The UI settings' style in use (2026-12-19)
+Step 18h. The pages now follow three of the v5 UI settings (D55), as
+upstream's `ApplyTheme` does: `data-theme`, `data-header-color` and
+`data-color-impaired` on `<html>`, read with the sign-in state on every
+page (one small query) and on the sign-in page. This ends D86's "dark
+only".
+- Theme: Auto (upstream's default), Light or Dark. Each Ember token is
+  `light-dark(light, dark)` and the theme sets `color-scheme`, so Auto
+  follows the browser with no script and no flash (the CSP allows no
+  inline script). The brand guide has only dark values; the light ones
+  are Denkeeper's own in the same warm family (cream paper, the same
+  orange fills, darker orange for text and the focus ring so they read
+  on cream), until the guide gains a light set.
+- Header colour: full colour (upstream's default) is the theme's own
+  header; gradient is upstream's look, the accent fading into the bar
+  from the left (at Ember's tint, so the brand text stays readable).
+- Colour-impaired mode: upstream's stripes. Missing and unmonitored
+  progress bars get their patterns, and the calendar's events and legend
+  get straight stripes for on air, missing and unaired, diagonal ones
+  for unmonitored. The patterns are defined only in that mode, so the
+  rules using them fall back to no image elsewhere.
+
+## D126. Radarr's languages and language parser (2026-12-19)
+Step 17e3. `movie_language.rs` in denkeeper-parser holds Radarr's
+`Language` table and ISO 639 table; `movie_language_parser.rs` ports its
+`LanguageParser`. `ParsedMovieInfo.languages` is filled as Radarr's
+`ParseMovieTitle` fills it: the simple release title with the release
+group replaced by `RlsGrp`.
+- A table of its own, as the movie qualities are (D100): Radarr's ids
+  differ from Sonarr's from 26 on (Hindi is 26, not 27; Portuguese
+  (Brazil) 30, not 33), it has languages Sonarr lacks (Bengali, Telugu,
+  Kannada, Albanian, Afrikaans, Marathi, Tagalog, Mongolian) and lacks
+  some of Sonarr's (Azerbaijani, Uzbek, Malay), and it keeps `Any` (-1).
+  Its `All` order isn't its id order (Romanian before Hindi); both are
+  copied, generated from upstream's source.
+- Radarr's ISO table carries English names (`FindByName` reads those,
+  trimmed), adds Norwegian Nynorsk, drops Flemish's duplicate `nl`
+  and gives Portuguese (Brazil) no three-letter code. Its alternate codes
+  (`cn`, `mo`) are checked before anything else, and its 639-2/B map
+  adds `khk`, `mvf` and `mol`.
+- The parser differs from the shows' in keywords, patterns and order:
+  no series-title cut, English checked first by keyword, case-sensitive
+  `EN` and `ES` (every match, not only the first), Telugu, Vietnamese,
+  Korean and Mongolian in the pattern. Upstream also checks a `dutch`
+  group its pattern lacks; that check can never succeed, so it is left
+  out. The subtitle patterns are the same as the shows', so
+  `language_parser`'s subtitle helpers are shared (its
+  `SubtitleTitleInfo` takes the language type as a parameter, the shows'
+  by default).
+- A subtitle named after a language ends-with check tries upstream's
+  whole list, `Any` included, as upstream does.
+- Radarr's `LanguageParserFixture` (199 cases) and `IsoLanguagesFixture`
+  (51) are converted into `corpus/radarr/` and all run; `ParserFixture`'s
+  `should_not_parse_wrong_language_in_title` now checks its languages.
+
+## D127. Movie translations and Radarr's clean titles (2026-12-19)
+Step 17e4a, ahead of matching releases to movies (17e4b), which needs
+both. Ends D99's "not kept: translations" and its clean-title
+approximation.
+- Clean titles of movies, their original titles, alternative titles and
+  translations are Radarr's `CleanMovieTitle` (D107), not the shows'
+  form. Only the program computes it, so migration 57 queues one
+  `RefreshMovie` of every movie (with the flags it is registered with)
+  when there are movies; the refresh stores the new forms and the
+  translations. Until it has run, stored forms are the old ones.
+- Translations come from TMDB (`append_to_response=translations`) into
+  `movie_translations` (migration 57), replaced on each refresh as the
+  TMDB alternative titles are. Radarr's metadata server gives a language
+  code that its `MapTranslation` looks up in its ISO table; TMDB gives a
+  language and a country, so the lookup tries `pt-br` first (Portuguese
+  (Brazil), Spanish (Latino)) and then the language alone (`de-at` is
+  German); a code Radarr's table lacks is stored as Unknown (0), where
+  Radarr stores none. TMDB lists translations of the overview only with
+  an empty title; those are left out, as they can't match a release.
+
+## D128. Matching a release to a movie (2026-12-19)
+Step 17e4b. `find_movie.rs` in denkeeper-matching ports Radarr's
+`ParsingService.Map` and `GetMovie` with `MovieService.FindByTitle` and
+`FindByTitleCandidates`; `movies::movie_identities` loads every movie's
+identity (ids, years, clean titles, alternative and translated titles)
+in one query, as the shows' matching loads series (D21).
+- Upstream asks the database for title candidates; here they are picked
+  from the loaded identities by the same rules, in the same order (movie
+  titles, then alternative titles, then translations), so the result is
+  the same without a query per release.
+- Order as upstream: the indexer's IMDb id, then its TMDB id (each only
+  when the release has no year, one before 1800, or the movie's year or
+  secondary year), then the searched movie when there is one (its titles,
+  numbers 1 to 20 also as lower-case numerals, with the year; or the
+  release's ids), else the library by title, with the year when the
+  release has one after 1800.
+- Several movies fitting is `Ambiguous` where upstream throws
+  `MultipleMoviesFoundException`.
+- Upstream's numeral forms are kept as they behave: each number from 1
+  to 20 is replaced in turn (`12` becomes `I2`, then `III`), and the
+  "arabic" form looks for upper-case numerals in a lower-case title, so
+  it is the clean title itself; a stored `Rocky 2` doesn't match a
+  release named `Rocky II`, while a stored `Rocky II` matches `Rocky 2`.
+- Radarr's `MapFixture`, `FindByTitleFixture` and `GetMovieFixture` mock
+  the movie service; they are ported in `tests/movie_matching.rs` as the
+  same situations checked by their outcome.
+- Nothing calls it yet: the movie decisions, RSS sync, the queue's
+  tracked downloads and Radarr's parse route come with 17g and 17i.
+
 ## D129. Indexers per library, linked (2026-12-19)
 Step 17f1, the first part of D98's providers. Each indexer row has a
 `library` (`series` or `movies`) and a `link_id` (migration 58); the
@@ -3853,7 +3855,6 @@ Collections page:
   `missingMovies`, and the sync skips them.
 - A page listing and removing movie exclusions comes with the movie
   import lists (17i5b).
-
 
 ## D160. Movie import lists (2026-12-21)
 17i5b1, ported from Radarr's `ImportListDefinition`,
@@ -6050,7 +6051,6 @@ The owner's choices for the two large ones:
   Rust, then tagged and named like any import; a single file that
   players and media servers can't split isn't kept as the track files.
 
-
 ## D185. The UX pass's gaps closed (2026-12-23)
 
 The gaps D183 left, built first in D184's order:
@@ -6965,7 +6965,6 @@ copies with the other listed on Cleanup.
   covers, by artist, date and title, filtered by origin, searchable,
   50 a page. The artist page can show only the albums with files.
 
-
 ## D199. A limited API key, for a media server (2026-12-25)
 
 PLAN.md step 24. Foxden, the media server, stops autoplay at a gap in
@@ -7311,7 +7310,6 @@ The audit's last findings (D204, D205):
   (409, as Lidarr), where migration 80 said it isn't.
 - **A restore's config file** is put in place while no settings save
   runs.
-
 
 ## D207. The audit's open items (2026-12-27)
 
