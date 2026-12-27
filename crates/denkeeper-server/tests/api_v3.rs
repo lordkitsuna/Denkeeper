@@ -27,11 +27,15 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{self, Body};
-use axum::http::{Request, StatusCode, header};
+use axum::extract::MatchedPath;
+use axum::http::{HeaderValue, Request, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use denkeeper_db::Secret;
 use denkeeper_db::commands::Registry;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::ApiState;
+use denkeeper_server::api::limited_key::LimitedKey;
 use denkeeper_server::app_state::AppState;
 use denkeeper_server::config::Config;
 use denkeeper_server::lifecycle::Lifecycle;
@@ -45,7 +49,8 @@ use tower::ServiceExt;
 const KEY: &str = "0123456789abcdef0123456789abcdef";
 
 /// The routes this build serves under `/api/v3`; each must exist in
-/// Radarr's spec.
+/// Radarr's spec, and each of the spec's operations the API router
+/// serves must be here (`every_operation_served_is_listed`).
 const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/system/status"),
     ("get", "/api/v3/health"),
@@ -270,6 +275,61 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/config/importlist/{id}"),
     ("put", "/api/v3/config/importlist/{id}"),
 ];
+
+/// The spec's operations that `ROUTES` leaves out but a route of the
+/// API router answers, each with that route; checked by
+/// `every_operation_served_is_listed`.
+const UNLISTED_BUT_ROUTED: &[(&str, &str, &str)] = &[
+    // One route answers `/api` for the three APIs; api_v5.rs lists it.
+    ("get", "/api", "/api"),
+    // Upstream's update logs aren't kept here: `update` is taken as the
+    // name of a log file.
+    (
+        "get",
+        "/api/v3/log/file/update",
+        "/api/v3/log/file/{filename}",
+    ),
+];
+
+/// The header in which [`api_router_alone`] names the route that
+/// answered.
+const MATCHED_ROUTE: &str = "x-matched-route";
+
+/// The API router alone (`denkeeper_server::api::router`, without `/ping`
+/// or the UI), with fallbacks that answer 418, which no handler does, for
+/// a path no route takes and for a method its route doesn't serve. Every
+/// routed answer names its route in [`MATCHED_ROUTE`].
+fn api_router_alone(pool: PgPool) -> Router {
+    async fn unrouted() -> StatusCode {
+        StatusCode::IM_A_TEAPOT
+    }
+    async fn name_the_route(request: Request<Body>, next: Next) -> Response {
+        let matched = request
+            .extensions()
+            .get::<MatchedPath>()
+            .map(|route| HeaderValue::from_str(route.as_str()).unwrap());
+        let mut response = next.run(request).await;
+        if let Some(matched) = matched {
+            response.headers_mut().insert(MATCHED_ROUTE, matched);
+        }
+        response
+    }
+    denkeeper_server::api::router(ApiState {
+        api_key: Arc::new(Secret::new(KEY.to_owned())),
+        limited_key: LimitedKey::default(),
+        pool,
+        registry: Arc::new(Registry::new()),
+        url_base: "".into(),
+        tmdb: None,
+        musicbrainz: None,
+        releases: Arc::default(),
+        log_files: None,
+        lifecycle: Lifecycle::default(),
+    })
+    .method_not_allowed_fallback(unrouted)
+    .fallback(unrouted)
+    .route_layer(middleware::from_fn(name_the_route))
+}
 
 /// Radarr's spec, parsed once per test binary ([`SPEC`]), with each response's
 /// JSON Schema validator compiled the first time a test needs it.
@@ -508,6 +568,76 @@ fn every_route_served_exists_in_the_spec() {
             "{method} {path} is not in Radarr's v3 spec"
         );
     }
+}
+
+/// The other half of `every_route_served_exists_in_the_spec`: every
+/// operation of Radarr's spec that `ROUTES` leaves out reaches no route
+/// of the API router, unless [`UNLISTED_BUT_ROUTED`] names the route it
+/// reaches. One request per operation, with the API key and `1` for each
+/// path parameter. `/ping`, the login pages and the UI's files are served
+/// outside the API router, so they pass as unrouted here.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn every_operation_served_is_listed(pool: PgPool) {
+    let spec = Spec::load();
+    let app = api_router_alone(pool);
+    let mut wrong = Vec::new();
+    for (path, item) in spec.document["paths"].as_object().unwrap() {
+        let path = path.as_str();
+        for method in item.as_object().unwrap().keys() {
+            let method = method.as_str();
+            let listed = ROUTES.iter().any(|&(listed_method, listed_path)| {
+                listed_method == method && listed_path == path
+            });
+            if listed || !matches!(method, "get" | "put" | "post" | "delete" | "patch" | "head") {
+                continue;
+            }
+            let uri = path
+                .split('/')
+                .map(|segment| {
+                    if segment.starts_with('{') {
+                        "1"
+                    } else {
+                        segment
+                    }
+                })
+                .collect::<Vec<&str>>()
+                .join("/");
+            let request = Request::builder()
+                .method(method.to_uppercase().as_str())
+                .uri(&uri)
+                .header("X-Api-Key", KEY)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let matched = response
+                .headers()
+                .get(MATCHED_ROUTE)
+                .map(|route| route.to_str().unwrap().to_owned());
+            let expected = UNLISTED_BUT_ROUTED
+                .iter()
+                .find(|&&(known_method, known_path, _)| {
+                    known_method == method && known_path == path
+                })
+                .map(|&(_, _, route)| route);
+            if let Some(route) = expected {
+                if status == StatusCode::IM_A_TEAPOT || matched.as_deref() != Some(route) {
+                    wrong.push(format!(
+                        "{method} {path} no longer reaches {route} ({uri}: {status}, route {matched:?}): update UNLISTED_BUT_ROUTED"
+                    ));
+                }
+            } else if status != StatusCode::IM_A_TEAPOT {
+                wrong.push(format!(
+                    "{method} {path} is served ({uri}: {status}, route {matched:?}) but not in ROUTES"
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "ROUTES and the API router disagree:\n{}",
+        wrong.join("\n")
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
