@@ -141,6 +141,45 @@ fn is_valid_host(host: &str) -> bool {
         })
 }
 
+/// Keeps what the file holds for each config file field the client left
+/// out or sent as null. The resource's defaults would otherwise change the
+/// file: a missing `port` opened a TCP listener on 8989 at every address, a
+/// missing `urlBase` removed the URL base. Upstream's clients send every
+/// field; an explicit `port` 0 is still the Unix socket only (D56).
+fn keep_unsent(
+    request: &mut GeneralSettingsResource,
+    sent: &serde_json::Value,
+    saved: &RunningGeneral,
+) {
+    // Names as `case_insensitive` reads them.
+    let given = |name: &str| {
+        sent.as_object().is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|(key, value)| key.eq_ignore_ascii_case(name) && !value.is_null())
+        })
+    };
+    let (bind_address, port) = shown_bind(saved.tcp_bind);
+    if !given("bindAddress") {
+        request.bind_address = Some(bind_address);
+    }
+    if !given("port") {
+        request.port = port;
+    }
+    if !given("urlBase") {
+        request.url_base = Some(saved.url_base.clone());
+    }
+    if !given("trustedNetworks") {
+        request.trusted_networks = Some(saved.trusted_networks.join(","));
+    }
+    if !given("allowedHosts") {
+        request.allowed_hosts = Some(saved.allowed_hosts.join(","));
+    }
+    if !given("logLevel") {
+        request.log_level = Some(saved.log_level.clone());
+    }
+}
+
 /// The config file change the request asks for, against what the file
 /// holds (not what runs: a change back before the restart must reach the
 /// file); the failures of the values it can't take.
@@ -300,7 +339,12 @@ pub async fn update(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: GeneralSettingsResource = read_body(&headers, &body, "general settings")?;
+    let sent: serde_json::Value = read_body(&headers, &body, "general settings")?;
+    let mut request: GeneralSettingsResource =
+        denkeeper_api::case_insensitive::from_value(sent.clone())
+            .map_err(|error| ApiError::BadRequest(format!("Invalid general settings: {error}")))?;
+    let saved = saved(&api).await?;
+    keep_unsent(&mut request, &sent, &saved);
     let mut failures = Vec::new();
     if let Some(key) = request.api_key.as_deref().filter(|key| !key.is_empty())
         && key != api.api_key.expose()
@@ -352,7 +396,6 @@ pub async fn update(
         ));
     }
     backup_rules(&request, &mut failures);
-    let saved = saved(&api).await?;
     let change = config_change(&request, &saved, &mut failures);
     if !failures.is_empty() {
         return Err(ApiError::Validation(failures));
@@ -508,5 +551,52 @@ mod tests {
         );
         config_file::save_to(&file, &second).expect("saved");
         assert_eq!(saved(), running, "the file says what runs again");
+    }
+
+    #[test]
+    fn fields_left_out_keep_what_the_file_holds() {
+        let saved = RunningGeneral {
+            tcp_bind: Some("127.0.0.1:9000".parse().expect("an address")),
+            url_base: "/tv".to_owned(),
+            trusted_networks: vec!["10.0.0.0/8".to_owned()],
+            allowed_hosts: vec!["tv.lan".to_owned()],
+            log_level: "warn".to_owned(),
+        };
+        let change = |sent: serde_json::Value| {
+            let mut request: GeneralSettingsResource =
+                denkeeper_api::case_insensitive::from_value(sent.clone()).expect("a resource");
+            keep_unsent(&mut request, &sent, &saved);
+            let mut failures = Vec::new();
+            let change = config_change(&request, &saved, &mut failures);
+            assert!(failures.is_empty(), "taken: {failures:?}");
+            change
+        };
+
+        assert!(
+            change(json!({"authenticationMethod": "forms"})).is_empty(),
+            "no port, URL base, networks, hosts or level: all kept"
+        );
+        assert!(
+            change(json!({"bindAddress": null, "URLBASE": null, "logLevel": null})).is_empty(),
+            "null keeps too"
+        );
+        assert_eq!(
+            change(json!({"PORT": 9001, "logLevel": "debug"})),
+            GeneralChange {
+                tcp_bind: Some(Some("127.0.0.1:9001".parse().expect("an address"))),
+                log_level: Some("debug".to_owned()),
+                ..GeneralChange::default()
+            },
+            "what is sent changes, on the address kept"
+        );
+        assert_eq!(
+            change(json!({"port": 0, "urlBase": ""})),
+            GeneralChange {
+                tcp_bind: Some(None),
+                url_base: Some(String::new()),
+                ..GeneralChange::default()
+            },
+            "an explicit 0 is still the Unix socket only, an empty URL base none"
+        );
     }
 }

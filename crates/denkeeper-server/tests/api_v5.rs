@@ -11293,6 +11293,14 @@ async fn general_settings_follow_option_b(pool: PgPool) {
         no_file.body
     );
 
+    // Config file fields left out keep what the file holds: the
+    // resource's defaults (port 8989, no URL base) are no change, so no
+    // config file is needed.
+    let partial = json!({"instanceName": "Sonarr"});
+    let kept = send(&app, "PUT", "/api/v5/settings/general/1", Some(partial)).await;
+    assert_eq!(kept.status, StatusCode::ACCEPTED, "{}", kept.body);
+    assert_eq!(kept.body["port"], 0, "still no TCP listener: {}", kept.body);
+
     let mut chosen = current.body.clone();
     chosen["authenticationRequired"] = json!("disabledForLocalAddresses");
     chosen["instanceName"] = json!("Home");
