@@ -439,9 +439,9 @@ async fn clean_library(pool: &PgPool) -> Result<(), CommandError> {
                     delete_files,
                     "was in your library, but not found in your lists --> Removing from library"
                 );
-                crate::api::movie_routes::remove_movie(pool, movie.id, delete_files, false)
+                crate::movie_removal::remove_movie(pool, movie.id, delete_files, false)
                     .await
-                    .map_err(|error| CommandError::new(format!("{error:?}")))?;
+                    .map_err(database)?;
             }
             _ => {}
         }

@@ -103,6 +103,9 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/movie_adding.rs`: adding a movie from TMDB with the add
     choices, shared by `POST /api/v3/movie`, the collection sync
     (D158) and the Radarr import (without a notice; D176).
+  - `src/movie_removal.rs`: removing a movie (its exclusion, notice,
+    downloads, covers and folder), shared by `DELETE /api/v3/movie`, the
+    movie editor and the list sync's clean library (D159, D161).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
   - `src/import_lists/`: the import list sync (D47): `list_fetch.rs`
@@ -126,7 +129,9 @@ file updates its line here. Decision numbers (`D186`) point into
     or the first page; D192, D200), `indexer_dispatch.rs` (the three
     libraries' indexer lists and searches sent to them; D200),
     `search_commands.rs` (episode, season,
-    series and missing searches; D10), `indexer_health.rs` (back-off
+    series and missing searches; D10), `cutoff_unmet.rs` (the
+    qualities below each profile's cutoff, for the cutoff unmet list and
+    search), `indexer_health.rs` (back-off
     around indexer requests, and `blocked_till` for pushes; D26, D202), `release_cache.rs` (results kept 30 minutes),
     `grab.rs` (client choice, torrent or magnet, recording the grab; D23),
     `languages.rs` (upstream's language aggregation, releases and files;

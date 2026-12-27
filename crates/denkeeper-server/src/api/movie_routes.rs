@@ -15,7 +15,6 @@ use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieFileRow, MovieRow};
-use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::{MovieCandidate, RELEASE_AFTER_CINEMAS};
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
 use denkeeper_parser::language::{IsoLanguage, Language};
@@ -33,6 +32,7 @@ use crate::disk;
 use crate::movie_adding::{
     self, MovieAddChoices, MovieAddError, MovieFolder, folder_name, movie_path_failure,
 };
+use crate::movie_removal;
 
 const ALREADY_ADDED: &str = "This movie has already been added";
 
@@ -896,74 +896,11 @@ pub async fn delete(
     let query = Query::parse(raw.as_deref())?;
     let delete_files = query.bool("deleteFiles", false)?;
     let exclude = query.bool("addImportExclusion", false)?;
-    if remove_movie(&api.pool, id, delete_files, exclude).await? {
+    if movie_removal::remove_movie(&api.pool, id, delete_files, exclude).await? {
         Ok(StatusCode::OK)
     } else {
         Err(ApiError::NotFound)
     }
-}
-
-/// Deletes a movie, its covers, and with `delete_files` its folder (in
-/// the background); with `exclude`, Radarr's `MoviesDeletedEvent`
-/// handler excludes it, in the same transaction (D159), as its notice is
-/// queued (D166; before the row goes, for its tags). `false` when there
-/// is no such movie.
-pub(crate) async fn remove_movie(
-    pool: &PgPool,
-    id: i32,
-    delete_files: bool,
-    exclude: bool,
-) -> Result<bool, ApiError> {
-    let Some(row) = movies::movie(pool, id).await? else {
-        return Ok(false);
-    };
-    let mut transaction = pool.begin().await?;
-    if exclude {
-        movies::add_movie_exclusions(
-            &mut transaction,
-            &[(row.tmdb_id, row.title.clone(), row.year.max(0))],
-        )
-        .await?;
-    }
-    let mut notice = crate::notifications::notice_builder::movie_notice(
-        &mut transaction,
-        denkeeper_notifications::Event::MovieDelete,
-        id,
-    )
-    .await?;
-    notice.deleted_files = delete_files;
-    if delete_files {
-        notice.movie_folder_size = movies::movie_files(&mut *transaction, Some(&[id]), None)
-            .await?
-            .first()
-            .map(|file| file.size);
-    }
-    crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
-    // Its downloads, removed from the client after (D188).
-    crate::downloads::cleanup::queue_deleted_downloads(&mut transaction, "movies", id).await?;
-    if !movies::delete_movie(&mut *transaction, id).await? {
-        return Ok(false);
-    }
-    transaction.commit().await?;
-    tracing::info!(movie_id = id, delete_files, exclude, "movie deleted");
-    // Radarr's `MediaCoverService` on `MoviesDeletedEvent` (D147).
-    crate::blocking::run("remove movie covers", move || {
-        let root = crate::media_cover::root_folder();
-        crate::media_cover::remove_covers(&crate::media_cover::movie_root(&root), id);
-    })
-    .await;
-    if delete_files {
-        let pool = pool.clone();
-        tokio::spawn(async move {
-            crate::import::series_folder::delete_series_folder(
-                &pool,
-                denkeeper_profiles::Library::Movies,
-                row.path,
-            )
-            .await;
-        });
-    }
-    Ok(true)
 }
 
 #[cfg(test)]

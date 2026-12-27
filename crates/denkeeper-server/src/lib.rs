@@ -32,6 +32,7 @@ pub mod metadata_files;
 pub mod movie_adding;
 pub mod movie_collections;
 pub mod movie_import_lists;
+pub mod movie_removal;
 pub mod movie_search;
 pub mod music_artists;
 pub mod music_covers;

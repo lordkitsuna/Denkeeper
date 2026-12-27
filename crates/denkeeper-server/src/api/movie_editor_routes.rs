@@ -18,9 +18,10 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::body::read_body;
 use crate::api::editor_common::{self, ApplyTags};
-use crate::api::movie_routes::{profile_exists, remove_movie, resources};
+use crate::api::movie_routes::{profile_exists, resources};
 use crate::disk;
 use crate::import::movie_import_download::naming_movie_of;
+use crate::movie_removal;
 
 /// Radarr's `MovieEditorResource`; anything `None` stays as it is.
 #[derive(Debug, Default, Deserialize)]
@@ -206,7 +207,7 @@ pub async fn delete(
 ) -> Result<Json<Value>, ApiError> {
     let request: MovieEditorRequest = read_body(&headers, &body, "movie editor")?;
     for id in &request.movie_ids {
-        remove_movie(
+        movie_removal::remove_movie(
             &api.pool,
             *id,
             request.delete_files,
