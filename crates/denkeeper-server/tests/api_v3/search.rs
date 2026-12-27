@@ -1,15 +1,19 @@
-//! Movie feeds and searches, and held releases.
+//! Movie feeds and searches, and what follows a search: grabs, the
+//! movie history and blocklist, pushed releases, the movie queue, and
+//! held releases. The search's parts start from [`searched_movie`].
 
+use axum::Router;
 use axum::http::StatusCode;
 use denkeeper_db::movies::MovieHistoryEvent;
 use denkeeper_fakes::indexer::FakeIndexer;
 use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_test_support::app::TestFolders;
 use denkeeper_test_support::fixtures::{MOVIE, tmdb_client};
-use denkeeper_test_support::http::send;
+use denkeeper_test_support::http::{Reply, send};
 use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tempfile::TempDir;
 
 use crate::{SPEC, app, app_with_folders, command, movie_details};
 
@@ -95,10 +99,28 @@ async fn a_look_at_the_movie_feeds_fetches_one_page(pool: PgPool) {
     assert_eq!(kept, Some(old), "a look at the feeds moves no mark");
 }
 
-#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
-async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
+/// What the parts of the movie search start from: a monitored movie in
+/// a root folder, the films' Newznab indexer on the fake (its caps
+/// [`MOVIE_CAPS`], its feed [`MOVIE_FEED`]), the free space check off
+/// for imports, and the movie's interactive search, made once.
+struct SearchedMovie {
+    app: Router,
+    server_folders: TestFolders,
+    movie_id: i64,
+    /// The fake indexer, whose requests the parts read.
+    fake: FakeIndexer,
+    /// The fake's download URL base, as the feed's links have it.
+    downloads: String,
+    /// The answer to the movie's `GET /api/v3/release`: the releases
+    /// the grabs take, the best first.
+    found: Reply,
+    /// TMDB's fake and the root folder, kept for the test's length.
+    kept: (FakeTmdb, TempDir),
+}
+
+/// Sets up a [`SearchedMovie`], asserting each setup step's answer.
+async fn searched_movie(pool: &PgPool) -> SearchedMovie {
     let server_folders = TestFolders::new();
-    let spec: &Spec = &SPEC;
     let tmdb = FakeTmdb::start().await;
     tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
     let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
@@ -141,7 +163,7 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     let settings = json!({"baseUrl": fake.base_url(), "apiPath": "/api", "apiKey": "movie-key",
                           "categories": [2000]});
     denkeeper_db::indexers::insert_indexer(
-        &pool,
+        pool,
         denkeeper_profiles::Library::Movies,
         &denkeeper_db::indexers::IndexerDefinition {
             name: "Usenet films".to_owned(),
@@ -179,6 +201,88 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         None,
     )
     .await;
+    SearchedMovie {
+        app,
+        server_folders,
+        movie_id,
+        fake,
+        downloads,
+        found,
+        kept: (tmdb, movies),
+    }
+}
+
+/// What [`grab_the_bluray`] leaves: the blackhole's folders, and the
+/// grab's request and answer.
+struct Grab {
+    /// Where the movies' usenet blackhole puts the NZBs it takes.
+    nzb_folder: TempDir,
+    /// The blackhole's watch folder, which the client's poll reads.
+    watch_folder: TempDir,
+    posted: Value,
+    grabbed: Reply,
+}
+
+/// Adds the movies' usenet blackhole and grabs `best`, the searched
+/// BluRay release, by its guid: the grab the parts after the first
+/// grab start from.
+async fn grab_the_bluray(pool: &PgPool, app: &Router, best: &Value) -> Grab {
+    // Grabbing: the movies' usenet blackhole takes the NZB.
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    denkeeper_db::downloads::insert_download_client(
+        pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Film drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let posted = json!({"guid": "bluray", "indexerId": best["indexerId"], "title": best["title"]});
+    let grabbed = send(app, "POST", "/api/v3/release", Some(posted.clone())).await;
+    Grab {
+        nzb_folder,
+        watch_folder,
+        posted,
+        grabbed,
+    }
+}
+
+/// A release of `title` pushed as an indexer pushes it, its NZB the
+/// fake's BluRay one under `downloads`.
+fn pushed_release(downloads: &str, title: &str) -> Value {
+    json!({"title": title, "downloadUrl": format!("{downloads}/bluray.nzb"),
+           "protocol": "usenet", "publishDate": chrono::Utc::now().to_rfc3339(),
+           "indexer": "Usenet films", "size": 10_737_418_240_i64})
+}
+
+/// The movie's interactive search: Radarr's id search, the releases
+/// judged and ordered, the best one Radarr's shape.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
+    let spec: &Spec = &SPEC;
+    let SearchedMovie {
+        app,
+        server_folders: _server_folders,
+        movie_id,
+        fake,
+        downloads: _downloads,
+        found,
+        kept: _kept,
+    } = searched_movie(&pool).await;
     assert_eq!(found.status, StatusCode::OK, "{}", found.body);
     spec.check("get", "/api/v3/release", found.status, &found.body);
     // Radarr's id search, both ids at once; the title tier isn't needed.
@@ -245,33 +349,29 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
 
     let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
     assert!(shown.body["lastSearchTime"].is_string(), "{}", shown.body);
+}
 
-    // Grabbing: the movies' usenet blackhole takes the NZB.
-    let nzb_folder = tempfile::tempdir().unwrap();
-    let watch_folder = tempfile::tempdir().unwrap();
-    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
-                           "watchFolder": watch_folder.path().display().to_string()});
-    denkeeper_db::downloads::insert_download_client(
-        &pool,
-        denkeeper_profiles::Library::Movies,
-        &denkeeper_db::downloads::DownloadClientDefinition {
-            name: "Film drop".to_owned(),
-            implementation: "UsenetBlackhole".to_owned(),
-            config_contract: "UsenetBlackholeSettings".to_owned(),
-            settings: blackhole.as_object().unwrap().clone(),
-            enable: true,
-            protocol: "usenet".to_owned(),
-            priority: 1,
-            remove_completed_downloads: true,
-            remove_failed_downloads: true,
-            tags: Vec::new(),
-        },
-        None,
-    )
-    .await
-    .unwrap();
-    let posted = json!({"guid": "bluray", "indexerId": best["indexerId"], "title": best["title"]});
-    let grabbed = send(&app, "POST", "/api/v3/release", Some(posted.clone())).await;
+/// A searched release grabbed by its guid into the movies' usenet
+/// blackhole, with its history; unknown, expired and invalid grabs
+/// refused.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_searched_movie_release_is_grabbed(pool: PgPool) {
+    let SearchedMovie {
+        app,
+        server_folders: _server_folders,
+        movie_id,
+        fake: _fake,
+        downloads: _downloads,
+        found,
+        kept: _kept,
+    } = searched_movie(&pool).await;
+    let Grab {
+        nzb_folder,
+        watch_folder: _watch_folder,
+        posted,
+        grabbed,
+    } = grab_the_bluray(&pool, &app, &found.body[0]).await;
+    let best = &found.body[0];
     assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
     assert_eq!(grabbed.body, posted, "the request, echoed");
     assert!(
@@ -304,165 +404,6 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         .unwrap();
     assert_eq!(tracked, 0, "a blackhole gives no download to track");
 
-    // D186: an extra version is judged on its own: its profile, its
-    // downloads and its history, which the main judge leaves out.
-    {
-        use denkeeper_server::movie_search::movie_release_search::{
-            load_movie, load_movie_version,
-        };
-        let id = i32::try_from(movie_id).unwrap();
-        let profile: i32 =
-            sqlx::query_scalar("SELECT id FROM movie_quality_profiles ORDER BY id DESC LIMIT 1")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let version = denkeeper_db::movies::add_movie_version(&pool, id, "2160p", profile, true)
-            .await
-            .unwrap();
-        let client: i32 =
-            sqlx::query_scalar("SELECT id FROM download_clients WHERE library = 'movies' LIMIT 1")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let mut connection = pool.acquire().await.unwrap();
-        for (download, linked) in [("main-dl", None), ("version-dl", Some(version))] {
-            let tracked = denkeeper_db::downloads::record_movie_grab(
-                &mut connection,
-                &denkeeper_db::downloads::MovieGrab {
-                    download_client_id: client,
-                    download_id: download.to_owned(),
-                    protocol: denkeeper_profiles::DownloadProtocol::Usenet,
-                    title: "Possible.Heist.2021.2160p.BluRay.x265-UHD".to_owned(),
-                    indexer: "Usenet films".to_owned(),
-                    movie_id: id,
-                },
-            )
-            .await
-            .unwrap();
-            denkeeper_db::movies::link_download_version(&mut connection, tracked, linked)
-                .await
-                .unwrap();
-        }
-        let grab_row: i32 = sqlx::query_scalar(
-            "INSERT INTO movie_history (movie_id, event_type, quality_id, source_title, data)
-             VALUES ($1, 'grabbed', 19, 'Possible.Heist.2021.2160p.BluRay.x265-UHD', '{}')
-             RETURNING id",
-        )
-        .bind(id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        denkeeper_db::movies::link_history_version(&pool, grab_row, version)
-            .await
-            .unwrap();
-        drop(connection);
-        let main = load_movie(&pool, id).await.unwrap().unwrap();
-        let extra = load_movie_version(&pool, id, version)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(main.judge.queued.len(), 1, "the main download only");
-        assert_eq!(extra.judge.queued.len(), 1, "the version's download only");
-        assert!(
-            main.history.iter().all(|row| row.id != grab_row),
-            "not the main's"
-        );
-        assert_eq!(
-            extra.history.iter().map(|row| row.id).collect::<Vec<_>>(),
-            [grab_row]
-        );
-        assert_eq!(extra.judge.profile.id, profile);
-        assert_eq!(extra.version.as_ref().unwrap().name, "2160p");
-        assert!(
-            load_movie_version(&pool, id, version + 1)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(
-            denkeeper_db::movies::version_downloads_in_queue(&pool, version)
-                .await
-                .unwrap(),
-            1
-        );
-        // D192: the version's grabs and the main's don't take each
-        // other's downloads: the movie's tracked downloads say whose each
-        // is, and a grab recording one checks it.
-        let tracked = denkeeper_db::movies::movie_tracked_downloads(&pool, id)
-            .await
-            .unwrap();
-        assert_eq!(
-            tracked
-                .iter()
-                .map(|row| (row.download_id.as_str(), row.version_id))
-                .collect::<Vec<_>>(),
-            [("main-dl", None), ("version-dl", Some(version))]
-        );
-        let mut connection = pool.acquire().await.unwrap();
-        assert_eq!(
-            denkeeper_db::movies::tracked_download_owner(&mut connection, id, client, "version-dl")
-                .await
-                .unwrap(),
-            Some(denkeeper_db::movies::DownloadOwner::Version(version))
-        );
-        assert_eq!(
-            denkeeper_db::movies::tracked_download_owner(&mut connection, id, client, "main-dl")
-                .await
-                .unwrap(),
-            Some(denkeeper_db::movies::DownloadOwner::Main)
-        );
-        assert_eq!(
-            denkeeper_db::movies::tracked_download_owner(&mut connection, id, client, "none")
-                .await
-                .unwrap(),
-            None
-        );
-        drop(connection);
-        // The queue keeps the version: refused, counted under the
-        // version's lock (D192), until its download is done.
-        assert_eq!(
-            denkeeper_db::movies::delete_movie_version(&pool, id, version)
-                .await
-                .unwrap(),
-            denkeeper_db::movies::MovieVersionDeletion::InQueue
-        );
-        sqlx::query(
-            "UPDATE tracked_downloads SET state = 'imported' WHERE download_id = 'version-dl'",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        // Removing the version takes its history along, so nothing of it
-        // reads as the main's afterwards; its downloads stay, unlinked.
-        assert_eq!(
-            denkeeper_db::movies::delete_movie_version(&pool, id, version)
-                .await
-                .unwrap(),
-            denkeeper_db::movies::MovieVersionDeletion::Deleted
-        );
-        let left: Vec<String> = sqlx::query_scalar(
-            "SELECT download_id FROM tracked_downloads WHERE download_id LIKE '%-dl'",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(left, ["main-dl", "version-dl"]);
-        let links: i64 = sqlx::query_scalar("SELECT count(*) FROM tracked_download_versions")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(links, 0, "unlinked");
-        let history: i64 = sqlx::query_scalar("SELECT count(*) FROM movie_history WHERE id = $1")
-            .bind(grab_row)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(history, 0);
-        sqlx::query("DELETE FROM tracked_downloads WHERE download_id IN ('main-dl', 'version-dl')")
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
     let unknown_movie = send(
         &app,
         "POST",
@@ -485,7 +426,190 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     assert_eq!(expired.status, StatusCode::NOT_FOUND);
     let invalid = send(&app, "POST", "/api/v3/release", Some(json!({"guid": ""}))).await;
     assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+}
 
+/// D186 and D192: a movie version's downloads and history are its own.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_version_is_judged_on_its_own(pool: PgPool) {
+    let SearchedMovie {
+        app,
+        server_folders: _server_folders,
+        movie_id,
+        fake: _fake,
+        downloads: _downloads,
+        found,
+        kept: _kept,
+    } = searched_movie(&pool).await;
+    let _grab = grab_the_bluray(&pool, &app, &found.body[0]).await;
+    // D186: an extra version is judged on its own: its profile, its
+    // downloads and its history, which the main judge leaves out.
+    use denkeeper_server::movie_search::movie_release_search::{load_movie, load_movie_version};
+    let id = i32::try_from(movie_id).unwrap();
+    let profile: i32 =
+        sqlx::query_scalar("SELECT id FROM movie_quality_profiles ORDER BY id DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let version = denkeeper_db::movies::add_movie_version(&pool, id, "2160p", profile, true)
+        .await
+        .unwrap();
+    let client: i32 =
+        sqlx::query_scalar("SELECT id FROM download_clients WHERE library = 'movies' LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    for (download, linked) in [("main-dl", None), ("version-dl", Some(version))] {
+        let tracked = denkeeper_db::downloads::record_movie_grab(
+            &mut connection,
+            &denkeeper_db::downloads::MovieGrab {
+                download_client_id: client,
+                download_id: download.to_owned(),
+                protocol: denkeeper_profiles::DownloadProtocol::Usenet,
+                title: "Possible.Heist.2021.2160p.BluRay.x265-UHD".to_owned(),
+                indexer: "Usenet films".to_owned(),
+                movie_id: id,
+            },
+        )
+        .await
+        .unwrap();
+        denkeeper_db::movies::link_download_version(&mut connection, tracked, linked)
+            .await
+            .unwrap();
+    }
+    let grab_row: i32 = sqlx::query_scalar(
+        "INSERT INTO movie_history (movie_id, event_type, quality_id, source_title, data)
+         VALUES ($1, 'grabbed', 19, 'Possible.Heist.2021.2160p.BluRay.x265-UHD', '{}')
+         RETURNING id",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    denkeeper_db::movies::link_history_version(&pool, grab_row, version)
+        .await
+        .unwrap();
+    drop(connection);
+    let main = load_movie(&pool, id).await.unwrap().unwrap();
+    let extra = load_movie_version(&pool, id, version)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(main.judge.queued.len(), 1, "the main download only");
+    assert_eq!(extra.judge.queued.len(), 1, "the version's download only");
+    assert!(
+        main.history.iter().all(|row| row.id != grab_row),
+        "not the main's"
+    );
+    assert_eq!(
+        extra.history.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [grab_row]
+    );
+    assert_eq!(extra.judge.profile.id, profile);
+    assert_eq!(extra.version.as_ref().unwrap().name, "2160p");
+    assert!(
+        load_movie_version(&pool, id, version + 1)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        denkeeper_db::movies::version_downloads_in_queue(&pool, version)
+            .await
+            .unwrap(),
+        1
+    );
+    // D192: the version's grabs and the main's don't take each
+    // other's downloads: the movie's tracked downloads say whose each
+    // is, and a grab recording one checks it.
+    let tracked = denkeeper_db::movies::movie_tracked_downloads(&pool, id)
+        .await
+        .unwrap();
+    assert_eq!(
+        tracked
+            .iter()
+            .map(|row| (row.download_id.as_str(), row.version_id))
+            .collect::<Vec<_>>(),
+        [("main-dl", None), ("version-dl", Some(version))]
+    );
+    let mut connection = pool.acquire().await.unwrap();
+    assert_eq!(
+        denkeeper_db::movies::tracked_download_owner(&mut connection, id, client, "version-dl")
+            .await
+            .unwrap(),
+        Some(denkeeper_db::movies::DownloadOwner::Version(version))
+    );
+    assert_eq!(
+        denkeeper_db::movies::tracked_download_owner(&mut connection, id, client, "main-dl")
+            .await
+            .unwrap(),
+        Some(denkeeper_db::movies::DownloadOwner::Main)
+    );
+    assert_eq!(
+        denkeeper_db::movies::tracked_download_owner(&mut connection, id, client, "none")
+            .await
+            .unwrap(),
+        None
+    );
+    drop(connection);
+    // The queue keeps the version: refused, counted under the
+    // version's lock (D192), until its download is done.
+    assert_eq!(
+        denkeeper_db::movies::delete_movie_version(&pool, id, version)
+            .await
+            .unwrap(),
+        denkeeper_db::movies::MovieVersionDeletion::InQueue
+    );
+    sqlx::query("UPDATE tracked_downloads SET state = 'imported' WHERE download_id = 'version-dl'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Removing the version takes its history along, so nothing of it
+    // reads as the main's afterwards; its downloads stay, unlinked.
+    assert_eq!(
+        denkeeper_db::movies::delete_movie_version(&pool, id, version)
+            .await
+            .unwrap(),
+        denkeeper_db::movies::MovieVersionDeletion::Deleted
+    );
+    let left: Vec<String> = sqlx::query_scalar(
+        "SELECT download_id FROM tracked_downloads WHERE download_id LIKE '%-dl'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, ["main-dl", "version-dl"]);
+    let links: i64 = sqlx::query_scalar("SELECT count(*) FROM tracked_download_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(links, 0, "unlinked");
+    let history: i64 = sqlx::query_scalar("SELECT count(*) FROM movie_history WHERE id = $1")
+        .bind(grab_row)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(history, 0);
+    sqlx::query("DELETE FROM tracked_downloads WHERE download_id IN ('main-dl', 'version-dl')")
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+/// The grab in the movie history, Radarr's shape and filters.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_grab_is_in_radarrs_history(pool: PgPool) {
+    let spec: &Spec = &SPEC;
+    let SearchedMovie {
+        app,
+        server_folders: _server_folders,
+        movie_id,
+        fake: _fake,
+        downloads: _downloads,
+        found,
+        kept: _kept,
+    } = searched_movie(&pool).await;
+    let _grab = grab_the_bluray(&pool, &app, &found.body[0]).await;
     // The grab in the history, Radarr's shape.
     let history = send(&app, "GET", "/api/v3/history?includeMovie=true", None).await;
     assert_eq!(history.status, StatusCode::OK, "{}", history.body);
@@ -536,7 +660,23 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     )
     .await;
     assert_eq!(unknown_event.status, StatusCode::BAD_REQUEST);
+}
 
+/// A blocklisted release rejected, listed and removed, and the
+/// movies' blocklist cleared by `ClearBlocklist`.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_blocklist_rejects_lists_and_clears(pool: PgPool) {
+    let spec: &Spec = &SPEC;
+    let SearchedMovie {
+        app,
+        server_folders,
+        movie_id,
+        fake: _fake,
+        downloads: _downloads,
+        found,
+        kept: _kept,
+    } = searched_movie(&pool).await;
+    let _grab = grab_the_bluray(&pool, &app, &found.body[0]).await;
     // A blocklisted release: rejected, listed, then removed.
     let mut transaction = pool.begin().await.unwrap();
     let blocked = denkeeper_db::movies::NewMovieBlocklist {
@@ -679,7 +819,29 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         "the movie blocklist is empty: {}",
         cleared.body
     );
+}
 
+/// Pushed releases judged as RSS: held by the delay, grabbed once
+/// free, refused while their indexer backs off.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn pushed_movie_releases_are_judged_as_rss(pool: PgPool) {
+    let spec: &Spec = &SPEC;
+    let SearchedMovie {
+        app,
+        server_folders: _server_folders,
+        movie_id,
+        fake: _fake,
+        downloads,
+        found,
+        kept: _kept,
+    } = searched_movie(&pool).await;
+    let Grab {
+        nzb_folder,
+        watch_folder: _watch_folder,
+        posted: _posted,
+        grabbed: _grabbed,
+    } = grab_the_bluray(&pool, &app, &found.body[0]).await;
+    let best = &found.body[0];
     // Pushed releases: judged as RSS, held by the delay, grabbed once free.
     sqlx::query("DELETE FROM movie_history")
         .execute(&pool)
@@ -689,11 +851,7 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let pushed = |title: &str| {
-        json!({"title": title, "downloadUrl": format!("{downloads}/bluray.nzb"),
-               "protocol": "usenet", "publishDate": chrono::Utc::now().to_rfc3339(),
-               "indexer": "Usenet films", "size": 10_737_418_240_i64})
-    };
+    let pushed = |title: &str| pushed_release(&downloads, title);
     let invalid = send(
         &app,
         "POST",
@@ -867,7 +1025,29 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+}
 
+/// The movie queue after a grab: the client's poll, removals, held
+/// releases grabbed and failed, then the searches and RSS sync.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_movie_queue_is_cleared_and_the_movie_searches_run(pool: PgPool) {
+    let spec: &Spec = &SPEC;
+    let SearchedMovie {
+        app,
+        server_folders,
+        movie_id,
+        fake,
+        downloads,
+        found,
+        kept: _kept,
+    } = searched_movie(&pool).await;
+    let Grab {
+        nzb_folder,
+        watch_folder,
+        posted: _posted,
+        grabbed: _grabbed,
+    } = grab_the_bluray(&pool, &app, &found.body[0]).await;
+    let pushed = |title: &str| pushed_release(&downloads, title);
     // The movie client's poll: a download in the watch folder is matched to
     // the movie by its title and shown in the movie queue, not the shows'.
     let folder = watch_folder
