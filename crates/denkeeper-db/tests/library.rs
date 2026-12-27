@@ -164,18 +164,21 @@ async fn one_display_ordering_per_series(pool: PgPool) {
     assert!(
         library::set_display_ordering(&mut connection, series, official)
             .await
-            .unwrap()
+            .unwrap(),
+        "the series' own ordering can be displayed"
     );
     assert!(
         library::set_display_ordering(&mut connection, series, dvd)
             .await
-            .unwrap()
+            .unwrap(),
+        "the display ordering can change to another of its own"
     );
     // Another series' ordering is refused and the current one stays.
     assert!(
         !library::set_display_ordering(&mut connection, series, foreign)
             .await
-            .unwrap()
+            .unwrap(),
+        "another series' ordering is refused"
     );
     let displayed: Vec<i32> =
         sqlx::query_scalar("SELECT id FROM orderings WHERE series_id = $1 AND is_display")
@@ -473,7 +476,8 @@ async fn an_ordering_source_exists_once_per_series_even_without_a_reference(pool
     assert!(
         library::insert_ordering(&mut connection, series, &new)
             .await
-            .is_err()
+            .is_err(),
+        "a second ordering of one source is refused"
     );
     // Upsert finds the existing one and renames it.
     assert_eq!(
@@ -1081,7 +1085,10 @@ async fn archived_history_reads_as_before(pool: PgPool) {
         history::history_entry(&pool, oldest).await.unwrap(),
         oldest_before
     );
-    assert!(oldest_before.is_some());
+    assert!(
+        oldest_before.is_some(),
+        "the oldest entry existed before archiving, so the comparison means something"
+    );
 
     // Deleting an episode takes its archived events too.
     library::delete_episodes_without_files(&mut connection, &[first])

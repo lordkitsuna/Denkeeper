@@ -379,7 +379,8 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
         downloads::tracked_download(&pool, a)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "a download gone past the cutoff is forgotten"
     );
 }
 
@@ -811,7 +812,10 @@ async fn cleanup_reads_what_became_of_each_download(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    assert!(outcome("BBB").await.is_none());
+    assert!(
+        outcome("BBB").await.is_none(),
+        "a download gone from the client has no outcome"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -870,7 +874,8 @@ async fn a_movie_grab_is_tracked_outside_the_shows_queue(pool: PgPool) {
         )
         .await
         .unwrap()
-        .is_none()
+        .is_none(),
+        "a movie's grab is not found among the shows' downloads"
     );
     let found = downloads::tracked_download_by_download_id(
         &pool,

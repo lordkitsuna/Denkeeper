@@ -64,7 +64,10 @@ async fn duplicate_push_returns_the_active_command(pool: PgPool) {
     let first = commands::push(&pool, &new("RefreshSeries", json!({"seriesIds": [1, 2]})))
         .await
         .unwrap();
-    assert!(matches!(first, Pushed::Created(_)));
+    assert!(
+        matches!(first, Pushed::Created(_)),
+        "the first push creates a command: {first:?}"
+    );
     let again = commands::push(&pool, &new("RefreshSeries", json!({"seriesIds": [1, 2]})))
         .await
         .unwrap();
@@ -74,7 +77,10 @@ async fn duplicate_push_returns_the_active_command(pool: PgPool) {
     let other = commands::push(&pool, &new("RefreshSeries", json!({"seriesIds": [3]})))
         .await
         .unwrap();
-    assert!(matches!(other, Pushed::Created(_)));
+    assert!(
+        matches!(other, Pushed::Created(_)),
+        "other arguments make another command: {other:?}"
+    );
     let a = commands::push(&pool, &new("X", json!({"a": 1, "b": null})))
         .await
         .unwrap();
@@ -99,7 +105,8 @@ async fn finished_command_can_be_pushed_again(pool: PgPool) {
     assert!(
         commands::finish(&pool, id, owner, 1, &Outcome::Completed { message: None })
             .await
-            .unwrap()
+            .unwrap(),
+        "the running command finishes for its owner"
     );
     assert_ne!(push(&pool, &new("Backup", json!({}))).await, id);
 }
@@ -159,7 +166,8 @@ async fn exclusive_command_runs_alone(pool: PgPool) {
         commands::claim(&pool, owner, LEASE)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "nothing jumps the waiting exclusive command"
     );
     commands::finish(
         &pool,
@@ -183,7 +191,8 @@ async fn exclusive_command_runs_alone(pool: PgPool) {
         commands::claim(&pool, owner, LEASE)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "nothing starts beside an exclusive command"
     );
     commands::finish(
         &pool,
@@ -236,7 +245,8 @@ async fn disk_access_commands_do_not_overlap(pool: PgPool) {
         commands::claim(&pool, owner, LEASE)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "a second disk command waits for the first"
     );
 }
 
@@ -287,7 +297,8 @@ async fn long_running_command_holds_back_exclusive_ones_only(pool: PgPool) {
         commands::claim(&pool, owner, LEASE)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "the exclusive command waits for the long-running one"
     );
 }
 
@@ -305,12 +316,14 @@ async fn expired_lease_is_retried_then_orphaned(pool: PgPool) {
     assert!(
         !commands::heartbeat(&pool, id, owner, 1, LEASE)
             .await
-            .unwrap()
+            .unwrap(),
+        "the dead owner's heartbeat is refused after the lease expired"
     );
     assert!(
         !commands::finish(&pool, id, owner, 1, &Outcome::Completed { message: None })
             .await
-            .unwrap()
+            .unwrap(),
+        "the dead owner cannot finish a requeued command"
     );
 
     let second = commands::claim(&pool, owner, LEASE).await.unwrap().unwrap();
@@ -319,19 +332,24 @@ async fn expired_lease_is_retried_then_orphaned(pool: PgPool) {
     assert!(
         !commands::heartbeat(&pool, id, owner, 1, LEASE)
             .await
-            .unwrap()
+            .unwrap(),
+        "an earlier attempt's heartbeat is refused"
     );
     assert!(
         commands::heartbeat(&pool, id, owner, 2, LEASE)
             .await
-            .unwrap()
+            .unwrap(),
+        "the current attempt's heartbeat is accepted"
     );
     expire(&pool, id).await;
     let recovered = commands::recover_expired(&pool).await.unwrap();
     assert_eq!((recovered.requeued, recovered.orphaned), (0, 1));
     let orphan = commands::get(&pool, id).await.unwrap().unwrap();
     assert_eq!(orphan.status, Status::Orphaned);
-    assert!(orphan.ended_at.is_some());
+    assert!(
+        orphan.ended_at.is_some(),
+        "an orphaned command has ended: {orphan:?}"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -345,12 +363,14 @@ async fn heartbeat_keeps_the_lease_and_only_for_its_owner(pool: PgPool) {
     assert!(
         !commands::heartbeat(&pool, id, Uuid::new_v4(), 1, LEASE)
             .await
-            .unwrap()
+            .unwrap(),
+        "another owner's heartbeat is refused"
     );
     assert!(
         commands::heartbeat(&pool, id, owner, 1, LEASE)
             .await
-            .unwrap()
+            .unwrap(),
+        "the owner's heartbeat renews the lease"
     );
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert_eq!(commands::recover_expired(&pool).await.unwrap().requeued, 0);
@@ -365,14 +385,20 @@ async fn only_queued_commands_can_be_cancelled(pool: PgPool) {
 
     let cancelled = commands::cancel(&pool, waiting).await.unwrap();
     assert_eq!(cancelled.status, Status::Cancelled);
-    assert!(matches!(
-        commands::cancel(&pool, running).await,
-        Err(CancelError::NotQueued(_))
-    ));
-    assert!(matches!(
-        commands::cancel(&pool, 999_999).await,
-        Err(CancelError::NotFound(_))
-    ));
+    assert!(
+        matches!(
+            commands::cancel(&pool, running).await,
+            Err(CancelError::NotQueued(_))
+        ),
+        "a running command cannot be cancelled"
+    );
+    assert!(
+        matches!(
+            commands::cancel(&pool, 999_999).await,
+            Err(CancelError::NotFound(_))
+        ),
+        "cancelling an unknown command is not found"
+    );
 }
 
 /// D191's panic buttons: a paused queue starts nothing; cancelling all
@@ -383,14 +409,21 @@ async fn a_paused_queue_starts_nothing_and_queued_commands_cancel_together(pool:
     let running = push(&pool, &new("Running", json!({}))).await;
     commands::claim(&pool, owner, LEASE).await.unwrap().unwrap();
     let first = push(&pool, &new("First", json!({}))).await;
-    assert!(!commands::paused(&pool).await.unwrap());
+    assert!(
+        !commands::paused(&pool).await.unwrap(),
+        "the queue starts unpaused"
+    );
     commands::set_paused(&pool, true).await.unwrap();
-    assert!(commands::paused(&pool).await.unwrap());
+    assert!(
+        commands::paused(&pool).await.unwrap(),
+        "the queue reads as paused once paused"
+    );
     assert!(
         commands::claim(&pool, owner, LEASE)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "a paused queue starts nothing"
     );
     commands::set_paused(&pool, false).await.unwrap();
     let claimed = commands::claim(&pool, owner, LEASE).await.unwrap().unwrap();
@@ -425,8 +458,14 @@ async fn trim_removes_only_old_finished_commands(pool: PgPool) {
             .unwrap(),
         1
     );
-    assert!(commands::get(&pool, old).await.unwrap().is_none());
-    assert!(commands::get(&pool, queued).await.unwrap().is_some());
+    assert!(
+        commands::get(&pool, old).await.unwrap().is_none(),
+        "an old finished command is trimmed"
+    );
+    assert!(
+        commands::get(&pool, queued).await.unwrap().is_some(),
+        "a queued command is never trimmed"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -458,7 +497,8 @@ async fn schema_rejects_impossible_states(pool: PgPool) {
         sqlx::query("INSERT INTO commands (name, status) VALUES ('x', 'paused')")
             .execute(&pool)
             .await
-            .is_err()
+            .is_err(),
+        "the schema refuses a status the API does not have"
     );
 }
 
@@ -481,7 +521,11 @@ async fn status_changes_are_notified(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
-    assert!(note.payload().contains("cancelled"));
+    assert!(
+        note.payload().contains("cancelled"),
+        "the cancel is notified with its status: {}",
+        note.payload()
+    );
 }
 
 fn fast_options() -> WorkerOptions {

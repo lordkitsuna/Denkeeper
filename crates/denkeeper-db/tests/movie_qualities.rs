@@ -39,7 +39,11 @@ async fn the_migration_seeds_radarrs_defaults(pool: PgPool) {
         assert_eq!(stored.name, expected.name);
         assert_eq!(stored.cutoff, expected.cutoff, "{}", expected.name);
         assert_eq!(stored.items, expected.items, "{}", expected.name);
-        assert!(!stored.upgrade_allowed);
+        assert!(
+            !stored.upgrade_allowed,
+            "Radarr's default profiles do not upgrade: {}",
+            expected.name
+        );
         assert_eq!(
             (
                 stored.min_format_score,

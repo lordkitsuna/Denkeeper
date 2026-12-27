@@ -260,14 +260,18 @@ mod tests {
             suppress_messages: false,
         };
         let manual = Trigger::Manual;
-        assert!(new("RefreshSeries", serde_json::json!({}), manual).updates_scheduled_task());
+        assert!(
+            new("RefreshSeries", serde_json::json!({}), manual).updates_scheduled_task(),
+            "a series refresh without ids is a whole-library run"
+        );
         assert!(
             new(
                 "RefreshSeries",
                 serde_json::json!({"seriesIds": []}),
                 manual
             )
-            .updates_scheduled_task()
+            .updates_scheduled_task(),
+            "an empty id list is a whole-library run"
         );
         assert!(
             !new(
@@ -275,15 +279,18 @@ mod tests {
                 serde_json::json!({"seriesIds": [3], "isNewSeries": true}),
                 manual
             )
-            .updates_scheduled_task()
+            .updates_scheduled_task(),
+            "refreshing a new series is not the scheduled run"
         );
         assert!(
             !new("RefreshSeries", serde_json::json!({"SeriesId": 3}), manual)
-                .updates_scheduled_task()
+                .updates_scheduled_task(),
+            "refreshing one series is not the scheduled run"
         );
         assert!(
             !new("RefreshMovie", serde_json::json!({"movieIds": [1]}), manual)
-                .updates_scheduled_task()
+                .updates_scheduled_task(),
+            "refreshing some movies is not the scheduled run"
         );
         assert!(
             !new(
@@ -291,11 +298,13 @@ mod tests {
                 serde_json::json!({"artistIds": [1]}),
                 manual
             )
-            .updates_scheduled_task()
+            .updates_scheduled_task(),
+            "refreshing some artists is not the scheduled run"
         );
         assert!(
             !new("RefreshAlbum", serde_json::json!({"albumId": 1}), manual)
-                .updates_scheduled_task()
+                .updates_scheduled_task(),
+            "refreshing one album is not the scheduled run"
         );
         assert!(
             !new(
@@ -303,7 +312,8 @@ mod tests {
                 serde_json::json!({"collectionIds": [1]}),
                 manual
             )
-            .updates_scheduled_task()
+            .updates_scheduled_task(),
+            "refreshing some collections is not the scheduled run"
         );
         assert!(
             !new(
@@ -311,14 +321,27 @@ mod tests {
                 serde_json::json!({"definitionId": 2}),
                 manual
             )
-            .updates_scheduled_task()
+            .updates_scheduled_task(),
+            "syncing one import list is not the scheduled run"
         );
-        assert!(!new("Backup", serde_json::json!({}), manual).updates_scheduled_task());
-        assert!(new("Backup", serde_json::json!({}), Trigger::Scheduled).updates_scheduled_task());
-        assert!(new("RssSync", serde_json::json!({}), manual).updates_scheduled_task());
+        assert!(
+            !new("Backup", serde_json::json!({}), manual).updates_scheduled_task(),
+            "a manual backup leaves the scheduled one alone"
+        );
+        assert!(
+            new("Backup", serde_json::json!({}), Trigger::Scheduled).updates_scheduled_task(),
+            "a scheduled backup updates its task"
+        );
+        assert!(
+            new("RssSync", serde_json::json!({}), manual).updates_scheduled_task(),
+            "a manual RSS sync counts as the scheduled run"
+        );
         let mut off = new("RssSync", serde_json::json!({}), manual);
         off.update_scheduled_task = false;
-        assert!(!off.updates_scheduled_task());
+        assert!(
+            !off.updates_scheduled_task(),
+            "a command can opt out of updating its task"
+        );
     }
 
     #[test]
@@ -374,7 +397,10 @@ mod tests {
 
     #[test]
     fn priority_orders_low_normal_high() {
-        assert!(Priority::Low < Priority::Normal && Priority::Normal < Priority::High);
+        assert!(
+            Priority::Low < Priority::Normal && Priority::Normal < Priority::High,
+            "priorities order low, normal, high"
+        );
         assert_eq!(Priority::Low as i16, -1);
     }
 }

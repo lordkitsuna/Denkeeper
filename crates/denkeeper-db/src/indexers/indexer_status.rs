@@ -263,8 +263,14 @@ mod tests {
             "the first failure doesn't escalate"
         );
         assert_eq!(first.disabled_till, Some(now + Duration::minutes(1)));
-        assert!(!first.available(now));
-        assert!(first.available(now + Duration::minutes(1)));
+        assert!(
+            !first.available(now),
+            "a failed indexer is disabled at once: {first:?}"
+        );
+        assert!(
+            first.available(now + Duration::minutes(1)),
+            "a failed indexer is back when its back-off ends: {first:?}"
+        );
         let second = first.after_failure(now, PLAIN);
         assert_eq!(second.escalation_level, 2);
         assert_eq!(second.disabled_till, Some(now + Duration::minutes(5)));

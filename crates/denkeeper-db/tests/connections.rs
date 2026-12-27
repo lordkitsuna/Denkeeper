@@ -172,7 +172,10 @@ async fn events_go_to_the_connections_that_want_them(pool: PgPool) {
         required: &["Rename"],
         ..grab(plain)
     };
-    assert!(targets(&pool, rename).await.is_empty());
+    assert!(
+        targets(&pool, rename).await.is_empty(),
+        "no connection wants Rename, so nobody is targeted"
+    );
     let after: i64 = sqlx::query_scalar("SELECT count(*) FROM notification_events")
         .fetch_one(&pool)
         .await
@@ -371,6 +374,7 @@ async fn deliveries_are_leased_retried_and_trimmed(pool: PgPool) {
         connections::claim_due_deliveries(&pool, 10, 1.0)
             .await
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "deleting a connection drops its pending deliveries"
     );
 }

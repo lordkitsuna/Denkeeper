@@ -105,7 +105,10 @@ async fn statuses_back_off_sync_and_clean(pool: PgPool) {
     let list = import_lists::insert_import_list(&pool, &definition())
         .await
         .unwrap();
-    assert!(import_lists::list_statuses(&pool).await.unwrap().is_empty());
+    assert!(
+        import_lists::list_statuses(&pool).await.unwrap().is_empty(),
+        "a new list has no status until it syncs"
+    );
     let failure = Failure {
         minimum_back_off: Duration::zero(),
         escalate: true,
@@ -117,7 +120,7 @@ async fn statuses_back_off_sync_and_clean(pool: PgPool) {
     let status = import_lists::list_statuses(&pool).await.unwrap()[0].clone();
     assert_eq!(status.escalation_level, 1);
     assert!(!status.available(Utc::now()), "backing off: {status:?}");
-    assert!(!status.synced());
+    assert!(!status.synced(), "a failed sync is not a sync: {status:?}");
 
     import_lists::record_list_synced(&pool, list, true)
         .await
@@ -136,7 +139,10 @@ async fn statuses_back_off_sync_and_clean(pool: PgPool) {
     );
     import_lists::mark_lists_cleaned(&pool).await.unwrap();
     let status = import_lists::list_statuses(&pool).await.unwrap()[0].clone();
-    assert!(!status.has_removed_item_since_last_clean);
+    assert!(
+        !status.has_removed_item_since_last_clean,
+        "a clean clears the pending removal: {status:?}"
+    );
 
     // A deleted list takes its status and items along; a late status
     // change for it does nothing.
@@ -146,5 +152,8 @@ async fn statuses_back_off_sync_and_clean(pool: PgPool) {
     import_lists::record_list_synced(&pool, list, true)
         .await
         .unwrap();
-    assert!(import_lists::list_statuses(&pool).await.unwrap().is_empty());
+    assert!(
+        import_lists::list_statuses(&pool).await.unwrap().is_empty(),
+        "a good sync drops the status"
+    );
 }

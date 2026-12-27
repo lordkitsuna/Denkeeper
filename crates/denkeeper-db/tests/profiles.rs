@@ -68,7 +68,10 @@ async fn definition_titles_change_all_or_nothing(pool: PgPool) {
     let missing = profiles::update_definition_titles(&mut connection, &[(1, "Mystery".to_owned())])
         .await
         .unwrap();
-    assert!(missing.is_empty());
+    assert!(
+        missing.is_empty(),
+        "a known definition is updated with none missing: {missing:?}"
+    );
     assert_eq!(
         profiles::quality_definition(&pool, 1)
             .await
@@ -99,7 +102,8 @@ async fn profiles_round_trip_and_a_used_one_stays(pool: PgPool) {
     assert!(
         profiles::update_quality_profile(&pool, &profile)
             .await
-            .unwrap()
+            .unwrap(),
+        "a stored profile can be renamed"
     );
     assert_eq!(
         profiles::quality_profile(&pool, id)
@@ -138,7 +142,10 @@ async fn profiles_round_trip_and_a_used_one_stays(pool: PgPool) {
         matches!(refused, Err(DeleteProfileError::InUse(ref name)) if name == "Renamed"),
         "{refused:?}"
     );
-    assert!(profiles::quality_profile_exists(&pool, id).await.unwrap());
+    assert!(
+        profiles::quality_profile_exists(&pool, id).await.unwrap(),
+        "a profile in use survives the refused delete"
+    );
 
     profiles::delete_quality_profile(&pool, 2).await.unwrap();
     assert!(

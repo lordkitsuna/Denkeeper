@@ -42,8 +42,16 @@ async fn the_migration_seeds_lidarrs_defaults(pool: PgPool) {
         assert_eq!(stored.name, expected.name);
         assert_eq!(stored.cutoff, expected.cutoff, "{}", stored.name);
         assert_eq!(stored.items, expected.items, "{}", stored.name);
-        assert!(!stored.upgrade_allowed);
-        assert!(stored.format_items.is_empty());
+        assert!(
+            !stored.upgrade_allowed,
+            "Lidarr's default profiles do not upgrade: {}",
+            stored.name
+        );
+        assert!(
+            stored.format_items.is_empty(),
+            "Lidarr's default profiles score no custom format: {}",
+            stored.name
+        );
     }
     let metadata = music::music_metadata_profiles(&pool).await.unwrap();
     let expected = metadata_default_profiles();
@@ -89,5 +97,8 @@ async fn metadata_profile_names_are_unique(pool: PgPool) {
     )
     .execute(&pool)
     .await;
-    assert!(taken.is_err());
+    assert!(
+        taken.is_err(),
+        "a metadata profile name is taken once: {taken:?}"
+    );
 }
