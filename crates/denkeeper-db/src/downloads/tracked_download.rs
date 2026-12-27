@@ -229,29 +229,44 @@ impl TryFrom<Row> for TrackedDownload {
     }
 }
 
+/// `query_as!` over [`Row`]: every column of a tracked download, with its
+/// episodes and albums in order and its client's name, then `$tail` (from
+/// `WHERE` on) with its arguments. A macro, not a function: `query_as!`
+/// checks one string literal, which `+` joins from the two.
+macro_rules! select_tracked {
+    ($tail:literal $(, $argument:expr)*) => {
+        sqlx::query_as!(
+            Row,
+            r#"
+            SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
+                   d.protocol, d.title, d.category, d.output_path, d.total_size,
+                   d.remaining_size, d.remaining_ms, d.seed_ratio, d.client_status,
+                   d.client_message, d.can_be_removed, d.can_move_files,
+                   d.has_post_import_category, d.state AS "state: TrackedState", d.status,
+                   d.status_messages, d.series_id, d.movie_id,
+                   coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
+                             FROM tracked_download_episodes e
+                             WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+                   d.artist_id,
+                   coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                             FROM tracked_download_albums a
+                             WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
+                   d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen,
+                   d.last_seen, d.gone_at
+            FROM tracked_downloads d
+            JOIN download_clients c ON c.id = d.download_client_id
+            "# + $tail
+            $(, $argument)*
+        )
+    };
+}
+
 /// The shows' queue: downloads the shows' clients still hold that aren't
 /// finished with (D8: imported, failed and ignored ones leave it; a movie
 /// client's are the movies', D135).
 pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
-    let rows = sqlx::query_as!(
-        Row,
+    let rows = select_tracked!(
         r#"
-        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
-               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
-               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
-               d.status_messages, d.series_id, d.movie_id,
-               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
-                         FROM tracked_download_episodes e
-                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
-               d.artist_id,
-               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
-                         FROM tracked_download_albums a
-                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
-               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
-               d.gone_at
-        FROM tracked_downloads d
-        JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')
           AND c.library = 'series'
         ORDER BY d.remaining_ms NULLS LAST, d.id
@@ -264,25 +279,8 @@ pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx
 
 /// The movies' queue: as [`queue_downloads`], the movie clients' (D138).
 pub async fn movie_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
-    let rows = sqlx::query_as!(
-        Row,
+    let rows = select_tracked!(
         r#"
-        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
-               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
-               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
-               d.status_messages, d.series_id, d.movie_id,
-               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
-                         FROM tracked_download_episodes e
-                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
-               d.artist_id,
-               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
-                         FROM tracked_download_albums a
-                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
-               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
-               d.gone_at
-        FROM tracked_downloads d
-        JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')
           AND c.library = 'movies'
         ORDER BY d.remaining_ms NULLS LAST, d.id
@@ -295,25 +293,8 @@ pub async fn movie_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>
 
 /// The music's queue: as [`queue_downloads`], the music clients' (D177).
 pub async fn music_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
-    let rows = sqlx::query_as!(
-        Row,
+    let rows = select_tracked!(
         r#"
-        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
-               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
-               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
-               d.status_messages, d.series_id, d.movie_id,
-               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
-                         FROM tracked_download_episodes e
-                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
-               d.artist_id,
-               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
-                         FROM tracked_download_albums a
-                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
-               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
-               d.gone_at
-        FROM tracked_downloads d
-        JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')
           AND c.library = 'music'
         ORDER BY d.remaining_ms NULLS LAST, d.id
@@ -329,25 +310,8 @@ pub async fn tracked_downloads_of_client(
     pool: &PgPool,
     download_client_id: i32,
 ) -> Result<Vec<TrackedDownload>, sqlx::Error> {
-    let rows = sqlx::query_as!(
-        Row,
+    let rows = select_tracked!(
         r#"
-        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
-               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
-               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
-               d.status_messages, d.series_id, d.movie_id,
-               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
-                         FROM tracked_download_episodes e
-                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
-               d.artist_id,
-               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
-                         FROM tracked_download_albums a
-                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
-               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
-               d.gone_at
-        FROM tracked_downloads d
-        JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.download_client_id = $1
         ORDER BY d.id
         "#,
@@ -366,25 +330,8 @@ pub async fn tracked_downloads_for_poll(
     download_client_id: i32,
     present: &[String],
 ) -> Result<Vec<TrackedDownload>, sqlx::Error> {
-    let rows = sqlx::query_as!(
-        Row,
+    let rows = select_tracked!(
         r#"
-        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
-               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
-               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
-               d.status_messages, d.series_id, d.movie_id,
-               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
-                         FROM tracked_download_episodes e
-                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
-               d.artist_id,
-               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
-                         FROM tracked_download_albums a
-                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
-               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
-               d.gone_at
-        FROM tracked_downloads d
-        JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.download_client_id = $1
           AND (d.gone_at IS NULL OR d.download_id = ANY($2))
         ORDER BY d.id
@@ -405,25 +352,8 @@ pub async fn tracked_downloads_in_state(
     download_client_id: i32,
     state: TrackedState,
 ) -> Result<Vec<TrackedDownload>, sqlx::Error> {
-    let rows = sqlx::query_as!(
-        Row,
+    let rows = select_tracked!(
         r#"
-        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
-               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
-               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
-               d.status_messages, d.series_id, d.movie_id,
-               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
-                         FROM tracked_download_episodes e
-                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
-               d.artist_id,
-               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
-                         FROM tracked_download_albums a
-                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
-               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
-               d.gone_at
-        FROM tracked_downloads d
-        JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.download_client_id = $1 AND d.gone_at IS NULL AND d.state = $2
         ORDER BY d.id
         "#,
@@ -442,25 +372,8 @@ pub async fn blocked_downloads_to_announce(
     pool: &PgPool,
     download_client_id: i32,
 ) -> Result<Vec<TrackedDownload>, sqlx::Error> {
-    let rows = sqlx::query_as!(
-        Row,
+    let rows = select_tracked!(
         r#"
-        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
-               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
-               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
-               d.status_messages, d.series_id, d.movie_id,
-               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
-                         FROM tracked_download_episodes e
-                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
-               d.artist_id,
-               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
-                         FROM tracked_download_albums a
-                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
-               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
-               d.gone_at
-        FROM tracked_downloads d
-        JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.download_client_id = $1 AND d.gone_at IS NULL AND d.state = 'importBlocked'
           AND NOT d.manual_interaction_notified
         ORDER BY d.id
@@ -491,25 +404,8 @@ pub async fn tracked_download(
     pool: &PgPool,
     id: i32,
 ) -> Result<Option<TrackedDownload>, sqlx::Error> {
-    let row = sqlx::query_as!(
-        Row,
+    let row = select_tracked!(
         r#"
-        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
-               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
-               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
-               d.status_messages, d.series_id, d.movie_id,
-               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
-                         FROM tracked_download_episodes e
-                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
-               d.artist_id,
-               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
-                         FROM tracked_download_albums a
-                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
-               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
-               d.gone_at
-        FROM tracked_downloads d
-        JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.id = $1
         "#,
         id
@@ -527,25 +423,8 @@ pub async fn tracked_download_by_download_id(
     library: Library,
     download_id: &str,
 ) -> Result<Option<TrackedDownload>, sqlx::Error> {
-    let row = sqlx::query_as!(
-        Row,
+    let row = select_tracked!(
         r#"
-        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
-               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
-               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
-               d.can_move_files, d.has_post_import_category, d.state AS "state: TrackedState", d.status,
-               d.status_messages, d.series_id, d.movie_id,
-               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
-                         FROM tracked_download_episodes e
-                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
-               d.artist_id,
-               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
-                         FROM tracked_download_albums a
-                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
-               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
-               d.gone_at
-        FROM tracked_downloads d
-        JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.download_id = $1 AND c.library = $2
         ORDER BY d.gone_at IS NOT NULL, d.last_seen DESC
         LIMIT 1
