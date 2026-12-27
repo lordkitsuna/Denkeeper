@@ -785,12 +785,16 @@ async fn load_judge(
     let artist_path = Path::new(&facts.artist_path);
     let in_root_folder = roots.iter().any(|root| artist_path.starts_with(&root.path));
     // Lidarr checks the space of the artist folder's parent.
-    let free_space = free_space(
-        &artist_path
+    let free_space = {
+        let folder = artist_path
             .parent()
             .unwrap_or(artist_path)
-            .to_string_lossy(),
-    );
+            .to_string_lossy()
+            .into_owned();
+        crate::blocking::run("free space", move || free_space(&folder))
+            .await
+            .flatten()
+    };
     Ok(Some(AlbumJudge {
         profile: music_profile(profile_row, definitions),
         facts,

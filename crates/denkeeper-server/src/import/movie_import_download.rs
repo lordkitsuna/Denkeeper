@@ -368,6 +368,12 @@ async fn decide_files(
     let non_samples = found.iter().filter(|file| !is_movie_sample(file)).count();
     let grabs: Vec<movies::MovieHistoryRow> = grab.into_iter().collect();
     let movie_path = PathBuf::from(&loaded.row.path);
+    let free_space = {
+        let path = loaded.row.path.clone();
+        crate::blocking::run("free space", move || free_space(&path))
+            .await
+            .flatten()
+    };
     let context = MovieImportContext {
         judge: &loaded.judge,
         movie_path: &movie_path,
@@ -378,7 +384,7 @@ async fn decide_files(
         download_id: Some(tracked.view.download_id.as_str()),
         other_video_files: non_samples > 1,
         siblings: &siblings,
-        free_space: free_space(&loaded.row.path),
+        free_space,
         minimum_free_space: (!media.skip_free_space_check_when_importing)
             .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),
         working_folders: &working_folders,

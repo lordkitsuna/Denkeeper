@@ -285,7 +285,12 @@ pub async fn import_download(
         .and(root.file_name())
         .and_then(|name| parse_title(&name.to_string_lossy()));
     let mut stored = stored_files(pool, series_id, version.as_ref()).await?;
-    let free_space = free_space(&series_path);
+    let free_space = {
+        let path = series_path.clone();
+        crate::blocking::run("free space", move || free_space(&path))
+            .await
+            .flatten()
+    };
     let single_file = found.len() == 1;
 
     // Files already settled from this download stay settled (D8): never
@@ -521,7 +526,8 @@ pub(crate) fn display_name(file: &FoundFile) -> String {
     )
 }
 
-/// Bytes free where the series folder is (or would be).
+/// Bytes free where the series folder is (or would be). Blocking: it
+/// walks up to a folder that exists and asks `statvfs`.
 pub(crate) fn free_space(series_path: &str) -> Option<i64> {
     let mut path = Path::new(series_path);
     while !path.exists() {
