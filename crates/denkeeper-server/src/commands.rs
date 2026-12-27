@@ -1,5 +1,6 @@
 //! Commands built into the server. Later steps register theirs here too.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,536 +26,595 @@ const KEEP_FINISHED: Duration = Duration::from_secs(24 * 60 * 60);
 pub(crate) const NO_TMDB_KEY: &str =
     "No TMDB API key configured: set [metadata] tmdb_api_key or DENKEEPER_TMDB_API_KEY";
 
-/// The registry of every command this build can run. `tmdb` is `None` when no
-/// TMDB key is configured; refreshes then fail with a message saying so.
-/// `xem` is TheXEM for scene numbering after a refresh (D77); `None` skips
-/// it.
+/// A refresh, rescan or import: long running, so exclusive commands wait
+/// (Sonarr's `RefreshSeriesCommand`).
+pub(crate) const LONG_RUNNING: CommandFlags = CommandFlags {
+    requires_disk_access: false,
+    is_exclusive: false,
+    is_long_running: true,
+};
+
+/// A rename, move, retag or other file work: never two at once.
+pub(crate) const DISK: CommandFlags = CommandFlags {
+    requires_disk_access: true,
+    is_exclusive: false,
+    is_long_running: false,
+};
+
+/// A scan of downloads or folders: disk work that runs long.
+pub(crate) const DISK_LONG_RUNNING: CommandFlags = CommandFlags {
+    requires_disk_access: true,
+    is_exclusive: false,
+    is_long_running: true,
+};
+
+/// What the built-in commands' handlers are given. `tmdb` is `None` when
+/// no TMDB key is configured; refreshes then fail with a message saying
+/// so. `xem` is TheXEM for scene numbering after a refresh (D77); `None`
+/// skips it.
+#[derive(Clone)]
+pub(crate) struct CommandContext {
+    pub(crate) pool: PgPool,
+    pub(crate) tmdb: Option<Arc<TmdbClient>>,
+    pub(crate) xem: Option<Arc<XemClient>>,
+}
+
+impl CommandContext {
+    /// Registers `handler` as `name`; each run gets its own copy of the
+    /// context (a pool handle and the clients' `Arc`s).
+    pub(crate) fn register<F, Fut>(
+        &self,
+        registry: &mut Registry,
+        name: &str,
+        flags: CommandFlags,
+        handler: F,
+    ) where
+        F: Fn(Self, Command) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = HandlerResult> + Send + 'static,
+    {
+        let context = self.clone();
+        registry.register(name, flags, move |command| {
+            handler(context.clone(), command)
+        });
+    }
+}
+
+/// The registry of every command this build can run; see
+/// [`CommandContext`] for `tmdb` and `xem`. The server's start adds the
+/// commands that need more (log files, MusicBrainz, the settings).
 pub fn registry(
     pool: PgPool,
     tmdb: Option<Arc<TmdbClient>>,
     xem: Option<Arc<XemClient>>,
 ) -> Registry {
     crate::search::indexer_health::mark_started();
+    let context = CommandContext { pool, tmdb, xem };
     let mut registry = Registry::new();
+    register_housekeeping(&mut registry, &context);
+    register_series(&mut registry, &context);
+    register_movies(&mut registry, &context);
+    register_music(&mut registry, &context);
+    register_any_library(&mut registry, &context);
+    register_downloads(&mut registry, &context);
+    register_searches(&mut registry, &context);
+    register_imports(&mut registry, &context);
+    registry
+}
+
+/// The upkeep commands: the queue, the log, the recycle bin, backups and
+/// the blocklist.
+fn register_housekeeping(registry: &mut Registry, context: &CommandContext) {
     // Sonarr's `MessagingCleanupCommand`, every 5 minutes as Sonarr's
     // (the scheduler's `TASKS`).
-    let cleanup_pool = pool.clone();
-    registry.register(command_names::MESSAGING_CLEANUP, CommandFlags::default(), move |_| {
-        let pool = cleanup_pool.clone();
-        async move {
-            let removed = commands::trim(&pool, KEEP_FINISHED)
-                .await
-                .map_err(|error| CommandError::new(format!("Could not trim commands: {error}")))?;
-            // Expired sign-in sessions go too, rather than on each request.
-            let sessions = denkeeper_db::auth::delete_expired_sessions(&pool, chrono::Utc::now())
-                .await
-                .map_err(|error| {
-                    CommandError::new(format!("Could not delete sessions: {error}"))
-                })?;
-            // Downloads gone from their clients 30 days ago (D181).
-            let gone = denkeeper_db::downloads::delete_gone_tracked_downloads(
-                &pool,
-                chrono::Utc::now() - chrono::TimeDelta::days(30),
-            )
-            .await
-            .map_err(|error| CommandError::new(format!("Could not forget downloads: {error}")))?;
-            Ok(Some(format!(
-                "Removed {removed} finished commands, {sessions} expired sessions and {gone} downloads gone long ago"
-            )))
-        }
-    });
+    context.register(
+        registry,
+        command_names::MESSAGING_CLEANUP,
+        CommandFlags::default(),
+        |context, _| async move { messaging_cleanup(&context.pool).await },
+    );
     // Upstream's `ClearLogCommand`: System > Events' Clear (D124).
-    let log_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::CLEAR_LOG,
         CommandFlags::default(),
-        move |_| {
-            let pool = log_pool.clone();
-            async move {
-                let removed = denkeeper_db::log_events::clear_log_events(&pool)
-                    .await
-                    .map_err(|error| {
-                        CommandError::new(format!("Could not clear the log: {error}"))
-                    })?;
-                Ok(Some(format!("Removed {removed} log events")))
-            }
+        |context, _| async move { clear_log(&context.pool).await },
+    );
+    // Upstream's `CleanUpRecycleBinCommand`, daily (D54).
+    context.register(
+        registry,
+        command_names::CLEAN_UP_RECYCLE_BIN,
+        DISK,
+        |context, _| async move {
+            crate::import::recycle_bin::clean_up_recycle_bin(&context.pool).await
         },
     );
-    // Sonarr's `RefreshSeriesCommand`: long running, so exclusive commands wait.
-    let refresh_flags = CommandFlags {
-        is_long_running: true,
-        ..CommandFlags::default()
-    };
-    let refresh_pool = pool.clone();
-    let refresh_tmdb = tmdb.clone();
-    registry.register(
+    // Upstream's `BackupCommand` (D60).
+    context.register(
+        registry,
+        command_names::BACKUP,
+        DISK,
+        |context, command| async move { crate::backup::run_backup(&context.pool, &command).await },
+    );
+    // Upstream's `ClearBlocklistCommand` (D26).
+    context.register(
+        registry,
+        command_names::CLEAR_BLOCKLIST,
+        CommandFlags::default(),
+        |context, command| async move { clear_blocklist(&context.pool, &command).await },
+    );
+}
+
+/// The shows' refresh, rescan, rename, move and download scan.
+fn register_series(registry: &mut Registry, context: &CommandContext) {
+    // Sonarr's `RefreshSeriesCommand`.
+    context.register(
+        registry,
         command_names::REFRESH_SERIES,
-        refresh_flags,
-        move |command| {
-            let pool = refresh_pool.clone();
-            let tmdb = refresh_tmdb.clone();
-            let xem = xem.clone();
-            async move { refresh(&pool, tmdb.as_deref(), xem.as_deref(), &command).await }
+        LONG_RUNNING,
+        |context, command| async move {
+            refresh(
+                &context.pool,
+                context.tmdb.as_deref(),
+                context.xem.as_deref(),
+                &command,
+            )
+            .await
         },
     );
+    // Upstream's `RescanSeriesCommand`: one series, or all (D28).
+    context.register(
+        registry,
+        command_names::RESCAN_SERIES,
+        LONG_RUNNING,
+        |context, command| async move {
+            rescan(&context.pool, context.tmdb.as_deref(), &command).await
+        },
+    );
+    // Upstream's `RenameSeriesCommand` (D44).
+    context.register(
+        registry,
+        command_names::RENAME_SERIES,
+        DISK,
+        |context, command| async move { rename_series(&context.pool, &command).await },
+    );
+    // Upstream's `MoveSeriesCommand`, queued by a series PUT with
+    // `moveFiles=true` (D49).
+    context.register(
+        registry,
+        command_names::MOVE_SERIES,
+        DISK,
+        |context, command| async move {
+            crate::import::series_folder::move_series(&context.pool, &command).await
+        },
+    );
+    // Upstream's `DownloadedEpisodesScanCommand` (D68), as scripts send it.
+    context.register(
+        registry,
+        command_names::DOWNLOADED_EPISODES_SCAN,
+        DISK_LONG_RUNNING,
+        |context, command| async move {
+            crate::import::manual_import::run_downloaded_episodes_scan(&context.pool, &command)
+                .await
+        },
+    );
+}
+
+/// The movies' refresh, collections, rescan, rename, move and download
+/// scan.
+fn register_movies(registry: &mut Registry, context: &CommandContext) {
     // Radarr's `RefreshMovieCommand` (D101): `movieIds`, or every movie.
-    let movie_pool = pool.clone();
-    let movie_tmdb = tmdb.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::REFRESH_MOVIE,
-        refresh_flags,
-        move |command| {
-            let pool = movie_pool.clone();
-            let tmdb = movie_tmdb.clone();
-            async move { refresh_movies(&pool, tmdb.as_deref(), &command).await }
+        LONG_RUNNING,
+        |context, command| async move {
+            refresh_movies(&context.pool, context.tmdb.as_deref(), &command).await
         },
     );
     // Radarr's `RefreshCollectionsCommand` (D157).
-    let collections_pool = pool.clone();
-    let collections_tmdb = tmdb.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::REFRESH_COLLECTIONS,
-        refresh_flags,
-        move |command| {
-            let pool = collections_pool.clone();
-            let tmdb = collections_tmdb.clone();
-            async move {
-                crate::movie_collections::refresh_collections(&pool, tmdb.as_deref(), &command)
-                    .await
-            }
+        LONG_RUNNING,
+        |context, command| async move {
+            crate::movie_collections::refresh_collections(
+                &context.pool,
+                context.tmdb.as_deref(),
+                &command,
+            )
+            .await
         },
     );
-    // `ImportListSync` (D47) without MusicBrainz; the server's start
-    // registers it again with its client, for the music lists (D177).
-    register_import_list_sync(&mut registry, pool.clone(), tmdb.clone(), None);
-    let rescan_tmdb = tmdb.clone();
-    let radarr_tmdb = tmdb.clone();
-    let import_pool = pool.clone();
-    // D35: importing a Sonarr database; the report is the message.
-    registry.register(
-        command_names::IMPORT_SONARR,
-        refresh_flags,
-        move |command| {
-            let pool = import_pool.clone();
-            let tmdb = tmdb.clone();
-            async move { import_sonarr(&pool, tmdb.as_deref(), &command).await }
+    // Radarr's `RescanMovieCommand` (D144).
+    context.register(
+        registry,
+        command_names::RESCAN_MOVIE,
+        LONG_RUNNING,
+        |context, command| async move { rescan_movies(&context.pool, &command).await },
+    );
+    // Radarr's `RenameMovieCommand` (D143); its `RenameFilesCommand` is
+    // the shows' `RenameFiles` with a `movieId`.
+    context.register(
+        registry,
+        command_names::RENAME_MOVIE,
+        DISK,
+        |context, command| async move { rename_movie(&context.pool, &command).await },
+    );
+    // Radarr's `MoveMovieCommand`, queued by a movie PUT with
+    // `moveFiles=true` (D145).
+    context.register(
+        registry,
+        command_names::MOVE_MOVIE,
+        DISK,
+        |context, command| async move {
+            crate::import::series_folder::move_movie(&context.pool, &command).await
         },
     );
-    // The Radarr import (D176), as `ImportSonarr`.
-    let radarr_pool = pool.clone();
-    registry.register(
-        command_names::IMPORT_RADARR,
-        refresh_flags,
-        move |command| {
-            let pool = radarr_pool.clone();
-            let tmdb = radarr_tmdb.clone();
-            async move { import_radarr(&pool, tmdb.as_deref(), &command).await }
+    // Radarr's `DownloadedMoviesScanCommand` (D151), as scripts send it.
+    context.register(
+        registry,
+        command_names::DOWNLOADED_MOVIES_SCAN,
+        DISK_LONG_RUNNING,
+        |context, command| async move {
+            crate::import::movie_manual_import::run_downloaded_movies_scan(&context.pool, &command)
+                .await
         },
     );
+}
+
+/// The music commands whose handlers need only the pool; `RefreshArtist`
+/// and `RefreshAlbum` need MusicBrainz (`music_artists::register`).
+fn register_music(registry: &mut Registry, context: &CommandContext) {
+    // Lidarr's `MoveArtistCommand`, queued by an artist PUT with
+    // `moveFiles=true` and the artist editor (D177).
+    context.register(
+        registry,
+        command_names::MOVE_ARTIST,
+        DISK,
+        |context, command| async move {
+            crate::import::series_folder::move_artist(&context.pool, &command).await
+        },
+    );
+    // Lidarr's `DownloadedAlbumsScanCommand` (D177), as scripts send it.
+    context.register(
+        registry,
+        command_names::DOWNLOADED_ALBUMS_SCAN,
+        DISK_LONG_RUNNING,
+        |context, command| async move {
+            crate::music_import::downloaded_albums_scan::run_downloaded_albums_scan(
+                &context.pool,
+                &command,
+            )
+            .await
+        },
+    );
+    // Lidarr's `RescanFoldersCommand` (D177): its defaults are the
+    // scheduled task's, every music root folder for changed files.
+    context.register(
+        registry,
+        command_names::RESCAN_FOLDERS,
+        DISK_LONG_RUNNING,
+        |context, command| async move {
+            crate::music_import::music_disk_scan::rescan_folders(&context.pool, &command)
+                .await
+                .map_err(CommandError::new)
+        },
+    );
+    // Lidarr's `RenameArtistCommand` (D177); its `RenameFilesCommand` is
+    // the shows' `RenameFiles` with an `artistId`.
+    context.register(
+        registry,
+        command_names::RENAME_ARTIST,
+        DISK,
+        |context, command| async move { rename_artist(&context.pool, &command).await },
+    );
+    // Lidarr's `RetagFilesCommand` and `RetagArtistCommand` (D177).
+    context.register(
+        registry,
+        command_names::RETAG_FILES,
+        DISK,
+        |context, command| async move {
+            crate::music_import::track_retag::retag_files(&context.pool, &command).await
+        },
+    );
+    context.register(
+        registry,
+        command_names::RETAG_ARTIST,
+        DISK,
+        |context, command| async move {
+            crate::music_import::track_retag::retag_artists(&context.pool, &command).await
+        },
+    );
+}
+
+/// The file commands every library shares, told apart by their bodies.
+fn register_any_library(registry: &mut Registry, context: &CommandContext) {
+    // Upstream's `RenameFilesCommand` (D44), Radarr's with a `movieId`
+    // (D143), Lidarr's with an `artistId` (D177).
+    context.register(
+        registry,
+        command_names::RENAME_FILES,
+        DISK,
+        |context, command| async move { rename_files(&context.pool, &command).await },
+    );
+    // Upstream's `ManualImportCommand` (D63); Radarr's when its files
+    // name movies (D151), Lidarr's when they name an artist (D177).
+    context.register(
+        registry,
+        command_names::MANUAL_IMPORT,
+        DISK,
+        |context, command| async move { manual_import(&context.pool, &command).await },
+    );
+}
+
+/// The download clients' polling and the cleanup after a deletion.
+fn register_downloads(registry: &mut Registry, context: &CommandContext) {
     // Sonarr's `RefreshMonitoredDownloadsCommand`, and the deprecated
     // `CheckForFinishedDownload` that third-party apps still send.
     for name in [
         command_names::REFRESH_MONITORED_DOWNLOADS,
         command_names::CHECK_FOR_FINISHED_DOWNLOAD,
     ] {
-        let pool = pool.clone();
-        registry.register(name, CommandFlags::default(), move |_| {
-            let pool = pool.clone();
-            async move { downloads::monitor::refresh_monitored_downloads(&pool).await }
-        });
+        context.register(
+            registry,
+            name,
+            CommandFlags::default(),
+            |context, _| async move {
+                downloads::monitor::refresh_monitored_downloads(&context.pool).await
+            },
+        );
     }
-    // Upstream's `RescanSeriesCommand`: one series, or all (D28).
-    let rescan_pool = pool.clone();
-    registry.register(
-        command_names::RESCAN_SERIES,
-        refresh_flags,
-        move |command| {
-            let pool = rescan_pool.clone();
-            let tmdb = rescan_tmdb.clone();
-            async move {
-                // Not beside a rename or move half done (D181).
-                let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
-                rescan(&pool, tmdb.as_deref(), &command).await
-            }
+    // Denkeeper's removal of a deleted item's downloads (D188).
+    context.register(
+        registry,
+        command_names::REMOVE_DELETED_DOWNLOADS,
+        CommandFlags::default(),
+        |context, command| async move {
+            crate::downloads::cleanup::remove_deleted_downloads(&context.pool, &command).await
         },
     );
-    // Upstream's `RenameFilesCommand` and `RenameSeriesCommand` (D44).
-    let disk = CommandFlags {
-        requires_disk_access: true,
-        ..CommandFlags::default()
-    };
-    let rename_pool = pool.clone();
-    registry.register(command_names::RENAME_FILES, disk, move |command| {
-        let pool = rename_pool.clone();
-        async move { rename_files(&pool, &command).await }
-    });
-    // Upstream's `MoveSeriesCommand`, queued by a series PUT with
-    // `moveFiles=true` (D49).
-    let move_pool = pool.clone();
-    registry.register(command_names::MOVE_SERIES, disk, move |command| {
-        let pool = move_pool.clone();
-        async move { crate::import::series_folder::move_series(&pool, &command).await }
-    });
-    // Radarr's `MoveMovieCommand`, queued by a movie PUT with
-    // `moveFiles=true` (D145).
-    let move_movie_pool = pool.clone();
-    registry.register(command_names::MOVE_MOVIE, disk, move |command| {
-        let pool = move_movie_pool.clone();
-        async move { crate::import::series_folder::move_movie(&pool, &command).await }
-    });
-    // Lidarr's `MoveArtistCommand`, queued by an artist PUT with
-    // `moveFiles=true` and the artist editor (D177).
-    let move_artist_pool = pool.clone();
-    registry.register(command_names::MOVE_ARTIST, disk, move |command| {
-        let pool = move_artist_pool.clone();
-        async move { crate::import::series_folder::move_artist(&pool, &command).await }
-    });
-    // Upstream's `ManualImportCommand` (D63); Radarr's when its files
-    // name movies (D151), Lidarr's when they name an artist (D177).
-    let manual_pool = pool.clone();
-    registry.register(command_names::MANUAL_IMPORT, disk, move |command| {
-        let pool = manual_pool.clone();
-        async move {
-            if crate::music_import::music_manual_import::is_music_import(&command.body) {
-                crate::music_import::music_manual_import::run_music_manual_import(&pool, &command)
-                    .await
-            } else if crate::import::movie_manual_import::is_movie_import(&command.body) {
-                crate::import::movie_manual_import::run_movie_manual_import(&pool, &command).await
-            } else {
-                crate::import::manual_import::run_manual_import(&pool, &command).await
-            }
-        }
-    });
-    // Upstream's `DownloadedEpisodesScanCommand` (D68), as scripts send it.
-    let scan_pool = pool.clone();
-    let scan_flags = CommandFlags {
-        requires_disk_access: true,
-        is_long_running: true,
-        ..CommandFlags::default()
-    };
-    registry.register(
-        command_names::DOWNLOADED_EPISODES_SCAN,
-        scan_flags,
-        move |command| {
-            let pool = scan_pool.clone();
-            async move {
-                crate::import::manual_import::run_downloaded_episodes_scan(&pool, &command).await
-            }
-        },
-    );
-    // Radarr's `DownloadedMoviesScanCommand` (D151), as scripts send it.
-    let movie_scan_pool = pool.clone();
-    registry.register(
-        command_names::DOWNLOADED_MOVIES_SCAN,
-        scan_flags,
-        move |command| {
-            let pool = movie_scan_pool.clone();
-            async move {
-                crate::import::movie_manual_import::run_downloaded_movies_scan(&pool, &command)
-                    .await
-            }
-        },
-    );
-    // Lidarr's `DownloadedAlbumsScanCommand` (D177), as scripts send it.
-    let album_scan_pool = pool.clone();
-    registry.register(
-        command_names::DOWNLOADED_ALBUMS_SCAN,
-        scan_flags,
-        move |command| {
-            let pool = album_scan_pool.clone();
-            async move {
-                crate::music_import::downloaded_albums_scan::run_downloaded_albums_scan(
-                    &pool, &command,
-                )
-                .await
-            }
-        },
-    );
-    // Upstream's `CleanUpRecycleBinCommand`, daily (D54).
-    let recycle_pool = pool.clone();
-    registry.register(command_names::CLEAN_UP_RECYCLE_BIN, disk, move |_| {
-        let pool = recycle_pool.clone();
-        async move { crate::import::recycle_bin::clean_up_recycle_bin(&pool).await }
-    });
-    // Upstream's `BackupCommand` (D60).
-    let backup_pool = pool.clone();
-    registry.register(command_names::BACKUP, disk, move |command| {
-        let pool = backup_pool.clone();
-        async move { crate::backup::run_backup(&pool, &command).await }
-    });
-    // Radarr's `RescanMovieCommand` (D144).
-    let rescan_movie_pool = pool.clone();
-    registry.register(command_names::RESCAN_MOVIE, refresh_flags, move |command| {
-        let pool = rescan_movie_pool.clone();
-        async move {
-            let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
-            rescan_movies(&pool, &command).await
-        }
-    });
-    // Radarr's `RenameMovieCommand` (D143); its `RenameFilesCommand` is
-    // the shows' `RenameFiles` with a `movieId`.
-    let rename_movie_pool = pool.clone();
-    registry.register(command_names::RENAME_MOVIE, disk, move |command| {
-        let pool = rename_movie_pool.clone();
-        async move { rename_movie(&pool, &command).await }
-    });
-    // Lidarr's `RescanFoldersCommand` (D177): its defaults are the
-    // scheduled task's, every music root folder for changed files.
-    let rescan_folders_pool = pool.clone();
-    registry.register(
-        command_names::RESCAN_FOLDERS,
-        CommandFlags {
-            is_long_running: true,
-            ..disk
-        },
-        move |command| {
-            let pool = rescan_folders_pool.clone();
-            async move {
-                crate::music_import::music_disk_scan::rescan_folders(&pool, &command)
-                    .await
-                    .map_err(CommandError::new)
-            }
-        },
-    );
-    // Lidarr's `RenameArtistCommand` (D177); its `RenameFilesCommand` is
-    // the shows' `RenameFiles` with an `artistId`.
-    let rename_artist_pool = pool.clone();
-    registry.register(command_names::RENAME_ARTIST, disk, move |command| {
-        let pool = rename_artist_pool.clone();
-        async move { rename_artist(&pool, &command).await }
-    });
-    // Lidarr's `RetagFilesCommand` and `RetagArtistCommand` (D177).
-    let retag_files_pool = pool.clone();
-    registry.register(command_names::RETAG_FILES, disk, move |command| {
-        let pool = retag_files_pool.clone();
-        async move { crate::music_import::track_retag::retag_files(&pool, &command).await }
-    });
-    let retag_artist_pool = pool.clone();
-    registry.register(command_names::RETAG_ARTIST, disk, move |command| {
-        let pool = retag_artist_pool.clone();
-        async move { crate::music_import::track_retag::retag_artists(&pool, &command).await }
-    });
-    let rename_series_pool = pool.clone();
-    registry.register(command_names::RENAME_SERIES, disk, move |command| {
-        let pool = rename_series_pool.clone();
-        async move { rename_series(&pool, &command).await }
-    });
-    // Upstream's `RssSyncCommand` and the search commands (D25).
-    let rss_pool = pool.clone();
-    registry.register(
+}
+
+/// RSS sync, the held releases and every library's searches (D25).
+fn register_searches(registry: &mut Registry, context: &CommandContext) {
+    // Upstream's `RssSyncCommand`.
+    context.register(
+        registry,
         command_names::RSS_SYNC,
         CommandFlags::default(),
-        move |_| {
-            let pool = rss_pool.clone();
-            async move { rss_sync::rss_sync(&pool).await }
-        },
+        |context, _| async move { rss_sync::rss_sync(&context.pool).await },
     );
     // Denkeeper's: the held releases on their own schedule, whatever the
     // RSS interval (D192).
-    let pending_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::PROCESS_PENDING_RELEASES,
         CommandFlags::default(),
-        move |_| {
-            let pool = pending_pool.clone();
-            async move { rss_sync::process_pending_releases(&pool).await }
-        },
+        |context, _| async move { rss_sync::process_pending_releases(&context.pool).await },
     );
-    let episode_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::EPISODE_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = episode_pool.clone();
-            async move { search_commands::episode_search(&pool, &command).await }
+        |context, command| async move {
+            search_commands::episode_search(&context.pool, &command).await
         },
     );
-    let season_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::SEASON_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = season_pool.clone();
-            async move { search_commands::season_search(&pool, &command).await }
+        |context, command| async move {
+            search_commands::season_search(&context.pool, &command).await
         },
     );
-    let series_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::SERIES_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = series_pool.clone();
-            async move { search_commands::series_search(&pool, &command).await }
+        |context, command| async move {
+            search_commands::series_search(&context.pool, &command).await
         },
     );
-    // Radarr's `MoviesSearchCommand` (D139).
-    let movies_pool = pool.clone();
-    registry.register(
-        command_names::MOVIES_SEARCH,
+    context.register(
+        registry,
+        command_names::MISSING_EPISODE_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = movies_pool.clone();
-            async move {
-                crate::movie_search::movie_search_commands::movies_search(&pool, &command).await
-            }
+        |context, command| async move {
+            search_commands::missing_episode_search(&context.pool, &command).await
         },
     );
-    // Denkeeper's removal of a deleted item's downloads (D188).
-    let deleted_downloads_pool = pool.clone();
-    registry.register(
-        command_names::REMOVE_DELETED_DOWNLOADS,
+    context.register(
+        registry,
+        command_names::CUTOFF_UNMET_EPISODE_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = deleted_downloads_pool.clone();
-            async move {
-                crate::downloads::cleanup::remove_deleted_downloads(&pool, &command).await
-            }
+        |context, command| async move {
+            search_commands::cutoff_unmet_episode_search(&context.pool, &command).await
         },
     );
     // Denkeeper's search for a series' extra versions (D186).
-    let series_versions_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::SERIES_VERSIONS_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = series_versions_pool.clone();
-            async move {
-                crate::search::series_version_search::series_versions_search(&pool, &command).await
-            }
+        |context, command| async move {
+            crate::search::series_version_search::series_versions_search(&context.pool, &command)
+                .await
         },
     );
-    // Denkeeper's search for a movie's extra versions (D186).
-    let versions_pool = pool.clone();
-    registry.register(
-        command_names::MOVIE_VERSIONS_SEARCH,
+    // Radarr's `MoviesSearchCommand` (D139).
+    context.register(
+        registry,
+        command_names::MOVIES_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = versions_pool.clone();
-            async move {
-                crate::movie_search::movie_version_search::movie_versions_search(&pool, &command)
-                    .await
-            }
+        |context, command| async move {
+            crate::movie_search::movie_search_commands::movies_search(&context.pool, &command).await
         },
     );
     // Radarr's `MissingMoviesSearchCommand` (D140).
-    let missing_movies_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::MISSING_MOVIES_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = missing_movies_pool.clone();
-            async move {
-                crate::movie_search::movie_search_commands::missing_movies_search(&pool, &command)
-                    .await
-            }
+        |context, command| async move {
+            crate::movie_search::movie_search_commands::missing_movies_search(
+                &context.pool,
+                &command,
+            )
+            .await
         },
     );
     // Radarr's `CutoffUnmetMoviesSearchCommand` (D141).
-    let cutoff_movies_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::CUTOFF_UNMET_MOVIES_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = cutoff_movies_pool.clone();
-            async move {
-                crate::movie_search::movie_search_commands::cutoff_unmet_movies_search(
-                    &pool, &command,
-                )
-                .await
-            }
+        |context, command| async move {
+            crate::movie_search::movie_search_commands::cutoff_unmet_movies_search(
+                &context.pool,
+                &command,
+            )
+            .await
+        },
+    );
+    // Denkeeper's search for a movie's extra versions (D186).
+    context.register(
+        registry,
+        command_names::MOVIE_VERSIONS_SEARCH,
+        CommandFlags::default(),
+        |context, command| async move {
+            crate::movie_search::movie_version_search::movie_versions_search(
+                &context.pool,
+                &command,
+            )
+            .await
         },
     );
     // Lidarr's `AlbumSearchCommand`, `MissingAlbumSearchCommand`,
     // `CutoffUnmetAlbumSearchCommand` and `ArtistSearchCommand` (D177).
-    let album_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::ALBUM_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = album_pool.clone();
-            async move {
-                crate::music_search::music_search_commands::album_search(&pool, &command).await
-            }
+        |context, command| async move {
+            crate::music_search::music_search_commands::album_search(&context.pool, &command).await
         },
     );
-    let missing_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::MISSING_ALBUM_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = missing_pool.clone();
-            async move {
-                crate::music_search::music_search_commands::missing_album_search(&pool, &command)
-                    .await
-            }
+        |context, command| async move {
+            crate::music_search::music_search_commands::missing_album_search(
+                &context.pool,
+                &command,
+            )
+            .await
         },
     );
-    let cutoff_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::CUTOFF_UNMET_ALBUM_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = cutoff_pool.clone();
-            async move {
-                crate::music_search::music_search_commands::cutoff_unmet_album_search(
-                    &pool, &command,
-                )
-                .await
-            }
+        |context, command| async move {
+            crate::music_search::music_search_commands::cutoff_unmet_album_search(
+                &context.pool,
+                &command,
+            )
+            .await
         },
     );
-    let artist_pool = pool.clone();
-    registry.register(
+    context.register(
+        registry,
         command_names::ARTIST_SEARCH,
         CommandFlags::default(),
-        move |command| {
-            let pool = artist_pool.clone();
-            async move {
-                crate::music_search::music_search_commands::artist_search(&pool, &command).await
-            }
+        |context, command| async move {
+            crate::music_search::music_search_commands::artist_search(&context.pool, &command).await
         },
     );
-    // Upstream's `ClearBlocklistCommand` (D26).
-    let clear_pool = pool.clone();
-    registry.register(
-        command_names::CLEAR_BLOCKLIST,
-        CommandFlags::default(),
-        move |command| {
-            let pool = clear_pool.clone();
-            async move {
-                use denkeeper_db::blocklist::BlocklistLibrary;
-                // The API it was sent to (`api::command_routes`); the shows'
-                // without one, as the UI's Clear button sends it.
-                let library = match command.body.get("library").and_then(Value::as_str) {
-                    Some("movies") => BlocklistLibrary::Movies,
-                    Some("music") => BlocklistLibrary::Music,
-                    _ => BlocklistLibrary::Series,
-                };
-                let removed = denkeeper_db::blocklist::clear_blocklist(&pool, library)
-                    .await
-                    .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
-                Ok(Some(format!("{removed} blocklist item(s) removed")))
-            }
+}
+
+/// The Sonarr and Radarr imports and the import lists; the Lidarr import
+/// needs MusicBrainz (`lidarr_import::lidarr_run::register`).
+fn register_imports(registry: &mut Registry, context: &CommandContext) {
+    // D35: importing a Sonarr database; the report is the message.
+    context.register(
+        registry,
+        command_names::IMPORT_SONARR,
+        LONG_RUNNING,
+        |context, command| async move {
+            import_sonarr(&context.pool, context.tmdb.as_deref(), &command).await
         },
     );
-    let missing_pool = pool.clone();
-    registry.register(
-        command_names::MISSING_EPISODE_SEARCH,
-        CommandFlags::default(),
-        move |command| {
-            let pool = missing_pool.clone();
-            async move { search_commands::missing_episode_search(&pool, &command).await }
+    // The Radarr import (D176), as `ImportSonarr`.
+    context.register(
+        registry,
+        command_names::IMPORT_RADARR,
+        LONG_RUNNING,
+        |context, command| async move {
+            import_radarr(&context.pool, context.tmdb.as_deref(), &command).await
         },
     );
-    registry.register(
-        command_names::CUTOFF_UNMET_EPISODE_SEARCH,
-        CommandFlags::default(),
-        move |command| {
-            let pool = pool.clone();
-            async move { search_commands::cutoff_unmet_episode_search(&pool, &command).await }
-        },
-    );
-    registry
+    // `ImportListSync` (D47) without MusicBrainz; the server's start
+    // registers it again with its client, for the music lists (D177).
+    register_import_list_sync(registry, context.pool.clone(), context.tmdb.clone(), None);
+}
+
+/// Sonarr's `MessagingCleanupCommand`: finished commands past a day,
+/// expired sign-in sessions and downloads long gone.
+async fn messaging_cleanup(pool: &PgPool) -> HandlerResult {
+    let removed = commands::trim(pool, KEEP_FINISHED)
+        .await
+        .map_err(|error| CommandError::new(format!("Could not trim commands: {error}")))?;
+    // Expired sign-in sessions go too, rather than on each request.
+    let sessions = denkeeper_db::auth::delete_expired_sessions(pool, chrono::Utc::now())
+        .await
+        .map_err(|error| CommandError::new(format!("Could not delete sessions: {error}")))?;
+    // Downloads gone from their clients 30 days ago (D181).
+    let gone = denkeeper_db::downloads::delete_gone_tracked_downloads(
+        pool,
+        chrono::Utc::now() - chrono::TimeDelta::days(30),
+    )
+    .await
+    .map_err(|error| CommandError::new(format!("Could not forget downloads: {error}")))?;
+    Ok(Some(format!(
+        "Removed {removed} finished commands, {sessions} expired sessions and {gone} downloads gone long ago"
+    )))
+}
+
+async fn clear_log(pool: &PgPool) -> HandlerResult {
+    let removed = denkeeper_db::log_events::clear_log_events(pool)
+        .await
+        .map_err(|error| CommandError::new(format!("Could not clear the log: {error}")))?;
+    Ok(Some(format!("Removed {removed} log events")))
+}
+
+/// Clears the blocklist of the API the command was sent to
+/// (`api::command_routes`); the shows' without one, as the UI's Clear
+/// button sends it.
+async fn clear_blocklist(pool: &PgPool, command: &Command) -> HandlerResult {
+    use denkeeper_db::blocklist::BlocklistLibrary;
+    let library = match command.body.get("library").and_then(Value::as_str) {
+        Some("movies") => BlocklistLibrary::Movies,
+        Some("music") => BlocklistLibrary::Music,
+        _ => BlocklistLibrary::Series,
+    };
+    let removed = denkeeper_db::blocklist::clear_blocklist(pool, library)
+        .await
+        .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+    Ok(Some(format!("{removed} blocklist item(s) removed")))
+}
+
+/// `ManualImport` for the library its files name: music, movies, or the
+/// shows.
+async fn manual_import(pool: &PgPool, command: &Command) -> HandlerResult {
+    if crate::music_import::music_manual_import::is_music_import(&command.body) {
+        crate::music_import::music_manual_import::run_music_manual_import(pool, command).await
+    } else if crate::import::movie_manual_import::is_movie_import(&command.body) {
+        crate::import::movie_manual_import::run_movie_manual_import(pool, command).await
+    } else {
+        crate::import::manual_import::run_manual_import(pool, command).await
+    }
 }
 
 /// Registers `ArchiveLogFiles` (D33): moves daily log files past their
@@ -1228,6 +1288,8 @@ struct RescanMovieArguments {
 
 /// Radarr's `RescanMovieCommand` (D144): one movie, or every movie.
 async fn rescan_movies(pool: &PgPool, command: &Command) -> HandlerResult {
+    // Not beside a rename or move half done (D181).
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let database =
         |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let arguments =
@@ -1278,7 +1340,11 @@ pub async fn rescan_series(
     crate::import::disk_scan::scan_series(pool, series_id).await
 }
 
+/// Upstream's `RescanSeriesCommand`: the series named, or every series,
+/// each with its metadata files after the scan.
 async fn rescan(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> HandlerResult {
+    // Not beside a rename or move half done (D181).
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let database =
         |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let mut ids = series_to_refresh(&command.body)?;
