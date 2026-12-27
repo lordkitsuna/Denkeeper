@@ -297,8 +297,14 @@ mod tests {
             },
             ..QualityModel::new(Quality::HDTV_720P)
         };
-        assert!(proper > QualityModel::new(Quality::HDTV_720P));
-        assert!(QualityModel::new(Quality::BLURAY_720P) > proper);
+        assert!(
+            proper > QualityModel::new(Quality::HDTV_720P),
+            "a proper ranks above the first version of its quality"
+        );
+        assert!(
+            QualityModel::new(Quality::BLURAY_720P) > proper,
+            "a better quality ranks above a proper of a lesser one"
+        );
         let real = Revision {
             real: 1,
             ..Revision::default()

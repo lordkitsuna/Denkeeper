@@ -589,8 +589,14 @@ mod tests {
             normalize_movie_title("Amélie: Special  Edition, Part II"),
             "amélie ii"
         );
-        assert!(has_multiple_movie_languages("Movie.2020.MULTi.1080p"));
-        assert!(!has_multiple_movie_languages("Movie.2020.Multilang.1080p"));
+        assert!(
+            has_multiple_movie_languages("Movie.2020.MULTi.1080p"),
+            "MULTi marks several languages"
+        );
+        assert!(
+            !has_multiple_movie_languages("Movie.2020.Multilang.1080p"),
+            "Multilang is not Radarr's multi-language marker"
+        );
     }
 
     #[test]

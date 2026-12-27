@@ -391,8 +391,11 @@ mod tests {
     fn extensions_are_lidarrs() {
         assert_eq!(music_quality_for_extension(".FLAC"), MusicQuality::FLAC);
         assert_eq!(music_quality_for_extension(".mp3"), MusicQuality::UNKNOWN);
-        assert!(is_music_extension(".Opus"));
-        assert!(!is_music_extension(".mkv"));
+        assert!(
+            is_music_extension(".Opus"),
+            "Opus is a music extension, case ignored"
+        );
+        assert!(!is_music_extension(".mkv"), "a video extension is no music");
     }
 
     #[test]

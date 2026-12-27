@@ -820,7 +820,10 @@ mod tests {
         assert_eq!(values(&captures, "episode"), vec!["01", "02", "03"]);
         assert_eq!(captures.value("episode"), "03", "value is the last capture");
         assert_eq!(values(&captures, "season"), vec!["01"]);
-        assert!(!captures.success("missing"));
+        assert!(
+            !captures.success("missing"),
+            "a group the pattern lacks never succeeds"
+        );
     }
 
     #[test]
@@ -851,8 +854,14 @@ mod tests {
             r"(?<y>\d{4})(?<sep>[-_]?)(?<m>\d{2})\k<sep>(?<d>\d{2})",
             Options::NONE,
         );
-        assert!(regex.is_match("2024-05-06"));
-        assert!(regex.is_match("20240506"));
+        assert!(
+            regex.is_match("2024-05-06"),
+            "the back-reference follows the renamed separator group"
+        );
+        assert!(
+            regex.is_match("20240506"),
+            "an empty separator matches the empty back-reference"
+        );
         assert!(!regex.is_match("2024-05_06"), "separators must match");
     }
 
@@ -865,7 +874,10 @@ mod tests {
                 ignore_pattern_whitespace: true,
             },
         );
-        assert!(regex.is_match("a bc"));
+        assert!(
+            regex.is_match("a bc"),
+            "the space inside a class stays under ignore pattern whitespace"
+        );
         assert!(!regex.is_match("abc"), "the space in [ ] is required");
     }
 

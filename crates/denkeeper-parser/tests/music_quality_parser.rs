@@ -156,7 +156,10 @@ fn dsd_is_its_own_quality() {
     assert_eq!(parse_codec("DSD Audio"), Codec::Dsd);
     assert_eq!(music_quality_for_extension(".DSF"), MusicQuality::DSD);
     assert_eq!(music_quality_for_extension(".dff"), MusicQuality::DSD);
-    assert!(is_music_extension(".dsf") && is_music_extension(".dff"));
+    assert!(
+        is_music_extension(".dsf") && is_music_extension(".dff"),
+        "both DSD extensions are music, case ignored"
+    );
     // A word that only starts alike is no codec.
     assert_ne!(
         parse_music_quality("Possible Band - DSDX (2020) [MP3-320]", None, 0, 0).quality,

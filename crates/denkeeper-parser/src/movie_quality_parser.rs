@@ -593,7 +593,13 @@ mod tests {
             MovieQuality::WEBDL_720P
         );
         assert_eq!(movie_quality_for_extension(".ts"), MovieQuality::SDTV);
-        assert!(is_movie_media_extension(".webm"));
-        assert!(!is_movie_media_extension(".nfo"));
+        assert!(
+            is_movie_media_extension(".webm"),
+            "WebM is a movie media extension"
+        );
+        assert!(
+            !is_movie_media_extension(".nfo"),
+            "an NFO is no movie media"
+        );
     }
 }

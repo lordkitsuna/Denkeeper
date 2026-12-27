@@ -569,11 +569,26 @@ fn parsed_episode_info_properties() {
         info.air_date = None;
         info.clone()
     };
-    assert!(with(vec![2], vec![0], "").is_possible_scene_season_special());
-    assert!(!with(vec![0], vec![0], "").is_possible_scene_season_special());
-    assert!(!with(vec![], vec![0], "").is_possible_scene_season_special());
-    assert!(!with(vec![], vec![7], "").is_possible_special_episode());
-    assert!(with(vec![0], vec![7], "").is_possible_special_episode());
+    assert!(
+        with(vec![2], vec![0], "").is_possible_scene_season_special(),
+        "episode 0 of a season is a possible scene season special"
+    );
+    assert!(
+        !with(vec![0], vec![0], "").is_possible_scene_season_special(),
+        "episode 0 of season 0 is no scene season special"
+    );
+    assert!(
+        !with(vec![], vec![0], "").is_possible_scene_season_special(),
+        "episode 0 without a season is no scene season special"
+    );
+    assert!(
+        !with(vec![], vec![7], "").is_possible_special_episode(),
+        "an episode without a season or title is no possible special"
+    );
+    assert!(
+        with(vec![0], vec![7], "").is_possible_special_episode(),
+        "an episode of season 0 is a possible special"
+    );
     assert!(
         !with(vec![1], vec![7], "").is_possible_special_episode(),
         "should_not_treat_files_without_a_series_title_as_a_special"

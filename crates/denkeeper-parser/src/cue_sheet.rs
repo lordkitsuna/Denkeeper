@@ -355,10 +355,15 @@ FILE "The Artist - An Album.flac" WAVE
         assert_eq!(cue_time("9999:59:74"), Some((9999 * 60 + 59) * 75 + 74));
         assert_eq!(cue_time("10000:00:00"), None);
         assert_eq!(cue_time("18446744073709551615:00:00"), None);
-        assert!(matches!(
-            parse_cue_sheet("FILE \"a.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 99999999999:00:00\n"),
-            Err(CueError::Line { line: 3, .. })
-        ));
+        assert!(
+            matches!(
+                parse_cue_sheet(
+                    "FILE \"a.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 99999999999:00:00\n"
+                ),
+                Err(CueError::Line { line: 3, .. })
+            ),
+            "an index time past the limit is refused on its line"
+        );
         let track = CueTrack {
             start: u64::MAX,
             ..CueTrack::default()
@@ -401,10 +406,13 @@ FILE "The Artist - An Album.flac" WAVE
             ),
             Err(CueError::OutOfOrder(2))
         );
-        assert!(matches!(
-            parse_cue_sheet("TRACK 01 AUDIO\n"),
-            Err(CueError::Line { line: 1, .. })
-        ));
+        assert!(
+            matches!(
+                parse_cue_sheet("TRACK 01 AUDIO\n"),
+                Err(CueError::Line { line: 1, .. })
+            ),
+            "a track before any file is refused on its line"
+        );
     }
 
     #[test]
@@ -414,7 +422,10 @@ FILE "The Artist - An Album.flac" WAVE
         )
         .unwrap();
         assert_eq!(sheet.files.len(), 2);
-        assert!(sheet.files.iter().all(|file| file.tracks.len() == 1));
+        assert!(
+            sheet.files.iter().all(|file| file.tracks.len() == 1),
+            "each file keeps its one track"
+        );
     }
 
     #[test]
