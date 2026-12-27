@@ -134,6 +134,8 @@ file updates its line here. Decision numbers (`D186`) point into
     search), `indexer_health.rs` (back-off
     around indexer requests, and `blocked_till` for pushes; D26, D202), `release_cache.rs` (results kept 30 minutes),
     `grab.rs` (client choice, torrent or magnet, recording the grab; D23),
+    `release_blocklist.rs` (a searched release's blocklist row, for an
+    interactive search result and a refused torrent; D191),
     `languages.rs` (upstream's language aggregation, releases and files;
     D27), `pending.rs` (the delay and pending releases, and what a release
     overlaps for upstream's `PendingSpecification`; D38, D202),

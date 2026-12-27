@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::TimeDelta;
-use denkeeper_db::blocklist::NewBlocklist;
 use denkeeper_db::downloads::{self, DownloadClientRow, Grab};
 use denkeeper_db::history::{HistoryEventType, NewHistory};
 use denkeeper_db::indexers;
@@ -28,6 +27,7 @@ use denkeeper_notifications::{Event, Notice, NoticeDownload, NoticeRelease};
 use crate::client_cache;
 use crate::import::rejected_files;
 use crate::notifications::notice_builder;
+use crate::search::release_blocklist;
 use crate::search::release_search::ReleaseDecision;
 
 /// How recently an episode aired to use the client's recent priority
@@ -458,30 +458,15 @@ async fn check_torrent_files(
         return Ok(());
     };
     tracing::warn!(title = %decision.release.title, %message, "torrent rejected, blocklisting the release");
-    let release = &decision.release;
-    let parsed = decision.parsed.as_ref();
-    let blocked = NewBlocklist {
-        series_id: request.series_id,
-        episode_ids: request.episode_ids.clone(),
-        source_title: release.title.clone(),
-        quality: parsed.map_or_else(|| json!({}), |parsed| json!(parsed.quality)),
-        languages: if decision.languages.is_empty() {
-            json!([Language::UNKNOWN])
-        } else {
-            json!(decision.languages)
-        },
-        published_date: Some(release.publish_date),
-        size: Some(release.size),
-        protocol: release.protocol.as_str().to_owned(),
-        indexer: Some(decision.indexer.clone()),
-        indexer_flags: release.indexer_flags.0,
-        release_type: parsed.map(|parsed| {
-            crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
-        }),
-        message: Some(message.clone()),
-        source: Some("TorrentFileValidation".to_owned()),
-        torrent_info_hash: Some(hash.to_owned()),
-    };
+    let mut blocked = release_blocklist::from_decision(
+        decision,
+        request.series_id,
+        request.episode_ids.clone(),
+        message.clone(),
+        "TorrentFileValidation",
+    );
+    // The hash of the torrent fetched, which the indexer may not have sent.
+    blocked.torrent_info_hash = Some(hash.to_owned());
     let mut connection = pool.acquire().await?;
     blocked.insert(&mut connection).await?;
     Err(GrabError::Release(message))

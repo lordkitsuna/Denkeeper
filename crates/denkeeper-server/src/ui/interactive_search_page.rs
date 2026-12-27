@@ -1039,29 +1039,13 @@ pub async fn blocklist(
         }
     };
     let release = &decision.release;
-    let parsed = decision.parsed.as_ref();
-    let row = denkeeper_db::blocklist::NewBlocklist {
-        series_id: series.id,
+    let row = crate::search::release_blocklist::from_decision(
+        &decision,
+        series.id,
         episode_ids,
-        source_title: release.title.clone(),
-        quality: parsed.map_or_else(|| json!({}), |parsed| json!(parsed.quality)),
-        languages: if decision.languages.is_empty() {
-            json!([denkeeper_parser::language::Language::UNKNOWN])
-        } else {
-            json!(decision.languages)
-        },
-        published_date: Some(release.publish_date),
-        size: Some(release.size),
-        protocol: release.protocol.as_str().to_owned(),
-        indexer: Some(decision.indexer.clone()),
-        indexer_flags: release.indexer_flags.0,
-        release_type: parsed.map(|parsed| {
-            crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
-        }),
-        message: Some(BLOCKLISTED_FROM_SEARCH.to_owned()),
-        source: Some("InteractiveSearch".to_owned()),
-        torrent_info_hash: release.info_hash.clone(),
-    };
+        BLOCKLISTED_FROM_SEARCH.to_owned(),
+        "InteractiveSearch",
+    );
     let inserted = match ui.pool.acquire().await {
         Ok(mut connection) => row.insert(&mut connection).await,
         Err(error) => Err(error),

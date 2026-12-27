@@ -10,6 +10,7 @@ pub mod languages;
 pub mod pending;
 pub mod process;
 pub mod profile_specs;
+pub mod release_blocklist;
 pub mod release_cache;
 pub mod release_comparer;
 pub mod release_search;
