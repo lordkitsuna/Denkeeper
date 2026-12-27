@@ -63,6 +63,12 @@ impl Transmission {
         Ok(parse_version(self.version().await?) >= (4, 0))
     }
 
+    /// Whether [`Self::items`] keeps to Denkeeper's label or directory;
+    /// without either it lists every torrent.
+    pub(crate) fn has_own_category(&self) -> bool {
+        self.settings.category().is_some() || self.settings.directory().is_some()
+    }
+
     pub(crate) async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
         let supports_labels = self.supports_labels().await?;
         let torrents = self.rpc.torrents().await?;

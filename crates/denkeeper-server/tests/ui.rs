@@ -5000,6 +5000,134 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
     );
 }
 
+/// A movie copy of a client (D130) lists its own category, `movieCategory`,
+/// on the cleanup list: not the shows' default category, nor another's.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn cleanup_lists_a_movie_copy_by_its_own_category(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let fake = transmission_support::FakeTransmission::start().await;
+    let mut settings = fake.settings();
+    settings.remove("tvCategory");
+    settings.insert("movieCategory".to_owned(), json!("radarr"));
+    denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings,
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let torrent = |hash: &str, name: &str, label: &str| {
+        json!({"hashString": hash, "name": name, "downloadDir": "/downloads", "status": 6,
+               "isFinished": true, "totalSize": 2048, "leftUntilDone": 0,
+               "labels": [label], "eta": -1, "addedDate": 1_700_000_000,
+               "secondsSeeding": 60, "downloadedEver": 2048, "uploadedEver": 0})
+    };
+    fake.with(|state| {
+        state.torrents = vec![
+            torrent(&"a".repeat(40), "Some.Movie.2020.1080p", "radarr"),
+            torrent(&"b".repeat(40), "Some.Show.S01E01.1080p", "tv-sonarr"),
+            torrent(&"c".repeat(40), "Someone.Elses.Download", "other"),
+        ];
+    });
+
+    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("Some.Movie.2020.1080p")
+            && page.body.contains("Not grabbed by Denkeeper"),
+        "the movie category's stranger is listed: {}",
+        page.body
+    );
+    for other in ["Some.Show.S01E01.1080p", "Someone.Elses.Download"] {
+        assert!(
+            !page.body.contains(other),
+            "{other} is in another category: {}",
+            page.body
+        );
+    }
+}
+
+/// A client copy without its own category lists every download in the
+/// client: Cleanup offers what Denkeeper tracked, never a stranger.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn cleanup_offers_no_stranger_from_a_client_without_a_category(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let fake = transmission_support::FakeTransmission::start().await;
+    let client = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings: fake.settings(),
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let torrent = |hash: &str, name: &str| {
+        json!({"hashString": hash, "name": name, "downloadDir": "/downloads", "status": 6,
+               "isFinished": true, "totalSize": 2048, "leftUntilDone": 0,
+               "labels": [], "eta": -1, "addedDate": 1_700_000_000,
+               "secondsSeeding": 60, "downloadedEver": 2048, "uploadedEver": 0})
+    };
+    let failed_hash = "a".repeat(40);
+    fake.with(|state| {
+        state.torrents = vec![
+            torrent(&failed_hash, "Failed.Show.S01E01"),
+            torrent(&"b".repeat(40), "Someone.Elses.Download"),
+        ];
+    });
+    sqlx::query(
+        "INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title,
+             output_path, total_size, remaining_size, client_status, state)
+         VALUES ($1, $2, 'torrent', 'Failed.Show.S01E01', '/downloads/Failed.Show.S01E01',
+             2048, 0, 'completed', 'failed')",
+    )
+    .bind(client)
+    .bind(failed_hash.to_uppercase())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("Failed.Show.S01E01") && page.body.contains("Never imported"),
+        "what Denkeeper tracked is still offered: {}",
+        page.body
+    );
+    assert!(
+        !page.body.contains("Someone.Elses.Download")
+            && !page.body.contains("Not grabbed by Denkeeper"),
+        "no stranger without a category: {}",
+        page.body
+    );
+}
+
 /// A long cleanup list (D197): pages of 50 in a stable order, the
 /// reason filter with counts, a page picked at once, and Clean All taking
 /// every item the filter shows, past the first page, to the confirmation,

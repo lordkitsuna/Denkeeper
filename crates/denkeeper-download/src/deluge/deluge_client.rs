@@ -45,6 +45,12 @@ impl Deluge {
         })
     }
 
+    /// Whether [`Self::items`] keeps to Denkeeper's label; without one
+    /// it lists every torrent.
+    pub(crate) fn has_own_category(&self) -> bool {
+        self.settings.category().is_some()
+    }
+
     pub(crate) async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
         let torrents = self.rpc.torrents(self.settings.category()).await?;
         let ignored = torrents

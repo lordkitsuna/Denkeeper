@@ -224,6 +224,12 @@ impl Nzbget {
             .collect())
     }
 
+    /// Whether [`Self::items`] keeps to Denkeeper's category; with a blank
+    /// one it lists every job without a category.
+    pub(crate) fn has_own_category(&self) -> bool {
+        !self.settings.category().trim().is_empty()
+    }
+
     pub(crate) async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
         let category = self.settings.category();
         let mut items = self.queue_items().await?;

@@ -247,6 +247,24 @@ impl DownloadClient {
         matches!(self.inner.as_ref(), Inner::Blackhole(client) if client.prefers_torrent_file())
     }
 
+    /// Whether [`Self::items`] keeps to Denkeeper's own category, label or
+    /// directory. Without one set, a torrent client lists every torrent it
+    /// holds and SABnzbd and NZBGet every job without a category, so an
+    /// untracked item may be anyone's. A blackhole's watch folder is always
+    /// Denkeeper's.
+    #[must_use]
+    pub fn has_own_category(&self) -> bool {
+        match self.inner.as_ref() {
+            Inner::Blackhole(_) => true,
+            Inner::Deluge(client) => client.has_own_category(),
+            Inner::Transmission(client) => client.has_own_category(),
+            Inner::QBittorrent(client) => client.has_own_category(),
+            Inner::RTorrent(client) => client.has_own_category(),
+            Inner::Sabnzbd(client) => client.has_own_category(),
+            Inner::Nzbget(client) => client.has_own_category(),
+        }
+    }
+
     /// Upstream's `Test()`: what stops the client from working. Empty when
     /// it works.
     pub async fn test(&self) -> Vec<SettingsFailure> {
@@ -315,5 +333,61 @@ impl Inner {
         Err(DownloadClientError::Settings(format!(
             "unknown download client implementation {implementation}"
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn client(implementation: &str, settings: &Value) -> DownloadClient {
+        let settings = settings.as_object().unwrap();
+        DownloadClient::new(implementation, settings, true).unwrap()
+    }
+
+    #[test]
+    fn a_client_keeps_to_its_own_category_only_when_one_is_set() {
+        for implementation in [
+            "Deluge",
+            "Transmission",
+            "QBittorrent",
+            "RTorrent",
+            "Sabnzbd",
+            "Nzbget",
+        ] {
+            let blank = client(
+                implementation,
+                &json!({"host": "127.0.0.1", "port": 1, "tvCategory": " "}),
+            );
+            assert!(
+                !blank.has_own_category(),
+                "{implementation} with a blank category lists everything"
+            );
+            let set = client(
+                implementation,
+                &json!({"host": "127.0.0.1", "port": 1, "tvCategory": "tv-sonarr"}),
+            );
+            assert!(
+                set.has_own_category(),
+                "{implementation} keeps to its category"
+            );
+        }
+        let directory = client(
+            "Transmission",
+            &json!({"host": "127.0.0.1", "port": 1, "tvCategory": "", "tvDirectory": "/tv"}),
+        );
+        assert!(
+            directory.has_own_category(),
+            "Transmission keeps to its directory"
+        );
+        let watch = client(
+            "TorrentBlackhole",
+            &json!({"torrentFolder": "/drop", "watchFolder": "/watch"}),
+        );
+        assert!(
+            watch.has_own_category(),
+            "a blackhole's watch folder is Denkeeper's"
+        );
     }
 }

@@ -71,6 +71,12 @@ impl RTorrent {
         })
     }
 
+    /// Whether [`Self::items`] keeps to Denkeeper's label; without one it
+    /// lists every torrent (the directory doesn't filter).
+    pub(crate) fn has_own_category(&self) -> bool {
+        self.settings.category().is_some()
+    }
+
     pub(crate) async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
         let torrents = self.rpc.torrents().await?;
         Ok(client_items(

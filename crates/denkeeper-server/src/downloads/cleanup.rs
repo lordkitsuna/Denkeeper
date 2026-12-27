@@ -7,7 +7,9 @@
 //!
 //! A download is left off the list while it downloads, while Denkeeper is
 //! still handling it, and whenever one of its files is hardlinked to a file
-//! in the library, whatever its history says.
+//! in the library, whatever its history says. A download nobody tracked
+//! is listed only from a client copy that keeps to its own category,
+//! label or directory: without one, the client lists everything it holds.
 //!
 //! Music > Library Import's leftovers (D198) are listed too: the copies of
 //! an album it left where they were because the library has a better one.
@@ -23,8 +25,8 @@ use denkeeper_download::{ClientFolders, DownloadClientItem, RemoveData};
 
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 
-use crate::client_cache;
 use crate::music_library_import::folder_files::{self, KeptFolders};
+use crate::search::grab::connect;
 
 /// The client column's name for Music > Library Import's leftovers.
 const MUSIC_LIBRARY: &str = "Music library";
@@ -300,12 +302,8 @@ async fn download_list_for(
             continue;
         }
         let problem = |error: &dyn std::fmt::Display| format!("{}: {error}", definition.name);
-        let connection = match client_cache::download_client(
-            client.id,
-            &definition.implementation,
-            &definition.settings,
-            definition.remove_completed_downloads,
-        ) {
+        // Each copy with its own library's category and folder (D130, D177).
+        let connection = match connect(client, client.library) {
             Ok(connection) => connection.with_path_mappings(mappings.clone()),
             Err(error) => {
                 list.problems.push(problem(&error));
@@ -332,6 +330,7 @@ async fn download_list_for(
             client_id: client.id,
             link_id: client.link_id,
             client_name: definition.name.clone(),
+            own_category: connection.has_own_category(),
             items,
             folders,
             outcomes,
@@ -539,17 +538,11 @@ async fn remove_download(
         .iter()
         .find(|client| client.id == client_id)
         .ok_or("its download client is gone")?;
-    let definition = &client.definition;
-    client_cache::download_client(
-        client.id,
-        &definition.implementation,
-        &definition.settings,
-        definition.remove_completed_downloads,
-    )
-    .map_err(|error| error.to_string())?
-    .remove(download_id, RemoveData::Delete)
-    .await
-    .map_err(|error| error.to_string())
+    connect(client, client.library)
+        .map_err(|error| error.to_string())?
+        .remove(download_id, RemoveData::Delete)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Deletes a leftover file or folder; symlinks are removed, not followed.
@@ -570,6 +563,10 @@ struct ClientFindings {
     /// categories meet list the same downloads.
     link_id: i32,
     client_name: String,
+    /// Whether the copy lists only its own category, label or directory
+    /// ([`denkeeper_download::DownloadClient::has_own_category`]): without
+    /// one, a download nobody tracked may be anyone's and isn't offered.
+    own_category: bool,
     items: Vec<DownloadClientItem>,
     folders: ClientFolders,
     outcomes: Vec<DownloadOutcome>,
@@ -607,26 +604,31 @@ fn reason_of_all(item: &DownloadClientItem, tracked: &[&DownloadOutcome]) -> Opt
         .then_some(reason)
 }
 
-/// Why the download `item` (of a client of `link_id`) is on the list.
+/// Why the download `item` (as `client` lists it) is on the list.
 /// With `deleted`, only a deleted item's downloads are, and those go
 /// whatever their state once no copy's row has an item any more (D188):
-/// one another library still wants stays (D192).
+/// one another library still wants stays (D192). A download no copy
+/// tracked is offered only by a copy that keeps to its own category: one
+/// without lists the client's other downloads too, which may be anyone's.
 fn download_reason(
     item: &DownloadClientItem,
-    link_id: i32,
+    client: &ClientFindings,
     tracked: &[&DownloadOutcome],
     deleted: Option<&DeletedDownloads>,
 ) -> Option<CleanupReason> {
-    let Some(deleted) = deleted else {
-        return reason_of_all(item, tracked);
+    let reason = match deleted {
+        None => reason_of_all(item, tracked)?,
+        Some(deleted) => {
+            if !deleted.contains(&(client.link_id, item.download_id.to_uppercase())) {
+                return None;
+            }
+            reason_of_all(item, tracked).or_else(|| {
+                (!tracked.is_empty() && tracked.iter().all(|outcome| !outcome.has_item))
+                    .then_some(CleanupReason::RemovedFromLibrary)
+            })?
+        }
     };
-    if !deleted.contains(&(link_id, item.download_id.to_uppercase())) {
-        return None;
-    }
-    reason_of_all(item, tracked).or_else(|| {
-        (!tracked.is_empty() && tracked.iter().all(|outcome| !outcome.has_item))
-            .then_some(CleanupReason::RemovedFromLibrary)
-    })
+    (reason != CleanupReason::Unknown || client.own_category).then_some(reason)
 }
 
 /// Whether any download of `found` is on the list (before the hardlink
@@ -638,7 +640,7 @@ fn any_listed(found: &[ClientFindings], deleted: Option<&DeletedDownloads>) -> b
             let tracked = outcomes
                 .get(&(client.link_id, item.download_id.as_str()))
                 .map_or(&[][..], Vec::as_slice);
-            download_reason(item, client.link_id, tracked, deleted).is_some()
+            download_reason(item, client, tracked, deleted).is_some()
         })
     })
 }
@@ -661,15 +663,18 @@ fn check_on_disk(
     let mut leftovers: HashSet<PathBuf> = HashSet::new();
     for client in found {
         for item in &client.items {
-            if !listed.insert((client.link_id, item.download_id.as_str())) {
-                continue;
-            }
             let tracked = outcomes
                 .get(&(client.link_id, item.download_id.as_str()))
                 .map_or(&[][..], Vec::as_slice);
-            let Some(reason) = download_reason(item, client.link_id, tracked, deleted) else {
+            // Asked of each copy that lists it: a stranger one copy
+            // without its own category can't offer, the copy whose
+            // category holds it can.
+            let Some(reason) = download_reason(item, client, tracked, deleted) else {
                 continue;
             };
+            if !listed.insert((client.link_id, item.download_id.as_str())) {
+                continue;
+            }
             if any_in(Path::new(&item.output_path), &linked) {
                 continue;
             }
@@ -921,6 +926,7 @@ mod tests {
             client_id: 1,
             link_id: 1,
             client_name: "Transmission".to_owned(),
+            own_category: true,
             items: vec![
                 item("L", &path("Linked"), 0),
                 item("O", &path("Old.mkv"), 0),
@@ -1010,6 +1016,7 @@ mod tests {
             client_id,
             link_id: 7,
             client_name: "qBittorrent".to_owned(),
+            own_category: true,
             items: vec![item("M", "/d/M", 0), item("S", "/d/S", 0)],
             folders: ClientFolders::default(),
             outcomes,
@@ -1031,12 +1038,62 @@ mod tests {
         );
     }
 
+    /// A copy without its own category lists the client's every download:
+    /// it offers only what a copy tracked; a stranger is offered only by a
+    /// copy whose category holds it.
+    #[test]
+    fn a_stranger_is_offered_only_from_a_copy_with_its_own_category() {
+        let copy = |client_id, own_category: bool, items| ClientFindings {
+            client_id,
+            link_id: 7,
+            client_name: "qBittorrent".to_owned(),
+            own_category,
+            items,
+            folders: ClientFolders::default(),
+            outcomes: if own_category {
+                Vec::new()
+            } else {
+                vec![outcome("T", "failed", true, 0, 0)]
+            },
+        };
+        let everything = [
+            item("T", "/d/T", 0),
+            item("S", "/d/S", 0),
+            item("X", "/d/X", 0),
+        ];
+        let listed = |found: &[ClientFindings]| {
+            check_on_disk(found, &[], None)
+                .items
+                .iter()
+                .map(|item| (item.client_id, item.title.clone(), item.reason))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            listed(&[copy(1, false, everything.to_vec())]),
+            [(1, "T".to_owned(), CleanupReason::NeverImported)],
+            "no strangers from a copy without a category"
+        );
+        let found = [
+            copy(1, false, Vec::from(everything)),
+            copy(2, true, vec![item("S", "/d/S", 0)]),
+        ];
+        assert_eq!(
+            listed(&found),
+            [
+                (1, "T".to_owned(), CleanupReason::NeverImported),
+                (2, "S".to_owned(), CleanupReason::Unknown),
+            ],
+            "S from the copy whose category holds it; X is nobody's"
+        );
+    }
+
     #[test]
     fn an_unreadable_folder_is_a_problem_not_a_failure() {
         let found = [ClientFindings {
             client_id: 1,
             link_id: 1,
             client_name: "Transmission".to_owned(),
+            own_category: true,
             items: Vec::new(),
             folders: ClientFolders {
                 completed: Some("/no/such/folder".to_owned()),
@@ -1064,6 +1121,7 @@ mod tests {
             client_id,
             link_id,
             client_name: "qBittorrent".to_owned(),
+            own_category: true,
             items: vec![item("SHARED", "/d/SHARED", 0), item("OWN", "/d/OWN", 5)],
             folders: ClientFolders::default(),
             outcomes,
@@ -1119,6 +1177,7 @@ mod tests {
             client_id: 1,
             link_id: 1,
             client_name: "Transmission".to_owned(),
+            own_category: true,
             items: vec![item("L", &path("Linked.mkv"), 0)],
             folders: ClientFolders {
                 completed: Some(downloads.to_string_lossy().into_owned()),

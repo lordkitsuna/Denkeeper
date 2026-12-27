@@ -55,6 +55,12 @@ impl QBittorrent {
         })
     }
 
+    /// Whether [`Self::items`] keeps to Denkeeper's category; without one
+    /// it lists every torrent.
+    pub(crate) fn has_own_category(&self) -> bool {
+        self.settings.category().is_some()
+    }
+
     pub(crate) async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
         let version = self.api.api_version().await?;
         let config = self.api.preferences().await?;
