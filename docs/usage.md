@@ -252,6 +252,48 @@ Radarr's movie file date and Lidarr's Watch Root Folders for file
 changes aren't on the page, as Denkeeper doesn't act on them yet; what
 Radarr's and Lidarr's APIs set for them is kept.
 
+### Reflinks
+
+**Use Reflinks** (off by default; Denkeeper's own, so it isn't in the
+Sonarr, Radarr or Lidarr API resources, and a client saving them leaves
+it as it is) makes a reflink of each file that would be hardlinked or
+copied into the library: a torrent's files and their extra files,
+whether Use Hardlinks instead of Copy is on or off, and a usenet
+download that can't simply be moved. A reflink is a file of its own that shares the
+download's data blocks: it takes no extra space until one of the two
+copies changes, and retagging or otherwise rewriting the library's file
+never touches the copy the client seeds. Where no reflink can be made,
+the import goes on as before: a hardlink, else a copy (with Hardlinks
+Only on, a hardlink or the import fails).
+
+Reflinks need both files on one filesystem that makes them: Btrfs, XFS
+made with `reflink=1` (the default since xfsprogs 5.1), bcachefs, and
+ZFS 2.2 or later with block cloning turned on. ext4, tmpfs and most
+network shares (NFS, SMB) don't, unless the server behind the share
+does and passes reflinks through.
+
+While the option is on, the page has a **Replace hardlinked library
+files with reflinks** button. It queues a task (System > Tasks) that
+goes through every recorded episode, movie and track file, extra
+versions' files included, and replaces each one that has another hard
+link (the download's) by a reflink of itself, with the same contents,
+permissions and dates; the download's file isn't touched. A file on a
+filesystem without reflinks is left as it is, and the rest of that
+filesystem is skipped. The task's message says how many files were
+converted, skipped (and on how many filesystems) and failed; System >
+Events names each one that failed and why. In dry run mode each
+conversion is only planned.
+
+**Warning:** tools that decide what a torrent client may delete by
+looking for hardlinks, such as qbit_manage's `noHL` tag or cross-seed
+setups that do the same, see a reflinked file as not linked into the
+library, and may remove the torrent (and its data) or treat it as
+unused. Leave Use Reflinks off, and don't use the button, if you rely on
+such a tool. Denkeeper's own Activity > Cleanup tells a download still
+in the library by its hardlinks too, so it lists a download whose
+library file is a reflink like any other imported download; removing it
+leaves the library's file whole.
+
 ## Recycle bin
 
 With a recycle bin set (Settings > Media Management > Options), deleted
