@@ -1,7 +1,8 @@
 //! Artists added and refreshed (D177): Lidarr's `AddArtistService` (the
 //! folder, the clean and sort names, the refresh queued with the add),
 //! `RefreshArtistCommand` with `ShouldRefreshArtist`, and the add options
-//! applied after an artist's first refresh (`AlbumMonitoredService`).
+//! applied after an artist's first refresh and the scan of its folder
+//! (`ArtistScannedHandler`, `AlbumMonitoredService`).
 //! Ported from Lidarr (GPLv3, Copyright Team Lidarr).
 
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::folders::Folders;
-use crate::music_import::music_disk_scan::{FilterFiles, queue_rescan};
+use crate::music_import::music_disk_scan::{FilterFiles, RescanFoldersArguments, queue_rescan};
 use crate::{disk, music_covers};
 
 /// Where a new artist's folder goes.
@@ -632,9 +633,9 @@ impl MonitoringOptions {
 
 /// Lidarr's `SetAlbumMonitoredStatus` over an artist's albums: the
 /// albums named, or the `monitor` option, `with_files` naming the albums
-/// with track files (none for a new artist's first refresh) and a
-/// released album without them counting as missing. The albums to
-/// monitor and to unmonitor; `None` leaves them as they are.
+/// with track files and a released album without them counting as
+/// missing. The albums to monitor and to unmonitor; `None` leaves them
+/// as they are.
 fn monitoring_changes(
     options: &MonitoringOptions,
     albums: &[StoredAlbum],
@@ -707,14 +708,7 @@ pub(crate) async fn set_album_monitored_status(
 ) -> Result<(), sqlx::Error> {
     if let Some(options) = options {
         let albums = music::artist_albums(pool, artist.artist_metadata_id).await?;
-        let mut with_files: Vec<i32> =
-            music::track_files(pool, &music::TrackFileSelection::Artist(artist.id))
-                .await?
-                .into_iter()
-                .filter_map(|file| file.album_id)
-                .collect();
-        with_files.sort_unstable();
-        with_files.dedup();
+        let with_files = albums_with_files(pool, artist.id).await?;
         let Some((monitor, unmonitor)) =
             monitoring_changes(options, &albums, Utc::now().date_naive(), &with_files)
         else {
@@ -740,23 +734,65 @@ pub(crate) async fn set_album_monitored_status(
     transaction.commit().await
 }
 
-/// The add options of an artist whose first refresh is done, then
-/// cleared (Lidarr's `ArtistScannedHandler`): the albums monitored as
-/// chosen and, when asked, a `MissingAlbumSearch` for the artist.
+/// The ids of the artist's albums with track files, once each.
+async fn albums_with_files(pool: &PgPool, artist_id: i32) -> Result<Vec<i32>, sqlx::Error> {
+    let mut with_files: Vec<i32> =
+        music::track_files(pool, &music::TrackFileSelection::Artist(artist_id))
+            .await?
+            .into_iter()
+            .filter_map(|file| file.album_id)
+            .collect();
+    with_files.sort_unstable();
+    with_files.dedup();
+    Ok(with_files)
+}
+
+/// The first scan of a new artist's folder, before its add is finished
+/// (Lidarr's `RescanArtists` for a new artist, whose `ArtistScannedEvent`
+/// finishes the add): the files already there are recorded, so the add
+/// options see which albums have them. Holds the disk lock, as the
+/// `RescanFolders` command would (D182). A failed scan is logged and the
+/// add finished anyway, with the files as recorded (Lidarr's
+/// `ArtistScanSkippedEvent`).
+async fn scan_new_artist(pool: &PgPool, folders: &Folders, artist: &ArtistView) {
+    let arguments = RescanFoldersArguments {
+        folders: Some(vec![artist.path.clone()]),
+        filter: FilterFiles::Matched,
+        artist_ids: Some(vec![artist.id]),
+    };
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+    if let Err(error) = crate::music_import::music_disk_scan::scan(pool, folders, &arguments).await
+    {
+        tracing::warn!(artist_id = artist.id, %error, "new artist's folder not scanned");
+    }
+}
+
+/// Lidarr's `ArtistScannedHandler` for an artist just added, once its
+/// first refresh and the scan of its folder are done: the albums
+/// monitored as its add options choose (`AlbumMonitoredService`, with the
+/// albums the scan found files for), connections' `ArtistAdd` notice
+/// (`ArtistAddCompletedEvent`), with `searchForMissingAlbums` a
+/// `MissingAlbumSearch` for the artist, and the options cleared. All in
+/// one transaction, so a crash or a second refresh can neither apply the
+/// options again nor tell or search twice; nothing when another refresh
+/// finished the add first.
 async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sqlx::Error> {
     let Some(stored) = &artist.add_options else {
         return Ok(());
     };
     let options = MonitoringOptions::from_stored(stored, &artist.foreign_artist_id);
     let albums = music::artist_albums(pool, artist.artist_metadata_id).await?;
-    if let Some((monitor, unmonitor)) =
-        monitoring_changes(&options, &albums, Utc::now().date_naive(), &[])
-    {
-        music::set_albums_monitored(pool, &monitor, true).await?;
-        music::set_albums_monitored(pool, &unmonitor, false).await?;
-    }
-    // Lidarr's `ArtistAddCompletedEvent`.
+    let with_files = albums_with_files(pool, artist.id).await?;
     let mut transaction = pool.begin().await?;
+    if !music::clear_artist_add_options(&mut transaction, artist.id).await? {
+        return Ok(());
+    }
+    if let Some((monitor, unmonitor)) =
+        monitoring_changes(&options, &albums, Utc::now().date_naive(), &with_files)
+    {
+        music::set_albums_monitored(&mut *transaction, &monitor, true).await?;
+        music::set_albums_monitored(&mut *transaction, &unmonitor, false).await?;
+    }
     let notice = crate::notifications::notice_builder::artist_notice(
         &mut transaction,
         denkeeper_notifications::Event::ArtistAdd,
@@ -765,10 +801,9 @@ async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sql
     )
     .await?;
     crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
-    transaction.commit().await?;
     if options.search_for_missing_albums {
-        commands::push(
-            pool,
+        commands::push_in(
+            &mut transaction,
             &crate::command_queue::queued(
                 command_names::MISSING_ALBUM_SEARCH,
                 serde_json::json!({"artistId": artist.id}),
@@ -776,7 +811,13 @@ async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sql
         )
         .await?;
     }
-    music::clear_artist_add_options(pool, artist.id).await
+    transaction.commit().await?;
+    tracing::info!(
+        artist_id = artist.id,
+        artist = %artist.name,
+        "performed the post-add actions of a recently added artist"
+    );
+    Ok(())
 }
 
 /// Lidarr's `AlbumDeletedEvent` for the albums a refresh removes, queued
@@ -917,6 +958,8 @@ async fn refresh_artists(
     // Lidarr's `infoUpdated`; here albums added or removed (the refresh
     // doesn't tell a changed album from an unchanged one).
     let mut updated = false;
+    // New artists whose folders were scanned before their adds finished.
+    let mut scanned_now = Vec::new();
     for id in &ids {
         let outcome =
             denkeeper_metadata::refresh_artist(pool, client, *id, &AlbumDeleteNotices).await;
@@ -934,9 +977,14 @@ async fn refresh_artists(
         };
         let refreshed = music::artist_views(pool, Some(*id)).await;
         if let Ok(Some(artist)) = refreshed.map(|mut found| found.pop()) {
-            // Lidarr's `ArtistScannedHandler`: an artist just added has its
-            // add options applied, any other its new albums searched.
+            // Lidarr's `ArtistScannedHandler`, after the scan: an artist
+            // just added has its folder scanned now and then its add
+            // options applied, any other its new albums searched.
             let past_add = artist.add_options.is_none();
+            if !past_add {
+                scan_new_artist(pool, folders, &artist).await;
+                scanned_now.push(artist.id);
+            }
             if let Err(error) = finish_artist_add(pool, &artist).await {
                 tracing::warn!(artist_id = id, %error, "add options not applied");
             }
@@ -990,13 +1038,16 @@ async fn refresh_artists(
         music_covers::remove_gone_covers(pool, folders.covers()).await;
     }
     // Every artist named, refreshed or not; all of them for a refresh
-    // of all.
+    // of all. A new artist's folder scanned already isn't again.
     let scanned: Vec<&ArtistView> = artists
         .iter()
         .filter(|artist| !selected || ids.contains(&artist.id))
+        .filter(|artist| !(arguments.is_new_artist && scanned_now.contains(&artist.id)))
         .collect();
     let manual = command.trigger == commands::Trigger::Manual;
-    if let Err(error) =
+    if arguments.is_new_artist && scanned.is_empty() {
+        tracing::debug!("the new artists' folders were scanned with their refresh");
+    } else if let Err(error) =
         queue_refresh_rescan(pool, &scanned, arguments.is_new_artist, manual, updated).await
     {
         tracing::warn!(%error, "rescan after the refresh not queued");

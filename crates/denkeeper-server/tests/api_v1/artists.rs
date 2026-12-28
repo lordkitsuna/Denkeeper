@@ -14,7 +14,7 @@ use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::{SPEC, app_with, app_with_folders, delivered, music_hook, serve_artist};
+use crate::{SPEC, app_with, app_with_folders, delivered, music_hook, serve_artist, tagged_flac};
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) {
@@ -141,8 +141,10 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
     assert_eq!(refreshed.as_deref(), Some("Refreshed 1 artists"));
     let got = send(&app, "GET", &format!("/api/v1/artist/{id}"), None).await;
     spec.check("get", "/api/v1/artist/{id}", got.status, &got.body);
-    // The new root folder is scanned whole, the new artist's folder for
-    // matches (Lidarr's `RootFolderService.Add` and `RescanArtists`).
+    // The new root folder is scanned whole (Lidarr's
+    // `RootFolderService.Add`); the new artist's folder was scanned for
+    // matches with its refresh, before its add options applied (Lidarr's
+    // `RescanArtists` and `ArtistScannedHandler`), so none is queued.
     let rescans: Vec<Value> =
         sqlx::query_scalar("SELECT body FROM commands WHERE name = 'RescanFolders' ORDER BY id")
             .fetch_all(&pool)
@@ -152,9 +154,7 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
         rescans,
         [
             json!({"folders": [root], "filter": "none", "addNewArtists": true,
-                   "artistIds": null}),
-            json!({"folders": [got.body["path"]], "filter": "matched",
-                   "addNewArtists": false, "artistIds": [id]}),
+                "artistIds": null})
         ]
     );
     assert_eq!(
@@ -401,6 +401,135 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
     assert_eq!(bodies[0]["artist"]["mbId"], ARTIST);
     assert_eq!(bodies[0]["instanceName"], "Denkeeper");
     assert_eq!(bodies[1]["deletedFiles"], false);
+}
+
+/// Lidarr's `ArtistScannedHandler`: a new artist's add options apply
+/// once its folder is scanned, so an album whose files are already there
+/// counts as had (`monitor: missing` leaves it unmonitored, and the
+/// missing album search never picks it), in one go with the add's single
+/// `ArtistAdd` notice and search, the options cleared.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_new_artists_add_options_see_the_files_already_there(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+        server_folders.cloned(),
+    );
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
+    let hook = music_hook(&app).await;
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    let folder = send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    assert_eq!(folder.status, StatusCode::CREATED, "{}", folder.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata, "monitored": true,
+            "addOptions": {"monitor": "missing", "searchForMissingAlbums": true},
+        })),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let id = added.body["id"].as_i64().unwrap();
+    // First's two tracks are on disk before the first refresh.
+    let artist_path = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    for (number, title) in [(1, "One"), (2, "Two")] {
+        let track = artist_path.join(format!("First (2001)/0{number} {title}.flac"));
+        std::fs::create_dir_all(track.parent().unwrap()).unwrap();
+        tagged_flac(&track, "Made Up Band", "First", title, number);
+    }
+    let refresh = || async {
+        registry
+            .get("RefreshArtist")
+            .unwrap()
+            .start(command(
+                "RefreshArtist",
+                json!({"artistIds": [id], "isNewArtist": true}),
+            ))
+            .await
+            .unwrap()
+    };
+    refresh().await;
+
+    let first_files: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM track_files f JOIN albums a ON a.id = f.album_id \
+         WHERE a.foreign_album_id = 'a1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        first_files, 2,
+        "the refresh scanned the new artist's folder"
+    );
+    let monitored: Vec<(String, bool)> =
+        sqlx::query_as("SELECT foreign_album_id, monitored FROM albums ORDER BY 1")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        monitored,
+        [("a1".to_owned(), false), ("a3".to_owned(), true)],
+        "missing: First's files are there, Second's aren't"
+    );
+    let options: Option<Value> =
+        sqlx::query_scalar("SELECT add_options FROM artists WHERE id = $1")
+            .bind(i32::try_from(id).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(options, None, "the add options are cleared");
+    let searches = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Value>(
+                "SELECT body FROM commands WHERE name = 'MissingAlbumSearch' ORDER BY id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        searches().await,
+        [json!({"artistId": id})],
+        "searchForMissingAlbums, after the scan"
+    );
+
+    // A second refresh finishes nothing again.
+    refresh().await;
+    assert_eq!(searches().await.len(), 1, "an add searches once");
+    let bodies = delivered(&pool, &hook).await;
+    let events: Vec<&str> = bodies
+        .iter()
+        .map(|body| body["eventType"].as_str().unwrap())
+        .collect();
+    assert_eq!(events, ["ArtistAdd"], "one add notice: {bodies:?}");
 }
 
 /// Lidarr's `AlbumDeletedEvent` for an album a refresh removes (its

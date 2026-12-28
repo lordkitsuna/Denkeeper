@@ -1507,9 +1507,9 @@ pub async fn delete_artist(
 }
 
 /// Sets the albums named monitored or not (Lidarr's
-/// `ToggleAlbumsMonitoredState`).
+/// `ToggleAlbumsMonitoredState`), on the pool or in a transaction.
 pub async fn set_albums_monitored(
-    pool: &PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     album_ids: &[i32],
     monitored: bool,
 ) -> Result<(), sqlx::Error> {
@@ -1518,7 +1518,7 @@ pub async fn set_albums_monitored(
         album_ids,
         monitored
     )
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }
@@ -1532,15 +1532,21 @@ pub async fn artist_albums(
     stored_albums(&mut connection, artist_metadata_id).await
 }
 
-/// The add options are done with (Lidarr's `RemoveAddOptions`).
-pub async fn clear_artist_add_options(pool: &PgPool, artist_id: i32) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "UPDATE artists SET add_options = NULL WHERE id = $1",
+/// The add options are done with (Lidarr's `RemoveAddOptions`), in the
+/// caller's transaction. `false` when the artist had none left: another
+/// refresh finished its add first. The row stays locked until the
+/// transaction ends, so of two finishing at once only one clears them.
+pub async fn clear_artist_add_options(
+    connection: &mut PgConnection,
+    artist_id: i32,
+) -> Result<bool, sqlx::Error> {
+    let cleared = sqlx::query!(
+        "UPDATE artists SET add_options = NULL WHERE id = $1 AND add_options IS NOT NULL",
         artist_id
     )
-    .execute(pool)
+    .execute(connection)
     .await?;
-    Ok(())
+    Ok(cleared.rows_affected() > 0)
 }
 
 /// The artist's path and where a queued `MoveArtist` moves it to, the
