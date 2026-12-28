@@ -55,15 +55,16 @@ struct Planned {
 /// folder (not below it): a name starting with the audio's (case
 /// ignored), the first `.nfo` only, ending with a wanted extension (case
 /// kept, as Lidarr's `EndsWith`). Lyrics by their extension, the rest
-/// other; each named after the track file with its own extension, so two
-/// with the same extension land on one name, the later one kept, as in
-/// Lidarr.
+/// other; each named after the track file with its own extension. Two or
+/// more with one extension are numbered before it (`.1.lrc`, `.2.lrc`),
+/// as a rename numbers lyrics, instead of landing on one name where
+/// Lidarr's overwriting transfer keeps only the last.
 fn plan(files: &[PathBuf], source: &Path, track_file: &Path, wanted: &[String]) -> Vec<Planned> {
     let source_stem = stem_of(source).to_lowercase();
     let folder = track_file.parent().unwrap_or(Path::new(""));
     let track_stem = stem_of(track_file);
     let mut has_nfo = false;
-    let mut planned = Vec::new();
+    let mut matched: Vec<(&PathBuf, String)> = Vec::new();
     for file in files {
         if !stem_of(file).to_lowercase().starts_with(&source_stem) {
             continue;
@@ -81,16 +82,31 @@ fn plan(files: &[PathBuf], source: &Path, track_file: &Path, wanted: &[String]) 
         {
             continue;
         }
-        let extension = extension_of(file);
+        matched.push((file, extension_of(file)));
+    }
+    let mut copies: HashMap<&str, usize> = HashMap::new();
+    let mut planned = Vec::with_capacity(matched.len());
+    for (file, extension) in &matched {
+        let total = matched
+            .iter()
+            .filter(|(_, other)| other == extension)
+            .count();
+        let copy = copies.entry(extension.as_str()).or_default();
+        *copy += 1;
+        let suffix = if total > 1 {
+            format!(".{copy}")
+        } else {
+            String::new()
+        };
         planned.push(Planned {
-            source: file.clone(),
-            destination: folder.join(format!("{track_stem}{extension}")),
-            kind: if is_lyric(&extension) {
+            source: (*file).clone(),
+            destination: folder.join(format!("{track_stem}{suffix}{extension}")),
+            kind: if is_lyric(extension) {
                 "lyric"
             } else {
                 "other"
             },
-            extension,
+            extension: extension.clone(),
         });
     }
     planned
@@ -231,7 +247,8 @@ type Move = (i32, PathBuf, PathBuf, String);
 
 /// Lidarr's `MoveFilesAfterRename`: each extra named after its track
 /// file again; lyrics with more than one of an extension get `.1`, `.2`
-/// and so on before it, other files none.
+/// and so on before it, and other files too (Lidarr gives them none, so
+/// two would land on one name; an import numbers them the same way).
 fn rename_plan(
     artist_path: &Path,
     extras: &[MusicExtraFile],
@@ -248,18 +265,19 @@ fn rename_plan(
             .iter()
             .filter(|extra| extra.track_file_id == Some(file_id));
         let mut lyric_groups: Vec<(&str, Vec<&MusicExtraFile>)> = Vec::new();
-        let mut others = Vec::new();
+        let mut other_groups: Vec<(&str, Vec<&MusicExtraFile>)> = Vec::new();
         for extra in of_file {
-            if extra.kind == "lyric" {
-                match lyric_groups
-                    .iter_mut()
-                    .find(|(extension, _)| *extension == extra.extension)
-                {
-                    Some((_, group)) => group.push(extra),
-                    None => lyric_groups.push((&extra.extension, vec![extra])),
-                }
-            } else if extra.kind == "other" {
-                others.push((extra, String::new()));
+            let groups = match extra.kind.as_str() {
+                "lyric" => &mut lyric_groups,
+                "other" => &mut other_groups,
+                _ => continue,
+            };
+            match groups
+                .iter_mut()
+                .find(|(extension, _)| *extension == extra.extension)
+            {
+                Some((_, group)) => group.push(extra),
+                None => groups.push((&extra.extension, vec![extra])),
             }
         }
         let mut named = Vec::new();
@@ -276,7 +294,16 @@ fn rename_plan(
                 named.push((*extra, suffix));
             }
         }
-        named.extend(others);
+        for (_, group) in &other_groups {
+            for (copy, extra) in group.iter().enumerate() {
+                let suffix = if group.len() > 1 {
+                    format!(".{}", copy + 1)
+                } else {
+                    String::new()
+                };
+                named.push((*extra, suffix));
+            }
+        }
         for (extra, suffix) in named {
             let to = folder.join(format!("{stem}{suffix}{}", extra.extension));
             let from = artist_path.join(&extra.relative_path);
@@ -455,6 +482,69 @@ mod tests {
             Path::new("/music/Artist/Album (2001)/01 - Song.lrc")
         );
         assert_eq!(planned[2].extension, ".srt");
+    }
+
+    /// Two extras of one extension would land on one name, a move
+    /// overwriting the first with the second: each gets its own number.
+    #[test]
+    fn extras_of_one_extension_are_numbered_not_overwritten() {
+        let files = paths(&[
+            "01 Song.flac",
+            "01 Song.en.lrc",
+            "01 Song.lrc",
+            "01 Song.back.jpg",
+            "01 Song.front.jpg",
+            "01 Song.txt",
+        ]);
+        let wanted = wanted_extensions("lrc,jpg,txt");
+        let planned = plan(
+            &files,
+            Path::new("/dl/01 Song.flac"),
+            Path::new("/music/Artist/Album/01 - Song.flac"),
+            &wanted,
+        );
+        let names: Vec<(&str, &str)> = planned
+            .iter()
+            .map(|planned| {
+                (
+                    planned.source.file_name().unwrap().to_str().unwrap(),
+                    planned.destination.file_name().unwrap().to_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("01 Song.en.lrc", "01 - Song.1.lrc"),
+                ("01 Song.lrc", "01 - Song.2.lrc"),
+                ("01 Song.back.jpg", "01 - Song.1.jpg"),
+                ("01 Song.front.jpg", "01 - Song.2.jpg"),
+                ("01 Song.txt", "01 - Song.txt"),
+            ],
+            "one name each; a lone extension keeps the plain name"
+        );
+    }
+
+    #[test]
+    fn a_rename_numbers_other_extras_of_one_extension() {
+        let extras = [
+            extra(1, 7, "other", "Old/01 Song.1.jpg"),
+            extra(2, 7, "other", "Old/01 Song.2.jpg"),
+        ];
+        let track_paths = HashMap::from([(7, PathBuf::from("/music/Artist/Album/01 - Song.flac"))]);
+        let moves: Vec<(i32, String)> =
+            rename_plan(Path::new("/music/Artist"), &extras, &track_paths)
+                .into_iter()
+                .map(|(id, _, _, relative)| (id, relative))
+                .collect();
+        assert_eq!(
+            moves,
+            [
+                (1, "Album/01 - Song.1.jpg".to_owned()),
+                (2, "Album/01 - Song.2.jpg".to_owned()),
+            ],
+            "two other files of one extension don't take one name"
+        );
     }
 
     fn extra(id: i32, file: i32, kind: &str, relative: &str) -> MusicExtraFile {
