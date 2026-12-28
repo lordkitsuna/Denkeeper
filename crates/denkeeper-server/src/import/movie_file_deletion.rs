@@ -77,7 +77,9 @@ pub async fn delete_files_of(
         let bin = media.recycle_bin.clone();
         let subfolder = crate::import::recycle_bin::subfolder(&movie_path, &file.relative_path);
         // Radarr's `MovieFileDeletedEvent`: the file's extras go to the
-        // recycle bin too; their rows go with its row (D146).
+        // recycle bin too; their rows go with its row (D146). Only once
+        // the file is gone, as there the event follows the delete: a file
+        // that stays keeps its extras.
         let extras = if version.is_none() {
             crate::import::movie_extras::extras_to_recycle(pool, &[file.id]).await?
         } else {
@@ -85,12 +87,15 @@ pub async fn delete_files_of(
         };
         let extras_folder = movie_path.clone();
         let removed = tokio::task::spawn_blocking(move || {
-            crate::import::movie_extras::recycle_movie_extras(&bin, &extras_folder, &extras);
-            if target.is_file() {
+            let removed = if target.is_file() {
                 crate::import::recycle_bin::recycle_file(&bin, &target, &subfolder).map(|()| true)
             } else {
                 Ok(false)
+            };
+            if removed.is_ok() {
+                crate::import::movie_extras::recycle_movie_extras(&bin, &extras_folder, &extras);
             }
+            removed
         })
         .await?;
         match removed {

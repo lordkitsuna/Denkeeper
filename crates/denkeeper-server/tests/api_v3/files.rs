@@ -383,6 +383,128 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
     assert_eq!(kept.status, StatusCode::OK);
 }
 
+/// Radarr's `DeleteMovieFile` then its `MovieFileDeletedEvent`: a movie
+/// file's extras go only once the file has. A file that can't be removed
+/// keeps them, with its record.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_file_not_deleted_keeps_its_extras(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let server_folders = TestFolders::new();
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = i32::try_from(added.body["id"].as_i64().unwrap()).unwrap();
+    let movie_folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    // The file in the movie's folder, its subtitle in a folder of its own.
+    let name = "Possible Heist (2021) Bluray-1080p.mkv";
+    let subtitle = "Subs/Possible Heist (2021) Bluray-1080p.en.srt";
+    std::fs::create_dir_all(movie_folder.join("Subs")).unwrap();
+    std::fs::write(movie_folder.join(name), b"movie").unwrap();
+    std::fs::write(movie_folder.join(subtitle), b"1").unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let file_id = denkeeper_db::movies::NewMovieFile {
+        movie_id,
+        relative_path: name.to_owned(),
+        size: 5,
+        scene_name: None,
+        release_group: None,
+        edition: None,
+        original_file_path: None,
+        indexer_flags: 0,
+        indexer: None,
+        quality_id: 7,
+        revision_version: 1,
+        revision_real: 0,
+        revision_is_repack: false,
+        languages: vec![1],
+    }
+    .insert(&mut connection)
+    .await
+    .unwrap();
+    drop(connection);
+    denkeeper_db::movies::upsert_movie_extra_file(
+        &pool,
+        &denkeeper_db::movies::NewMovieExtraFile {
+            movie_id,
+            movie_file_id: Some(file_id),
+            kind: "subtitle".to_owned(),
+            relative_path: subtitle.to_owned(),
+            extension: ".srt".to_owned(),
+            language_id: Some(1),
+            ..denkeeper_db::movies::NewMovieExtraFile::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    // The movie's folder read-only: its file can't go, the subtitle's
+    // folder still lets the subtitle go.
+    std::fs::set_permissions(&movie_folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let blocked = std::fs::write(movie_folder.join("probe"), b"").is_err();
+    let refused = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/moviefile/{file_id}"),
+        None,
+    )
+    .await;
+    std::fs::set_permissions(&movie_folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        blocked,
+        "the test needs file permissions to apply: run it as a user without CAP_DAC_OVERRIDE"
+    );
+    assert_eq!(
+        refused.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        refused.body
+    );
+    assert!(
+        movie_folder.join(name).exists() && movie_folder.join(subtitle).exists(),
+        "a file that stays keeps its extras"
+    );
+    let kept = send(&app, "GET", &format!("/api/v3/moviefile/{file_id}"), None).await;
+    assert_eq!(kept.status, StatusCode::OK, "the record stays");
+
+    // Once the file can go, its extras go after it.
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/moviefile/{file_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    assert!(
+        !movie_folder.join(name).exists() && !movie_folder.join(subtitle).exists(),
+        "the file and its extras are gone"
+    );
+}
+
 /// Radarr's script import (D96): the media management settings' script
 /// runs for an imported movie file with Radarr's environment; the file it
 /// placed is renamed when it asks and recorded, the extra file it named
