@@ -264,7 +264,8 @@ recycle bin setting can't be read, nothing is deleted or recycled (and
 the bin isn't cleaned up) until Media Management is saved with a bin
 again; it is never taken as "no bin". System > Status warns about it,
 and System > Recycle Bin says the bin is unknown. The settings form
-shows the bin empty then: saving it empty means no bin from then on.
+shows the bin empty then, and saving it is refused until it names a
+bin's path; "no bin" can be chosen once the setting reads again.
 
 ## Health issues
 

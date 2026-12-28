@@ -730,6 +730,16 @@ async fn unreadable_media_settings_delete_nothing_permanently(pool: PgPool) {
     ] {
         let shown = send(&app, "GET", path, None).await;
         assert_eq!(shown.body["recycleBin"], "", "{path}: {}", shown.body);
+        // Saved back whole, the empty bin shown isn't "none": that would
+        // delete permanently.
+        let put = format!("{path}/1");
+        let round_trip = send(&app, "PUT", &put, Some(shown.body.clone())).await;
+        assert_eq!(
+            round_trip.status,
+            StatusCode::BAD_REQUEST,
+            "{put}: {}",
+            round_trip.body
+        );
     }
     let partial = send(
         &app,

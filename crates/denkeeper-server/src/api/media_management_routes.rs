@@ -269,13 +269,17 @@ pub async fn update(
         ));
     }
     let bin = request.recycle_bin.trim().to_owned();
-    if media_settings::is_unreadable_bin(&request.recycle_bin) {
-        // Left out while the stored one can't be read: keeping it would
-        // store the placeholder, and a default would delete permanently.
+    if media_settings::is_unreadable_bin(&request.recycle_bin)
+        || (bin.is_empty() && media_settings::is_unreadable_bin(&stored.recycle_bin))
+    {
+        // Left out, or sent as the empty bin a GET shows, while the stored
+        // one can't be read: keeping it would store the placeholder, and
+        // none would delete permanently. A path must be named; "none" can be
+        // chosen once the bin reads again.
         failures.push(rule(
             "RecycleBin",
             "",
-            "The stored recycle bin can't be read: send recycleBin (empty for none)".to_owned(),
+            "The stored recycle bin can't be read: send recycleBin's path".to_owned(),
             Value::Null,
         ));
     } else if !bin.is_empty() {
