@@ -371,7 +371,8 @@ a name and its own quality profile, and can be monitored or not.
   versions' files.
 - Versions get no extras or metadata files, and connections hear only
   of the main version's files. Programs using the Sonarr or Radarr
-  API, and manual import, see only the main version.
+  API, and manual import, see only the main version: manual import
+  leaves a version's files out and won't take one as a main file.
 - Removing a version sends its files to the recycle bin. Music has no
   versions.
 

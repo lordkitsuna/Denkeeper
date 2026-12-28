@@ -112,12 +112,41 @@ impl ManualItem {
     }
 }
 
+/// Why a file of a series version can't be manually imported: made a
+/// main file, its path would be in both tables, the next main upgrade
+/// would recycle it and a rename would strip its ending (D186, D192).
+const VERSION_FILE: &str = "File is an extra version's file of the series";
+
 /// A series' judge and what its decisions need, loaded once per request.
 struct SeriesState {
     judge: SeriesJudge,
     stored: Vec<StoredFile>,
     series_path: String,
     free_space: Option<i64>,
+    /// The series' extra versions and their recorded files (D186).
+    versions: Vec<library::SeriesVersionRow>,
+    version_files: Vec<library::EpisodeVersionFile>,
+}
+
+impl SeriesState {
+    /// Whether `path`, inside the series folder, is an extra version's
+    /// file: recorded as one, or named with a version's ending.
+    fn is_version_file(&self, path: &Path) -> bool {
+        if self.versions.is_empty() {
+            return false;
+        }
+        path.strip_prefix(&self.series_path)
+            .ok()
+            .and_then(Path::to_str)
+            .is_some_and(|relative| {
+                crate::import::episode_version_files::version_of_found(
+                    relative,
+                    &self.versions,
+                    &self.version_files,
+                )
+                .is_some()
+            })
+    }
 }
 
 /// One listing or reprocessing: the library's titles, the settings
@@ -177,6 +206,12 @@ impl<'a> ManualImport<'a> {
                 return Ok(None);
             };
             let stored = library::series_files(self.pool, series_id).await?;
+            let versions = library::series_versions(self.pool, Some(&[series_id])).await?;
+            let version_files = if versions.is_empty() {
+                Vec::new()
+            } else {
+                library::episode_version_files(self.pool, series_id, None).await?
+            };
             let free = {
                 let path = series_path.clone();
                 tokio::task::spawn_blocking(move || crate::disk::free_space(&path))
@@ -191,6 +226,8 @@ impl<'a> ManualImport<'a> {
                     stored,
                     series_path,
                     free_space: free,
+                    versions,
+                    version_files,
                 },
             );
         }
@@ -489,9 +526,15 @@ impl<'a> ManualImport<'a> {
             .iter()
             .map(|stored| series_root.join(&stored.relative_path))
             .collect();
+        // A version's file is an existing file too, and never the main
+        // one's to take (D192): left out with the main files, else listed
+        // as refused.
         let files: Vec<FoundFile> = files
             .into_iter()
-            .filter(|file| !filter_existing || !existing.contains(&file.path))
+            .filter(|file| {
+                !filter_existing
+                    || !(existing.contains(&file.path) || state.is_version_file(&file.path))
+            })
             .collect();
         let folder_info = folder_name.and_then(parse_title);
         let context = ImportContext {
@@ -511,9 +554,13 @@ impl<'a> ManualImport<'a> {
             .into_iter()
             .map(|file| {
                 let relative = file.relative_path.clone();
+                let version_file = state.is_version_file(&file.path);
                 let decision = decide_file(&context, file);
                 let mut item = item_of(&state.judge, decision, relative);
                 item.folder_name = folder_name.map(str::to_owned);
+                if version_file {
+                    item.rejections.push(VERSION_FILE.to_owned());
+                }
                 item
             })
             .collect())
@@ -521,7 +568,9 @@ impl<'a> ManualImport<'a> {
 
     /// `GET /manualimport?seriesId=`: the series' files, and with no
     /// season, the videos in its folder the library doesn't hold (upstream's
-    /// `GetMediaFiles(seriesId, seasonNumber)`).
+    /// `GetMediaFiles(seriesId, seasonNumber)`), but for its extra versions'
+    /// files, recorded or named so (the API shows the main version only;
+    /// D186, D192).
     ///
     /// # Errors
     /// The database.
@@ -584,6 +633,7 @@ impl<'a> ManualImport<'a> {
                 if rows
                     .iter()
                     .any(|row| row.relative_path == file.relative_path)
+                    || state.is_version_file(&file.path)
                 {
                     continue;
                 }
@@ -646,6 +696,7 @@ impl<'a> ManualImport<'a> {
             return Ok(None);
         };
         let judge = &state.judge;
+        let version_file = state.is_version_file(&path);
         let mut languages = parse_languages(&request.path);
         if languages.len() <= 1
             && languages
@@ -761,6 +812,9 @@ impl<'a> ManualImport<'a> {
             item.relative_path = relative.clone();
         }
         item.download_id = request.download_id.clone();
+        if version_file {
+            item.rejections.push(VERSION_FILE.to_owned());
+        }
         Ok(Some(item))
     }
 }
@@ -813,7 +867,8 @@ struct DownloadImports {
 
 impl ManualImport<'_> {
     /// Imports one picked file, its metadata files' images from `folders`'
-    /// covers. `Ok(Err(reason))` when it couldn't be.
+    /// covers. A file of one of the series' versions, already in its
+    /// folder, isn't taken (D192). `Ok(Err(reason))` when it couldn't be.
     async fn import_one(
         &mut self,
         folders: &Folders,
@@ -879,6 +934,12 @@ impl ManualImport<'_> {
         };
         let existing_file =
             Path::new(&state.series_path) != path.as_path() && path.starts_with(&state.series_path);
+        // A version's file stays the version's (D192): made a main file it
+        // would be in both, and the next import of either would recycle
+        // the other's.
+        if existing_file && state.is_version_file(&path) {
+            return Ok(Err(VERSION_FILE.to_owned()));
+        }
         let quality = file
             .quality
             .as_ref()

@@ -673,3 +673,191 @@ async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
         "Transmission"
     );
 }
+
+/// D186, D192: a series version's files, recorded or named so, are left
+/// out of Manual Import's listings and refused as main files, so the main
+/// file's row stays; one path is never both (migration 139).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn manual_import_leaves_a_versions_files_alone(pool: PgPool) {
+    use denkeeper_db::library::{Coverage, ImportedFile};
+    use denkeeper_server::import::manual_import::run_manual_import;
+    let server_folders = TestFolders::new();
+    let show = library_with_show(&pool).await;
+    let app = app_with_folders(pool.clone(), None, &server_folders);
+    let folder = tempfile::tempdir().unwrap();
+    let library_folder = format!("{}/tv/Possible Agents", folder.path().to_str().unwrap());
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let episodes = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let third = episodes
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|episode| episode["seasonNumber"] == 1 && episode["episodeNumber"] == 3)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let version = denkeeper_db::library::add_series_version(&pool, show.series, "2160p", 1, true)
+        .await
+        .unwrap();
+    let main = "Season 1/s01e01.mkv";
+    let recorded = "Season 1/Possible Agents - S01E01 - 2160p.mkv";
+    let named = "Season 1/Possible Agents - S01E03 - 2160p.mkv";
+    let other = "Season 2/mine.mkv";
+    for (relative, size) in [(main, 32), (recorded, 48), (named, 56), (other, 64)] {
+        write_file(
+            std::path::Path::new(&format!("{library_folder}/{relative}")),
+            size,
+        );
+    }
+    let version_file = |relative_path: &str| ImportedFile {
+        series_id: show.series,
+        relative_path: relative_path.to_owned(),
+        size: 48,
+        scene_name: None,
+        release_group: None,
+        original_file_path: None,
+        release_type: "singleEpisode".to_owned(),
+        indexer_flags: 0,
+        indexer: None,
+        quality: json!({}),
+        languages: json!([]),
+        coverage: vec![Coverage {
+            episode_id: show.first,
+            part: 0,
+        }],
+    };
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::library::replace_episode_version_files(
+        &mut connection,
+        version,
+        &[],
+        &version_file(recorded),
+    )
+    .await
+    .unwrap();
+    drop(connection);
+
+    // The series' own listing: the main file and the other video, not
+    // the version's files.
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/api/v5/manualimport?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    let mut paths: Vec<&str> = listed
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["relativePath"].as_str().unwrap())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(paths, [main, other], "{}", listed.body);
+    // The folder's listing leaves them out with the existing files.
+    let encoded: String = url::form_urlencoded::byte_serialize(library_folder.as_bytes()).collect();
+    let in_folder = send(
+        &app,
+        "GET",
+        &format!("/api/v5/manualimport?folder={encoded}&filterExistingFiles=true"),
+        None,
+    )
+    .await;
+    assert_eq!(in_folder.status, StatusCode::OK, "{}", in_folder.body);
+    let folder_paths: Vec<&str> = in_folder
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["relativePath"].as_str().unwrap())
+        .collect();
+    assert_eq!(folder_paths, [other], "{}", in_folder.body);
+
+    // Picked anyway, neither becomes a main file.
+    let refused = run_manual_import(
+        &pool,
+        &server_folders,
+        &command(
+            "ManualImport",
+            json!({"files": [
+                {
+                    "path": format!("{library_folder}/{recorded}"),
+                    "seriesId": show.series,
+                    "episodeIds": [show.first],
+                },
+                {
+                    "path": format!("{library_folder}/{named}"),
+                    "seriesId": show.series,
+                    "episodeIds": [third],
+                },
+            ]}),
+        ),
+    )
+    .await;
+    let error = refused.expect_err("a version's file isn't imported as a main one");
+    assert_eq!(
+        error.message.matches("extra version's file").count(),
+        2,
+        "both refused as a version's: {}",
+        error.message
+    );
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let rows: Vec<(&Value, &str)> = files
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| (&file["id"], file["relativePath"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        rows,
+        [(&json!(show.file), main)],
+        "the main file's row stays: {}",
+        files.body
+    );
+    assert_eq!(
+        denkeeper_db::library::episode_version_files(&pool, show.series, None)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "the version's row stays"
+    );
+
+    // One path is one table's: the main file can't take the version's
+    // path, nor a version the main's.
+    let doubled = sqlx::query("UPDATE episode_files SET relative_path = $1 WHERE id = $2")
+        .bind(recorded)
+        .bind(show.file)
+        .execute(&pool)
+        .await;
+    assert!(doubled.is_err(), "{doubled:?}");
+    let mut connection = pool.acquire().await.unwrap();
+    let doubled = denkeeper_db::library::replace_episode_version_files(
+        &mut connection,
+        version,
+        &[],
+        &version_file(main),
+    )
+    .await;
+    assert!(doubled.is_err(), "{doubled:?}");
+}
