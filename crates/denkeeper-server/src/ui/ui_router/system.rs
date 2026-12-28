@@ -8,6 +8,7 @@ use crate::ui::dry_run_page;
 use crate::ui::events_page;
 use crate::ui::library_reset_page;
 use crate::ui::recycle_bin_page;
+use crate::ui::sidebar_activity;
 use crate::ui::system_pages;
 use crate::ui::ui_state::UiState;
 
@@ -39,10 +40,12 @@ fn status() -> Router<UiState> {
         )
 }
 
-/// Tasks: run, paused, resumed, cancelled.
+/// Tasks: run, paused, resumed, cancelled; and the sidebar's running
+/// commands (D219).
 fn tasks() -> Router<UiState> {
     Router::new()
         .route("/system/tasks", routing::get(system_pages::tasks))
+        .route("/system/activity", routing::get(sidebar_activity::fragment))
         .route("/system/tasks/run", routing::post(system_pages::run))
         .route(
             "/system/tasks/pause",

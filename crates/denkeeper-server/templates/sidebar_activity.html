@@ -1,0 +1,16 @@
+<div class="sidebar-activity" data-sidebar-activity role="status"{% if activity.is_idle() %} hidden{% endif %}>
+  {%- if !activity.is_idle() %}
+  <a href="{{ activity.tasks_url }}" title="System &gt; Tasks">
+    {%- if !activity.running.is_empty() %}
+    <ul>
+      {% for task in activity.running %}
+      <li class="sidebar-task"><span class="sidebar-task-name">{{ task.name }}</span> {% if !task.message.is_empty() %}<span class="sidebar-task-message">{{ task.message }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {%- endif %}
+    {%- if activity.queued > 0 %}
+    <span class="sidebar-queued">{{ activity.queued }} queued</span>
+    {%- endif %}
+  </a>
+  {%- endif -%}
+</div>

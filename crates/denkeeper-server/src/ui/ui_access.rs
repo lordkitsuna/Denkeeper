@@ -9,10 +9,12 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{TimeDelta, Utc};
+use denkeeper_db::commands::CommandActivity;
 
 use crate::client_info::ClientInfo;
 use crate::credentials;
 use crate::ui::appearance::Appearance;
+use crate::ui::sidebar_activity;
 use crate::ui::ui_state::UiState;
 
 pub const SESSION_COOKIE: &str = "denkeeper-session";
@@ -29,6 +31,9 @@ pub struct Viewer {
     pub session: Option<Vec<u8>>,
     /// The UI settings' style, for the page frame (D125).
     pub appearance: Appearance,
+    /// The queue's activity for the sidebar (D219), read for requests that
+    /// render it; idle otherwise.
+    pub activity: CommandActivity,
 }
 
 /// Middleware: lets a request through with a [`Viewer`], or sends it to the
@@ -55,6 +60,9 @@ pub async fn require_viewer(
         return Redirect::to(&login).into_response();
     };
     viewer.appearance = Appearance::read(&ui.pool).await;
+    if sidebar_activity::wanted_for(request.uri().path()) {
+        viewer.activity = sidebar_activity::read(&ui.pool).await;
+    }
     request.extensions_mut().insert(viewer);
     let mut response = next.run(request).await;
     if let Some(cookie) = refresh
@@ -100,6 +108,7 @@ async fn viewer(
                     username: Some(session.username),
                     session: Some(hash),
                     appearance: Appearance::default(),
+                    activity: CommandActivity::default(),
                 },
                 refresh,
             )));
@@ -180,6 +189,7 @@ fn anonymous() -> Viewer {
         username: None,
         session: None,
         appearance: Appearance::default(),
+        activity: CommandActivity::default(),
     }
 }
 

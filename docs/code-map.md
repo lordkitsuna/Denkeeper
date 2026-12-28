@@ -331,7 +331,9 @@ file updates its line here. Decision numbers (`D186`) point into
     `shared.rs` for live events, posters and sign-out), `ui_access.rs` (sessions, local addresses and allowed hosts,
     external sign-in through a trusted proxy, same-origin POSTs, cookies; D180), `login_lockout.rs`,
     `sign_in_pages.rs` (`/login`, `/logout`), `page_frame.rs` (layout data,
-    sidebar, rendering with security headers), `assets.rs` (compiled-in
+    sidebar, rendering with security headers), `sidebar_activity.rs` (the
+    running commands at the sidebar's foot, read with the viewer, and
+    `GET /system/activity`, the block alone for the live refresh; D219), `assets.rs` (compiled-in
     static files), `api_client.rs` (the API v5 router in process, D30),
     `series_summary.rs` (series fields the pages read, lookup by slug),
     `series_index_page.rs` with `series_index_options.rs` (views, filters, sorting, columns; D109, D111) and `series_custom_filter.rs` (custom filters applied; D110; OR groups, D189), `series_select_pages.rs` (select mode's actions; D116), `series_filter_pages.rs` (the filter builder; D110; the movies' too, D189), `series_details_page.rs` (details, files,
@@ -615,7 +617,9 @@ file updates its line here. Decision numbers (`D186`) point into
     naming, metadata, options), `system.rs` (events, dry run, status,
     calendar, logs, backups, recycle bin, the events stream),
     `upstream_import.rs` (the Sonarr, Radarr and Lidarr imports' page),
-    `cleanup.rs`, `library_reset.rs` (System > Library Reset; D217).
+    `cleanup.rs`, `library_reset.rs` (System > Library Reset; D217),
+    `sidebar_activity.rs` (the sidebar's running commands and
+    `/system/activity`; D219).
   - `tests/sonarr_import.rs`: the Sonarr import against PostgreSQL and
     the fake TMDB (`db-tests`; needs `sqlite3`); `tests/radarr_import.rs`
     the same for the Radarr import (D176), `tests/lidarr_import.rs` for
@@ -988,6 +992,8 @@ file updates its line here. Decision numbers (`D186`) point into
     (`import_runs`, `import_items`, migration 129; D194): claimed with
     `SKIP LOCKED`, counts and outcomes for the page.
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
+  - `src/commands/command_activity.rs`: the running commands and the queued
+    count for the UI's sidebar, housekeeping left out, in one statement (D219).
   - `src/commands/command_names.rs`: one `const` per command name (the wire
     names every crate registers, queues and matches).
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim;

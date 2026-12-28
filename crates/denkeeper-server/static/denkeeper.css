@@ -225,6 +225,29 @@ a:hover { color: var(--linkHoverColor); text-decoration: underline; }
 .sidebar .children a.active { color: var(--accent-ink); font-weight: 650; }
 .sidebar .section:not(.active) .children { display: none; }
 
+/* The running commands at the foot of the sidebar (D219); the global
+   reduced-motion rule stills the pulse. */
+.sidebar-activity { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.sidebar-activity[hidden] { display: none; }
+.sidebar .sidebar-activity a { padding: 6px 12px; font-size: 13px; color: var(--muted); }
+.sidebar-task { position: relative; padding-left: 16px; }
+.sidebar-task + .sidebar-task { margin-top: 6px; }
+.sidebar-task::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.45em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: sidebar-task-pulse 1.4s ease-in-out infinite;
+}
+.sidebar-task-name { display: block; color: var(--fg); }
+.sidebar-task-message { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.sidebar-queued { display: block; margin-top: 6px; font-size: 12px; }
+@keyframes sidebar-task-pulse { 50% { opacity: 0.3; } }
+
 .page-content { flex: 1; margin-left: var(--sidebarWidth); min-width: 0; }
 
 @media (max-width: 768px) {

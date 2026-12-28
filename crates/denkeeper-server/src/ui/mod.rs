@@ -63,6 +63,7 @@ pub mod series_select_pages;
 pub mod series_summary;
 pub mod series_version_pages;
 pub mod settings_pages;
+pub mod sidebar_activity;
 pub mod sign_in_pages;
 pub mod system_pages;
 pub mod tag_settings_page;

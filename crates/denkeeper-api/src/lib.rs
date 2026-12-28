@@ -59,7 +59,7 @@ pub use client_settings_resource::{
     DownloadClientSettingsResource, IndexerConfigResource, IndexerSettingsResource,
 };
 pub use command_resource::{
-    CommandRequest, CommandRequestError, CommandResource, sort_for_listing,
+    CommandRequest, CommandRequestError, CommandResource, sort_for_listing, split_camel_case,
 };
 pub use custom_filter_resource::{CustomFilterRequest, CustomFilterResource, MAX_FILTER_ROWS};
 pub use custom_format_resource::{

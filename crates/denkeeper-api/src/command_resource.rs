@@ -113,7 +113,9 @@ fn command_body(command: &Command) -> Value {
 }
 
 /// Sonarr's `SplitCamelCase`: a space before every capital but the first.
-fn split_camel_case(name: &str) -> String {
+/// The commands' `commandName`, and how the UI names a command.
+#[must_use]
+pub fn split_camel_case(name: &str) -> String {
     let mut split = String::with_capacity(name.len() + 4);
     for (index, character) in name.char_indices() {
         if index > 0 && character.is_ascii_uppercase() {

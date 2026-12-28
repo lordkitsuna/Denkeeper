@@ -151,6 +151,12 @@ Unavailable and the log says why.
   Reset (the music library's records cleared, files kept), the recycle
   bin, events, dry run's plans, log files.
 
+While a search or another task runs, the foot of the sidebar names it
+(with its message, if it has one) and counts the tasks waiting, on every
+page, and links to System > Tasks; it updates as tasks start and end.
+Frequent housekeeping (download checks, health checks, scheduled import
+list syncs and the like) is left out, and an idle queue shows nothing.
+
 ## Music already on disk
 
 Music > Library Import adds the albums already in a music root folder,

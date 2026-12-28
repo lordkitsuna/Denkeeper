@@ -6,6 +6,7 @@
 //! crash or restart loses nothing.
 
 mod command;
+mod command_activity;
 pub mod command_names;
 mod queue;
 mod registry;
@@ -15,6 +16,7 @@ mod worker;
 pub use command::{
     Command, CommandFlags, CommandResult, NewCommand, Outcome, Priority, Pushed, Status, Trigger,
 };
+pub use command_activity::{CommandActivity, RunningCommand, command_activity};
 pub use queue::{
     CancelError, NOTIFY_CHANNEL, Recovered, cancel, cancel_queued, claim, finish, get, heartbeat,
     list_recent, paused, push, push_in, recover_expired, release_owned, set_paused, trim,

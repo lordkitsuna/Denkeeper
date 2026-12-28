@@ -17,6 +17,7 @@ mod providers;
 mod search;
 mod series;
 mod settings;
+mod sidebar_activity;
 mod sign_in;
 mod system;
 mod tags;

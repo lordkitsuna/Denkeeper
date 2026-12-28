@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT name, message, status = 'started' AS \"started!\",\n               count(*) FILTER (WHERE status = 'queued') OVER () AS \"queued!\"\n        FROM commands\n        WHERE status IN ('queued', 'started')\n          AND NOT name = ANY($1::text[])\n          AND NOT (trigger = 'scheduled' AND name = ANY($2::text[]))\n        ORDER BY status = 'started' DESC, started_at, id\n        LIMIT $3\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "started!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "queued!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "00a5a626a00dba2fa93e662b671cd990425cbfe658d9bdf93120181fc5521cf8"
+}

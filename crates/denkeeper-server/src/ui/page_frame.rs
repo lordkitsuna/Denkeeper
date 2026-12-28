@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::ui::appearance::Appearance;
 use crate::ui::assets;
+use crate::ui::sidebar_activity::SidebarActivity;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -139,6 +140,8 @@ pub struct PageFrame {
     /// While dry run mode is on (D178): what the kernel does about it,
     /// for the banner over every page.
     pub dry_run: Option<String>,
+    /// The running commands at the foot of the sidebar (D219).
+    pub activity: SidebarActivity,
 }
 
 impl PageFrame {
@@ -179,6 +182,7 @@ impl PageFrame {
             username: viewer.username.clone(),
             appearance: viewer.appearance,
             dry_run: crate::dry_run::enforcement().map(crate::dry_run::Enforcement::describe),
+            activity: SidebarActivity::new(&ui.url_base, &viewer.activity),
         }
     }
 }

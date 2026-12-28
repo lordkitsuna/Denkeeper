@@ -10,6 +10,22 @@
       });
     }
 
+    // One stream of /events per page, opened only when something on the
+    // page listens to it.
+    const base = document.body.dataset.base || "";
+    let stream = null;
+    const listen = function (names, handler) {
+      if (!window.EventSource) {
+        return;
+      }
+      if (stream === null) {
+        stream = new EventSource(base + "/events");
+      }
+      for (const name of names) {
+        stream.addEventListener(name, handler);
+      }
+    };
+
     // Live sections: a `data-live` block is fetched again when the server
     // announces its topic on /events, at most every half second (so a
     // steady stream of changes still shows; skipped while a menu in it is
@@ -19,7 +35,6 @@
     const live = document.querySelector("[data-live]");
     if (live && window.EventSource) {
       const topic = live.dataset.live;
-      const base = document.body.dataset.base || "";
       let timer = null;
       const editing = function () {
         const field = document.activeElement;
@@ -57,14 +72,11 @@
           })
           .catch(function () {});
       };
-      const events = new EventSource(base + "/events");
-      for (const name of [topic, "all"]) {
-        events.addEventListener(name, function () {
-          if (timer === null) {
-            timer = setTimeout(refresh, 500);
-          }
-        });
-      }
+      listen([topic, "all"], function () {
+        if (timer === null) {
+          timer = setTimeout(refresh, 500);
+        }
+      });
       let ticker = null;
       const tick = function () {
         clearInterval(ticker);
@@ -79,6 +91,39 @@
         }
       };
       tick();
+    }
+
+    // The sidebar's running commands (D219): fetched again from
+    // /system/activity, at most every half second, when the queue
+    // changes. Without script they are as of page load.
+    const activity = document.querySelector("[data-sidebar-activity]");
+    if (activity) {
+      let pending = null;
+      const reload = function () {
+        pending = null;
+        fetch(base + "/system/activity", { credentials: "same-origin" })
+          .then(function (response) {
+            return response.ok ? response.text() : null;
+          })
+          .then(function (html) {
+            if (!html) {
+              return;
+            }
+            const next = new DOMParser()
+              .parseFromString(html, "text/html")
+              .querySelector("[data-sidebar-activity]");
+            if (next) {
+              activity.innerHTML = next.innerHTML;
+              activity.hidden = next.hidden;
+            }
+          })
+          .catch(function () {});
+      };
+      listen(["commands", "all"], function () {
+        if (pending === null) {
+          pending = setTimeout(reload, 500);
+        }
+      });
     }
 
     // The header search filters the series index (any view) as you type;
