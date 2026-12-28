@@ -928,3 +928,80 @@ async fn the_movie_lists_clean_is_planned_and_the_movie_stays(pool: PgPool) {
         "the removal is planned"
     );
 }
+
+/// D5: a download imported before dry run mode, not yet marked imported
+/// in its client, is planned and stays due: once the mode is off the
+/// client still gets the mark.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_due_mark_imported_is_planned_and_stays_due(pool: PgPool) {
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    show_in(&pool, disk.path()).await;
+    let app = app(&pool);
+    let folders = denkeeper_test_support::app::TestFolders::new();
+    let transmission = FakeTransmission::start().await;
+    let client = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(json!({
+            "name": "Transmission",
+            "implementation": "Transmission",
+            "configContract": "TransmissionSettings",
+            "enable": true,
+            "priority": 1,
+            "removeCompletedDownloads": false,
+            "removeFailedDownloads": true,
+            "tags": [],
+            "fields": [
+                {"name": "host", "value": "127.0.0.1"},
+                {"name": "port", "value": transmission.port},
+                {"name": "urlBase", "value": "/transmission/"},
+                {"name": "tvCategory", "value": "tv-sonarr"}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(client.status, StatusCode::CREATED, "{}", client.body);
+    let title = "Possible.Agents.S01E02.720p.HDTV.x264-GRP";
+    transmission.with(|state| {
+        state.torrents = vec![json!({
+            "hashString": format!("{:040x}", 11),
+            "name": title,
+            "downloadDir": "/downloads",
+            "totalSize": 1000,
+            "leftUntilDone": 0,
+            "isFinished": true,
+            "status": 6,
+            "labels": ["tv-sonarr"],
+            "eta": -1,
+        })];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &folders)
+        .await
+        .unwrap();
+    // As an import before the mode left it.
+    sqlx::query("UPDATE tracked_downloads SET state = 'imported', client_marked_imported = false")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &folders)
+        .await
+        .unwrap();
+    let marked: bool = sqlx::query_scalar("SELECT client_marked_imported FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!marked, "the mark is still due");
+    let marks: Vec<(String, String)> = planned(&pool)
+        .await
+        .into_iter()
+        .filter(|(action, ..)| action == "Mark imported in client")
+        .map(|(action, subject, ..)| (action, subject))
+        .collect();
+    assert_eq!(
+        marks,
+        [("Mark imported in client".to_owned(), title.to_owned())],
+        "the mark is planned"
+    );
+}

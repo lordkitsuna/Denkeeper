@@ -1024,6 +1024,28 @@ pub async fn claim_imported_marks(
     .await
 }
 
+/// The marks [`claim_imported_marks`] would claim, left unclaimed: what
+/// dry run mode (D178) plans, so the download is still marked once the
+/// mode is off.
+///
+/// # Errors
+/// A database error.
+pub async fn imported_marks_due(
+    pool: &PgPool,
+    download_client_id: i32,
+) -> Result<Vec<ImportedMark>, sqlx::Error> {
+    sqlx::query_as!(
+        ImportedMark,
+        "SELECT download_id, title FROM tracked_downloads
+         WHERE download_client_id = $1 AND gone_at IS NULL AND state = 'imported'
+           AND NOT client_marked_imported
+         ORDER BY id",
+        download_client_id
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// An import's outcome: the state, status and the messages the queue shows
 /// (upstream's `TrackedDownloadStatusMessage` list), on the download
 /// `read` as the import read it. Written only while the row is still in

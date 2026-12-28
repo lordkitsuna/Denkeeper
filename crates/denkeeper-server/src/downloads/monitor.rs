@@ -302,18 +302,23 @@ pub(crate) async fn mark_imported(
     client_id: i32,
     connection: &DownloadClient,
 ) -> Result<(), PollError> {
+    // Planned (D178), left unclaimed: the mark is still due once the mode
+    // is off.
+    if crate::dry_run::active() {
+        for mark in downloads::imported_marks_due(pool, client_id).await? {
+            let planned = crate::dry_run::Planned {
+                library: Some(library),
+                kind: crate::dry_run::PlannedKind::MarkImported,
+                subject: &mark.title,
+                source: "",
+                target: "",
+            };
+            crate::dry_run::plan(pool, &planned).await;
+        }
+        return Ok(());
+    }
     for mark in downloads::claim_imported_marks(pool, client_id).await? {
         tracing::debug!(title = %mark.title, client_id, "marking download as imported");
-        let planned = crate::dry_run::Planned {
-            library: Some(library),
-            kind: crate::dry_run::PlannedKind::MarkImported,
-            subject: &mark.title,
-            source: "",
-            target: "",
-        };
-        if crate::dry_run::instead(pool, &planned).await {
-            continue;
-        }
         if let Err(error) = connection.mark_imported(&mark.download_id).await {
             tracing::warn!(title = %mark.title, %error, "couldn't mark the download as imported");
         }
