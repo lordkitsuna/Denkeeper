@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use denkeeper_db::library::{
-    self, ExternalProvider, NewOrdering, OrderingProvider, OrderingSeason, SceneTitle,
+    self, ExternalProvider, NewOrdering, OrderingProvider, OrderingSeason, SceneSource, SceneTitle,
 };
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 
@@ -22,6 +22,9 @@ pub enum SceneUpdate {
     Updated(usize),
     /// XEM no longer maps the series: its scene ordering is gone.
     Cleared,
+    /// XEM's mappings name none of the episodes: the scene ordering
+    /// there was stays.
+    Kept,
 }
 
 const KIND: &str = "scene";
@@ -100,6 +103,25 @@ pub async fn update_scene_numbering(
     };
     let numbers = library::ordering_numbers(&mut *transaction, official.id).await?;
     let entries = scene_entries(&numbers, &mappings);
+    // Mappings that land on no episode (TMDB's aired order short of
+    // TVDB's, or numbered otherwise) say nothing new: the numbers stored
+    // stay, where upstream resets them. Our own guard.
+    let stored = orderings
+        .iter()
+        .any(|ordering| ordering.provider == OrderingProvider::Scene && ordering.kind == KIND);
+    if stored
+        && !mappings.is_empty()
+        && !entries
+            .iter()
+            .any(|entry| entry.source == SceneSource::Mapped)
+    {
+        tracing::warn!(
+            series_id,
+            mappings = mappings.len(),
+            "no XEM mapping matches an episode: scene numbering kept as it was"
+        );
+        return Ok(SceneUpdate::Kept);
+    }
     if entries.is_empty() {
         drop(transaction);
         return clear(pool, series_id).await;

@@ -1153,6 +1153,27 @@ async fn xem_mappings_become_the_scene_ordering(pool: PgPool) {
     .unwrap();
     assert_eq!(seasons, [0, 1, 2, 3]);
 
+    // Mappings that name none of TMDB's episodes leave the numbers as
+    // they were.
+    xem_server.serve(
+        "/all",
+        json!({"result": "success", "data": [
+            {"scene": {"season": 5, "episode": 1, "absolute": 40}, "tvdb": {"season": 9, "episode": 1, "absolute": 40}}
+        ]}),
+    );
+    let update = update_scene_numbering(&pool, &xem, series).await.unwrap();
+    assert_eq!(update, SceneUpdate::Kept);
+    assert_eq!(
+        scene(1103).await,
+        (Some(2), Some(1), Some(3), false),
+        "the stored mapping stays"
+    );
+    assert_eq!(
+        scene(1104).await,
+        (Some(2), Some(2), Some(4), true),
+        "and its extrapolation"
+    );
+
     // XEM drops the series: the scene ordering goes with it.
     xem_server.serve(
         "/all",
