@@ -1167,6 +1167,65 @@ async fn a_link_group_holds_one_copy_per_library(pool: PgPool) {
     );
 }
 
+/// D130: a save keeps the linked copies in step only on the shared
+/// settings the saved copy has; one it lacks (a row stored before the
+/// setting existed, saved in bulk from what is stored) stays on the other
+/// copies.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_save_leaves_a_shared_setting_it_lacks_on_the_linked_copy(pool: PgPool) {
+    use denkeeper_profiles::Library;
+    let shows = downloads::insert_download_client(
+        &pool,
+        Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let link = downloads::download_clients(&pool, Library::Series)
+        .await
+        .unwrap()[0]
+        .link_id;
+    let mut movie = definition("Transmission");
+    movie
+        .settings
+        .insert("password".to_owned(), json!("secret"));
+    movie
+        .settings
+        .insert("movieCategory".to_owned(), json!("radarr"));
+    let movies = downloads::insert_download_client(&pool, Library::Movies, &movie, Some(link))
+        .await
+        .unwrap();
+
+    let mut edited = definition("Transmission");
+    edited.settings.insert("host".to_owned(), json!("seedbox"));
+    assert!(
+        downloads::update_download_client(
+            &mut pool.acquire().await.unwrap(),
+            Library::Series,
+            shows,
+            &edited,
+            &["host", "password"],
+        )
+        .await
+        .unwrap(),
+        "updated"
+    );
+    let stored = downloads::download_client(&pool, movies)
+        .await
+        .unwrap()
+        .unwrap()
+        .definition
+        .settings;
+    assert_eq!(stored.get("host"), Some(&json!("seedbox")), "{stored:?}");
+    assert_eq!(stored.get("password"), Some(&json!("secret")), "{stored:?}");
+    assert_eq!(
+        stored.get("movieCategory"),
+        Some(&json!("radarr")),
+        "{stored:?}"
+    );
+}
+
 /// D192: the stall clock counts only time a download could move. Letting
 /// a held download go, a gone one coming back (by a poll or a new grab)
 /// and a restart all start it over; a grab in another library's history

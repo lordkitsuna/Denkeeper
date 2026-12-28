@@ -196,7 +196,8 @@ pub async fn insert_download_client(
 /// Replaces a download client's definition; `false` if the library has
 /// none with that id. Its linked copy gets the shared fields in the same
 /// transaction (D130): name, enable, priority and the `shared_settings`
-/// keys. A copy changed to another implementation leaves its link.
+/// keys this copy has. A copy changed to another implementation leaves its
+/// link.
 /// Runs in a savepoint when the caller holds a transaction (a bulk edit's).
 pub async fn update_download_client(
     connection: &mut PgConnection,
@@ -244,10 +245,10 @@ pub async fn update_download_client(
         .filter(|(key, _)| shared_settings.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
-    let keys: Vec<String> = shared_settings
-        .iter()
-        .map(|key| (*key).to_owned())
-        .collect();
+    // Only the settings this copy has: one it lacks (a row stored before
+    // the setting existed, edited in bulk from what is stored) leaves the
+    // other copies' as they are, as the indexers and connections do.
+    let keys: Vec<String> = shared.keys().cloned().collect();
     sqlx::query!(
         r#"
         UPDATE download_clients o
