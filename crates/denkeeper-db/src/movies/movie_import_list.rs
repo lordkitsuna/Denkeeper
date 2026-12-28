@@ -2,7 +2,7 @@
 //! definitions are, and its list sync level (D160).
 
 use serde_json::{Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::SaveProviderError;
 use crate::constraint;
@@ -143,12 +143,15 @@ pub async fn insert_movie_import_list(
 }
 
 /// Replaces a list's definition; `false` if there is none.
+/// Runs in a savepoint when the caller holds a transaction (a bulk edit's).
 pub async fn update_movie_import_list(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     id: i32,
     definition: &MovieImportListDefinition,
 ) -> Result<bool, SaveProviderError> {
-    let mut transaction = pool.begin().await?;
+    use sqlx::Connection;
+
+    let mut transaction = connection.begin().await?;
     let updated = sqlx::query!(
         r#"
         UPDATE movie_import_lists

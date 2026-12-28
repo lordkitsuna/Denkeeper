@@ -3,7 +3,7 @@
 
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::SaveProviderError;
 use crate::constraint;
@@ -162,14 +162,17 @@ pub async fn insert_connection(
 /// keys in the same transaction (D131); events, health warnings and tags
 /// stay per copy. A copy changed to another implementation leaves its
 /// link.
+/// Runs in a savepoint when the caller holds a transaction (a bulk edit's).
 pub async fn update_connection(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     library: Library,
     id: i32,
     definition: &ConnectionDefinition,
     shared_settings: &[&str],
 ) -> Result<bool, SaveProviderError> {
-    let mut transaction = pool.begin().await?;
+    use sqlx::Connection;
+
+    let mut transaction = connection.begin().await?;
     let updated = sqlx::query!(
         r#"
         UPDATE connections

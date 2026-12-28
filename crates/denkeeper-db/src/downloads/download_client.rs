@@ -7,7 +7,7 @@ use chrono::Utc;
 use denkeeper_profiles::Library;
 use serde_json::Map;
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::SaveProviderError;
 use crate::constraint;
@@ -197,14 +197,17 @@ pub async fn insert_download_client(
 /// none with that id. Its linked copy gets the shared fields in the same
 /// transaction (D130): name, enable, priority and the `shared_settings`
 /// keys. A copy changed to another implementation leaves its link.
+/// Runs in a savepoint when the caller holds a transaction (a bulk edit's).
 pub async fn update_download_client(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     library: Library,
     id: i32,
     definition: &DownloadClientDefinition,
     shared_settings: &[&str],
 ) -> Result<bool, SaveProviderError> {
-    let mut transaction = pool.begin().await?;
+    use sqlx::Connection;
+
+    let mut transaction = connection.begin().await?;
     let updated = sqlx::query!(
         r#"
         UPDATE download_clients

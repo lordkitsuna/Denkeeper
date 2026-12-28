@@ -9,7 +9,7 @@ use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::import_lists::{self, ImportListDefinition};
 use denkeeper_db::library;
 use denkeeper_db::profiles;
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::sqlx::{PgConnection, PgPool};
 use denkeeper_importlists::{ImportList, find_implementation, implementations};
 use denkeeper_parser::language::Language;
 use denkeeper_provider::SettingsFailure;
@@ -382,11 +382,11 @@ impl ProviderKind for ImportLists {
     }
 
     async fn update(
-        pool: &PgPool,
+        connection: &mut PgConnection,
         id: i32,
         definition: &Definition<ImportListOptions>,
     ) -> Result<bool, SaveProviderError> {
-        import_lists::update_import_list(pool, id, &to_row(definition)).await
+        import_lists::update_import_list(connection, id, &to_row(definition)).await
     }
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {

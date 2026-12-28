@@ -8,7 +8,7 @@ use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieImportListDefinition};
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::sqlx::{PgConnection, PgPool};
 use denkeeper_importlists::{
     ListType, MovieImportList, find_movie_implementation, movie_implementations,
 };
@@ -321,11 +321,11 @@ impl ProviderKind for MovieImportLists {
     }
 
     async fn update(
-        pool: &PgPool,
+        connection: &mut PgConnection,
         id: i32,
         definition: &Definition<MovieImportListOptions>,
     ) -> Result<bool, SaveProviderError> {
-        movies::update_movie_import_list(pool, id, &to_row(definition)).await
+        movies::update_movie_import_list(connection, id, &to_row(definition)).await
     }
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {

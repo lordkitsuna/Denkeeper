@@ -3,7 +3,7 @@
 
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::SaveProviderError;
 use crate::constraint;
@@ -144,13 +144,16 @@ pub async fn insert_metadata_consumer(
 
 /// Replaces a consumer's definition; `false` if the library has none
 /// with the id.
+/// Runs in a savepoint when the caller holds a transaction (a bulk edit's).
 pub async fn update_metadata_consumer(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     library: Library,
     id: i32,
     definition: &MetadataDefinition,
 ) -> Result<bool, SaveProviderError> {
-    let mut transaction = pool.begin().await?;
+    use sqlx::Connection;
+
+    let mut transaction = connection.begin().await?;
     let updated = sqlx::query!(
         r#"
         UPDATE metadata_consumers

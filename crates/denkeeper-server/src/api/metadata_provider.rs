@@ -7,7 +7,7 @@
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::metadata::{self, MetadataDefinition};
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::sqlx::{PgConnection, PgPool};
 use denkeeper_profiles::Library;
 use denkeeper_provider::{FieldDefinition, FieldType, SettingsFailure, ValueKind};
 use serde_json::{Map, Value, json};
@@ -523,11 +523,11 @@ impl<const KIND: u8> ProviderKind for MetadataKind<KIND> {
     }
 
     async fn update(
-        pool: &PgPool,
+        connection: &mut PgConnection,
         id: i32,
         definition: &Definition<MetadataOptions>,
     ) -> Result<bool, SaveProviderError> {
-        metadata::update_metadata_consumer(pool, Self::LIBRARY, id, &to_row(definition)).await
+        metadata::update_metadata_consumer(connection, Self::LIBRARY, id, &to_row(definition)).await
     }
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {

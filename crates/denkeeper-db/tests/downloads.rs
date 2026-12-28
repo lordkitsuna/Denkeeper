@@ -144,7 +144,7 @@ async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPoo
     let mut tagged = definition("Transmission");
     tagged.tags = vec![99];
     let missing = downloads::update_download_client(
-        &pool,
+        &mut pool.acquire().await.unwrap(),
         denkeeper_profiles::Library::Series,
         id,
         &tagged,
@@ -163,7 +163,7 @@ async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPoo
     tagged.priority = 5;
     assert!(
         downloads::update_download_client(
-            &pool,
+            &mut pool.acquire().await.unwrap(),
             denkeeper_profiles::Library::Series,
             id,
             &tagged,
@@ -180,7 +180,7 @@ async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPoo
     assert_eq!(stored.definition, tagged, "tags and priority saved");
     assert!(
         !downloads::update_download_client(
-            &pool,
+            &mut pool.acquire().await.unwrap(),
             denkeeper_profiles::Library::Series,
             9999,
             &tagged,

@@ -7,7 +7,7 @@
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::connections::{self, ConnectionDefinition};
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::sqlx::{PgConnection, PgPool};
 use denkeeper_notifications::{Connection, Event, find_implementation, implementations};
 use denkeeper_profiles::Library;
 use denkeeper_provider::SettingsFailure;
@@ -312,14 +312,15 @@ impl<const KIND: u8> ProviderKind for ConnectionKind<KIND> {
     }
 
     async fn update(
-        pool: &PgPool,
+        connection: &mut PgConnection,
         id: i32,
         definition: &Definition<ConnectionOptions>,
     ) -> Result<bool, SaveProviderError> {
         let shared = find_implementation(&definition.implementation)
             .map(|implementation| implementation.shared_settings())
             .unwrap_or_default();
-        connections::update_connection(pool, Self::LIBRARY, id, &to_row(definition), &shared).await
+        connections::update_connection(connection, Self::LIBRARY, id, &to_row(definition), &shared)
+            .await
     }
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {

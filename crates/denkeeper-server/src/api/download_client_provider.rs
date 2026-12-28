@@ -7,7 +7,7 @@
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::downloads::{self, DownloadClientDefinition};
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::sqlx::{PgConnection, PgPool};
 use denkeeper_download::{
     DownloadClient, implementations, movie_failures, music_failures, series_settings,
 };
@@ -303,15 +303,21 @@ impl<const KIND: u8> ProviderKind for ClientKind<KIND> {
     }
 
     async fn update(
-        pool: &PgPool,
+        connection: &mut PgConnection,
         id: i32,
         definition: &Definition<ClientOptions>,
     ) -> Result<bool, SaveProviderError> {
         let shared = denkeeper_download::find_implementation(&definition.implementation)
             .map(|implementation| implementation.shared_settings())
             .unwrap_or_default();
-        downloads::update_download_client(pool, Self::LIBRARY, id, &to_row(definition), &shared)
-            .await
+        downloads::update_download_client(
+            connection,
+            Self::LIBRARY,
+            id,
+            &to_row(definition),
+            &shared,
+        )
+        .await
     }
 
     /// Their tracked downloads go with them.

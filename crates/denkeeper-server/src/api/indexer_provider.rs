@@ -8,7 +8,7 @@
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::downloads;
 use denkeeper_db::indexers::{self, IndexerDefinition};
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::sqlx::{PgConnection, PgPool};
 use denkeeper_indexers::{Indexer, SHARED_SETTINGS, implementations};
 use denkeeper_profiles::Library;
 use denkeeper_provider::SettingsFailure;
@@ -353,12 +353,12 @@ impl<const KIND: u8> ProviderKind for IndexerKind<KIND> {
     }
 
     async fn update(
-        pool: &PgPool,
+        connection: &mut PgConnection,
         id: i32,
         definition: &Definition<IndexerOptions>,
     ) -> Result<bool, SaveProviderError> {
         indexers::update_indexer(
-            pool,
+            connection,
             Self::LIBRARY,
             id,
             &to_row(definition),

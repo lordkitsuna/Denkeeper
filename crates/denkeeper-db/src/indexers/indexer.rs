@@ -4,7 +4,7 @@
 use denkeeper_profiles::Library;
 use serde_json::Map;
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::SaveProviderError;
 use crate::constraint;
@@ -190,14 +190,17 @@ pub async fn insert_indexer(
 /// that id. Its linked copy gets the shared fields in the same transaction
 /// (D129): name, enable flags, priority and the `shared_settings` keys. A
 /// copy changed to another implementation leaves its link.
+/// Runs in a savepoint when the caller holds a transaction (a bulk edit's).
 pub async fn update_indexer(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     library: Library,
     id: i32,
     definition: &IndexerDefinition,
     shared_settings: &[&str],
 ) -> Result<bool, SaveProviderError> {
-    let mut transaction = pool.begin().await?;
+    use sqlx::Connection;
+
+    let mut transaction = connection.begin().await?;
     let updated = sqlx::query!(
         r#"
         UPDATE indexers

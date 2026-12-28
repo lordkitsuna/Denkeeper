@@ -452,9 +452,12 @@ pub(crate) async fn apply_metadata_consumers(
                 .unwrap_or_default(),
         };
         let saved = match here {
-            Some(row) => metadata::update_metadata_consumer(pool, library, row.id, &definition)
-                .await
-                .map(|_| applied),
+            Some(row) => {
+                let mut connection = pool.acquire().await?;
+                metadata::update_metadata_consumer(&mut connection, library, row.id, &definition)
+                    .await
+                    .map(|_| applied)
+            }
             None => metadata::insert_metadata_consumer(pool, library, &definition)
                 .await
                 .map(|_| "added"),

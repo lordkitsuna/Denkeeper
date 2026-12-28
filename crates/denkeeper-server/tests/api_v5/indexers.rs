@@ -247,3 +247,64 @@ async fn a_failing_indexer_rests_then_recovers(pool: PgPool) {
         .unwrap();
     assert_eq!(reason, None, "forgotten once usable again");
 }
+
+/// Upstream's bulk `PUT` loads every id first (`Get(ids)` throws on one it
+/// lacks) and saves them together: an unknown id changes none of the others.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_bulk_edit_with_an_unknown_id_changes_none(pool: PgPool) {
+    let app = app(pool.clone());
+    let fake = FakeIndexer::start().await;
+    let mut ids = Vec::new();
+    for name in ["First tracker", "Second tracker"] {
+        let mut body = torznab_indexer(&fake.base_url());
+        body["name"] = json!(name);
+        let created = send(&app, "POST", "/api/v5/indexer?skipTesting=true", Some(body)).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+        ids.push(created.body["id"].as_i64().expect("an id"));
+    }
+    let priorities = |listed: &serde_json::Value| -> Vec<i64> {
+        listed
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|indexer| indexer["priority"].as_i64().expect("a priority"))
+            .collect()
+    };
+
+    let refused = send(
+        &app,
+        "PUT",
+        "/api/v5/indexer/bulk",
+        Some(json!({"ids": [ids[0], ids[1], 9999], "priority": 10})),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::NOT_FOUND,
+        "an unknown id fails the edit: {}",
+        refused.body
+    );
+    let listed = send(&app, "GET", "/api/v5/indexer", None).await;
+    assert_eq!(
+        priorities(&listed.body),
+        [25, 25],
+        "neither indexer changed: {}",
+        listed.body
+    );
+
+    let edited = send(
+        &app,
+        "PUT",
+        "/api/v5/indexer/bulk",
+        Some(json!({"ids": ids, "priority": 10})),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    let listed = send(&app, "GET", "/api/v5/indexer", None).await;
+    assert_eq!(
+        priorities(&listed.body),
+        [10, 10],
+        "both edited: {}",
+        listed.body
+    );
+}

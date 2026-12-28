@@ -7,7 +7,7 @@ use denkeeper_db::SaveProviderError;
 use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::music::{self, MusicImportListDefinition};
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::sqlx::{PgConnection, PgPool};
 use denkeeper_importlists::{
     ListType, MusicImportList, find_music_implementation, music_implementations,
 };
@@ -325,11 +325,11 @@ impl ProviderKind for MusicImportLists {
     }
 
     async fn update(
-        pool: &PgPool,
+        connection: &mut PgConnection,
         id: i32,
         definition: &Definition<MusicImportListOptions>,
     ) -> Result<bool, SaveProviderError> {
-        music::update_music_import_list(pool, id, &to_row(definition)).await
+        music::update_music_import_list(connection, id, &to_row(definition)).await
     }
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {

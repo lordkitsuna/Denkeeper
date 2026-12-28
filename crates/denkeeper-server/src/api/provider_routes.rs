@@ -16,7 +16,7 @@ use denkeeper_api::{
     ValidationFailure,
 };
 use denkeeper_db::SaveProviderError;
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::sqlx::{PgConnection, PgPool};
 use denkeeper_profiles::Library;
 use denkeeper_provider::{FieldDefinition, SettingsFailure, field_values, read_fields};
 use serde_json::{Map, Value, json};
@@ -166,8 +166,10 @@ pub(crate) trait ProviderKind: Send + Sync + 'static {
         definition: &Definition<Self::Options>,
     ) -> impl Future<Output = Result<i32, SaveProviderError>> + Send;
 
+    /// Replaces a definition; `false` if there is none with `id`. Runs in a
+    /// savepoint of the caller's transaction, if it holds one.
     fn update(
-        pool: &PgPool,
+        connection: &mut PgConnection,
         id: i32,
         definition: &Definition<Self::Options>,
     ) -> impl Future<Output = Result<bool, SaveProviderError>> + Send;
@@ -409,7 +411,8 @@ pub async fn update<K: ProviderKind>(
     if definition != existing {
         let when = update_check::<K>(&api.pool, id, &definition, &existing).await?;
         check::<K>(&api, &definition, &options, when).await?;
-        let updated = K::update(&api.pool, id, &definition)
+        let mut connection = api.pool.acquire().await?;
+        let updated = K::update(&mut connection, id, &definition)
             .await
             .map_err(|error| save_error(error, &definition.name))?;
         if !updated {
@@ -440,8 +443,11 @@ fn deleted<K: ProviderKind>() -> Response {
 }
 
 /// Bulk edit: tags (add, remove or replace) and the kind's own properties.
-/// No validation or testing, as upstream. 200 with the providers; 202 on
-/// Lidarr's v1.
+/// No validation or testing, as upstream. All or nothing, as upstream's
+/// `UpdateMany`: every edit is worked out first (an unknown id is a 404, where
+/// upstream's `Get(ids)` throws), then all are saved in one transaction, so a
+/// failing save leaves every provider as it was. 200 with the providers; 202
+/// on Lidarr's v1.
 pub async fn bulk_update<K: ProviderKind>(
     State(api): State<ApiState>,
     headers: HeaderMap,
@@ -461,7 +467,7 @@ pub async fn bulk_update<K: ProviderKind>(
         Some(text) if text.eq_ignore_ascii_case("replace") => ApplyTags::Replace,
         Some(text) => return Err(ApiError::BadRequest(format!("Invalid applyTags: {text}"))),
     };
-    let mut resources = Vec::new();
+    let mut edited = Vec::new();
     for (id, mut definition) in K::list(&api.pool).await? {
         if !request.ids.contains(&id) {
             continue;
@@ -470,11 +476,29 @@ pub async fn bulk_update<K: ProviderKind>(
             apply_tags(&mut definition.tags, tags, apply);
         }
         K::apply_bulk(&mut definition.options, &value)?;
-        K::update(&api.pool, id, &definition)
+        edited.push((id, definition));
+    }
+    if request
+        .ids
+        .iter()
+        .any(|id| !edited.iter().any(|(known, _)| known == id))
+    {
+        return Err(ApiError::NotFound);
+    }
+    let mut transaction = api.pool.begin().await?;
+    for (id, definition) in &edited {
+        let updated = K::update(&mut transaction, *id, definition)
             .await
             .map_err(|error| save_error(error, &definition.name))?;
-        resources.push(resource::<K>(id, &definition));
+        if !updated {
+            return Err(ApiError::NotFound);
+        }
     }
+    transaction.commit().await?;
+    let resources: Vec<ProviderResource> = edited
+        .iter()
+        .map(|(id, definition)| resource::<K>(*id, definition))
+        .collect();
     let status = if K::API == ProviderApi::V1 {
         StatusCode::ACCEPTED
     } else {
