@@ -154,6 +154,19 @@ struct Rewritten {
     modified: DateTime<Utc>,
 }
 
+/// Whether a write may tag a file as another MusicBrainz recording than
+/// the one its tags name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recording {
+    /// Imports and retags: the file is the track's, as the import or
+    /// the user matched it.
+    Rewrite,
+    /// A refresh's sync: the track a file holds may be a guess (a dropped
+    /// release's file moved by medium and position), so a file tagged as
+    /// another recording is left as it is.
+    Keep,
+}
+
 /// What a write would do: the tag with its cover's size, the cover's
 /// bytes and the changes; `None` when nothing would change. Blocking.
 struct Planned {
@@ -167,8 +180,26 @@ fn planned(
     mut new: AudioTag,
     cover: Option<PathBuf>,
     scrub: bool,
+    recording: Recording,
 ) -> Option<Planned> {
     let old = read_audio_tag(path);
+    if recording == Recording::Keep
+        && let (Some(tagged), Some(track)) = (
+            old.musicbrainz_recording_id
+                .as_deref()
+                .filter(|id| !id.is_empty()),
+            new.musicbrainz_recording_id.as_deref(),
+        )
+        && tagged != track
+    {
+        tracing::info!(
+            path = %path.display(),
+            tagged,
+            track,
+            "tags not synced: the file is tagged as another recording than its track"
+        );
+        return None;
+    }
     let cover = cover.and_then(|cover| std::fs::read(cover).ok());
     match &cover {
         Some(bytes) => new.image_size = bytes.len() as u64,
@@ -204,6 +235,7 @@ fn rewrite_file(
     new: AudioTag,
     cover: Option<PathBuf>,
     scrub: bool,
+    recording: Recording,
 ) -> Option<Rewritten> {
     if is_link(path) {
         return None;
@@ -212,7 +244,7 @@ fn rewrite_file(
         new,
         cover,
         changes,
-    }) = planned(path, new, cover, scrub)
+    }) = planned(path, new, cover, scrub, recording)
     else {
         tracing::debug!(path = %path.display(), "no tag changes");
         return None;
@@ -277,6 +309,28 @@ pub async fn write_tags(
     force: bool,
     settings: TagSettings,
 ) -> Result<Vec<TagChange>, sqlx::Error> {
+    write_tags_as(
+        pool,
+        folders,
+        file,
+        new_download,
+        force,
+        settings,
+        Recording::Rewrite,
+    )
+    .await
+}
+
+/// [`write_tags`], keeping a file's recording or not.
+async fn write_tags_as(
+    pool: &PgPool,
+    folders: &Folders,
+    file: &TrackFileRow,
+    new_download: bool,
+    force: bool,
+    settings: TagSettings,
+    recording: Recording,
+) -> Result<Vec<TagChange>, sqlx::Error> {
     if !force
         && (settings.write == WriteAudioTags::No
             || (settings.write == WriteAudioTags::NewFiles && !new_download))
@@ -302,7 +356,7 @@ pub async fn write_tags(
         let (checked, artist) = (path.clone(), track.track_artist.clone());
         let changes = tokio::task::spawn_blocking(move || {
             let cover = cover.as_ref().and_then(|track| cover_file(&root, track));
-            !is_link(&checked) && planned(&checked, new, cover, scrub).is_some()
+            !is_link(&checked) && planned(&checked, new, cover, scrub, recording).is_some()
         })
         .await
         .unwrap_or(false);
@@ -321,7 +375,7 @@ pub async fn write_tags(
     }
     let rewritten = tokio::task::spawn_blocking(move || {
         let cover = cover.as_ref().and_then(|track| cover_file(&root, track));
-        rewrite_file(&path, new, cover, scrub)
+        rewrite_file(&path, new, cover, scrub, recording)
     })
     .await
     .ok()
@@ -437,7 +491,9 @@ pub async fn write_file_tags(
 /// Lidarr's `SyncTags`, under "sync" only: the files of `selection`
 /// rewritten after a refresh. Lidarr rewrites the files of the tracks
 /// the refresh changed; every file is compared here, and only those
-/// whose tags differ are written.
+/// whose tags differ are written. A file tagged as another MusicBrainz
+/// recording than its track is left alone: the refresh may have moved it
+/// there by position only (our own guard).
 ///
 /// # Errors
 /// The database's.
@@ -451,7 +507,16 @@ pub async fn sync_tags(
         return Ok(());
     }
     for file in music::track_files(pool, selection).await? {
-        write_tags(pool, folders, &file, false, false, settings).await?;
+        write_tags_as(
+            pool,
+            folders,
+            &file,
+            false,
+            false,
+            settings,
+            Recording::Keep,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -501,7 +566,7 @@ pub async fn retag_previews(
         let root = folders.covers().to_path_buf();
         let planned = tokio::task::spawn_blocking(move || {
             let cover = cover.as_ref().and_then(|track| cover_file(&root, track));
-            planned(&path, new, cover, scrub)
+            planned(&path, new, cover, scrub, Recording::Rewrite)
         })
         .await
         .ok()
@@ -708,7 +773,7 @@ mod tests {
         let mut old = track_metadata(&facts());
         old.image_size = 0;
         assert!(
-            rewrite_file(&path, old.clone(), None, false).is_some(),
+            rewrite_file(&path, old.clone(), None, false, Recording::Rewrite).is_some(),
             "the file is tagged first"
         );
         assert_eq!(
@@ -723,7 +788,7 @@ mod tests {
         local.musicbrainz_release_group_id = None;
         local.musicbrainz_track_id = None;
         local.musicbrainz_recording_id = None;
-        let rewritten = rewrite_file(&path, local, None, false);
+        let rewritten = rewrite_file(&path, local, None, false, Recording::Rewrite);
         assert!(
             rewritten.is_some(),
             "only the ids differ, and that is a change"
@@ -746,7 +811,7 @@ mod tests {
         let mut new = read_audio_tag(&path);
         new.title = Some("One".to_owned());
         assert!(
-            rewrite_file(&path, new, None, false).is_none(),
+            rewrite_file(&path, new, None, false, Recording::Rewrite).is_none(),
             "nothing written"
         );
         assert!(
@@ -761,6 +826,54 @@ mod tests {
     }
 
     #[test]
+    fn a_sync_leaves_a_file_tagged_as_another_recording() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("01 One.flac");
+        flac(&path, 10);
+        let mut old = track_metadata(&facts());
+        old.image_size = 0;
+        assert!(
+            rewrite_file(&path, old, None, false, Recording::Rewrite).is_some(),
+            "the file is tagged first"
+        );
+        // The refresh moved the file to the track at its position, of
+        // another recording.
+        let mut moved = facts();
+        moved.title = "Two".to_owned();
+        moved.foreign_track_id = "track-2".to_owned();
+        moved.foreign_recording_id = "recording-2".to_owned();
+        let mut new = track_metadata(&moved);
+        new.image_size = 0;
+        assert!(
+            rewrite_file(&path, new.clone(), None, false, Recording::Keep).is_none(),
+            "a sync doesn't make it another recording"
+        );
+        let read = read_audio_tag(&path);
+        assert_eq!(
+            (
+                read.title.as_deref(),
+                read.musicbrainz_recording_id.as_deref()
+            ),
+            (Some("One"), Some("recording-1")),
+            "the file's own tags stay"
+        );
+        assert!(
+            rewrite_file(&path, new, None, false, Recording::Rewrite).is_some(),
+            "a retag or an import writes the track's"
+        );
+        assert_eq!(read_audio_tag(&path).title.as_deref(), Some("Two"));
+
+        // The same recording is synced as before.
+        let mut renamed = track_metadata(&moved);
+        renamed.image_size = 0;
+        renamed.title = Some("Two (Remastered)".to_owned());
+        assert!(
+            rewrite_file(&path, renamed, None, false, Recording::Keep).is_some(),
+            "a sync writes what changed on the same recording"
+        );
+    }
+
+    #[test]
     fn a_retag_writes_a_copy_and_leaves_a_hardlinked_one_alone() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("01 One.flac");
@@ -771,7 +884,7 @@ mod tests {
         let mut new = read_audio_tag(&path);
         new.title = Some("One".to_owned());
         assert!(
-            rewrite_file(&path, new, None, false).is_some(),
+            rewrite_file(&path, new, None, false, Recording::Rewrite).is_some(),
             "the retag writes the file anew"
         );
         assert_eq!(read_audio_tag(&path).title.as_deref(), Some("One"));
