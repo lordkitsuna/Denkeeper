@@ -317,6 +317,139 @@ async fn albums_are_added_as_lidarrs(pool: PgPool) {
     );
 }
 
+/// Audit A7: an album's add is one transaction. With its refresh
+/// refused, the add fails and leaves nothing: no album, and the
+/// exclusion it would have removed still there.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_failed_album_add_leaves_nothing(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    fake.serve(
+        "/release-group/a2?inc=artist-credits",
+        json!({"id": "a2", "title": "A Single", "primary-type": "Single",
+               "first-release-date": "2003",
+               "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}),
+    );
+    fake.serve(
+        "/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group=a2",
+        json!({"release-count": 1, "releases": [{"id": "b2", "title": "Release",
+               "status": "Official", "media": [{"position": 1, "format": "CD", "tracks": [
+                   {"id": "b2-t1", "number": "1", "title": "One", "position": 1, "length": 1000,
+                    "recording": {"id": "b2-r1"}}]}]}]}),
+    );
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+        server_folders.cloned(),
+    );
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let artist_body = json!({"foreignArtistId": ARTIST, "artistName": "Made Up Band",
+        "rootFolderPath": root, "qualityProfileId": quality, "metadataProfileId": metadata,
+        "monitored": true, "addOptions": {"monitor": "all", "searchForMissingAlbums": false}});
+    let artist = send(&app, "POST", "/api/v1/artist", Some(artist_body.clone()))
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM commands")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Stored directly: the API takes only MusicBrainz ids (Lidarr's
+    // GuidValidator), which the fake's ids aren't.
+    sqlx::query(
+        "INSERT INTO music_import_list_exclusions (foreign_id, name)
+         VALUES ('a2', 'Made Up Band - A Single')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The add's last write, its refresh, refused.
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused for the test'; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON commands \
+         FOR EACH ROW EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+
+    let failed = send(
+        &app,
+        "POST",
+        "/api/v1/album",
+        Some(json!({"foreignAlbumId": "a2", "monitored": true,
+                    "addOptions": {"searchForNewAlbum": true}, "artist": artist_body.clone()})),
+    )
+    .await;
+    assert!(
+        failed.status.is_server_error(),
+        "the add fails: {} {}",
+        failed.status,
+        failed.body
+    );
+    let albums: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM albums WHERE foreign_album_id = 'a2'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(albums, 0, "no half-added album");
+    let exclusions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM music_import_list_exclusions WHERE foreign_id = 'a2'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(exclusions, 1, "the album's exclusion stays");
+
+    // Once the refresh can be queued, the same add goes through.
+    sqlx::query("DROP TRIGGER refuse ON commands")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/album",
+        Some(json!({"foreignAlbumId": "a2", "monitored": true,
+                    "addOptions": {"searchForNewAlbum": true}, "artist": artist_body})),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     let server_folders = TestFolders::new();

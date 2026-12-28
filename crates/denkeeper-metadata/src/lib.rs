@@ -30,6 +30,7 @@ pub use music_metadata::{
 pub use music_refresh::{
     AddedAlbum, AlbumRefreshOutcome, ArtistRefreshError, ArtistRefreshReport, RemovedAlbums,
     metadata_input, refresh_album, refresh_artist, should_monitor_new_album, write_album_details,
+    write_album_details_in,
 };
 pub use refresh::{
     DisplayOrderingChange, RefreshError, RefreshReport, metadata_from_details, refresh_series,

@@ -359,7 +359,8 @@ pub async fn lookup_album(
 
 /// The rest of Lidarr's `AddAlbum` once the artist is in the library:
 /// exclusions of the album and its artist removed, the album stored
-/// under `artist` with its releases, as added by hand. Its id.
+/// under `artist` with its releases, as added by hand, all in one
+/// transaction. Its id.
 ///
 /// # Errors
 /// The database's.
@@ -371,16 +372,44 @@ pub async fn store_added_album(
     any_release_ok: bool,
     search_for_new_album: bool,
 ) -> Result<i32, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let album_id = store_added_album_in(
+        &mut transaction,
+        found,
+        artist,
+        monitored,
+        any_release_ok,
+        search_for_new_album,
+    )
+    .await?;
+    transaction.commit().await?;
+    tracing::info!(album_id, title = %found.album.title, artist_id = artist.id, "album added");
+    Ok(album_id)
+}
+
+/// [`store_added_album`] in the caller's transaction, so what the add
+/// queues (the album's refresh) commits with it; the caller commits.
+///
+/// # Errors
+/// The database's.
+pub async fn store_added_album_in(
+    connection: &mut PgConnection,
+    found: &AlbumDetails,
+    artist: &ArtistView,
+    monitored: bool,
+    any_release_ok: bool,
+    search_for_new_album: bool,
+) -> Result<i32, sqlx::Error> {
     music::unexclude_music(
-        pool,
+        connection,
         &[
             found.album.foreign_album_id.clone(),
             found.artist.foreign_artist_id.clone(),
         ],
     )
     .await?;
-    let album_id = denkeeper_metadata::write_album_details(
-        pool,
+    let album_id = denkeeper_metadata::write_album_details_in(
+        connection,
         found,
         artist.artist_metadata_id,
         &artist.foreign_artist_id,
@@ -388,14 +417,13 @@ pub async fn store_added_album(
     )
     .await?;
     music::mark_album_added(
-        pool,
+        connection,
         album_id,
         monitored,
         any_release_ok,
         search_for_new_album,
     )
     .await?;
-    tracing::info!(album_id, title = %found.album.title, artist_id = artist.id, "album added");
     Ok(album_id)
 }
 
@@ -453,8 +481,12 @@ pub async fn add_album(
         .await?
         .pop()
         .ok_or(AlbumAddError::Database(sqlx::Error::RowNotFound))?;
-    let album_id = store_added_album(
-        pool,
+    // The album, its monitoring and its refresh (which searches it when
+    // asked) in one transaction: a failure part way leaves no half-added
+    // album.
+    let mut transaction = pool.begin().await?;
+    let album_id = store_added_album_in(
+        &mut transaction,
         &found,
         &artist,
         choices.monitored,
@@ -471,8 +503,10 @@ pub async fn add_album(
             refresh_album.body = json!({"albumId": album_id, "isNewAlbum": true});
             refresh_album
         };
-        commands::push(pool, &queued).await?;
+        commands::push_in(&mut transaction, &queued).await?;
     }
+    transaction.commit().await?;
+    tracing::info!(album_id, title = %found.album.title, artist_id, "album added");
     Ok(album_id)
 }
 

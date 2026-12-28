@@ -2,7 +2,7 @@
 //! MusicBrainz id, that music import lists never add and an artist's
 //! refresh leaves out.
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MusicExclusionRow {
@@ -107,13 +107,17 @@ pub async fn delete_music_exclusion(pool: &PgPool, id: i32) -> Result<(), sqlx::
 }
 
 /// Removes the exclusions of `foreign_ids` (Lidarr's `AddAlbumService`
-/// removing those that would keep an added album and its artist out).
-pub async fn unexclude_music(pool: &PgPool, foreign_ids: &[String]) -> Result<(), sqlx::Error> {
+/// removing those that would keep an added album and its artist out), in
+/// the caller's transaction: the album's add.
+pub async fn unexclude_music(
+    connection: &mut PgConnection,
+    foreign_ids: &[String],
+) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "DELETE FROM music_import_list_exclusions WHERE foreign_id = ANY($1)",
         foreign_ids
     )
-    .execute(pool)
+    .execute(connection)
     .await?;
     Ok(())
 }

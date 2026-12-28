@@ -1703,9 +1703,9 @@ pub async fn album_id_by_foreign(
 
 /// An album the user added (Lidarr's `AddAlbum` with `AlbumAddType.Manual`):
 /// kept by refreshes, with the user's monitoring and, when asked, searched
-/// after its refresh.
+/// after its refresh. In the caller's transaction: the album's add.
 pub async fn mark_album_added(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     album_id: i32,
     monitored: bool,
     any_release_ok: bool,
@@ -1722,7 +1722,7 @@ pub async fn mark_album_added(
         any_release_ok,
         search_on_add
     )
-    .execute(pool)
+    .execute(connection)
     .await?;
     Ok(())
 }

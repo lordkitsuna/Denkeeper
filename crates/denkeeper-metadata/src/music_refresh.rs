@@ -495,26 +495,48 @@ pub async fn write_album_details(
     monitored_if_new: bool,
 ) -> Result<i32, sqlx::Error> {
     let mut transaction = pool.begin().await?;
+    let id = write_album_details_in(
+        &mut transaction,
+        found,
+        artist_metadata_id,
+        artist_foreign_id,
+        monitored_if_new,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(id)
+}
+
+/// [`write_album_details`] on a connection, so the album can be written
+/// in the transaction of a larger change (an album's add); the caller
+/// commits.
+///
+/// # Errors
+/// The database's.
+pub async fn write_album_details_in(
+    connection: &mut PgConnection,
+    found: &AlbumDetails,
+    artist_metadata_id: i32,
+    artist_foreign_id: &str,
+    monitored_if_new: bool,
+) -> Result<i32, sqlx::Error> {
     let mut metadata_ids = vec![(artist_foreign_id.to_owned(), artist_metadata_id)];
     for credited in &found.credited {
         if credited.foreign_artist_id != artist_foreign_id {
-            let id =
-                music::note_credited_artist(&mut transaction, &metadata_input(credited)).await?;
+            let id = music::note_credited_artist(connection, &metadata_input(credited)).await?;
             metadata_ids.push((credited.foreign_artist_id.clone(), id));
         }
     }
     let input = album_input(&found.album, &metadata_ids, artist_metadata_id);
-    let id = music::write_album(
-        &mut transaction,
+    music::write_album(
+        connection,
         artist_metadata_id,
         &input,
         monitored_if_new,
         &[],
         Utc::now(),
     )
-    .await?;
-    transaction.commit().await?;
-    Ok(id)
+    .await
 }
 
 /// An album with its releases and tracks, track artists as metadata ids
