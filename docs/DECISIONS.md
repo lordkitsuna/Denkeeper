@@ -213,10 +213,10 @@ Decisions:
 - D185. The UX pass's gaps closed (2026-12-23)
 - D186. Versions: their own tables beside the main ones (2026-12-23), amended by D205, D213
 - D187. Stalled downloads failed as failed ones (2026-12-23)
-- D188. A deleted item's downloads removed as Cleanup removes them (2026-12-23), amended by D212
+- D188. A deleted item's downloads removed as Cleanup removes them (2026-12-23), amended by D212, D216
 - D189. OR in custom filters: groups of rows (2026-12-23)
 - D190. Health issues dismissed or snoozed (2026-12-23)
-- D191. The small wins (2026-12-23), amended by D192, D214
+- D191. The small wins (2026-12-23), amended by D192, D214, D216
 - D192. The fourth audit's fixes (2026-12-23), amended by D208
 - D193. Contributor documents for a public repository (2026-12-24)
 - D194. Findings from installing on a real server (2026-12-25), amended by D214
@@ -241,6 +241,7 @@ Decisions:
 - D213. Data integrity, second round: records and identity (2026-12-27), amended by D215
 - D214. Data integrity, third round: atomic writes and importers (2026-12-27), amended by D215
 - D215. Data integrity, fourth round: the low findings (2026-12-27)
+- D216. Reflinks before hardlinks, and hardlinks made reflinks (2026-12-27)
 
 ## Gotchas
 
@@ -6599,6 +6600,7 @@ path that cleanup does."
 - **All three libraries**: the owner named movies; the path is the
   same for series and artists, so they share it.
 - Amended by D212: only Denkeeper's grabs go with their item, not downloads the poll only matched.
+- Amended by D216: downloads Denkeeper reflinked into the library are kept by Cleanup as hardlinked ones are.
 
 ## D189. OR in custom filters: groups of rows (2026-12-23)
 
@@ -6890,6 +6892,7 @@ one commit each, recorded here as they land.
 - Amended by D192: cue sheets are split in a fresh
   `.denkeeper-split-<random>` folder.
 - Amended by D214: the movie edit page's title choice is saved in the PUT's transaction.
+- Amended by D216: Use Reflinks is a second Denkeeper option beside Hardlinks Only.
 
 ## D192. The fourth audit's fixes (2026-12-23)
 
@@ -8108,3 +8111,51 @@ first.
   the show (its items are stored before any lookup). Albums don't
   move between two artists: each settles on the artist MusicBrainz
   credits first.
+
+## D216. Reflinks before hardlinks, and hardlinks made reflinks (2026-12-27)
+
+The owner's request: Denkeeper runs on Linux, and a reflink takes no
+space, as a hardlink doesn't, while the library's copy is a file of its
+own, so retagging or rewriting it never touches the copy the client
+seeds. Upstream has none.
+- **Use Reflinks** is Denkeeper's own Media Management option, off by
+  default, stored as `useReflinks` beside upstream's options as Hardlinks
+  Only is (D191). It is in none of the v5, v3 or v1 resources, whose
+  PUTs keep it (they merge only their own keys).
+- **While it is on, a file placed into the library is cloned first**
+  (FICLONE through rustix's safe `ioctl_ficlone`; no unsafe): reflink,
+  hardlink, copy for a torrent's hardlink-or-copy; reflink, copy with
+  hardlinks off; reflink, hardlink under Hardlinks Only (a reflink takes
+  no space either); hardlink, reflink, copy for a move. The clone is made
+  under the import's `.partial~` name with the source's permissions and
+  times, its size checked and synced; any clone error falls back to the
+  next way (debug log). Library moves, the recycle bin and script
+  renames are as they were. One helper, `import/reflink.rs`.
+- **ConvertHardlinksToReflinks** (Denkeeper's own command, and a button
+  on Media Management > Options while the option is on) replaces each
+  recorded library file whose link count is above one by a reflink of
+  itself: cloned beside it, owner and group kept where allowed, renamed
+  over it; the download's file keeps its inode. A failure is logged,
+  counted and left as it was; the first "no reflinks here" error on a
+  filesystem skips the rest of it. "N files converted to reflinks, M
+  skipped (K filesystems without reflinks), E failed". Dry run plans
+  each file ("Reflink file").
+- **Activity > Cleanup keeps the downloads Denkeeper reflinked** (amends
+  D188): a reflink shares no inode with its source, so each one
+  Denkeeper makes is recorded in `reflinked_sources` (migration 141): the
+  source's device, inode and size, read before the clone, and the
+  reflink's own device and inode, with its path. On import it is written
+  in the import's transaction (extras and the conversion right after,
+  logged on failure); a file placed at that path that isn't a reflink
+  forgets the row. A download file whose device, inode and size match a
+  row is the library's while a library file has the row's reflink
+  identity (so through renames and moves within its filesystem) or the
+  row's path is still there or out of reach. Only the removal POST
+  forgets rows that protect nothing (D215: GETs delete nothing). A move's
+  reflink isn't recorded: its source goes. Reflinks made outside
+  Denkeeper aren't known.
+- **The cost**: tools that judge torrents by their hardlinks (qbit_manage's
+  noHL tag, cross-seed setups) see reflinked downloads as unlinked. The
+  user guide warns, and the option stays off by default.
+- Tests probe whether the build's target folder makes reflinks and
+  assert the clone where it does, the fallback where it doesn't.

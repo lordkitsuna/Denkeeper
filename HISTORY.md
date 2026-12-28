@@ -3836,3 +3836,10 @@ An audit checked that settings and functions do what they say and are called whe
 - The audit's low findings, each checked first: file moves, renames and replaces that keep what they touch; music links, nested artists, numbered extras, linked tracks and a Cleanup page that deletes nothing on view; dry run plans four more actions; queue removals that match upstream or are narrower; partial naming PUTs, the unreadable recycle bin shown and guarded, provider saves, tag deletes, XEM and Recheck.
 - Tests write stand-in programs through a child process everywhere.
 - Each fix's tests fail with it switched off (the hard-link error test only fails to build); 101 binaries, 1,918 tests. Findings kept as upstream are listed in D215.
+
+## 2026-12-27: Reflinks (D216)
+
+- Use Reflinks (off by default): a file placed into the library is cloned first, then hardlinked or copied.
+- A task and a button replace hardlinked library files with reflinks; dry run plans them.
+- Activity > Cleanup keeps downloads Denkeeper reflinked (migration 141, `reflinked_sources`), through renames.
+- Tests probe the target folder's filesystem; 101 binaries, 1,935 tests.
