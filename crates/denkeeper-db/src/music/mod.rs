@@ -34,16 +34,17 @@ pub use music_album::{
 };
 pub use music_album_card::{AlbumCard, AlbumCardQuery, AlbumCards, AlbumOrigin, album_cards};
 pub use music_artist::{
-    AlbumForRefresh, AlbumInput, ArtistBrief, ArtistEdit, ArtistForRefresh, ArtistMetadataInput,
-    ArtistView, LOCAL_ID_PREFIX, NewArtist, ReleaseInput, StoredAlbum, TrackInput, add_artist,
-    album_for_refresh, album_id_by_foreign, artist_albums, artist_briefs, artist_for_refresh,
+    AlbumForRefresh, AlbumInput, AlbumMerge, ArtistBrief, ArtistEdit, ArtistForRefresh,
+    ArtistMetadataInput, ArtistView, LOCAL_ID_PREFIX, MergedAlbum, NewArtist, ReleaseInput,
+    StoredAlbum, TrackInput, add_artist, album_for_refresh, album_id_by_foreign,
+    albums_merged_by_release, artist_albums, artist_briefs, artist_for_refresh,
     artist_id_by_foreign, artist_path_for_move, artist_views, artist_views_of, change_artist_tags,
     clear_artist_add_options, delete_album_row, delete_albums_except, delete_artist,
     finish_artist_move, finish_artist_refresh, insert_artist, is_local_id, kept_albums,
-    mark_album_added, note_credited_artist, removable_albums, removed_artists, repath_track_files,
-    set_albums_monitored, set_artist_added, set_artist_images, set_artist_metadata_status,
-    set_artist_pending_path, stored_albums, take_albums_to_search, update_artist,
-    update_artist_metadata, upsert_artist_metadata, write_album,
+    mark_album_added, merge_album, note_credited_artist, removable_albums, removed_artists,
+    repath_track_files, set_albums_monitored, set_artist_added, set_artist_images,
+    set_artist_metadata_status, set_artist_pending_path, stored_albums, take_albums_to_search,
+    update_artist, update_artist_metadata, upsert_artist_metadata, write_album,
 };
 pub use music_blocklist::{
     MusicBlocklistRow, MusicBlocklistSort, NewMusicBlocklist, delete_music_blocklist,

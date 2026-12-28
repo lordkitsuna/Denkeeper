@@ -12,7 +12,7 @@
 
 use chrono::{NaiveDate, Utc};
 use denkeeper_db::music::{
-    self, AlbumInput, ArtistMetadataInput, ReleaseInput, StoredAlbum, TrackInput,
+    self, AlbumInput, AlbumMerge, ArtistMetadataInput, ReleaseInput, StoredAlbum, TrackInput,
 };
 use denkeeper_db::sqlx::{self, PgConnection, PgPool};
 use denkeeper_parser::music_title::clean_artist_name;
@@ -203,14 +203,22 @@ pub async fn refresh_artist<R: RemovedAlbums + Sync>(
     // Lidarr's `RefreshAlbumService.GetRemoteData` for the albums a
     // refresh keeps though unlisted: each looked up by itself, one
     // MusicBrainz no longer has (or has without releases) kept as it is.
+    // One it answers for with a listed album was merged into that one
+    // (Lidarr's `OldForeignAlbumIds`): it is re-keyed below, not written
+    // twice.
     let remaining: Vec<String> = details
         .albums
         .iter()
         .map(|album| album.foreign_album_id.clone())
         .collect();
+    let mut merges: Vec<AlbumMerge> = Vec::new();
     for foreign in music::kept_albums(pool, artist.artist_metadata_id, &remaining).await? {
         match kept_album_details(client, &foreign).await? {
-            Some(found) => {
+            Some(found) if remaining.contains(&found.answered_id) => merges.push(AlbumMerge {
+                old_foreign_album_id: foreign,
+                foreign_album_id: found.answered_id,
+            }),
+            Some(KeptAlbum { details: found, .. }) => {
                 for credited in found.credited {
                     if credited.foreign_artist_id != details.artist.foreign_artist_id
                         && !details
@@ -252,6 +260,64 @@ pub async fn refresh_artist<R: RemovedAlbums + Sync>(
         .iter()
         .map(|album| album.foreign_album_id.clone())
         .collect();
+    // A release MusicBrainz moved between two of these albums is moved,
+    // with its files, by the album it's now under, whichever is first.
+    let releases: Vec<String> = details
+        .albums
+        .iter()
+        .flat_map(|album| &album.releases)
+        .map(|release| release.foreign_release_id.clone())
+        .collect();
+    let release_albums: Vec<String> = details
+        .albums
+        .iter()
+        .flat_map(|album| {
+            album
+                .releases
+                .iter()
+                .map(|_| album.foreign_album_id.clone())
+        })
+        .collect();
+    // A stored album merged at MusicBrainz into a listed one is re-keyed
+    // to it before anything is removed or written, so it keeps its row,
+    // monitoring, release choice, files and history instead of being
+    // removed (or kept beside an empty copy) while the listed one is
+    // added anew.
+    for merge in music::albums_merged_by_release(
+        &mut *transaction,
+        artist.artist_metadata_id,
+        &keep,
+        &releases,
+        &release_albums,
+    )
+    .await?
+    {
+        if !merges
+            .iter()
+            .any(|known| known.old_foreign_album_id == merge.old_foreign_album_id)
+        {
+            merges.push(merge);
+        }
+    }
+    for merge in &merges {
+        if let Some(merged) = music::merge_album(
+            &mut transaction,
+            artist.artist_metadata_id,
+            &merge.old_foreign_album_id,
+            &merge.foreign_album_id,
+        )
+        .await?
+        {
+            tracing::info!(
+                artist_id,
+                album_id = merged.id,
+                old_mbid = %merge.old_foreign_album_id,
+                mbid = %merge.foreign_album_id,
+                folded = ?merged.folded,
+                "album merged into another at MusicBrainz: kept under the new id"
+            );
+        }
+    }
     let removing =
         music::removable_albums(&mut transaction, artist.artist_metadata_id, &keep).await?;
     if !removing.is_empty() {
@@ -267,14 +333,6 @@ pub async fn refresh_artist<R: RemovedAlbums + Sync>(
         albums_removed,
         ..ArtistRefreshReport::default()
     };
-    // A release MusicBrainz moved between two of these albums is moved,
-    // with its files, by the album it's now under, whichever is first.
-    let releases: Vec<String> = details
-        .albums
-        .iter()
-        .flat_map(|album| &album.releases)
-        .map(|release| release.foreign_release_id.clone())
-        .collect();
     for album in &details.albums {
         let is_new = !existing
             .iter()
@@ -315,17 +373,29 @@ pub async fn refresh_artist<R: RemovedAlbums + Sync>(
     Ok(report)
 }
 
-/// A kept album's details under the id it's stored as (a merged
-/// release group answers with its new id); `None` when MusicBrainz
-/// doesn't have it or has no releases for it.
+/// A kept album as MusicBrainz answered for it.
+struct KeptAlbum {
+    /// Its details, under the id it's stored as.
+    details: AlbumDetails,
+    /// The id MusicBrainz answered with: a merged release group answers
+    /// with the one it was merged into.
+    answered_id: String,
+}
+
+/// A kept album's details; `None` when MusicBrainz doesn't have it or
+/// has no releases for it.
 async fn kept_album_details(
     client: &MusicBrainzClient,
     foreign: &str,
-) -> Result<Option<AlbumDetails>, MusicBrainzError> {
+) -> Result<Option<KeptAlbum>, MusicBrainzError> {
     match album_details(client, foreign).await {
         Ok(mut found) if !found.album.releases.is_empty() => {
-            foreign.clone_into(&mut found.album.foreign_album_id);
-            Ok(Some(found))
+            let answered_id =
+                std::mem::replace(&mut found.album.foreign_album_id, foreign.to_owned());
+            Ok(Some(KeptAlbum {
+                details: found,
+                answered_id,
+            }))
         }
         Ok(_) | Err(MusicBrainzError::NotFound(_)) => Ok(None),
         Err(error) => Err(error),
@@ -372,7 +442,9 @@ pub async fn refresh_album<R: RemovedAlbums + Sync>(
         );
         return Ok(AlbumRefreshOutcome::Local);
     }
-    let Some(found) = kept_album_details(client, &album.foreign_album_id).await? else {
+    let Some(KeptAlbum { details: found, .. }) =
+        kept_album_details(client, &album.foreign_album_id).await?
+    else {
         if album.deletable {
             tracing::warn!(album_id, mbid = %album.foreign_album_id, "Album not found in metadata and is being deleted");
             let mut transaction = pool.begin().await?;

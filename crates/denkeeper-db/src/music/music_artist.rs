@@ -4,7 +4,7 @@
 //! metadata. A refresh writes through these in one transaction.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 /// What local artists', albums', releases' and tracks' ids (D198) start
 /// with; the schema ties `artist_metadata.local` and `albums.local` to it.
@@ -492,6 +492,193 @@ pub async fn delete_albums_except(
     .execute(connection)
     .await?
     .rows_affected())
+}
+
+/// A stored album MusicBrainz merged into a listed one (Lidarr's
+/// `OldForeignAlbumIds`, which MusicBrainz itself doesn't give).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumMerge {
+    /// The id it's stored under.
+    pub old_foreign_album_id: String,
+    /// The listed album's id it was merged into.
+    pub foreign_album_id: String,
+}
+
+/// Of an artist's stored MusicBrainz albums not in `listed`, those with
+/// a release MusicBrainz now lists under a listed album: a merged
+/// release group's releases keep their ids under the group they were
+/// merged into. `releases` and `release_albums` pair each listed release
+/// with its album's id; an album with releases under several listed
+/// albums goes with the first of them in that order.
+pub async fn albums_merged_by_release(
+    executor: impl PgExecutor<'_>,
+    artist_metadata_id: i32,
+    listed: &[String],
+    releases: &[String],
+    release_albums: &[String],
+) -> Result<Vec<AlbumMerge>, sqlx::Error> {
+    sqlx::query_as!(
+        AlbumMerge,
+        r#"
+        SELECT DISTINCT ON (al.id) al.foreign_album_id AS "old_foreign_album_id!",
+               moved.foreign_album AS "foreign_album_id!"
+        FROM albums al
+        JOIN album_releases r ON r.album_id = al.id
+        JOIN unnest($3::text[], $4::text[]) WITH ORDINALITY
+             AS moved (foreign_release, foreign_album, ord)
+          ON moved.foreign_release = r.foreign_release_id
+        WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))
+          AND NOT al.local
+        ORDER BY al.id, moved.ord
+        "#,
+        artist_metadata_id,
+        listed,
+        releases,
+        release_albums
+    )
+    .fetch_all(executor)
+    .await
+}
+
+/// What [`merge_album`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MergedAlbum {
+    /// The album's row now stored under the new id.
+    pub id: i32,
+    /// The other album's row, folded into it and deleted.
+    pub folded: Option<i32>,
+}
+
+/// Re-keys the artist's stored album `from` to `to`, the id MusicBrainz
+/// merged its release group into (Lidarr's `MoveEntity`): the row stays,
+/// with its monitoring, its releases (so the user's release choice),
+/// files, history and all else pointing at it, and the refresh then
+/// writes it as `to`. When an album is stored as `to` already, one is
+/// folded into the other ([`fold_album`]): `from` into it, as Lidarr's
+/// `MergeEntity` does, when it has releases; else it is an empty copy
+/// (one an earlier refresh added beside `from`), folded into `from`,
+/// which is then re-keyed. `None` when the artist has no MusicBrainz
+/// album `from`: nothing changes.
+pub async fn merge_album(
+    connection: &mut PgConnection,
+    artist_metadata_id: i32,
+    from: &str,
+    to: &str,
+) -> Result<Option<MergedAlbum>, sqlx::Error> {
+    let Some(id) = sqlx::query_scalar!(
+        "SELECT id FROM albums
+         WHERE foreign_album_id = $1 AND artist_metadata_id = $2 AND NOT local FOR UPDATE",
+        from,
+        artist_metadata_id
+    )
+    .fetch_optional(&mut *connection)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let stored = sqlx::query!(
+        r#"
+        SELECT al.id,
+               EXISTS (SELECT 1 FROM album_releases r WHERE r.album_id = al.id)
+                   AS "has_releases!"
+        FROM albums al WHERE al.foreign_album_id = $1 AND al.id <> $2 FOR UPDATE OF al
+        "#,
+        to,
+        id
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    let Some(other) = stored else {
+        rekey_album(connection, id, to).await?;
+        return Ok(Some(MergedAlbum { id, folded: None }));
+    };
+    if other.has_releases {
+        fold_album(connection, other.id, id).await?;
+        return Ok(Some(MergedAlbum {
+            id: other.id,
+            folded: Some(id),
+        }));
+    }
+    fold_album(connection, id, other.id).await?;
+    rekey_album(connection, id, to).await?;
+    Ok(Some(MergedAlbum {
+        id,
+        folded: Some(other.id),
+    }))
+}
+
+async fn rekey_album(
+    connection: &mut PgConnection,
+    album_id: i32,
+    foreign_album_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE albums SET foreign_album_id = $2 WHERE id = $1",
+        album_id,
+        foreign_album_id
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Folds album `gone` into album `kept` and deletes it: its releases
+/// (unmonitored when `kept` has a monitored release, one per album),
+/// track files, extra files, history, leftovers, Library Import rows,
+/// downloads and blocklist and pending entries move to `kept`, which
+/// keeps its own flags but becomes added by hand if `gone` was.
+async fn fold_album(
+    connection: &mut PgConnection,
+    kept: i32,
+    gone: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE album_releases SET monitored = false
+         WHERE album_id = $1 AND monitored
+           AND EXISTS (SELECT 1 FROM album_releases chosen
+                       WHERE chosen.album_id = $2 AND chosen.monitored)",
+        gone,
+        kept
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        WITH releases AS (UPDATE album_releases SET album_id = $1 WHERE album_id = $2),
+             files AS (UPDATE track_files SET album_id = $1 WHERE album_id = $2),
+             extras AS (UPDATE music_extra_files SET album_id = $1 WHERE album_id = $2),
+             history AS (UPDATE music_history SET album_id = $1 WHERE album_id = $2),
+             leftovers AS (
+                 UPDATE music_library_leftovers SET album_id = $1 WHERE album_id = $2),
+             folders AS (UPDATE music_folder_albums SET album_id = $1 WHERE album_id = $2),
+             downloads AS (
+                 INSERT INTO tracked_download_albums (tracked_download_id, album_id, position)
+                 SELECT tracked_download_id, $1, position FROM tracked_download_albums
+                 WHERE album_id = $2
+                 ON CONFLICT DO NOTHING),
+             blocked AS (
+                 UPDATE music_blocklist SET album_ids = array_replace(album_ids, $2, $1)
+                 WHERE $2 = ANY(album_ids))
+        UPDATE music_pending_releases SET album_ids = array_replace(album_ids, $2, $1)
+        WHERE $2 = ANY(album_ids)
+        "#,
+        kept,
+        gone
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "UPDATE albums kept SET add_type = 'manual' FROM albums gone
+         WHERE kept.id = $1 AND gone.id = $2 AND gone.add_type = 'manual'",
+        kept,
+        gone
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!("DELETE FROM albums WHERE id = $1", gone)
+        .execute(connection)
+        .await?;
+    Ok(())
 }
 
 /// Adds or updates an album, then its releases and their tracks.
