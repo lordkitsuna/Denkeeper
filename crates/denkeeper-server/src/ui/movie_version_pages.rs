@@ -12,6 +12,7 @@ use denkeeper_db::commands::command_names;
 use denkeeper_db::movies::{
     self, MovieVersionDeletion, MovieVersionFile, MovieVersionRow, SaveMovieVersionError,
 };
+use denkeeper_parser::movie_quality::MovieQuality;
 
 use crate::client_info::ClientInfo;
 use crate::import::movie_file_deletion::{self, DeleteMovieFileError};
@@ -130,10 +131,37 @@ pub async fn add(State(ui): State<UiState>, Path(slug): Path<String>, body: Byte
         )
             .into_response();
     };
+    match quality_named(&ui, &name).await {
+        Ok(false) => {}
+        Ok(true) => return quality_refused(),
+        Err(error) => return page_frame::server_error(&error),
+    }
     match movies::add_movie_version(&ui.pool, id, &name, profile, monitored).await {
         Ok(_) => back(&ui, &slug, "versionAdded"),
         Err(error) => refused(&error),
     }
+}
+
+/// The name is a quality's title or name, ignoring case: a main file
+/// named by a format ending in ` - {Quality Title}` would end with it
+/// and be taken for the version's, as a series version's (D192).
+async fn quality_named(ui: &UiState, name: &str) -> Result<bool, denkeeper_db::sqlx::Error> {
+    let titles: Vec<String> = movies::movie_quality_definitions(&ui.pool)
+        .await?
+        .into_iter()
+        .map(|definition| definition.title)
+        .collect();
+    let mut endings: Vec<&str> = titles.iter().map(String::as_str).collect();
+    endings.extend(MovieQuality::ALL.iter().map(|quality| quality.name));
+    Ok(denkeeper_organizer::versions::clashes_with(name, &endings))
+}
+
+fn quality_refused() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        "A version can't be named as a quality: main files ending in one would read as its.",
+    )
+        .into_response()
 }
 
 /// `POST /movies/{slug}/versions/{id}`: changes a version. A new name
@@ -159,6 +187,13 @@ pub async fn update(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
     };
+    if !old_name.eq_ignore_ascii_case(&name) {
+        match quality_named(&ui, &name).await {
+            Ok(false) => {}
+            Ok(true) => return quality_refused(),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    }
     if let Err(error) =
         movies::update_movie_version(&ui.pool, id, version, &name, profile, monitored).await
     {

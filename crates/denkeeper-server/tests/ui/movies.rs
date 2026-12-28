@@ -464,6 +464,15 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     let bad = add_version(format!("name=a%2Fb&qualityProfileId={profile}")).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert!(bad.body.contains("1 to 32 letters"), "{}", bad.body);
+    // D192: a quality's title could end a main file's name, as a
+    // series version's.
+    let quality_named = add_version(format!("name=webdl-1080p&qualityProfileId={profile}")).await;
+    assert_eq!(quality_named.status, StatusCode::BAD_REQUEST);
+    assert!(
+        quality_named.body.contains("named as a quality"),
+        "{}",
+        quality_named.body
+    );
     let page = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
     assert!(
         html::has_cell(&page.body, "2160p")
@@ -480,6 +489,20 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
             .contains(&format!("/movies/{slug}/versions/{version}/delete")),
         "the movie page offers to delete the version: {}",
         page.body
+    );
+    let renamed_as_quality = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/versions/{version}"),
+        &cookie,
+        Some(&format!("name=Remux-2160p&qualityProfileId={profile}")),
+    )
+    .await;
+    assert_eq!(renamed_as_quality.status, StatusCode::BAD_REQUEST);
+    assert!(
+        renamed_as_quality.body.contains("named as a quality"),
+        "{}",
+        renamed_as_quality.body
     );
     let saved = signed_in(
         &app,

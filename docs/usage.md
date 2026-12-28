@@ -371,7 +371,9 @@ a name and its own quality profile, and can be monitored or not.
 - A version's files sit in the same folder as the main ones, named as
   the main file would be with ` - name` at the end
   (`Movie (2020) - 2160p.mkv`). Name a file so by hand and a rescan
-  takes it as the version's.
+  takes it as the version's. A version can't be named as a quality
+  (`WEBDL-1080p`): a naming format ending in ` - {Quality Title}`
+  would make main files read as the version's.
 - Automatic searches and RSS sync judge what they find for each
   monitored version too, so one search serves them all; a version's
   row also has its own Search and Interactive search (by season for a
