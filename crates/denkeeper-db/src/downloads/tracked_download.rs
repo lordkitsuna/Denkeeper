@@ -473,10 +473,27 @@ pub async fn tracked_download_by_download_id(
     row.map(TrackedDownload::try_from).transpose()
 }
 
+/// The database's clock: what a poll reads before it lists its client, so
+/// [`apply_poll`] can tell the rows tracked since (a grab's `added` is the
+/// database's time too).
+///
+/// # Errors
+/// A database error.
+pub async fn database_now(
+    executor: impl sqlx::PgExecutor<'_>,
+) -> Result<DateTime<Utc>, sqlx::Error> {
+    sqlx::query_scalar!(r#"SELECT now() AS "now!""#)
+        .fetch_one(executor)
+        .await
+}
+
 /// Writes one poll of one client in a transaction: every listed download is
-/// inserted or updated, and the client's other rows are marked gone. A
-/// row's state, status and messages are written only while it is in the
-/// state the poll read ([`TrackedUpdate::read_state`]). A row
+/// inserted or updated, and the client's other rows are marked gone. Only
+/// rows tracked before `listed_at`, when the poll began listing the
+/// client ([`database_now`]), are marked gone: a grab recorded since may
+/// be missing from the listing only because the client hadn't been asked
+/// after it. A row's state, status and messages are written only while it
+/// is in the state the poll read ([`TrackedUpdate::read_state`]). A row
 /// the poll changes nothing in isn't written (so `last_seen` is when it
 /// last changed or came back), which spares a new row version per item per
 /// poll; a new match is written apart ([`write_match`]).
@@ -484,6 +501,7 @@ pub async fn apply_poll(
     pool: &PgPool,
     download_client_id: i32,
     protocol: &str,
+    listed_at: DateTime<Utc>,
     updates: &[TrackedUpdate],
 ) -> Result<(), sqlx::Error> {
     let mut transaction = pool.begin().await?;
@@ -581,9 +599,12 @@ pub async fn apply_poll(
         r#"
         UPDATE tracked_downloads SET gone_at = now()
         WHERE download_client_id = $1 AND gone_at IS NULL AND download_id <> ALL($2)
+          -- Tracked, and not grabbed again, before the client was listed.
+          AND first_seen < $3 AND (added IS NULL OR added < $3)
         "#,
         download_client_id,
         &seen,
+        listed_at,
     )
     .execute(&mut *transaction)
     .await?;
@@ -592,7 +613,10 @@ pub async fn apply_poll(
 
 /// [`apply_poll`]'s new match for a download its upsert just wrote or
 /// left as it was: the match's columns and `last_seen`, then its episode,
-/// album and version links in place of the old.
+/// album and version links in place of the old. Only on a row without a
+/// grab time: what a grab recorded (the item and episodes it named, D14)
+/// is never replaced by a title match, so a grab committed after the poll
+/// read the row keeps its links; the polls match only such rows anyway.
 async fn write_match(
     connection: &mut sqlx::PgConnection,
     download_client_id: i32,
@@ -609,7 +633,7 @@ async fn write_match(
             -- stay.
             added = coalesce(added, $8), indexer = coalesce(indexer, $9),
             last_seen = now()
-        WHERE download_client_id = $1 AND download_id = $2
+        WHERE download_client_id = $1 AND download_id = $2 AND added IS NULL
         RETURNING id
         "#,
         download_client_id,
@@ -625,8 +649,12 @@ async fn write_match(
         grabbed.map(|grabbed| grabbed.added),
         grabbed.and_then(|grabbed| grabbed.indexer.as_deref()),
     )
-    .fetch_one(&mut *connection)
+    .fetch_optional(&mut *connection)
     .await?;
+    // Grabbed since the poll read it: the grab's links stand.
+    let Some(id) = id else {
+        return Ok(());
+    };
     sqlx::query!(
         "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
         id

@@ -19,7 +19,7 @@ use denkeeper_download::{
 use denkeeper_matching::library::SeriesIdentity;
 use denkeeper_profiles::Library;
 
-use crate::downloads::poll_common::{self, PollHooks, StepFuture};
+use crate::downloads::poll_common::{self, PollHooks, Polled, StepFuture};
 use crate::downloads::release_match::{ReleaseMatch, SeriesFound, match_release};
 use crate::downloads::tracked_state::{HistoryEvent, evaluate};
 use crate::folders::Folders;
@@ -158,6 +158,9 @@ async fn poll_client(
     let connection = connect(client, Library::Series)
         .map_err(PollError::Client)?
         .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
+    // Before the client is asked: what is tracked after this wasn't in
+    // its answer.
+    let listed_at = downloads::database_now(pool).await?;
     let items = connection.items().await.map_err(PollError::Client)?;
     let present: Vec<String> = items.iter().map(|item| item.download_id.clone()).collect();
     let existing = downloads::tracked_downloads_for_poll(pool, client.id, &present).await?;
@@ -251,7 +254,7 @@ async fn poll_client(
         Library::Series,
         client,
         &connection,
-        &updates,
+        &Polled { listed_at, updates },
         &hooks,
     )
     .await

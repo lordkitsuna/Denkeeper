@@ -43,10 +43,11 @@ pub use stalled::{
 pub use tracked_download::{
     ClientView, Grab, GrabbedFrom, GrabbedVersion, ImportedMark, MatchUpdate, MovieGrab, MusicGrab,
     StatusMessage, TrackedDownload, TrackedUpdate, apply_poll, blocked_downloads_to_announce,
-    claim_imported_marks, claim_manual_interaction_notice, delete_gone_tracked_downloads,
-    movie_queue_downloads, movie_queue_listing, music_queue_downloads, queue_downloads,
-    queue_listing, record_grab, record_movie_grab, record_music_grab, set_import_outcome,
-    set_tracked_state, stop_tracking, tracked_download, tracked_download_by_download_id,
-    tracked_downloads_for_poll, tracked_downloads_in_state, tracked_downloads_of_client,
+    claim_imported_marks, claim_manual_interaction_notice, database_now,
+    delete_gone_tracked_downloads, movie_queue_downloads, movie_queue_listing,
+    music_queue_downloads, queue_downloads, queue_listing, record_grab, record_movie_grab,
+    record_music_grab, set_import_outcome, set_tracked_state, stop_tracking, tracked_download,
+    tracked_download_by_download_id, tracked_downloads_for_poll, tracked_downloads_in_state,
+    tracked_downloads_of_client,
 };
 pub use tracked_state::TrackedState;

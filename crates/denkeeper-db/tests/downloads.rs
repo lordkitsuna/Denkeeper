@@ -37,6 +37,12 @@ fn definition(name: &str) -> DownloadClientDefinition {
     }
 }
 
+/// The database's clock now, as a poll reads it before listing its
+/// client.
+async fn listed(pool: &PgPool) -> chrono::DateTime<chrono::Utc> {
+    downloads::database_now(pool).await.unwrap()
+}
+
 fn view(download_id: &str, title: &str) -> ClientView {
     ClientView {
         download_id: download_id.to_owned(),
@@ -232,6 +238,7 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
         &pool,
         client,
         "torrent",
+        listed(&pool).await,
         &[
             update("AAA", "Droned.S01E01E02", Some(matched)),
             update("BBB", "Something.Else", None),
@@ -267,9 +274,15 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
         title: "Droned.S01E01E02".to_owned(),
         messages: vec!["Needs review".to_owned()],
     }];
-    downloads::apply_poll(&pool, client, "torrent", &[next.clone()])
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        &[next.clone()],
+    )
+    .await
+    .unwrap();
     let queue = downloads::queue_downloads(&pool).await.unwrap();
     assert_eq!(queue.len(), 1, "B left the queue: {queue:?}");
     assert_eq!(queue[0].view, next.view, "client view replaced");
@@ -328,6 +341,7 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
         &pool,
         client,
         "torrent",
+        listed(&pool).await,
         &[next, update("BBB", "Something.Else", None)],
     )
     .await
@@ -398,9 +412,15 @@ async fn a_poll_doesnt_undo_a_state_changed_since_its_read(pool: PgPool) {
     )
     .await
     .unwrap();
-    downloads::apply_poll(&pool, client, "torrent", &[update("AAA", "A", None)])
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        &[update("AAA", "A", None)],
+    )
+    .await
+    .unwrap();
     let id: i32 = sqlx::query_scalar("SELECT id FROM tracked_downloads WHERE download_id = 'AAA'")
         .fetch_one(&pool)
         .await
@@ -419,9 +439,15 @@ async fn a_poll_doesnt_undo_a_state_changed_since_its_read(pool: PgPool) {
             .unwrap(),
         "ignored by the user"
     );
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&finished))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&finished),
+    )
+    .await
+    .unwrap();
     let row = downloads::tracked_download(&pool, id)
         .await
         .unwrap()
@@ -436,9 +462,15 @@ async fn a_poll_doesnt_undo_a_state_changed_since_its_read(pool: PgPool) {
     finished.read_state = Some(TrackedState::Ignored);
     finished.state = TrackedState::Ignored;
     finished.status = "warning".to_owned();
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&finished))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&finished),
+    )
+    .await
+    .unwrap();
     let row = downloads::tracked_download(&pool, id)
         .await
         .unwrap()
@@ -457,9 +489,15 @@ async fn a_poll_doesnt_undo_a_state_changed_since_its_read(pool: PgPool) {
         .unwrap();
     let mut unknown = update("AAA", "A", None);
     unknown.state = TrackedState::ImportBlocked;
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&unknown))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&unknown),
+    )
+    .await
+    .unwrap();
     let row = downloads::tracked_download(&pool, id)
         .await
         .unwrap()
@@ -490,13 +528,25 @@ async fn a_poll_that_changes_nothing_writes_nothing(pool: PgPool) {
         .unwrap()
     };
     let seeding = update("AAA", "Seeding.Show.S01E01", None);
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&seeding))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&seeding),
+    )
+    .await
+    .unwrap();
     let written = version().await;
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&seeding))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&seeding),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         version().await,
         written,
@@ -505,7 +555,7 @@ async fn a_poll_that_changes_nothing_writes_nothing(pool: PgPool) {
 
     let mut progressed = seeding;
     progressed.view.seed_ratio = Some(1.5);
-    downloads::apply_poll(&pool, client, "torrent", &[progressed])
+    downloads::apply_poll(&pool, client, "torrent", listed(&pool).await, &[progressed])
         .await
         .unwrap();
     assert_ne!(version().await, written, "a change is written");
@@ -526,9 +576,15 @@ async fn a_new_match_is_written_without_a_change_in_the_client(pool: PgPool) {
     .unwrap();
     let (series_id, episodes) = series_with_episodes(&pool).await;
     let unmatched = update("AAA", "Droned.S01E01", None);
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&unmatched))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&unmatched),
+    )
+    .await
+    .unwrap();
     let grabbed_at = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
     let matched = MatchUpdate {
         title: "Droned.S01E01".to_owned(),
@@ -545,9 +601,15 @@ async fn a_new_match_is_written_without_a_change_in_the_client(pool: PgPool) {
         }),
     };
     let again = update("AAA", "Droned.S01E01", Some(matched.clone()));
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&again))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&again),
+    )
+    .await
+    .unwrap();
     let row = downloads::tracked_downloads_of_client(&pool, client)
         .await
         .unwrap()
@@ -586,6 +648,7 @@ async fn a_new_match_is_written_without_a_change_in_the_client(pool: PgPool) {
         &pool,
         client,
         "torrent",
+        listed(&pool).await,
         &[update("AAA", "Droned.S01E01", Some(later))],
     )
     .await
@@ -601,6 +664,129 @@ async fn a_new_match_is_written_without_a_change_in_the_client(pool: PgPool) {
     );
 }
 
+/// Records a show's grab of `download_id` holding `episode_ids`, as a
+/// grab's own transaction does.
+async fn grab_episodes(
+    pool: &PgPool,
+    client: i32,
+    download_id: &str,
+    series_id: i32,
+    episode_ids: Vec<i32>,
+) -> i32 {
+    let mut transaction = pool.begin().await.unwrap();
+    let id = downloads::record_grab(
+        &mut transaction,
+        &downloads::Grab {
+            download_client_id: client,
+            download_id: download_id.to_owned(),
+            protocol: denkeeper_profiles::DownloadProtocol::Torrent,
+            title: "Droned.S01E01".to_owned(),
+            indexer: "Shows".to_owned(),
+            series_id,
+            episode_ids,
+            ambiguous: false,
+        },
+    )
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+    id
+}
+
+/// A grab recorded after a poll began listing its client isn't in the
+/// listing; that poll doesn't mark it gone, the next one (whose listing
+/// would hold it) does if the client doesn't have it.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_grab_made_while_a_poll_lists_the_client_isnt_marked_gone(pool: PgPool) {
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let (series_id, episodes) = series_with_episodes(&pool).await;
+    // Tracked before the poll: gone when the client doesn't list it.
+    let before = grab_episodes(&pool, client, "OLD", series_id, vec![episodes[1]]).await;
+    // The poll lists the client, then a grab is recorded.
+    let listed_at = listed(&pool).await;
+    let grabbed = grab_episodes(&pool, client, "NEW", series_id, vec![episodes[0]]).await;
+    downloads::apply_poll(&pool, client, "torrent", listed_at, &[])
+        .await
+        .unwrap();
+    let gone = |id: i32| {
+        let pool = pool.clone();
+        async move {
+            downloads::tracked_download(&pool, id)
+                .await
+                .unwrap()
+                .unwrap()
+                .gone_at
+                .is_some()
+        }
+    };
+    assert!(gone(before).await, "tracked before the listing: gone");
+    assert!(
+        !gone(grabbed).await,
+        "grabbed after the listing: still tracked"
+    );
+
+    // The next poll's listing came after the grab.
+    downloads::apply_poll(&pool, client, "torrent", listed(&pool).await, &[])
+        .await
+        .unwrap();
+    assert!(gone(grabbed).await, "missing from a later listing: gone");
+}
+
+/// A poll that read a download before its grab was recorded, and matched
+/// it by its title, leaves the grab's series and episodes as the grab
+/// wrote them (D14).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_grabs_links_survive_a_poll_that_read_the_download_before_it(pool: PgPool) {
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let (series_id, episodes) = series_with_episodes(&pool).await;
+    // The poll lists the client and finds the download untracked, so it
+    // matches its title (to the second episode, say)...
+    let listed_at = listed(&pool).await;
+    let by_title = MatchUpdate {
+        title: "Droned.S01E01".to_owned(),
+        series_id: Some(series_id),
+        episode_ids: vec![episodes[1]],
+        movie_id: None,
+        artist_id: None,
+        album_ids: Vec::new(),
+        ambiguous: true,
+        grabbed: None,
+    };
+    // ...while the grab, naming the first episode, commits.
+    let id = grab_episodes(&pool, client, "AAA", series_id, vec![episodes[0]]).await;
+    let mut polled = update("AAA", "Droned.S01E01", Some(by_title));
+    polled.view.remaining_size = 50;
+    downloads::apply_poll(&pool, client, "torrent", listed_at, &[polled])
+        .await
+        .unwrap();
+    let row = downloads::tracked_download(&pool, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (row.series_id, row.episode_ids.clone(), row.match_ambiguous),
+        (Some(series_id), vec![episodes[0]], false),
+        "the grab's links: {row:?}"
+    );
+    assert!(row.added.is_some(), "still the grab's row: {row:?}");
+    assert_eq!(row.view.remaining_size, 50, "the client's view written");
+    assert_eq!(row.gone_at, None, "listed: not gone");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn deleting_a_client_deletes_its_tracked_downloads(pool: PgPool) {
     let client = downloads::insert_download_client(
@@ -611,9 +797,15 @@ async fn deleting_a_client_deletes_its_tracked_downloads(pool: PgPool) {
     )
     .await
     .unwrap();
-    downloads::apply_poll(&pool, client, "torrent", &[update("AAA", "A", None)])
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        &[update("AAA", "A", None)],
+    )
+    .await
+    .unwrap();
     downloads::delete_download_clients(&pool, denkeeper_profiles::Library::Series, &[client])
         .await
         .unwrap();
@@ -717,6 +909,7 @@ async fn cleanup_reads_what_became_of_each_download(pool: PgPool) {
         &pool,
         client,
         "torrent",
+        listed(&pool).await,
         &[
             update("AAA", "Droned.S01E01E02", None),
             update("BBB", "Something.Else", None),
@@ -997,28 +1190,46 @@ async fn the_stall_clock_counts_only_what_could_move(pool: PgPool) {
     };
     let mut held = update("AAA", "Droned.S01E01", None);
     held.on_hold = true;
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&held))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&held),
+    )
+    .await
+    .unwrap();
     stand_still().await;
     let mut let_go = held;
     let_go.on_hold = false;
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&let_go))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&let_go),
+    )
+    .await
+    .unwrap();
     assert!(restarted().await, "let go by the client");
 
     stand_still().await;
-    downloads::apply_poll(&pool, client, "torrent", &[])
+    downloads::apply_poll(&pool, client, "torrent", listed(&pool).await, &[])
         .await
         .unwrap();
-    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&let_go))
-        .await
-        .unwrap();
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        listed(&pool).await,
+        std::slice::from_ref(&let_go),
+    )
+    .await
+    .unwrap();
     assert!(restarted().await, "back after a poll without it");
 
     stand_still().await;
-    downloads::apply_poll(&pool, client, "torrent", &[])
+    downloads::apply_poll(&pool, client, "torrent", listed(&pool).await, &[])
         .await
         .unwrap();
     let (series_id, episodes) = series_with_episodes(&pool).await;
@@ -1082,6 +1293,7 @@ async fn the_stall_clock_counts_only_what_could_move(pool: PgPool) {
         &pool,
         movie_client,
         "torrent",
+        listed(&pool).await,
         std::slice::from_ref(&let_go),
     )
     .await
@@ -1307,6 +1519,7 @@ async fn a_download_waiting_for_removal_keeps_its_removal_while_it_waits(pool: P
         &pool,
         client,
         "torrent",
+        listed(&pool).await,
         &[update("AAA", "Droned.S01E01.720p.HDTV", None)],
     )
     .await

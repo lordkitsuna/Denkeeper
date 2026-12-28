@@ -14,7 +14,7 @@ use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_profiles::Library;
 
 use crate::downloads::monitor::PollError;
-use crate::downloads::poll_common::{self, PollHooks, StepFuture};
+use crate::downloads::poll_common::{self, PollHooks, Polled, StepFuture};
 use crate::downloads::tracked_state::{HistoryEvent, MovieTrack, evaluate_movie};
 use crate::folders::Folders;
 use crate::search::grab::connect;
@@ -30,6 +30,9 @@ pub(crate) async fn poll_movie_client(
     let connection = connect(client, Library::Movies)
         .map_err(PollError::Client)?
         .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
+    // Before the client is asked: what is tracked after this wasn't in
+    // its answer.
+    let listed_at = downloads::database_now(pool).await?;
     let items = connection.items().await.map_err(PollError::Client)?;
     let present: Vec<String> = items.iter().map(|item| item.download_id.clone()).collect();
     let existing = downloads::tracked_downloads_for_poll(pool, client.id, &present).await?;
@@ -150,7 +153,7 @@ pub(crate) async fn poll_movie_client(
         Library::Movies,
         client,
         &connection,
-        &updates,
+        &Polled { listed_at, updates },
         &hooks,
     )
     .await

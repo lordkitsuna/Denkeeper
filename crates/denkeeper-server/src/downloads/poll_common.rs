@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 
+use chrono::DateTime;
+use chrono::Utc;
 use denkeeper_db::downloads::{
     self, DownloadClientRow, MatchUpdate, TrackedDownload, TrackedState, TrackedUpdate,
 };
@@ -140,7 +142,17 @@ pub(crate) struct PollHooks {
     pub(crate) announce_blocked: Option<AnnounceStep>,
 }
 
-/// The steps after a client's poll, in this order: write `updates`, fail
+/// One client's poll, ready to write: when the poll began listing the
+/// client (the database's clock), and the row for each download listed.
+pub(crate) struct Polled {
+    /// Read before the client was asked: rows tracked since (a grab made
+    /// while the poll ran) aren't marked gone for missing from the
+    /// listing.
+    pub(crate) listed_at: DateTime<Utc>,
+    pub(crate) updates: Vec<TrackedUpdate>,
+}
+
+/// The steps after a client's poll, in this order: write `polled`, fail
 /// the failed, import the finished (off with completed download handling,
 /// D53, leaving them for a manual import), announce the blocked, mark the
 /// imported in the client, remove those it is done with when the client
@@ -154,11 +166,18 @@ pub(crate) async fn after_poll(
     library: Library,
     client: &DownloadClientRow,
     connection: &DownloadClient,
-    updates: &[TrackedUpdate],
+    polled: &Polled,
     hooks: &PollHooks,
 ) -> Result<(), PollError> {
     let definition = &client.definition;
-    downloads::apply_poll(pool, client.id, &definition.protocol, updates).await?;
+    downloads::apply_poll(
+        pool,
+        client.id,
+        &definition.protocol,
+        polled.listed_at,
+        &polled.updates,
+    )
+    .await?;
     (hooks.fail)(pool, client.id).await?;
     if denkeeper_db::client_settings::download_client_settings(pool)
         .await?
