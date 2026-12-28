@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::api::album_routes::without_nulls;
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::body::read_body;
+use crate::api::body::{lay_over, read_body};
 use crate::api::query::Query;
 
 /// The settings' one id.
@@ -169,15 +169,25 @@ pub async fn get_by_id(
     get(State(api)).await
 }
 
-/// 202 with the settings saved (Lidarr's `ValidateFormatResult` checks
-/// nothing for tracks).
+/// 202 with the settings saved, the fields sent laid over the stored ones
+/// (a field left out keeps its value; D212). Lidarr's
+/// `ValidateFormatResult` checks nothing for tracks.
 pub async fn update(
     State(api): State<ApiState>,
     Path(_id): Path<i32>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: Value = read_body(&headers, &body, "naming config")?;
+    let sent: Value = read_body(&headers, &body, "naming config")?;
+    let Value::Object(sent) = sent else {
+        return Err(ApiError::BadRequest(
+            "Invalid naming config: not an object".to_owned(),
+        ));
+    };
+    let mut request = resource(&music::music_naming_config(&api.pool).await?);
+    if let Value::Object(fields) = &mut request {
+        lay_over(fields, &sent);
+    }
     let config = model(&request)?;
     let failures = failures(&config);
     if !failures.is_empty() {

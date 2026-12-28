@@ -439,4 +439,19 @@ async fn movie_naming_is_radarrs(pool: PgPool) {
         kept.body["standardMovieFormat"],
         "{Movie Title} {Release Year}"
     );
+
+    // A partial body changes only what it sends (D212).
+    let partial = send(
+        &app,
+        "PUT",
+        "/api/v3/config/naming/1",
+        Some(json!({"RENAMEMOVIES": false})),
+    )
+    .await;
+    assert_eq!(partial.status, StatusCode::ACCEPTED, "{}", partial.body);
+    let mut expected = kept.body.clone();
+    expected["renameMovies"] = json!(false);
+    assert_eq!(partial.body, expected, "the rest kept");
+    let stored = send(&app, "GET", "/api/v3/config/naming", None).await;
+    assert_eq!(stored.body, expected);
 }

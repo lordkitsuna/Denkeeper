@@ -667,4 +667,21 @@ async fn music_naming_is_lidarrs(pool: PgPool) {
         wanted,
         "nothing saved"
     );
+
+    // A partial body changes only what it sends (D212).
+    let partial = send(
+        &app,
+        "PUT",
+        "/api/v1/config/naming/1",
+        Some(json!({"RENAMETRACKS": false})),
+    )
+    .await;
+    assert_eq!(partial.status, StatusCode::ACCEPTED, "{}", partial.body);
+    let mut expected = wanted.clone();
+    expected["renameTracks"] = json!(false);
+    assert_eq!(partial.body, expected, "the rest kept");
+    assert_eq!(
+        send(&app, "GET", "/api/v1/config/naming", None).await.body,
+        expected
+    );
 }

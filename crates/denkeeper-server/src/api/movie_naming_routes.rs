@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::body::read_body;
+use crate::api::body::{laid_over, read_body};
 use crate::api::query::Query;
 
 /// The settings' one id.
@@ -156,15 +156,19 @@ pub async fn get_by_id(
     get(State(api)).await
 }
 
-/// 202 with the settings saved. The rules first; once they pass, the
-/// sample name must parse back (Radarr's `ValidateFormatResult`).
+/// 202 with the settings saved, the fields sent laid over the stored ones
+/// (a field left out keeps its value; D212). The rules first; once they
+/// pass, the sample name must parse back (Radarr's `ValidateFormatResult`).
 pub async fn update(
     State(api): State<ApiState>,
     Path(_id): Path<i32>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: MovieNamingConfigResource = read_body(&headers, &body, "naming config")?;
+    let what = "naming config";
+    let sent: Value = read_body(&headers, &body, what)?;
+    let current = resource(&movies::movie_naming_config(&api.pool).await?);
+    let request: MovieNamingConfigResource = laid_over(&current, &sent, what)?;
     let config = model(&request)?;
     let failures = failures(&config);
     if !failures.is_empty() {
