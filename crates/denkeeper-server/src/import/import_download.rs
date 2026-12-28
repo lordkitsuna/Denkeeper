@@ -78,7 +78,7 @@ pub(crate) async fn import_failed(
     );
     downloads::set_import_outcome(
         pool,
-        tracked.id,
+        tracked,
         TrackedState::ImportPending,
         "warning",
         &[StatusMessage {
@@ -86,7 +86,8 @@ pub(crate) async fn import_failed(
             messages: vec![format!("Import failed: {error}")],
         }],
     )
-    .await
+    .await?;
+    Ok(())
 }
 
 fn file_row(
@@ -122,7 +123,7 @@ pub(crate) async fn block(
 ) -> Result<bool, sqlx::Error> {
     downloads::set_import_outcome(
         pool,
-        tracked.id,
+        tracked,
         TrackedState::ImportBlocked,
         "warning",
         &messages,
@@ -195,7 +196,7 @@ pub(crate) async fn handle_rejected_files_of(
         tracing::info!(title = %tracked.view.title, reason = %found.message, "download holds a rejected file, failing it");
         downloads::set_import_outcome(
             pool,
-            tracked.id,
+            tracked,
             TrackedState::FailedPending,
             "warning",
             &messages,
@@ -509,9 +510,11 @@ pub(crate) async fn import_download_with(
             .map(|client| client.definition.implementation);
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
-        downloads::set_import_outcome(
+        // A queue action taken meanwhile stands; the files are in the
+        // library all the same, so their notice goes out.
+        let written = downloads::set_import_outcome(
             &mut *transaction,
-            tracked.id,
+            tracked,
             TrackedState::Imported,
             "ok",
             &[],
@@ -531,8 +534,10 @@ pub(crate) async fn import_download_with(
             notice_builder::queue(&mut transaction, &notice).await?;
         }
         transaction.commit().await?;
-        tracing::info!(title = %tracked.view.title, "download imported");
-        Ok(true)
+        if written {
+            tracing::info!(title = %tracked.view.title, "download imported");
+        }
+        Ok(written)
     } else {
         block(pool, tracked, messages).await
     }

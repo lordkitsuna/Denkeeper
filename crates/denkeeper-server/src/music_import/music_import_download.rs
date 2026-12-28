@@ -238,7 +238,7 @@ pub async fn import_music_download(
         );
         downloads::set_import_outcome(
             pool,
-            tracked.id,
+            tracked,
             TrackedState::ImportPending,
             "warning",
             &message(tracked, text),
@@ -266,14 +266,19 @@ pub async fn import_music_download(
     }));
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
-    downloads::set_import_outcome(
+    // A queue action taken meanwhile stands, with no history or notice
+    // saying otherwise.
+    if !downloads::set_import_outcome(
         &mut *transaction,
-        tracked.id,
+        tracked,
         TrackedState::ImportFailed,
         "warning",
         &messages,
     )
-    .await?;
+    .await?
+    {
+        return Ok(false);
+    }
     let status = serde_json::to_string(&messages).unwrap_or_default();
     for history in download_history(
         pool,
@@ -464,14 +469,19 @@ pub(crate) async fn mark_imported(
 ) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
-    downloads::set_import_outcome(
+    // A queue action taken meanwhile stands: no `downloadImported` rows
+    // for the history to bring the download back as imported (D206).
+    if !downloads::set_import_outcome(
         &mut *transaction,
-        tracked.id,
+        tracked,
         TrackedState::Imported,
         "ok",
         &[],
     )
-    .await?;
+    .await?
+    {
+        return Ok(());
+    }
     for history in
         download_history(pool, tracked, MusicHistoryEvent::DownloadImported, None).await?
     {

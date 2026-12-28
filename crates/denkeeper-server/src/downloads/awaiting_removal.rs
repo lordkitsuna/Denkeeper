@@ -69,11 +69,12 @@ pub(crate) async fn wait_for_removal(
     tracked: &TrackedDownload,
     messages: &[StatusMessage],
 ) -> Result<(), sqlx::Error> {
-    downloads::set_awaiting_removal(pool, tracked.id, messages).await?;
-    tracing::info!(
-        title = %tracked.view.title,
-        "nothing imported, no file is an upgrade: the download waits for removal"
-    );
+    if downloads::set_awaiting_removal(pool, tracked, messages).await? {
+        tracing::info!(
+            title = %tracked.view.title,
+            "nothing imported, no file is an upgrade: the download waits for removal"
+        );
+    }
     Ok(())
 }
 

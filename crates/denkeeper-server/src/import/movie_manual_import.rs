@@ -1174,16 +1174,18 @@ async fn import_files(
                 .map_err(database)?;
         }
         if entry.imported > 0 {
-            downloads::set_import_outcome(
+            let written = downloads::set_import_outcome(
                 pool,
-                entry.tracked.id,
+                &entry.tracked,
                 TrackedState::Imported,
                 "ok",
                 &[],
             )
             .await
             .map_err(database)?;
-            tracing::info!(title = %entry.tracked.view.title, "movie download imported by hand");
+            if written {
+                tracing::info!(title = %entry.tracked.view.title, "movie download imported by hand");
+            }
         }
     }
     import_summary(imported, files.len(), &failures)

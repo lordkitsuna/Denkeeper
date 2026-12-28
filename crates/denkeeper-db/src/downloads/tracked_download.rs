@@ -1025,24 +1025,55 @@ pub async fn claim_imported_marks(
 }
 
 /// An import's outcome: the state, status and the messages the queue shows
-/// (upstream's `TrackedDownloadStatusMessage` list).
+/// (upstream's `TrackedDownloadStatusMessage` list), on the download
+/// `read` as the import read it. Written only while the row is still in
+/// the state and gone-ness it was read in: a queue action taken while the
+/// import ran (removed, blocklisted, marked failed, ignored, removed while
+/// waiting for removal) stands, and the outcome is only logged. False
+/// when it wasn't written.
+///
+/// # Errors
+/// A database error.
 pub async fn set_import_outcome(
     executor: impl sqlx::PgExecutor<'_>,
-    id: i32,
+    read: &TrackedDownload,
     state: TrackedState,
     status: &str,
     messages: &[StatusMessage],
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let messages =
         serde_json::to_value(messages).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
-    sqlx::query!(
-        "UPDATE tracked_downloads SET state = $2, status = $3, status_messages = $4 WHERE id = $1",
-        id,
+    let written = sqlx::query!(
+        r#"
+        UPDATE tracked_downloads SET state = $2, status = $3, status_messages = $4
+        WHERE id = $1 AND state = $5 AND gone_at IS NOT DISTINCT FROM $6
+        "#,
+        read.id,
         state.as_str(),
         status,
         messages,
+        // $5, $6: as the import read it.
+        read.state.as_str(),
+        read.gone_at,
     )
     .execute(executor)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected()
+        > 0;
+    if !written {
+        outcome_not_written(read, state);
+    }
+    Ok(written)
+}
+
+/// Logs an import's outcome a change since its read kept out (see
+/// [`set_import_outcome`]).
+pub(crate) fn outcome_not_written(read: &TrackedDownload, outcome: TrackedState) {
+    tracing::info!(
+        download = %read.view.title,
+        id = read.id,
+        read_state = read.state.as_str(),
+        outcome = outcome.as_str(),
+        "the download changed while it was imported; the change stands, the import's outcome isn't written"
+    );
 }

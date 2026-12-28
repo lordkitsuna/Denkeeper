@@ -1312,7 +1312,7 @@ async fn finish_download(pool: &PgPool, entry: &DownloadImports) -> Result<(), s
         return Ok(());
     }
     let Some(series_id) = tracked.series_id else {
-        downloads::set_import_outcome(pool, tracked.id, TrackedState::Imported, "ok", &[]).await?;
+        downloads::set_import_outcome(pool, tracked, TrackedState::Imported, "ok", &[]).await?;
         return Ok(());
     };
     let Some((series_path, _)) = library::series_location(pool, series_id).await? else {
@@ -1335,9 +1335,11 @@ async fn finish_download(pool: &PgPool, entry: &DownloadImports) -> Result<(), s
         .map(|client| client.definition.implementation);
     let mut connection = pool.acquire().await?;
     let mut transaction = sqlx::Connection::begin(&mut *connection).await?;
-    downloads::set_import_outcome(
+    // A queue action taken meanwhile stands; the files are in the
+    // library all the same, so their notice goes out.
+    let written = downloads::set_import_outcome(
         &mut *transaction,
-        tracked.id,
+        tracked,
         TrackedState::Imported,
         "ok",
         &[],
@@ -1357,7 +1359,9 @@ async fn finish_download(pool: &PgPool, entry: &DownloadImports) -> Result<(), s
         notice_builder::queue(&mut transaction, &notice).await?;
     }
     transaction.commit().await?;
-    tracing::info!(title = %tracked.view.title, "download imported by hand");
+    if written {
+        tracing::info!(title = %tracked.view.title, "download imported by hand");
+    }
     Ok(())
 }
 

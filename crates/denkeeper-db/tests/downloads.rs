@@ -11,8 +11,8 @@ use std::time::Duration;
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::commands::{self, CommandFlags, NewCommand, Outcome, Priority, Trigger};
 use denkeeper_db::downloads::{
-    self, ClientView, DownloadClientDefinition, MatchUpdate, StatusMessage, TrackedState,
-    TrackedUpdate,
+    self, ClientView, DownloadClientDefinition, MatchUpdate, StatusMessage, TrackedDownload,
+    TrackedState, TrackedUpdate,
 };
 use denkeeper_db::library::{self, MetadataProvider, NewEpisode, NewSeries, SeriesType};
 use serde_json::Map;
@@ -41,6 +41,14 @@ fn definition(name: &str) -> DownloadClientDefinition {
 /// client.
 async fn listed(pool: &PgPool) -> chrono::DateTime<chrono::Utc> {
     downloads::database_now(pool).await.unwrap()
+}
+
+/// The tracked download `id` as it stands, as an import reads it.
+async fn read(pool: &PgPool, id: i32) -> TrackedDownload {
+    downloads::tracked_download(pool, id)
+        .await
+        .unwrap()
+        .unwrap()
 }
 
 fn view(download_id: &str, title: &str) -> ClientView {
@@ -1536,9 +1544,12 @@ async fn a_download_waiting_for_removal_keeps_its_removal_while_it_waits(pool: P
         title: "Droned.S01E01.720p.HDTV.mkv".to_owned(),
         messages: vec!["Not an upgrade for existing episode file(s)".to_owned()],
     }];
-    downloads::set_awaiting_removal(&pool, id, &messages)
-        .await
-        .unwrap();
+    assert!(
+        downloads::set_awaiting_removal(&pool, &read(&pool, id).await, &messages)
+            .await
+            .unwrap(),
+        "waits"
+    );
     let waiting = downloads::awaiting_removal(&pool, id)
         .await
         .unwrap()
@@ -1563,9 +1574,12 @@ async fn a_download_waiting_for_removal_keeps_its_removal_while_it_waits(pool: P
     );
     // Waiting again (an import anyway in dry run, say) keeps the choice
     // and the time it started waiting.
-    downloads::set_awaiting_removal(&pool, id, &messages)
-        .await
-        .unwrap();
+    assert!(
+        downloads::set_awaiting_removal(&pool, &read(&pool, id).await, &messages)
+            .await
+            .unwrap(),
+        "waits again"
+    );
     let again = downloads::awaiting_removal(&pool, id)
         .await
         .unwrap()
@@ -1579,9 +1593,18 @@ async fn a_download_waiting_for_removal_keeps_its_removal_while_it_waits(pool: P
     assert!(refused.is_err(), "a date removal needs its date");
 
     // Out of the state, its waiting columns go.
-    downloads::set_import_outcome(&pool, id, TrackedState::Imported, "ok", &[])
+    assert!(
+        downloads::set_import_outcome(
+            &pool,
+            &read(&pool, id).await,
+            TrackedState::Imported,
+            "ok",
+            &[]
+        )
         .await
-        .unwrap();
+        .unwrap(),
+        "imported"
+    );
     let cleared: (Option<String>, bool, bool) = sqlx::query_as(
         "SELECT remove_when, remove_after IS NULL, awaiting_since IS NULL
          FROM tracked_downloads WHERE id = $1",
@@ -1603,9 +1626,12 @@ async fn a_download_waiting_for_removal_keeps_its_removal_while_it_waits(pool: P
     downloads::save_remove_awaiting_on_seed_goal(&pool, true)
         .await
         .unwrap();
-    downloads::set_awaiting_removal(&pool, id, &messages)
-        .await
-        .unwrap();
+    assert!(
+        downloads::set_awaiting_removal(&pool, &read(&pool, id).await, &messages)
+            .await
+            .unwrap(),
+        "waits on the seed goal"
+    );
     assert_eq!(
         downloads::awaiting_removal(&pool, id)
             .await
@@ -1613,5 +1639,117 @@ async fn a_download_waiting_for_removal_keeps_its_removal_while_it_waits(pool: P
             .unwrap()
             .remove_later,
         Some(RemoveLater::SeedGoal)
+    );
+}
+
+/// An import's outcome is written only on the download as the import
+/// read it: a queue action taken while it ran (ignored, marked failed,
+/// removed from the client) stands.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_queue_action_during_an_import_stands(pool: PgPool) {
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let mut updates = Vec::new();
+    for download_id in ["IGNORED", "FAILED", "REMOVED", "LEFT"] {
+        let mut pending = update(download_id, "Droned.S01E01", None);
+        pending.state = TrackedState::ImportPending;
+        updates.push(pending);
+    }
+    downloads::apply_poll(&pool, client, "torrent", listed(&pool).await, &updates)
+        .await
+        .unwrap();
+    let rows = downloads::tracked_downloads_of_client(&pool, client)
+        .await
+        .unwrap();
+    let id = |download_id: &str| {
+        rows.iter()
+            .find(|row| row.view.download_id == download_id)
+            .unwrap()
+            .id
+    };
+    // Each import reads its download, then the user acts on it.
+    let ignored = read(&pool, id("IGNORED")).await;
+    let failed = read(&pool, id("FAILED")).await;
+    let removed = read(&pool, id("REMOVED")).await;
+    let left = read(&pool, id("LEFT")).await;
+    downloads::set_tracked_state(&pool, ignored.id, TrackedState::Ignored)
+        .await
+        .unwrap();
+    downloads::set_tracked_state(&pool, failed.id, TrackedState::Failed)
+        .await
+        .unwrap();
+    assert!(
+        downloads::stop_tracking(&pool, removed.id).await.unwrap(),
+        "removed from the queue"
+    );
+
+    // The imports finish.
+    let messages = [StatusMessage {
+        title: "Droned.S01E01.mkv".to_owned(),
+        messages: vec!["Not an upgrade for existing episode file(s)".to_owned()],
+    }];
+    assert!(
+        !downloads::set_import_outcome(&pool, &ignored, TrackedState::Imported, "ok", &[])
+            .await
+            .unwrap(),
+        "an ignored download isn't marked imported"
+    );
+    assert!(
+        !downloads::set_awaiting_removal(&pool, &failed, &messages)
+            .await
+            .unwrap(),
+        "a download marked failed doesn't wait for removal"
+    );
+    assert!(
+        !downloads::set_import_outcome(
+            &pool,
+            &removed,
+            TrackedState::ImportBlocked,
+            "warning",
+            &[]
+        )
+        .await
+        .unwrap(),
+        "a removed download isn't blocked"
+    );
+    assert!(
+        downloads::set_import_outcome(&pool, &left, TrackedState::Imported, "ok", &[])
+            .await
+            .unwrap(),
+        "untouched: the outcome is written"
+    );
+
+    let state = |id: i32| {
+        let pool = pool.clone();
+        async move {
+            let row = read(&pool, id).await;
+            (row.state, row.gone_at.is_some())
+        }
+    };
+    assert_eq!(
+        state(ignored.id).await,
+        (TrackedState::Ignored, false),
+        "ignored stands"
+    );
+    assert_eq!(
+        state(failed.id).await,
+        (TrackedState::Failed, false),
+        "failed stands"
+    );
+    assert_eq!(
+        state(removed.id).await,
+        (TrackedState::ImportPending, true),
+        "the removal stands"
+    );
+    assert_eq!(
+        state(left.id).await,
+        (TrackedState::Imported, false),
+        "the import's outcome"
     );
 }

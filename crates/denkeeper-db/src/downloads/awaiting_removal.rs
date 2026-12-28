@@ -10,6 +10,9 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::downloads::StatusMessage;
+use crate::downloads::TrackedDownload;
+use crate::downloads::TrackedState;
+use crate::downloads::tracked_download;
 
 /// When a download waiting for removal leaves its client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,18 +155,23 @@ pub async fn awaiting_removals_of_client(
     select(pool, None, Some(client_id)).await
 }
 
-/// Makes the tracked download `id` wait for removal with `messages` (why
-/// nothing was imported), status `warning`. One that starts waiting gets
-/// the seed goal removal when [`remove_awaiting_on_seed_goal`] is on;
-/// one already waiting keeps the removal chosen for it.
+/// Makes the tracked download `read`, as an import read it, wait for
+/// removal with `messages` (why nothing was imported), status `warning`.
+/// One that starts waiting gets the seed goal removal when
+/// [`remove_awaiting_on_seed_goal`] is on; one already waiting keeps the
+/// removal chosen for it. An import's outcome, so written only while the
+/// row is as the import read it, as [`set_import_outcome`]: a queue
+/// action since stands. False when it wasn't written.
+///
+/// [`set_import_outcome`]: crate::downloads::set_import_outcome
 pub async fn set_awaiting_removal(
     executor: impl sqlx::PgExecutor<'_>,
-    id: i32,
+    read: &TrackedDownload,
     messages: &[StatusMessage],
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let messages: Value =
         serde_json::to_value(messages).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
-    sqlx::query!(
+    let written = sqlx::query!(
         r#"
         UPDATE tracked_downloads
         SET state = 'awaitingRemoval', status = 'warning', status_messages = $2,
@@ -173,14 +181,22 @@ pub async fn set_awaiting_removal(
                       WHERE id = 1) THEN 'seedGoal'
             END,
             remove_after = CASE WHEN state = 'awaitingRemoval' THEN remove_after END
-        WHERE id = $1
+        WHERE id = $1 AND state = $3 AND gone_at IS NOT DISTINCT FROM $4
         "#,
-        id,
+        read.id,
         messages,
+        // $3, $4: as the import read it.
+        read.state.as_str(),
+        read.gone_at,
     )
     .execute(executor)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected()
+        > 0;
+    if !written {
+        tracked_download::outcome_not_written(read, TrackedState::AwaitingRemoval);
+    }
+    Ok(written)
 }
 
 /// Sets when the tracked download `id`, waiting for removal, leaves its

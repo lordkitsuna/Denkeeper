@@ -363,9 +363,12 @@ pub(crate) async fn import_movie_download_with(
         return Ok(false);
     }
     if imported_one || messages.is_empty() {
-        downloads::set_import_outcome(pool, tracked.id, TrackedState::Imported, "ok", &[]).await?;
-        tracing::info!(title = %tracked.view.title, "movie download imported");
-        return Ok(true);
+        let written =
+            downloads::set_import_outcome(pool, tracked, TrackedState::Imported, "ok", &[]).await?;
+        if written {
+            tracing::info!(title = %tracked.view.title, "movie download imported");
+        }
+        return Ok(written);
     }
     messages.insert(
         0,
