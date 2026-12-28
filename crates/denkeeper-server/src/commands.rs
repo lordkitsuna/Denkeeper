@@ -156,6 +156,16 @@ fn register_housekeeping(registry: &mut Registry, context: &CommandContext) {
 /// The music commands whose handlers need only the pool; `RefreshArtist`
 /// and `RefreshAlbum` need MusicBrainz (`music_artists::register`).
 fn register_music(registry: &mut Registry, context: &CommandContext) {
+    // Denkeeper's own (D217): the music library's records cleared, a
+    // backup first, from System > Library Reset.
+    context.register(
+        registry,
+        command_names::RESET_MUSIC_LIBRARY,
+        crate::music_library_reset::FLAGS,
+        |context, command| async move {
+            crate::music_library_reset::run(&context.pool, &command).await
+        },
+    );
     // Lidarr's `MoveArtistCommand`, queued by an artist PUT with
     // `moveFiles=true` and the artist editor (D177).
     context.register(

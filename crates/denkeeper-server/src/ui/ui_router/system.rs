@@ -6,6 +6,7 @@ use axum::routing;
 use crate::ui::backup_page;
 use crate::ui::dry_run_page;
 use crate::ui::events_page;
+use crate::ui::library_reset_page;
 use crate::ui::recycle_bin_page;
 use crate::ui::system_pages;
 use crate::ui::ui_state::UiState;
@@ -17,6 +18,7 @@ pub(super) fn routes() -> Router<UiState> {
         .merge(status())
         .merge(tasks())
         .merge(backups())
+        .merge(library_reset())
         .merge(recycle_bin())
         .merge(events())
         .merge(dry_run())
@@ -75,6 +77,14 @@ fn backups() -> Router<UiState> {
                 .layer(axum::extract::DefaultBodyLimit::max(5_000_000_000)),
         )
         .route("/backup/{kind}/{name}", routing::get(backup_page::download))
+}
+
+/// The music library's reset (D217).
+fn library_reset() -> Router<UiState> {
+    Router::new().route(
+        "/system/libraryreset",
+        routing::get(library_reset_page::page).post(library_reset_page::reset),
+    )
 }
 
 /// The recycle bin.

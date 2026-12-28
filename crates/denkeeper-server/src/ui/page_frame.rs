@@ -97,6 +97,7 @@ const NAV: &[NavSection] = &[
             ("Status", "/system/status"),
             ("Tasks", "/system/tasks"),
             ("Backup", "/system/backup"),
+            ("Library Reset", "/system/libraryreset"),
             ("Recycle Bin", "/system/recyclebin"),
             ("Events", "/system/events"),
             ("Dry Run", "/system/dryrun"),

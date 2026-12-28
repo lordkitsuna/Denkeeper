@@ -61,6 +61,7 @@ const BUILT: &[&str] = &[
     "/system/status",
     "/system/tasks",
     "/system/backup",
+    "/system/libraryreset",
     "/system/recyclebin",
     "/system/events",
     "/system/dryrun",

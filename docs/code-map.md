@@ -92,7 +92,7 @@ file updates its line here. Decision numbers (`D186`) point into
     `ArchiveLogFiles`, `ArchiveHistory`, `CheckHealth`, `RenameFiles` and
     `ManualImport` (every library; D151, D177), `ConvertHardlinksToReflinks`
     (D216), and the music commands
-    that need only the pool (`MoveArtist`, `DownloadedAlbumsScan`,
+    that need only the pool (`ResetMusicLibrary`, D217; `MoveArtist`, `DownloadedAlbumsScan`,
     `RescanFolders`, `RenameArtist`, `RetagFiles`, `RetagArtist`; D177).
     Elsewhere: `ImportLidarr` (`lidarr_import/lidarr_run.rs`),
     `RefreshArtist` and `RefreshAlbum` (`music_artists.rs`).
@@ -118,6 +118,9 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/music_import_lists.rs`: the music list sync (fetch, MusicBrainz
     mapping, exclusions, artists added and monitoring; D177), run by
     `ImportListSync` beside the others.
+  - `src/music_library_reset.rs`: `ResetMusicLibrary` (D217): a manual
+    backup, then the music library's records cleared in one
+    transaction, files kept.
   - `src/music_artists.rs`: adding an artist from MusicBrainz, adding
     an album (with its artist when new), `RefreshArtist` with Lidarr's
     should-refresh rule, `RefreshAlbum`, the add options after the
@@ -406,6 +409,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
     (its Auto Tagging rules and their form; D123; the movies', D174;
     the music's, D177), `backup_page.rs` (System > Backup; D60),
+    `library_reset_page.rs` (System > Library Reset for music, with
+    `templates/system_library_reset.html`; D217),
     `recycle_bin_page.rs` (System > Recycle Bin; D191),
     `appearance.rs` (the UI settings' theme, header colour and
     colour-impaired mode on every page; D125),
@@ -608,7 +613,7 @@ file updates its line here. Decision numbers (`D186`) point into
     naming, metadata, options), `system.rs` (events, dry run, status,
     calendar, logs, backups, recycle bin, the events stream),
     `upstream_import.rs` (the Sonarr, Radarr and Lidarr imports' page),
-    `cleanup.rs`.
+    `cleanup.rs`, `library_reset.rs` (System > Library Reset; D217).
   - `tests/sonarr_import.rs`: the Sonarr import against PostgreSQL and
     the fake TMDB (`db-tests`; needs `sqlite3`); `tests/radarr_import.rs`
     the same for the Radarr import (D176), `tests/lidarr_import.rs` for
@@ -954,7 +959,9 @@ file updates its line here. Decision numbers (`D186`) point into
     `music_folder_albums`, migration 131; D198),
     `music_local_album.rs` (storing a local album with its artist,
     release and tracks; D198), `music_leftover.rs` (the copies Library
-    Import left, for Cleanup, each naming its track; D198, D204), `music_album_card.rs` (the Albums
+    Import left, for Cleanup, each naming its track; D198, D204),
+    `music_library_reset.rs` (the music library's records counted and
+    cleared at once; D217), `music_album_card.rs` (the Albums
     view's cards; D198),
     `music_artist.rs` (artists, their metadata, albums, releases and
     tracks; what a refresh writes), `music_album.rs` (albums as the

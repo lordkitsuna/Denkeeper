@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tracked_downloads SET artist_id = NULL WHERE artist_id IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "3a281dbe7be5922c82d6627f65ce48abfb5b37426f6655962d81beb5988fd9cf"
+}

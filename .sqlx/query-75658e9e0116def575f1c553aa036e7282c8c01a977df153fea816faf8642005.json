@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n             (SELECT count(*) FROM artists) AS \"artists!\",\n             (SELECT count(*) FROM albums) AS \"albums!\",\n             (SELECT count(*) FROM track_files) AS \"track_files!\",\n             (SELECT count(*) FROM music_extra_files WHERE kind <> 'metadata') AS \"extra_files!\",\n             (SELECT count(*) FROM music_extra_files WHERE kind = 'metadata')\n               AS \"metadata_files!\",\n             (SELECT count(*) FROM music_history) AS \"history!\",\n             (SELECT count(*) FROM music_blocklist) AS \"blocklist!\",\n             (SELECT count(*) FROM music_pending_releases) AS \"pending_releases!\",\n             (SELECT count(*) FROM music_folder_albums) AS \"folder_albums!\",\n             (SELECT count(*) FROM music_library_leftovers) AS \"leftovers!\",\n             (SELECT count(*) FROM tracked_downloads d\n              WHERE d.artist_id IS NOT NULL\n                 OR EXISTS (SELECT 1 FROM tracked_download_albums l\n                            WHERE l.tracked_download_id = d.id)) AS \"linked_downloads!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "artists!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "albums!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "track_files!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "extra_files!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "metadata_files!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "history!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "blocklist!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "pending_releases!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "folder_albums!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "leftovers!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "linked_downloads!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "75658e9e0116def575f1c553aa036e7282c8c01a977df153fea816faf8642005"
+}

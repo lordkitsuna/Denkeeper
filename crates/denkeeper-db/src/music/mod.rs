@@ -3,7 +3,7 @@
 //! albums, releases and tracks; what matching and decisions read of them;
 //! downloads' history, blocklist and pending releases; track files and
 //! their extra files; Music > Library Import's albums, local albums and
-//! the files it left behind.
+//! the files it left behind; the library's reset.
 
 mod music_album;
 mod music_album_card;
@@ -18,6 +18,7 @@ mod music_history;
 mod music_history_event;
 mod music_import_list;
 mod music_leftover;
+mod music_library_reset;
 mod music_local_album;
 mod music_match_data;
 mod music_naming;
@@ -97,6 +98,9 @@ pub use music_import_list::{
 pub use music_leftover::{
     MusicLeftover, NewMusicLeftover, add_music_leftovers, delete_music_leftovers, music_leftover,
     music_leftovers,
+};
+pub use music_library_reset::{
+    MusicLibraryCounts, MusicResetError, RESET_CANCELS, music_library_counts, reset_music_library,
 };
 pub use music_local_album::{
     LocalAlbum, LocalAlbumArtist, LocalTrack, NewLocalArtist, StoredLocalAlbum, new_local_id,

@@ -21,6 +21,7 @@ pub mod form;
 pub mod format;
 pub mod import_page;
 pub mod interactive_search_page;
+pub mod library_reset_page;
 pub mod list_sync_pages;
 pub mod live_events;
 pub mod login_lockout;

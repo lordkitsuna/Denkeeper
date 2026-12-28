@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM music_folder_albums",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b37b946e8cce4f188a6d9d8f19e000bde0ce5bcd14738cb71fc3d2454b80c173"
+}

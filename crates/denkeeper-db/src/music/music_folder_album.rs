@@ -418,16 +418,19 @@ pub async fn queue_confirmed_folder_albums(
     Ok(done.rows_affected())
 }
 
-/// Whether any group is queued or being added.
+/// Whether any group is queued or being added, on the pool or in a
+/// transaction.
 ///
 /// # Errors
 /// The database's.
-pub async fn any_folder_albums_to_add(pool: &PgPool) -> Result<bool, sqlx::Error> {
+pub async fn any_folder_albums_to_add(
+    executor: impl sqlx::PgExecutor<'_>,
+) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM music_folder_albums
                           WHERE status IN ('queued', 'adding')) AS "queued!""#
     )
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
 }
 

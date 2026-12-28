@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM albums",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "8aeed9b9a12cfd74832e2357db60055bfc5402e4ae5b132c49c5dca3ebfcba6b"
+}

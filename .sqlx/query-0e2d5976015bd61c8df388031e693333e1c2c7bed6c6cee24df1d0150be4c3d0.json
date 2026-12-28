@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM music_pending_releases",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "0e2d5976015bd61c8df388031e693333e1c2c7bed6c6cee24df1d0150be4c3d0"
+}

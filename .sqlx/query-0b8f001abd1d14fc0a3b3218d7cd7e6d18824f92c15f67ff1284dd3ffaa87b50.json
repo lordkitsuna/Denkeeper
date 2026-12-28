@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tracked_download_albums",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "0b8f001abd1d14fc0a3b3218d7cd7e6d18824f92c15f67ff1284dd3ffaa87b50"
+}

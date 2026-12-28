@@ -25,6 +25,9 @@ pub const RENAME_FILES: &str = "RenameFiles";
 /// Replacing the library's hardlinked files with reflinks (D216),
 /// Denkeeper's own.
 pub const CONVERT_HARDLINKS_TO_REFLINKS: &str = "ConvertHardlinksToReflinks";
+/// Clearing the music library's records, its files kept (D217),
+/// Denkeeper's own.
+pub const RESET_MUSIC_LIBRARY: &str = "ResetMusicLibrary";
 /// Importing a Sonarr database (D35).
 pub const IMPORT_SONARR: &str = "ImportSonarr";
 /// Importing a Radarr database (D176).

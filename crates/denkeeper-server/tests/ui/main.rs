@@ -9,6 +9,7 @@
 mod activity;
 mod cleanup;
 mod import_lists;
+mod library_reset;
 mod movies;
 mod music;
 mod profiles;

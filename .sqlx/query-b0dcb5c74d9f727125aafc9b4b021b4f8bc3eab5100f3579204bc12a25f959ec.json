@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM track_files",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b0dcb5c74d9f727125aafc9b4b021b4f8bc3eab5100f3579204bc12a25f959ec"
+}

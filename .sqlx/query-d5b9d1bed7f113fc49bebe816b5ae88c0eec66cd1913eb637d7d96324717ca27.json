@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM music_library_leftovers",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d5b9d1bed7f113fc49bebe816b5ae88c0eec66cd1913eb637d7d96324717ca27"
+}

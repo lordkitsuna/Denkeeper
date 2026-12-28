@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE commands SET status = 'cancelled', ended_at = now()\n         WHERE status = 'queued'\n           AND (name = ANY($1)\n                OR (name = 'RenameFiles' AND body ? 'artistId')\n                OR (name = 'ManualImport' AND jsonb_path_exists(body, '$.files[*].artistId')))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e174e1c55d0d838ff6ee3177e6c7e402a3595ebb3104106d0eb79e389e59eca7"
+}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Library Reset</h1></div>
+<div class="content">
+  {% if let Some(error) = error %}<div class="alert warning" role="alert">{{ error }}</div>{% endif %}
+  <p>Clears the <strong>music</strong> library's records, so <a href="{{ frame.base }}/music/libraryimport">Music &gt; Library Import</a> can list every album on disk again. Music only for now: series and movies are left alone.</p>
+  <h2>Removed</h2>
+  <table class="list form-page">
+    <tbody>
+      {% for row in removed %}
+      <tr><td class="narrow nowrap">{{ row.count }}</td><td>{{ row.what }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p>Queued refreshes, rescans, moves, renames, retags and searches of artists and albums, and Library Import's queued jobs, are cancelled. {{ linked_downloads }} tracked music download(s) lose their link to an artist or album; the downloads stay in their clients, unlike a single artist's delete.</p>
+  <h2>Kept</h2>
+  <p>Every file on disk: nothing is moved, deleted or recycled. Music root folders, quality and metadata profiles, naming, import lists and their exclusions, tags, settings, indexers, download clients and the downloads in them.</p>
+  <h2>Backup first</h2>
+  <p>A manual backup is written to {{ backup_folder }} before anything is removed. If it fails{% if dumping %} or lacks the database dump{% endif %}, nothing is reset, and System &gt; Tasks says why.</p>
+  {% if !dumping %}
+  <div class="alert warning" role="status">The database dump is off (<code>[backup] database_dump</code>): the backup written first holds only the config file, so the reset can't be undone from it.</div>
+  {% endif %}
+  {% if dry_run %}<div class="alert warning" role="status">Dry run mode can't write that backup, so a reset is refused while it is on.</div>{% endif %}
+  {% if adding %}<div class="alert warning" role="status">Music &gt; Library Import is adding albums: a reset is refused until it has finished.</div>{% endif %}
+  {% if pending %}<div class="alert info" role="status">A reset is queued or running: see <a href="{{ frame.base }}/system/tasks">System &gt; Tasks</a>.</div>{% endif %}
+  <form class="form-page" method="post" action="{{ frame.base }}/system/libraryreset">
+    <div class="field">
+      <label for="confirmation">Type {{ confirmation }} to confirm</label>
+      <input id="confirmation" type="text" name="confirmation" autocomplete="off" required>
+    </div>
+    <div class="form-actions">
+      <button class="button danger" type="submit">Reset Music Library</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

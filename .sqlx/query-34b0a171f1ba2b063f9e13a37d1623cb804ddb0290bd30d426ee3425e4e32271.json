@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM artists",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "34b0a171f1ba2b063f9e13a37d1623cb804ddb0290bd30d426ee3425e4e32271"
+}

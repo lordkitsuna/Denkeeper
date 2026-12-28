@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "LOCK TABLE artists, artist_metadata, albums, album_releases, tracks, track_files,\n                    music_extra_files, music_folder_albums, music_library_leftovers,\n                    tracked_downloads, tracked_download_albums\n         IN EXCLUSIVE MODE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "a3af4c2b2d369a5f6668cda284bb694992e1a061e78c5a58c7576b7598f35a64"
+}
