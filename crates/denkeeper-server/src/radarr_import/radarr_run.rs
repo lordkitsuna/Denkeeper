@@ -36,6 +36,10 @@ pub struct RadarrReport {
     pub log: Option<ImportLog>,
     /// Movies and collections staged for the background job (D194).
     pub staged: usize,
+    /// Those (title and payload), for the caller to stage in the run
+    /// with its stage, in one transaction
+    /// ([`crate::import_job::library_job::after_import`]).
+    pub items: Vec<(String, serde_json::Value)>,
 }
 
 impl RadarrReport {
@@ -138,6 +142,7 @@ pub async fn run_radarr_import_with(
             plan,
             log: None,
             staged: 0,
+            items: Vec::new(),
         });
     }
     progress
@@ -151,26 +156,24 @@ pub async fn run_radarr_import_with(
     let indexer_ids = apply_movie_providers(pool, &data, &plan, &ids, &mut log).await?;
     apply_release_profiles(pool, &data, &plan, &ids, &indexer_ids, &mut log).await;
     apply_movie_lists_and_rules(pool, &data, &plan, &ids, &mut log).await?;
-    let mut staged = 0;
-    match progress.run_id() {
-        None => apply_movie_library(pool, tmdb, &data, &plan, &ids, &mut log).await?,
-        Some(run_id) => {
-            let items =
-                stage_movie_library(pool, tmdb.is_some(), &data, &plan, &ids, &mut log).await?;
-            let items: Vec<(String, serde_json::Value)> = items
-                .iter()
-                .map(|item| (item.title(), serde_json::to_value(item).unwrap_or_default()))
-                .collect();
-            denkeeper_db::imports::stage_items(pool, run_id, &items).await?;
-            staged = items.len();
-            apply_movie_exclusions(pool, &data, &plan, &mut log).await?;
-        }
+    let mut items = Vec::new();
+    if progress.run_id().is_some() {
+        items = stage_movie_library(pool, tmdb.is_some(), &data, &plan, &ids, &mut log)
+            .await?
+            .iter()
+            .map(|item| (item.title(), serde_json::to_value(item).unwrap_or_default()))
+            .collect();
+        apply_movie_exclusions(pool, &data, &plan, &mut log).await?;
+    } else {
+        apply_movie_library(pool, tmdb, &data, &plan, &ids, &mut log).await?;
     }
+    let staged = items.len();
     tracing::info!(failures = log.failures, staged, "Radarr import finished");
     Ok(RadarrReport {
         plan,
         log: Some(log),
         staged,
+        items,
     })
 }
 

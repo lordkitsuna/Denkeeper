@@ -6,6 +6,8 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgPool;
 
+use crate::commands::{self, NewCommand};
+
 /// One import or dry run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportRun {
@@ -154,12 +156,32 @@ pub async fn finish_run(
 }
 
 /// Stages `items` (title and payload, in the old program's order) for
-/// the run's library.
-pub async fn stage_items(
+/// the run's library, in one transaction with the run's stage: with any
+/// item, the run moves to `library` with the report and what it's on
+/// that `describe(staged)` gives, and `library_command` is queued to add
+/// them; without one the run ends, done, with the report. A run already
+/// finished is left as it is. How many were staged.
+///
+/// # Errors
+/// The database's; then nothing of it is written.
+pub async fn stage_library(
     pool: &PgPool,
     run_id: i32,
     items: &[(String, Value)],
-) -> Result<(), sqlx::Error> {
+    library_command: &NewCommand,
+    describe: impl FnOnce(usize) -> (String, String),
+) -> Result<usize, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let running = sqlx::query!(
+        "SELECT program, dry_run FROM import_runs
+         WHERE id = $1 AND finished_at IS NULL FOR UPDATE",
+        run_id,
+    )
+    .fetch_optional(&mut *transaction)
+    .await?;
+    if running.is_none() {
+        return Ok(0);
+    }
     let positions: Vec<i32> = (0..items.len())
         .map(|index| i32::try_from(index).unwrap_or(i32::MAX))
         .collect();
@@ -174,9 +196,35 @@ pub async fn stage_items(
         &titles,
         &payloads,
     )
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
-    Ok(())
+    let staged = items.len();
+    let (report, current) = describe(staged);
+    if staged == 0 {
+        sqlx::query!(
+            "UPDATE import_runs
+             SET stage = 'done', current = NULL, report = $2, updated_at = now(),
+                 finished_at = now()
+             WHERE id = $1",
+            run_id,
+            report,
+        )
+        .execute(&mut *transaction)
+        .await?;
+    } else {
+        sqlx::query!(
+            "UPDATE import_runs SET stage = 'library', current = $2, report = $3, updated_at = now()
+             WHERE id = $1",
+            run_id,
+            current,
+            report,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        commands::push_in(&mut transaction, library_command).await?;
+    }
+    transaction.commit().await?;
+    Ok(staged)
 }
 
 /// Puts the run's items left `working` (by a job that stopped) back to

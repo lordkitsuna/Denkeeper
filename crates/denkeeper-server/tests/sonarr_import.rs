@@ -784,6 +784,20 @@ async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(tags, 2, "the settings came at once");
+    let unstaged: i64 = sqlx::query_scalar("SELECT count(*) FROM import_items WHERE run_id = $1")
+        .bind(run_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(unstaged, 0, "the items are staged with the run's stage");
+
+    let kept_report = after_import(&pool, &progress, &text, &report.items)
+        .await
+        .unwrap();
+    assert_eq!(
+        kept_report, text,
+        "nothing carried, so the report as it was"
+    );
     let staged: Vec<(String, String)> = sqlx::query_as(
         "SELECT title, status FROM import_items WHERE run_id = $1 ORDER BY position",
     )
@@ -804,10 +818,6 @@ async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-
-    after_import(&pool, &progress, &text, report.staged)
-        .await
-        .unwrap();
     let (stage, kept): (String, Option<String>) =
         sqlx::query_as("SELECT stage, report FROM import_runs WHERE id = $1")
             .bind(run_id)
@@ -924,6 +934,68 @@ async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(kims, 1);
+}
+
+/// The run's stage and its staged items are written together (A4): when
+/// the run can't move to its library, none of its items are staged and
+/// nothing is queued, so a stop or a failure can't leave a run at a
+/// stage with half its items.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_run_that_cant_move_to_its_library_stages_nothing(pool: PgPool) {
+    use denkeeper_server::import_job::import_progress::ImportProgress;
+    use denkeeper_server::import_job::library_job::after_import;
+    use denkeeper_server::sonarr_import::import_run::run_import_with;
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    let tmdb = tmdb_client(&fake);
+    let progress = ImportProgress::start(&pool, "sonarr", false, None, path.to_str().unwrap())
+        .await
+        .unwrap();
+    let run_id = progress.run_id().unwrap();
+    let report = run_import_with(&pool, Some(&tmdb), &path, "sqlite3", false, &progress)
+        .await
+        .unwrap();
+    assert_eq!(report.staged, 2, "{}", report.text());
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_library() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             RAISE EXCEPTION 'refused for the test';
+         END $$;
+         CREATE TRIGGER refuse_library BEFORE UPDATE ON import_runs
+             FOR EACH ROW WHEN (NEW.stage = 'library') EXECUTE FUNCTION refuse_library();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let error = after_import(&pool, &progress, &report.text(), &report.items)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("refused for the test"),
+        "{error}"
+    );
+    let items: i64 = sqlx::query_scalar("SELECT count(*) FROM import_items WHERE run_id = $1")
+        .bind(run_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(items, 0, "no item staged without the stage");
+    let stage: String = sqlx::query_scalar("SELECT stage FROM import_runs WHERE id = $1")
+        .bind(run_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stage, "settings", "the run stays where it was");
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM commands WHERE name = 'ImportLibrary'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, 0, "nothing queued to add");
 }
 
 /// A database from another program is refused before anything is read,

@@ -25,6 +25,10 @@ pub struct ImportReport {
     pub log: Option<ImportLog>,
     /// Series staged for the background job (D194), not added yet.
     pub staged: usize,
+    /// Those series (title and payload), for the caller to stage in the
+    /// run with its stage, in one transaction
+    /// ([`crate::import_job::library_job::after_import`]).
+    pub items: Vec<(String, serde_json::Value)>,
 }
 
 impl ImportReport {
@@ -80,8 +84,8 @@ pub async fn run_import(
 }
 
 /// [`run_import`], reporting to `progress`. With a tracked run, the
-/// series are staged in it for the background job instead of added
-/// (D194); the caller queues the job.
+/// series are returned to be staged in it for the background job
+/// instead of added (D194); the caller stages them and queues the job.
 pub async fn run_import_with(
     pool: &PgPool,
     tmdb: Option<&TmdbClient>,
@@ -96,6 +100,7 @@ pub async fn run_import_with(
             plan,
             log: None,
             staged: 0,
+            items: Vec::new(),
         });
     }
     progress
@@ -107,28 +112,27 @@ pub async fn run_import_with(
     let mut log = ImportLog::default();
     let ids = apply_settings(pool, &data, &plan, &mut log).await?;
     apply_providers(pool, &data, &plan, &ids, &mut log).await?;
-    let mut staged = 0;
-    match progress.run_id() {
-        None => apply_library(pool, tmdb, &data, &plan, &ids, &mut log).await?,
-        Some(run_id) => {
-            let series = stage_library(pool, tmdb.is_some(), &data, &plan, &ids, &mut log).await?;
-            let items: Vec<(String, serde_json::Value)> = series
-                .iter()
-                .map(|series| {
-                    (
-                        series.series.title.clone(),
-                        serde_json::to_value(series).unwrap_or_default(),
-                    )
-                })
-                .collect();
-            denkeeper_db::imports::stage_items(pool, run_id, &items).await?;
-            staged = items.len();
-        }
+    let mut items = Vec::new();
+    if progress.run_id().is_some() {
+        let series = stage_library(pool, tmdb.is_some(), &data, &plan, &ids, &mut log).await?;
+        items = series
+            .iter()
+            .map(|series| {
+                (
+                    series.series.title.clone(),
+                    serde_json::to_value(series).unwrap_or_default(),
+                )
+            })
+            .collect();
+    } else {
+        apply_library(pool, tmdb, &data, &plan, &ids, &mut log).await?;
     }
+    let staged = items.len();
     tracing::info!(failures = log.failures, staged, "Sonarr import finished");
     Ok(ImportReport {
         plan,
         log: Some(log),
         staged,
+        items,
     })
 }

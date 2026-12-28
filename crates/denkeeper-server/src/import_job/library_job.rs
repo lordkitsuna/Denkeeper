@@ -139,30 +139,31 @@ pub async fn refuse_while_adding(pool: &PgPool, program: &str) -> Result<(), Com
     Ok(())
 }
 
-/// Ends an import's own part: with items staged, the run's library is
-/// queued for the background; otherwise the run is done.
+/// Ends an import's own part, in one transaction: `items` (title and
+/// payload) are staged in the run, and with any item the run moves to
+/// its library, `report` kept, and its library is queued for the
+/// background; with none the run is done. So a stop can't leave a run at
+/// a stage with half its items. The report as the run keeps it.
 ///
 /// # Errors
-/// The database's.
+/// The database's; then nothing of it is written.
 pub async fn after_import(
     pool: &PgPool,
     progress: &ImportProgress,
     report: &str,
-    staged: usize,
-) -> Result<(), denkeeper_db::sqlx::Error> {
+    items: &[(String, Value)],
+) -> Result<String, denkeeper_db::sqlx::Error> {
     let Some(run_id) = progress.run_id() else {
-        return Ok(());
+        return Ok(report.to_owned());
     };
-    if staged == 0 {
-        progress.finish(false, report).await;
-        return Ok(());
-    }
-    progress.report(report).await;
-    progress
-        .stage("library", &format!("Adding {staged} in the background"))
-        .await;
-    commands::push(pool, &queued(run_id)).await?;
-    Ok(())
+    imports::stage_library(pool, run_id, items, &queued(run_id), |staged| {
+        (
+            report.to_owned(),
+            format!("Adding {staged} in the background"),
+        )
+    })
+    .await?;
+    Ok(report.to_owned())
 }
 
 /// Adds the run's pending items, [`AT_ONCE`] at a time, then ends the

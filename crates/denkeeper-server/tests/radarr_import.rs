@@ -693,7 +693,7 @@ async fn providers_come_into_the_movies_library_linked_with_the_shows(pool: PgPo
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_page_import_stages_movies_then_collections(pool: PgPool) {
     use denkeeper_server::import_job::import_progress::ImportProgress;
-    use denkeeper_server::import_job::library_job::{LibraryClients, run_library};
+    use denkeeper_server::import_job::library_job::{LibraryClients, after_import, run_library};
     use denkeeper_server::radarr_import::radarr_run::run_radarr_import_with;
     let folder = tempfile::tempdir().unwrap();
     let Some(path) = radarr_database(folder.path(), "") else {
@@ -723,6 +723,9 @@ async fn a_page_import_stages_movies_then_collections(pool: PgPool) {
         "{}",
         report.text()
     );
+    after_import(&pool, &progress, &report.text(), &report.items)
+        .await
+        .unwrap();
     let titles: Vec<String> =
         sqlx::query_scalar("SELECT title FROM import_items WHERE run_id = $1 ORDER BY position")
             .bind(run_id)

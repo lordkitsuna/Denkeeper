@@ -725,7 +725,7 @@ async fn import_sonarr(
         &progress,
     )
     .await
-    .map(|report| (report.text(), report.staged));
+    .map(|report| (report.text(), report.items));
     end_import(pool, &progress, "Sonarr", result).await
 }
 
@@ -747,7 +747,7 @@ async fn import_radarr(
         &progress,
     )
     .await
-    .map(|report| (report.text(), report.staged));
+    .map(|report| (report.text(), report.items));
     end_import(pool, &progress, "Radarr", result).await
 }
 
@@ -773,22 +773,26 @@ pub(crate) async fn start_import(
     .map_err(|error| CommandError::new(format!("Starting the import failed: {error}")))
 }
 
-/// Ends an import command: its report and staged count, or its error,
+/// Ends an import command: its report and staged items, or its error,
 /// into the run and the command's message.
 pub(crate) async fn end_import<E: std::fmt::Display>(
     pool: &PgPool,
     progress: &ImportProgress,
     app: &str,
-    result: Result<(String, usize), E>,
+    result: Result<(String, Vec<(String, Value)>), E>,
 ) -> HandlerResult {
     match result {
-        Ok((report, staged)) => {
-            crate::import_job::library_job::after_import(pool, progress, &report, staged)
+        Ok((report, items)) => {
+            match crate::import_job::library_job::after_import(pool, progress, &report, &items)
                 .await
-                .map_err(|error| {
-                    CommandError::new(format!("Queuing the library to add failed: {error}"))
-                })?;
-            Ok(Some(report))
+            {
+                Ok(report) => Ok(Some(report)),
+                Err(error) => {
+                    let message = format!("Queuing the library to add failed: {error}");
+                    progress.finish(true, &message).await;
+                    Err(CommandError::new(message))
+                }
+            }
         }
         Err(error) => {
             let message = format!("Importing from {app} failed: {error}");
