@@ -202,7 +202,10 @@ pub fn rename_unless_taken(from: &Path, to: &Path) -> io::Result<()> {
 /// folder beside it (same filesystem, a rename) while the import's record
 /// is uncommitted. Recycled once the record commits; put back if it
 /// doesn't. Recycling then, not before naming, keeps a copy to a recycle
-/// bin on another filesystem out of the open transaction (D181).
+/// bin on another filesystem out of the open transaction (D181). Each
+/// file set aside has a numbered folder of its own in the hidden one, so
+/// a second replace of the same name, or one after a file was left
+/// there (a recycle or a restore that failed), never overwrites it.
 #[derive(Debug)]
 #[must_use = "recycle it after the commit, or restore it"]
 pub struct SetAside {
@@ -214,13 +217,43 @@ pub struct SetAside {
 const SET_ASIDE_FOLDER: &str = ".replaced~";
 
 impl SetAside {
+    /// Sets aside the file at `destination` ([`SetAside`]). Blocking.
+    ///
+    /// # Errors
+    /// The hidden folder can't be made or the file can't be moved into
+    /// it; the file is then where it was.
+    fn take(destination: &Path) -> io::Result<Self> {
+        crate::dry_run::writes_allowed()?;
+        let hidden = destination
+            .parent()
+            .unwrap_or(Path::new(""))
+            .join(SET_ASIDE_FOLDER);
+        let folder = own_folder(&hidden)?;
+        let path = folder.join(destination.file_name().unwrap_or_default());
+        if let Err(error) = fs::rename(destination, &path) {
+            let _ = fs::remove_dir(&folder);
+            let _ = fs::remove_dir(&hidden);
+            return Err(error);
+        }
+        Ok(Self {
+            path,
+            original: destination.to_path_buf(),
+        })
+    }
+
     /// After the commit: into the recycle bin's `subfolder`, or deleted
-    /// without a bin (upstream recycles every replaced file). Logged on
-    /// failure, the import standing. Blocking.
+    /// without a bin (upstream recycles every replaced file). On failure
+    /// the import stands and the file stays where it was set aside,
+    /// which the log names. Blocking.
     pub fn recycle(self, bin: &str, subfolder: &str) {
         if let Err(error) = crate::import::recycle_bin::recycle_file_to(bin, &self.path, subfolder)
         {
-            tracing::warn!(path = %self.original.display(), %error, "replaced file not deleted");
+            tracing::error!(
+                path = %self.original.display(),
+                kept = %self.path.display(),
+                %error,
+                "replaced file not deleted"
+            );
         }
         self.remove_folder();
     }
@@ -239,11 +272,40 @@ impl SetAside {
         self.remove_folder();
     }
 
+    /// Its own folder, then the hidden one, each only when empty.
     fn remove_folder(&self) {
         if let Some(folder) = self.path.parent() {
             let _ = fs::remove_dir(folder);
+            if let Some(hidden) = folder.parent() {
+                let _ = fs::remove_dir(hidden);
+            }
         }
     }
+}
+
+/// A new numbered folder in `hidden` (made when missing: another set-aside
+/// file's removal may have just taken it), made here and so no other
+/// set-aside file's, another process's included.
+fn own_folder(hidden: &Path) -> io::Result<PathBuf> {
+    for number in 1..=10_000_u32 {
+        let folder = hidden.join(number.to_string());
+        let made = fs::create_dir(&folder).or_else(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                fs::create_dir_all(hidden).and_then(|()| fs::create_dir(&folder))
+            } else {
+                Err(error)
+            }
+        });
+        match made {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other(format!(
+        "no free folder left in {}: files set aside before are still there",
+        hidden.display()
+    )))
 }
 
 /// While the import's record is still uncommitted: the placed file takes
@@ -276,20 +338,7 @@ pub fn take_name(
         }
     }
     let aside = if set_aside_old && destination.is_file() {
-        let set_aside = crate::dry_run::writes_allowed().and_then(|()| {
-            let folder = destination
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(SET_ASIDE_FOLDER);
-            fs::create_dir_all(&folder)?;
-            let path = folder.join(destination.file_name().unwrap_or_default());
-            fs::rename(destination, &path)?;
-            Ok(SetAside {
-                path,
-                original: destination.to_path_buf(),
-            })
-        });
-        match set_aside {
+        match SetAside::take(destination) {
             Ok(aside) => Some(aside),
             Err(error) => {
                 abandon(temporary);
@@ -593,6 +642,53 @@ mod tests {
         assert!(
             !source.exists(),
             "a move's source goes once the import is committed"
+        );
+    }
+
+    #[test]
+    fn a_file_set_aside_is_never_overwritten() {
+        let root = tempfile::tempdir().expect("folder");
+        let bin = root.path().join("bin");
+        let destination = root.path().join("tv/Show/Show.S01E01.mkv");
+        let hidden = root.path().join("tv/Show").join(SET_ASIDE_FOLDER);
+        fs::create_dir_all(&hidden).expect("folder");
+        // Left by an earlier replace whose recycle failed.
+        let left = hidden.join("Show.S01E01.mkv");
+        fs::write(&left, b"left").expect("left file");
+        fs::write(&destination, b"first").expect("old file");
+        let replace = |content: &[u8]| {
+            let source = root.path().join("new.mkv");
+            fs::write(&source, content).expect("file");
+            let temporary = place(&source, &destination, Mode::Copy).expect("placed");
+            take_name(&temporary, &destination, true)
+                .expect("named")
+                .expect("set aside")
+        };
+        // Two replaces of the same name before either is recycled.
+        let first = replace(b"second");
+        let second = replace(b"third");
+        assert_eq!(fs::read(&destination).expect("read"), b"third");
+        let bin_name = bin.to_str().expect("utf-8");
+        first.recycle(bin_name, "first");
+        second.recycle(bin_name, "second");
+        assert_eq!(
+            fs::read(bin.join("first/Show.S01E01.mkv")).expect("bin"),
+            b"first",
+            "the first replace's file is recycled, not overwritten by the second's"
+        );
+        assert_eq!(
+            fs::read(bin.join("second/Show.S01E01.mkv")).expect("bin"),
+            b"second"
+        );
+        assert_eq!(
+            fs::read(&left).expect("still there"),
+            b"left",
+            "a file left set aside before stays"
+        );
+        assert_eq!(
+            fs::read_dir(&hidden).expect("listed").count(),
+            1,
+            "only the file left before is in the hidden folder"
         );
     }
 
