@@ -286,6 +286,19 @@ h2 .count { margin-left: 4px; color: var(--inkMuted); font-size: 14px; font-weig
 }
 .empty h2 { color: var(--ink); font-weight: 650; }
 
+/* Interactive search's results area while the indexers answer (D220);
+   the spinner stands still under prefers-reduced-motion (above). */
+.searching { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 48px auto; color: var(--inkMuted); }
+.spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spinner-turn 0.9s linear infinite;
+}
+@keyframes spinner-turn { to { transform: rotate(360deg); } }
+
 /* Tables */
 .table-scroll { overflow-x: auto; }
 table.list { width: 100%; border-collapse: collapse; }

@@ -125,7 +125,9 @@ Unavailable and the log says why.
 - **Series, Movies, Music:** the libraries, each with its index, details
   pages, editing, Add New and Manual Import; Series and Music also have
   Library Import for folders already on disk, Movies has Collections
-  and Discover.
+  and Discover. Interactive search opens its page at once and fills in
+  the results when the indexers answer; without JavaScript, Show the
+  results runs the search.
 - **Calendar:** episodes, movies and albums by date; an iCal feed per
   library for calendar programs, in the calendar's iCal Feeds menu (`/feed/v5/calendar/sonarr.ics`,
   `/feed/v3/calendar/radarr.ics`, `/feed/v1/calendar/lidarr.ics`, with

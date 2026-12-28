@@ -341,7 +341,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `episode_details_page.rs` (episode details, Delete File, series
     history; D113), `interactive_search_page.rs` (interactive search and
     grabbing; D114; a movie or series version's, D186; blocklisting a
-    result, D191), `series_edit_page.rs` (edit,
+    result, D191; the page opens before its results, which
+    `templates/interactive_search_results.html` renders, D220), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `music_pages.rs` (Music: index, Add New (artists and
     albums), the artist's and album's pages with their searches, edit, delete, Settings > Music; D177, D183;

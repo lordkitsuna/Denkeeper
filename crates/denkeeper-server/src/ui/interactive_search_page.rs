@@ -4,11 +4,17 @@
 //! weight) and grabbing one through `POST /api/v5/release`; a movie's at
 //! `/movies/{slug}/search` through Radarr's `GET /api/v3/release` (D134)
 //! and `POST /api/v3/release` (D135).
+//!
+//! A search page's GET answers at once with its frame and a "Searching
+//! the indexers" area; the page's script fetches the results from the
+//! same address with `?results=1`, and `?run=1` renders the whole page
+//! with them for a browser without script (D220). Both run the search,
+//! so both stay behind `ui_access::same_origin_navigation` (D192).
 
 use askama::Template;
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::Utc;
@@ -35,6 +41,50 @@ use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::series_summary;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
+
+/// Which answer a search page's GET gives (D220): any value turns a
+/// flag on.
+#[derive(Debug, Deserialize)]
+pub struct Stage {
+    /// `?results=1`: only the results area, run now, for the page's
+    /// script.
+    results: Option<String>,
+    /// `?run=1`: the whole page with its results, run now, for a browser
+    /// without script.
+    run: Option<String>,
+}
+
+/// What a search page's GET renders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// The page with a waiting results area; nothing searched.
+    Waiting,
+    /// The results area alone.
+    Results,
+    /// The page with its results.
+    Full,
+}
+
+impl Stage {
+    fn answer(&self) -> Answer {
+        if self.results.is_some() {
+            Answer::Results
+        } else if self.run.is_some() {
+            Answer::Full
+        } else {
+            Answer::Waiting
+        }
+    }
+}
+
+/// The page's query with `flag=1` added, as the address of a variant of
+/// the page at `path` (with the URL base).
+fn with_flag(path: &str, raw: Option<&str>, flag: &str) -> String {
+    match raw.filter(|raw| !raw.is_empty()) {
+        Some(raw) => format!("{path}?{raw}&{flag}=1"),
+        None => format!("{path}?{flag}=1"),
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub struct SearchQuery {
@@ -64,20 +114,18 @@ struct SearchPage {
     frame: PageFrame,
     back: String,
     back_label: &'static str,
-    /// Where grabs post.
-    grab: Option<String>,
-    /// Where blocklisting a release posts (D191); the main series' and
-    /// movies' searches only.
-    blocklist: Option<String>,
     /// What was searched, as the heading says it.
     subject: String,
     episode: Option<i32>,
     season: Option<i32>,
-    rows: Vec<ReleaseRow>,
-    error: Option<String>,
-    /// No indexer of the library has Interactive Search on, so an empty
-    /// list says where to add one rather than that nothing was found.
-    no_indexers: bool,
+    /// The search's results when this answer ran it (`?run=1`); `None`
+    /// leaves the area waiting for the page's script (D220).
+    results: Option<SearchResults>,
+    /// Where the script fetches the results from (`?results=1`).
+    results_url: String,
+    /// The page with its results, for a browser without script
+    /// (`?run=1`).
+    run_url: String,
     /// The query box's action (D191): the main series' searches only.
     query_action: Option<String>,
     /// The words searched, when they were the user's.
@@ -85,6 +133,57 @@ struct SearchPage {
     /// An episode search's neighbours (D191): (link, label).
     previous: Option<(String, String)>,
     next: Option<(String, String)>,
+}
+
+/// A search's results: the page's results area, and on its own the
+/// fragment the page's script swaps in (D220).
+struct SearchResults {
+    /// The URL base, for the link to the indexer settings.
+    base: String,
+    /// Where grabs post.
+    grab: Option<String>,
+    /// Where blocklisting a release posts (D191); the main series' and
+    /// movies' searches only.
+    blocklist: Option<String>,
+    episode: Option<i32>,
+    season: Option<i32>,
+    rows: Vec<ReleaseRow>,
+    error: Option<String>,
+    /// No indexer of the library has Interactive Search on, so an empty
+    /// list says where to add one rather than that nothing was found.
+    no_indexers: bool,
+}
+
+/// The results area alone (`?results=1`).
+#[derive(Template)]
+#[template(
+    source = r#"{% include "interactive_search_results.html" %}"#,
+    ext = "html"
+)]
+struct ResultsFragment {
+    results: SearchResults,
+}
+
+/// The results area alone, for the page's script.
+fn render_results(results: SearchResults) -> Response {
+    page_frame::render(&ResultsFragment { results }, StatusCode::OK)
+}
+
+/// The answer `answer` asks for, from `page` and the search `results`,
+/// which runs only when the answer shows its results.
+async fn respond(
+    answer: Answer,
+    mut page: SearchPage,
+    results: impl Future<Output = SearchResults>,
+) -> Response {
+    match answer {
+        Answer::Waiting => page_frame::render(&page, StatusCode::OK),
+        Answer::Results => render_results(results.await),
+        Answer::Full => {
+            page.results = Some(results.await);
+            page_frame::render(&page, StatusCode::OK)
+        }
+    }
 }
 
 /// The episodes before and after `episode` in the series (`episodes`,
@@ -319,6 +418,8 @@ pub async fn show_album(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
     Path(mbid): Path<String>,
+    Query(stage): Query<Stage>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
     let here = format!("/music/album/{mbid}/search");
     let album = match crate::ui::music_pages::album_by_mbid(&ui, &mbid).await {
@@ -327,17 +428,9 @@ pub async fn show_album(
         Err(error) => return page_frame::server_error(&error),
     };
     let id = album["id"].as_i64().unwrap_or_default();
-    let (rows, error) = match ui
-        .api()
-        .get::<Vec<Value>>(&format!("/api/v1/release?albumId={id}"))
-        .await
-    {
-        Ok(found) => (found.iter().map(movie_release_row).collect(), None),
-        Err(error) => (Vec::new(), Some(error.summary())),
-    };
-    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v1/indexer").await;
     let title = album["title"].as_str().unwrap_or_default();
     let artist = album["artist"]["artistName"].as_str().unwrap_or_default();
+    let address = format!("{}{here}", ui.url_base);
     let page = SearchPage {
         frame: PageFrame::new(
             &ui,
@@ -347,8 +440,6 @@ pub async fn show_album(
         ),
         back: format!("{}/music/album/{mbid}", ui.url_base),
         back_label: "Back to Album",
-        grab: Some(format!("{}{here}/grab", ui.url_base)),
-        blocklist: None,
         subject: if artist.is_empty() {
             title.to_owned()
         } else {
@@ -356,15 +447,36 @@ pub async fn show_album(
         },
         episode: None,
         season: None,
-        rows,
-        error,
-        no_indexers,
+        results: None,
+        results_url: with_flag(&address, raw.as_deref(), "results"),
+        run_url: with_flag(&address, raw.as_deref(), "run"),
         query_action: None,
         query: String::new(),
         previous: None,
         next: None,
     };
-    page_frame::render(&page, StatusCode::OK)
+    let results = async {
+        let (rows, error) = match ui
+            .api()
+            .get::<Vec<Value>>(&format!("/api/v1/release?albumId={id}"))
+            .await
+        {
+            Ok(found) => (found.iter().map(movie_release_row).collect(), None),
+            Err(error) => (Vec::new(), Some(error.summary())),
+        };
+        let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v1/indexer").await;
+        SearchResults {
+            base: ui.url_base.to_string(),
+            grab: Some(format!("{address}/grab")),
+            blocklist: None,
+            episode: None,
+            season: None,
+            rows,
+            error,
+            no_indexers,
+        }
+    };
+    respond(stage.answer(), page, results).await
 }
 
 /// `POST /music/album/{mbid}/search/grab`: grabs a release of the last
@@ -416,6 +528,8 @@ pub async fn show_movie(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
     Path(slug): Path<String>,
+    Query(stage): Query<Stage>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
     let here = format!("/movies/{slug}/search");
     let movie = match crate::ui::movie_pages::movie_by_slug(&ui, &slug).await {
@@ -423,12 +537,7 @@ pub async fn show_movie(
         Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
         Err(error) => return page_frame::server_error(&error),
     };
-    let path = format!("/api/v3/release?movieId={}", movie.id);
-    let (rows, error) = match ui.api().get::<Vec<Value>>(&path).await {
-        Ok(found) => (found.iter().map(movie_release_row).collect(), None),
-        Err(error) => (Vec::new(), Some(error.summary())),
-    };
-    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v3/indexer").await;
+    let address = format!("{}{here}", ui.url_base);
     let page = SearchPage {
         frame: PageFrame::new(
             &ui,
@@ -438,8 +547,6 @@ pub async fn show_movie(
         ),
         back: format!("{}/movies/{slug}", ui.url_base),
         back_label: "Back to Movie",
-        grab: Some(format!("{}{here}/grab", ui.url_base)),
-        blocklist: Some(format!("{}{here}/blocklist", ui.url_base)),
         subject: if movie.year > 0 {
             format!("{} ({})", movie.title, movie.year)
         } else {
@@ -447,15 +554,33 @@ pub async fn show_movie(
         },
         episode: None,
         season: None,
-        rows,
-        error,
-        no_indexers,
+        results: None,
+        results_url: with_flag(&address, raw.as_deref(), "results"),
+        run_url: with_flag(&address, raw.as_deref(), "run"),
         query_action: None,
         query: String::new(),
         previous: None,
         next: None,
     };
-    page_frame::render(&page, StatusCode::OK)
+    let results = async {
+        let path = format!("/api/v3/release?movieId={}", movie.id);
+        let (rows, error) = match ui.api().get::<Vec<Value>>(&path).await {
+            Ok(found) => (found.iter().map(movie_release_row).collect(), None),
+            Err(error) => (Vec::new(), Some(error.summary())),
+        };
+        let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v3/indexer").await;
+        SearchResults {
+            base: ui.url_base.to_string(),
+            grab: Some(format!("{address}/grab")),
+            blocklist: Some(format!("{address}/blocklist")),
+            episode: None,
+            season: None,
+            rows,
+            error,
+            no_indexers,
+        }
+    };
+    respond(stage.answer(), page, results).await
 }
 
 /// `GET /movies/{slug}/versions/{id}/search`: searches for an extra
@@ -467,6 +592,8 @@ pub async fn show_movie_version(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
     Path((slug, version_id)): Path<(String, i32)>,
+    Query(stage): Query<Stage>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
     let here = format!("/movies/{slug}/versions/{version_id}/search");
     let movie = match crate::ui::movie_pages::movie_by_slug(&ui, &slug).await {
@@ -484,29 +611,7 @@ pub async fn show_movie_version(
         .as_ref()
         .map(|version| version.name.clone())
         .unwrap_or_default();
-    let (rows, error) = match search_movie(&ui.pool, loaded, Mode::Interactive).await {
-        Ok((mut decisions, _)) => {
-            prioritize_movies(&mut decisions, Utc::now());
-            ui.api().releases().store_movies(&decisions).await;
-            let rows = decisions
-                .iter()
-                .enumerate()
-                .filter_map(|(weight, decision)| {
-                    let weight = i32::try_from(weight).unwrap_or(i32::MAX);
-                    serde_json::to_value(movie_release_routes::resource(
-                        decision,
-                        Some(movie.id),
-                        weight,
-                    ))
-                    .ok()
-                })
-                .map(|item| movie_release_row(&item))
-                .collect();
-            (rows, None)
-        }
-        Err(error) => (Vec::new(), Some(error.to_string())),
-    };
-    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v3/indexer").await;
+    let address = format!("{}{here}", ui.url_base);
     let page = SearchPage {
         frame: PageFrame::new(
             &ui,
@@ -516,8 +621,6 @@ pub async fn show_movie_version(
         ),
         back: format!("{}/movies/{slug}", ui.url_base),
         back_label: "Back to Movie",
-        grab: Some(format!("{}{here}/grab", ui.url_base)),
-        blocklist: None,
         subject: if movie.year > 0 {
             format!(
                 "{} ({}) \u{2013} version {version}",
@@ -528,15 +631,50 @@ pub async fn show_movie_version(
         },
         episode: None,
         season: None,
-        rows,
-        error,
-        no_indexers,
+        results: None,
+        results_url: with_flag(&address, raw.as_deref(), "results"),
+        run_url: with_flag(&address, raw.as_deref(), "run"),
         query_action: None,
         query: String::new(),
         previous: None,
         next: None,
     };
-    page_frame::render(&page, StatusCode::OK)
+    let results = async {
+        let (rows, error) = match search_movie(&ui.pool, loaded, Mode::Interactive).await {
+            Ok((mut decisions, _)) => {
+                prioritize_movies(&mut decisions, Utc::now());
+                ui.api().releases().store_movies(&decisions).await;
+                let rows = decisions
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(weight, decision)| {
+                        let weight = i32::try_from(weight).unwrap_or(i32::MAX);
+                        serde_json::to_value(movie_release_routes::resource(
+                            decision,
+                            Some(movie.id),
+                            weight,
+                        ))
+                        .ok()
+                    })
+                    .map(|item| movie_release_row(&item))
+                    .collect();
+                (rows, None)
+            }
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v3/indexer").await;
+        SearchResults {
+            base: ui.url_base.to_string(),
+            grab: Some(format!("{address}/grab")),
+            blocklist: None,
+            episode: None,
+            season: None,
+            rows,
+            error,
+            no_indexers,
+        }
+    };
+    respond(stage.answer(), page, results).await
 }
 
 /// `POST /movies/{slug}/versions/{id}/search/grab`: grabs a release of
@@ -604,6 +742,8 @@ pub async fn show(
     Extension(viewer): Extension<Viewer>,
     Path(slug): Path<String>,
     Query(query): Query<SearchQuery>,
+    Query(stage): Query<Stage>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
     let here = format!("/series/{slug}/search");
     let series = match series_summary::series_by_slug(&ui, &slug).await {
@@ -640,28 +780,46 @@ pub async fn show(
         ),
         (None, None) => return other_pages::not_found_page(&ui, &viewer, &here),
     };
-    let (rows, error) = match &words {
-        // The user's own words (D191): API v5 has no such search, so it
-        // runs here, its results kept in the API's release cache.
-        Some(words) => {
-            let target = match (query.episode, query.season) {
-                (Some(episode), _) => SearchTarget::Episode(episode),
-                (None, season) => SearchTarget::Season {
-                    series_id: series.id,
-                    season_number: season.unwrap_or_default(),
-                },
-            };
-            match interactive_search_text(&ui.pool, target, words).await {
-                Ok(decisions) => (series_rows(&ui, &decisions).await, None),
-                Err(error) => (Vec::new(), Some(error.to_string())),
+    let address = format!("{}{here}", ui.url_base);
+    let results = async {
+        let (rows, error) = match &words {
+            // The user's own words (D191): API v5 has no such search, so
+            // it runs here, its results kept in the API's release cache.
+            Some(words) => {
+                let target = match (query.episode, query.season) {
+                    (Some(episode), _) => SearchTarget::Episode(episode),
+                    (None, season) => SearchTarget::Season {
+                        series_id: series.id,
+                        season_number: season.unwrap_or_default(),
+                    },
+                };
+                match interactive_search_text(&ui.pool, target, words).await {
+                    Ok(decisions) => (series_rows(&ui, &decisions).await, None),
+                    Err(error) => (Vec::new(), Some(error.to_string())),
+                }
             }
+            None => match api.get::<Vec<Value>>(&path).await {
+                Ok(found) => (found.iter().map(release_row).collect(), None),
+                Err(error) => (Vec::new(), Some(error.summary())),
+            },
+        };
+        let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v5/indexer").await;
+        SearchResults {
+            base: ui.url_base.to_string(),
+            grab: Some(format!("{address}/grab")),
+            blocklist: Some(format!("{address}/blocklist")),
+            episode: query.episode,
+            season: query.season,
+            rows,
+            error,
+            no_indexers,
         }
-        None => match api.get::<Vec<Value>>(&path).await {
-            Ok(found) => (found.iter().map(release_row).collect(), None),
-            Err(error) => (Vec::new(), Some(error.summary())),
-        },
     };
-    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v5/indexer").await;
+    let answer = stage.answer();
+    if answer == Answer::Results {
+        // The results alone need no page around them.
+        return render_results(results.await);
+    }
     let (previous, next) = match query.episode {
         Some(episode) => {
             let episodes: Vec<Value> = api
@@ -692,20 +850,18 @@ pub async fn show(
         ),
         back: format!("{}/series/{slug}", ui.url_base),
         back_label: "Back to Series",
-        grab: Some(format!("{}{here}/grab", ui.url_base)),
-        blocklist: Some(format!("{}{here}/blocklist", ui.url_base)),
         subject,
         episode: query.episode,
         season: query.season,
-        rows,
-        error,
-        no_indexers,
-        query_action: Some(format!("{}{here}", ui.url_base)),
-        query: words.unwrap_or_default(),
+        results: None,
+        results_url: with_flag(&address, raw.as_deref(), "results"),
+        run_url: with_flag(&address, raw.as_deref(), "run"),
+        query_action: Some(address.clone()),
+        query: words.clone().unwrap_or_default(),
         previous,
         next,
     };
-    page_frame::render(&page, StatusCode::OK)
+    respond(answer, page, results).await
 }
 
 /// The series and version of `/series/{slug}/versions/{id}/...`.
@@ -738,6 +894,8 @@ pub async fn show_series_version(
     Extension(viewer): Extension<Viewer>,
     Path((slug, version_id)): Path<(String, i32)>,
     Query(query): Query<SearchQuery>,
+    Query(stage): Query<Stage>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
     let here = format!("/series/{slug}/versions/{version_id}/search");
     let (series_id, version) = match series_version(&ui, &slug, version_id).await {
@@ -788,11 +946,7 @@ pub async fn show_series_version(
         (None, None) => return other_pages::not_found_page(&ui, &viewer, &here),
     };
     let name = version.name.clone();
-    let (rows, error) = match interactive_search_for(&ui.pool, target, Some(version)).await {
-        Ok(decisions) => (series_rows(&ui, &decisions).await, None),
-        Err(error) => (Vec::new(), Some(error.to_string())),
-    };
-    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v5/indexer").await;
+    let address = format!("{}{here}", ui.url_base);
     let page = SearchPage {
         frame: PageFrame::new(
             &ui,
@@ -802,20 +956,35 @@ pub async fn show_series_version(
         ),
         back: format!("{}/series/{slug}", ui.url_base),
         back_label: "Back to Series",
-        grab: Some(format!("{}{here}/grab", ui.url_base)),
-        blocklist: None,
         subject: format!("{subject} \u{2013} version {name}"),
         episode: query.episode,
         season: query.season,
-        rows,
-        error,
-        no_indexers,
+        results: None,
+        results_url: with_flag(&address, raw.as_deref(), "results"),
+        run_url: with_flag(&address, raw.as_deref(), "run"),
         query_action: None,
         query: String::new(),
         previous: None,
         next: None,
     };
-    page_frame::render(&page, StatusCode::OK)
+    let results = async {
+        let (rows, error) = match interactive_search_for(&ui.pool, target, Some(version)).await {
+            Ok(decisions) => (series_rows(&ui, &decisions).await, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v5/indexer").await;
+        SearchResults {
+            base: ui.url_base.to_string(),
+            grab: Some(format!("{address}/grab")),
+            blocklist: None,
+            episode: query.episode,
+            season: query.season,
+            rows,
+            error,
+            no_indexers,
+        }
+    };
+    respond(stage.answer(), page, results).await
 }
 
 /// `POST /series/{slug}/versions/{id}/search/grab`: grabs a release of
@@ -1123,6 +1292,38 @@ pub async fn blocklist_movie(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The variants keep the page's own query (D220).
+    #[test]
+    fn variants_keep_the_query() {
+        assert_eq!(
+            with_flag("/series/a/search", Some("episode=4&q=x+y"), "results"),
+            "/series/a/search?episode=4&q=x+y&results=1",
+            "after the page's query"
+        );
+        assert_eq!(
+            with_flag("/movies/b/search", None, "run"),
+            "/movies/b/search?run=1",
+            "without a query"
+        );
+        assert_eq!(
+            with_flag("/movies/b/search", Some(""), "run"),
+            "/movies/b/search?run=1",
+            "with an empty query"
+        );
+        let stage = |results: Option<&str>, run: Option<&str>| Stage {
+            results: results.map(str::to_owned),
+            run: run.map(str::to_owned),
+        };
+        assert_eq!(stage(None, None).answer(), Answer::Waiting, "no flag");
+        assert_eq!(stage(Some("1"), None).answer(), Answer::Results, "results");
+        assert_eq!(stage(None, Some("1")).answer(), Answer::Full, "run");
+        assert_eq!(
+            stage(Some("1"), Some("1")).answer(),
+            Answer::Results,
+            "the fragment wins"
+        );
+    }
 
     #[test]
     fn search_words_are_trimmed_and_capped() {

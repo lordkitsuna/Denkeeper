@@ -303,7 +303,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     let search = signed_in(
         &app,
         "GET",
-        &format!("/movies/{slug}/search"),
+        &format!("/movies/{slug}/search?run=1"),
         &cookie,
         None,
     )
@@ -367,7 +367,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     let search = signed_in(
         &app,
         "GET",
-        &format!("/movies/{slug}/search"),
+        &format!("/movies/{slug}/search?results=1"),
         &cookie,
         None,
     )
@@ -403,7 +403,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     let search = signed_in(
         &app,
         "GET",
-        &format!("/movies/{slug}/search"),
+        &format!("/movies/{slug}/search?results=1"),
         &cookie,
         None,
     )
@@ -621,7 +621,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     let search = signed_in(
         &app,
         "GET",
-        &format!("/movies/{slug}/versions/{version}/search"),
+        &format!("/movies/{slug}/versions/{version}/search?run=1"),
         &cookie,
         None,
     )

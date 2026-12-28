@@ -139,6 +139,41 @@
       });
     }
 
+    // Interactive search (D220): the page opens at once and its results
+    // area fetches the search's results (`?results=1`), which can take
+    // the indexers many seconds; without script the area links to the
+    // page with its results instead.
+    const searchResults = document.querySelector("[data-search-results]");
+    if (searchResults) {
+      const failed = function () {
+        const alert = document.createElement("div");
+        alert.className = "alert danger";
+        alert.setAttribute("role", "alert");
+        alert.textContent = "The search failed; reload to try again";
+        searchResults.replaceChildren(alert);
+        searchResults.removeAttribute("aria-busy");
+      };
+      fetch(searchResults.dataset.searchResults, { credentials: "same-origin" })
+        .then(function (response) {
+          // A redirect is the sign-in page, not results.
+          return response.ok && !response.redirected ? response.text() : null;
+        })
+        .then(function (html) {
+          if (html === null) {
+            failed();
+            return;
+          }
+          searchResults.innerHTML = html;
+          searchResults.removeAttribute("aria-busy");
+          const count = document.querySelector("[data-search-count]");
+          if (count) {
+            count.textContent = String(searchResults.querySelectorAll("tbody tr").length);
+            count.hidden = false;
+          }
+        })
+        .catch(failed);
+    }
+
     // Unsaved changes (D191; Sonarr #6102): an edit form (one with a
     // Save bar) that was changed asks before the page is left; saving
     // or submitting it doesn't.

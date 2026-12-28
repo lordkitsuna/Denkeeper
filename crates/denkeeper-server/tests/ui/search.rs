@@ -72,7 +72,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     let unsearched = signed_in(
         &app,
         "GET",
-        &format!("/series/possible-agents/search?episode={first}"),
+        &format!("/series/possible-agents/search?episode={first}&results=1"),
         &cookie,
         None,
     )
@@ -84,35 +84,49 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         unsearched.body
     );
     // D192: the search runs the indexers, so another site can't open it;
-    // a link from Denkeeper's own pages can.
-    let search_uri = format!("/series/possible-agents/search?episode={first}");
-    for (headers, expected) in [
-        (
-            &[("sec-fetch-site", "cross-site")][..],
-            StatusCode::FORBIDDEN,
-        ),
-        (
-            &[("referer", "https://evil.example/")][..],
-            StatusCode::FORBIDDEN,
-        ),
-        (
-            &[
-                ("sec-fetch-site", "same-origin"),
-                ("referer", "http://sonarr.test/series/possible-agents"),
-            ][..],
-            StatusCode::OK,
-        ),
+    // a link from Denkeeper's own pages can. Its results (D220), fetched
+    // by the page's script or opened without script, likewise.
+    for search_uri in [
+        format!("/series/possible-agents/search?episode={first}"),
+        format!("/series/possible-agents/search?episode={first}&results=1"),
+        format!("/series/possible-agents/search?episode={first}&run=1"),
     ] {
-        let mut call = Call::get(&search_uri);
-        call.cookie = Some(&cookie);
-        call.headers = headers;
-        let reply = send(&app, call).await;
-        assert_eq!(reply.status, expected, "{headers:?}: {}", reply.body);
+        for (headers, expected) in [
+            (
+                &[("sec-fetch-site", "cross-site")][..],
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                &[("referer", "https://evil.example/")][..],
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                &[
+                    ("sec-fetch-site", "same-origin"),
+                    ("referer", "http://sonarr.test/series/possible-agents"),
+                ][..],
+                StatusCode::OK,
+            ),
+        ] {
+            let mut call = Call::get(&search_uri);
+            call.cookie = Some(&cookie);
+            call.headers = headers;
+            let reply = send(&app, call).await;
+            assert_eq!(
+                reply.status, expected,
+                "{search_uri} {headers:?}: {}",
+                reply.body
+            );
+        }
     }
     for uri in [
         "/movies/some-film/search".to_owned(),
+        "/movies/some-film/search?results=1".to_owned(),
+        "/movies/some-film/versions/1/search?results=1".to_owned(),
         "/series/possible-agents/versions/1/search?season=1".to_owned(),
+        "/series/possible-agents/versions/1/search?season=1&results=1".to_owned(),
         "/music/album/00000000-0000-0000-0000-000000000000/search".to_owned(),
+        "/music/album/00000000-0000-0000-0000-000000000000/search?results=1".to_owned(),
     ] {
         let mut call = Call::get(&uri);
         call.cookie = Some(&cookie);
@@ -170,10 +184,79 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         details.body
     );
 
-    let page = signed_in(
+    // The page opens before its results (D220): nothing is searched yet,
+    // and the results area says the indexers are being asked.
+    let waiting = signed_in(
         &app,
         "GET",
         &format!("/series/possible-agents/search?episode={first}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(waiting.status, StatusCode::OK, "{}", waiting.body);
+    assert!(
+        indexer.requests().is_empty(),
+        "opening the page asks no indexer: {:?}",
+        indexer.requests()
+    );
+    let area = html::elements(&waiting.body, "div")
+        .into_iter()
+        .find(|div| div.has_attribute("data-search-results"))
+        .unwrap_or_else(|| panic!("a results area: {}", waiting.body));
+    assert_eq!(
+        area.attribute("data-search-results"),
+        Some(format!("/series/possible-agents/search?episode={first}&results=1").as_str()),
+        "the script fetches the results from the page's own address"
+    );
+    assert!(
+        area.text().contains("Searching the indexers")
+            && html::has_link_text(
+                area.inner_html(),
+                &format!("/series/possible-agents/search?episode={first}&run=1"),
+                "Show the results"
+            ),
+        "the area waits, and without script links to the results: {}",
+        waiting.body
+    );
+    assert!(
+        waiting.body.contains("1x01 - Mission 1")
+            && !waiting.body.contains("Possible.Agents.S01E01"),
+        "the heading, without results: {}",
+        waiting.body
+    );
+    // What the script fetches: the search's results alone.
+    let fragment = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}&results=1"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(fragment.status, StatusCode::OK, "{}", fragment.body);
+    assert!(
+        !indexer.requests().is_empty(),
+        "the results ask the indexer"
+    );
+    assert!(
+        fragment
+            .body
+            .contains("Possible.Agents.S01E01.720p.HDTV.x264-GRP")
+            && fragment
+                .body
+                .contains("/series/possible-agents/search/grab")
+            && !fragment.body.contains("<nav")
+            && !fragment.body.contains("<html")
+            && !fragment.body.contains("Searching the indexers"),
+        "the release rows only: {}",
+        fragment.body
+    );
+    // Without script, the whole page with its results.
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}&run=1"),
         &cookie,
         None,
     )
@@ -194,7 +277,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     let season = signed_in(
         &app,
         "GET",
-        "/series/possible-agents/search?season=1",
+        "/series/possible-agents/search?season=1&run=1",
         &cookie,
         None,
     )
@@ -242,7 +325,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     let again = signed_in(
         &app,
         "GET",
-        &format!("/series/possible-agents/search?episode={first}"),
+        &format!("/series/possible-agents/search?episode={first}&run=1"),
         &cookie,
         None,
     )
@@ -276,7 +359,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     let worded = signed_in(
         &app,
         "GET",
-        &format!("/series/possible-agents/search?episode={first}&q=Agents+Possibles"),
+        &format!("/series/possible-agents/search?episode={first}&q=Agents+Possibles&run=1"),
         &cookie,
         None,
     )

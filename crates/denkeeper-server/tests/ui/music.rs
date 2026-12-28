@@ -368,7 +368,7 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         "{}",
         page.body
     );
-    let search = signed_in(&app, "GET", "/music/album/a1/search", &cookie, None).await;
+    let search = signed_in(&app, "GET", "/music/album/a1/search?run=1", &cookie, None).await;
     assert_eq!(search.status, StatusCode::OK, "{}", search.body);
     assert!(
         search.body.contains("Back to Album") && search.body.contains("No indexers to search"),

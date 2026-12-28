@@ -1,0 +1,57 @@
+{# A search's results (D220): the page's results area, and on its own
+    what the page's script fetches with `?results=1`. #}
+{% if let Some(error) = results.error %}
+<div class="alert danger" role="alert">{{ error }}</div>
+{% else if results.rows.is_empty() %}
+<div class="empty">
+  {% if results.no_indexers %}
+  <h2>No indexers to search</h2>
+  <p>No indexer has Interactive Search turned on. Add one, or turn it on, in <a href="{{ results.base }}/settings/indexers">Settings &gt; Indexers</a>.</p>
+  {% else %}
+  <p>No results found.</p>
+  {% endif %}
+</div>
+{% else %}
+<div class="table-scroll">
+<table class="list releases">
+  <thead>
+    <tr><th>Source</th><th>Age</th><th>Title</th><th>Indexer</th><th class="numeric">Size</th><th>Peers</th><th>Languages</th><th>Quality</th><th class="numeric" title="Custom format score">Score</th><th></th>{% if results.grab.is_some() %}<th></th>{% endif %}</tr>
+  </thead>
+  <tbody>
+    {% for row in results.rows %}
+    <tr{% if !row.approved %} class="rejected"{% endif %}>
+      <td><span class="badge {% if row.protocol == "torrent" %}info{% else %}muted{% endif %}">{{ row.protocol }}</span></td>
+      <td class="nowrap">{{ row.age }}</td>
+      <td class="release-title">{% if row.info_url.is_empty() %}{{ row.title }}{% else %}<a href="{{ row.info_url }}" rel="noreferrer noopener" target="_blank">{{ row.title }}</a>{% endif %}{% if !row.rejections.is_empty() %}<ul class="rejections">{% for rejection in row.rejections %}<li>{{ rejection }}</li>{% endfor %}</ul>{% endif %}</td>
+      <td>{{ row.indexer }}</td>
+      <td class="numeric nowrap">{{ row.size }}</td>
+      <td class="nowrap">{{ row.peers }}</td>
+      <td>{{ row.languages }}</td>
+      <td><span class="badge muted">{{ row.quality }}</span></td>
+      <td class="numeric"{% if !row.formats.is_empty() %} title="{{ row.formats }}"{% endif %}>{{ row.score }}</td>
+      <td class="narrow">{% if row.approved %}<span class="badge success" title="Approved">&#10003;</span>{% else %}<span class="badge warning" title="{% for rejection in row.rejections %}{{ rejection }}&#10;{% endfor %}">!</span>{% endif %}</td>
+      {% if let Some(grab) = results.grab %}
+      <td class="narrow">
+        <form action="{{ grab }}" method="post">
+          <input type="hidden" name="guid" value="{{ row.guid }}">
+          <input type="hidden" name="indexerId" value="{{ row.indexer_id }}">
+          {% if let Some(episode) = results.episode %}<input type="hidden" name="episode" value="{{ episode }}">{% endif %}
+          {% if let Some(season) = results.season %}<input type="hidden" name="season" value="{{ season }}">{% endif %}
+          <button class="icon-button" type="submit" title="{% if row.approved %}Grab{% else %}Grab anyway{% endif %}" aria-label="Grab {{ row.title }}">&#8681;</button>
+        </form>
+        {% if let Some(blocklist) = results.blocklist %}
+        <form action="{{ blocklist }}" method="post">
+          <input type="hidden" name="guid" value="{{ row.guid }}">
+          <input type="hidden" name="indexerId" value="{{ row.indexer_id }}">
+          {% if let Some(episode) = results.episode %}<input type="hidden" name="episode" value="{{ episode }}">{% endif %}
+          <button class="icon-button" type="submit" title="Blocklist: never grab this release" aria-label="Blocklist {{ row.title }}">&#8856;</button>
+        </form>
+        {% endif %}
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
