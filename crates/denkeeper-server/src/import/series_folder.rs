@@ -113,8 +113,89 @@ fn move_folder_as(
             Err(error) => return Err(error),
         }
     }
-    move_contents(source, &destination, collisions)?;
+    let mut journal = Journal::default();
+    if let Err(error) = move_contents(source, &destination, collisions, &mut journal) {
+        // Part-way: what moved goes back, so the folder is whole where
+        // the stored path (left at the source) says it is.
+        journal.undo();
+        return Err(error);
+    }
     Ok(destination)
+}
+
+/// What a folder move did file by file, to undo it when it fails
+/// part-way.
+#[derive(Debug, Default)]
+struct Journal {
+    /// Each file and link moved or dropped, in order.
+    done: Vec<Done>,
+    /// The folders the move made, outer ones first.
+    made: Vec<PathBuf>,
+}
+
+/// One step of a folder move.
+#[derive(Debug)]
+enum Done {
+    /// A file or link moved: where it was, where it went.
+    Moved(PathBuf, PathBuf),
+    /// A link dropped, as one pointing the same way was at its new name:
+    /// where it was, where it pointed.
+    DroppedLink(PathBuf, PathBuf),
+}
+
+impl Journal {
+    /// Puts each moved file and link back where it was, the last first
+    /// (its folder made again when an emptied one was removed), then
+    /// removes the folders the move made once they are empty. What can't
+    /// be put back is logged and left where it went.
+    fn undo(self) {
+        let count = self.done.len();
+        for done in self.done.into_iter().rev() {
+            let (original, back) = match done {
+                Done::Moved(original, moved) => {
+                    let back = original
+                        .parent()
+                        .map_or(Ok(()), fs::create_dir_all)
+                        .and_then(|()| put_back(&moved, &original));
+                    (original, back)
+                }
+                Done::DroppedLink(original, pointing) => {
+                    let back = original
+                        .parent()
+                        .map_or(Ok(()), fs::create_dir_all)
+                        .and_then(|()| std::os::unix::fs::symlink(&pointing, &original));
+                    (original, back)
+                }
+            };
+            if let Err(error) = back {
+                tracing::error!(
+                    path = %original.display(),
+                    %error,
+                    "a file the failed folder move moved can't be put back"
+                );
+            }
+        }
+        for folder in self.made.into_iter().rev() {
+            // Only an empty one goes: a folder a file couldn't leave stays.
+            let _ = fs::remove_dir(&folder);
+        }
+        if count > 0 {
+            tracing::warn!(
+                count,
+                "folder move failed part-way: the files moved were put back"
+            );
+        }
+    }
+}
+
+/// Moves the file or link at `moved` back to `original`, as the move
+/// brought it.
+fn put_back(moved: &Path, original: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(moved)?.file_type().is_symlink() {
+        return move_link(moved, original).map(drop);
+    }
+    let temporary = transfer::place(moved, original, Mode::Move)?;
+    transfer::finish(&temporary, original, moved, Mode::Move)
 }
 
 /// `destination` is the folder `source` under another path. When it is
@@ -158,8 +239,14 @@ fn respell(source: &Path, destination: &Path) -> io::Result<()> {
 }
 
 /// Upstream's recursive `TransferFolder` in move mode, names taken in
-/// `destination` handled as `collisions` says.
-fn move_contents(source: &Path, destination: &Path, collisions: Collisions) -> io::Result<()> {
+/// `destination` handled as `collisions` says; each file, link and
+/// folder it moves or makes noted in `journal`.
+fn move_contents(
+    source: &Path,
+    destination: &Path,
+    collisions: Collisions,
+    journal: &mut Journal,
+) -> io::Result<()> {
     // A folder inside reached again in the destination (a link there to
     // it, say): moving onto itself, then removing the source, would
     // delete it.
@@ -170,7 +257,11 @@ fn move_contents(source: &Path, destination: &Path, collisions: Collisions) -> i
             source.display()
         )));
     }
+    let existed = fs::symlink_metadata(destination).is_ok();
     fs::create_dir_all(destination)?;
+    if !existed {
+        journal.made.push(destination.to_path_buf());
+    }
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let kind = entry.file_type()?;
@@ -180,12 +271,19 @@ fn move_contents(source: &Path, destination: &Path, collisions: Collisions) -> i
         }
         let target = collisions.target(destination.join(&name), kind.is_dir());
         if kind.is_dir() {
-            move_contents(&entry.path(), &target, collisions)?;
+            move_contents(&entry.path(), &target, collisions, journal)?;
         } else if kind.is_file() {
             let temporary = transfer::place(&entry.path(), &target, Mode::Move)?;
             transfer::finish(&temporary, &target, &entry.path(), Mode::Move)?;
+            journal.done.push(Done::Moved(entry.path(), target));
         } else if kind.is_symlink() {
-            move_link(&entry.path(), &target)?;
+            match move_link(&entry.path(), &target)? {
+                LinkMove::Moved => journal.done.push(Done::Moved(entry.path(), target)),
+                LinkMove::Dropped(pointing) => {
+                    journal.done.push(Done::DroppedLink(entry.path(), pointing));
+                }
+                LinkMove::Left => {}
+            }
         }
     }
     let mut left: u64 = 0;
@@ -213,26 +311,37 @@ fn move_contents(source: &Path, destination: &Path, collisions: Collisions) -> i
 /// removed. Never over something at `target`, which could be the very file
 /// the link points to: a link there pointing the same way only drops this
 /// one, anything else leaves it in place (and its folder then stays).
-fn move_link(link: &Path, target: &Path) -> io::Result<()> {
+fn move_link(link: &Path, target: &Path) -> io::Result<LinkMove> {
     let pointing = fs::read_link(link)?;
     match fs::symlink_metadata(target) {
         Ok(there) => {
             if there.file_type().is_symlink() && fs::read_link(target)? == pointing {
                 fs::remove_file(link)?;
+                return Ok(LinkMove::Dropped(pointing));
             }
-            return Ok(());
+            return Ok(LinkMove::Left);
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
     match fs::rename(link, target) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(LinkMove::Moved),
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
             std::os::unix::fs::symlink(&pointing, target)?;
-            fs::remove_file(link)
+            fs::remove_file(link).map(|()| LinkMove::Moved)
         }
         Err(error) => Err(error),
     }
+}
+
+/// What [`move_link`] did with a link.
+#[derive(Debug)]
+enum LinkMove {
+    Moved,
+    /// Removed, as one pointing the same way (here) was at its new name.
+    Dropped(PathBuf),
+    /// Left in place: its new name is taken.
+    Left,
 }
 
 /// A move command's body: `{seriesId | movieId | artistId, sourcePath,
@@ -763,6 +872,53 @@ mod tests {
             fs::read(destination.join("e01.mkv")).expect("there"),
             b"video",
             "the file isn't replaced by the link"
+        );
+    }
+
+    /// A move that fails part-way (here a link left behind, its name
+    /// taken in the destination) puts back what it moved: every file is
+    /// where it was, where the stored path still says, and the folders
+    /// it made are gone.
+    #[test]
+    fn a_move_failing_part_way_puts_back_what_it_moved() {
+        let disk = tempfile::tempdir().expect("a temporary folder");
+        let art = disk.path().join("art.jpg");
+        fs::write(&art, b"art").expect("written");
+        let source = disk.path().join("Band");
+        fs::create_dir_all(source.join("First")).expect("made");
+        fs::write(source.join("First/01 One.flac"), b"one").expect("written");
+        fs::write(source.join("02 Two.flac"), b"two").expect("written");
+        std::os::unix::fs::symlink(&art, source.join("cover.jpg")).expect("linked");
+        let destination = disk.path().join("new/Band");
+        fs::create_dir_all(&destination).expect("made");
+        fs::write(destination.join("cover.jpg"), b"theirs").expect("written");
+
+        let failed = move_folder(&source, &destination);
+        assert!(failed.is_err(), "the link stays behind: {failed:?}");
+        assert_eq!(
+            fs::read(source.join("First/01 One.flac")).expect("put back"),
+            b"one",
+            "the album folder's file is back"
+        );
+        assert_eq!(
+            fs::read(source.join("02 Two.flac")).expect("put back"),
+            b"two",
+            "the file beside it is back"
+        );
+        assert!(
+            fs::symlink_metadata(source.join("cover.jpg"))
+                .expect("there")
+                .is_symlink(),
+            "the link never moved"
+        );
+        assert!(
+            !destination.join("First").exists() && !destination.join("02 Two.flac").exists(),
+            "nothing of the source is left in the destination"
+        );
+        assert_eq!(
+            fs::read(destination.join("cover.jpg")).expect("there"),
+            b"theirs",
+            "the destination's own file is untouched"
         );
     }
 
