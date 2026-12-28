@@ -159,6 +159,7 @@ pub(crate) async fn import_track_extras(
     } else {
         Mode::Copy
     };
+    let reflinks = crate::media_settings::use_reflinks(pool).await?;
     let placed = {
         let source = source.clone();
         tokio::task::spawn_blocking(move || {
@@ -171,11 +172,11 @@ pub(crate) async fn import_track_extras(
             )
             .into_iter()
             .filter(|planned| {
-                let moved = transfer::place(&planned.source, &planned.destination, mode).and_then(
-                    |temporary| {
-                        transfer::finish(&temporary, &planned.destination, &planned.source, mode)
-                    },
-                );
+                let destination = &planned.destination;
+                let moved = transfer::place_with(&planned.source, destination, mode, reflinks)
+                    .and_then(|temporary| {
+                        transfer::finish(&temporary, destination, &planned.source, mode)
+                    });
                 if let Err(error) = &moved {
                     tracing::warn!(file = %planned.source.display(), %error, "failed to import extra file");
                 }

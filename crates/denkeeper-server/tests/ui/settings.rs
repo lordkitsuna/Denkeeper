@@ -1101,3 +1101,75 @@ async fn music_naming_is_shown_with_examples_and_saved(pool: PgPool) {
         shown.body
     );
 }
+
+/// Denkeeper's own Use Reflinks (D216): off by default, saved on the
+/// options page beside Sonarr's resource, and kept by a client's PUT of
+/// that resource.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn use_reflinks_is_a_setting_kept_beside_sonarrs_resource(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = "/settings/mediamanagement/options";
+    let shown = signed_in(&app, "GET", page, &cookie, None).await;
+    assert!(shown.body.contains("Use Reflinks"), "{}", shown.body);
+    assert!(
+        !denkeeper_server::media_settings::use_reflinks(&pool)
+            .await
+            .unwrap(),
+        "off by default"
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        page,
+        &cookie,
+        Some("copyUsingHardlinks=on&useReflinks=on&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100"),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert!(
+        denkeeper_server::media_settings::use_reflinks(&pool)
+            .await
+            .unwrap(),
+        "saving the options turns reflinks on"
+    );
+    let stored = api_json(&app, "/api/v5/settings/mediamanagement").await;
+    assert!(
+        stored.get("useReflinks").is_none(),
+        "not in Sonarr's resource: {stored}"
+    );
+    let request = Request::put("/api/v5/settings/mediamanagement/1")
+        .header("X-Api-Key", "k".repeat(32))
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(Body::from(stored.to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::ACCEPTED,
+        "saved through the API"
+    );
+    assert!(
+        denkeeper_server::media_settings::use_reflinks(&pool)
+            .await
+            .unwrap(),
+        "an upstream PUT keeps Denkeeper's own option"
+    );
+    // Unticked on the page, it goes off.
+    let saved = signed_in(
+        &app,
+        "POST",
+        page,
+        &cookie,
+        Some("copyUsingHardlinks=on&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100"),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert!(
+        !denkeeper_server::media_settings::use_reflinks(&pool)
+            .await
+            .unwrap(),
+        "saved off"
+    );
+}

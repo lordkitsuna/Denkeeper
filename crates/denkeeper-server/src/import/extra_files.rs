@@ -317,6 +317,7 @@ pub async fn import_extras(pool: &PgPool, source: &ExtrasSource<'_>) -> Result<u
     } else {
         Mode::Copy
     };
+    let reflinks = crate::media_settings::use_reflinks(pool).await?;
     let series_path = PathBuf::from(source.series_path);
     let placed = tokio::task::spawn_blocking(move || {
         let source = owned.borrow();
@@ -324,9 +325,10 @@ pub async fn import_extras(pool: &PgPool, source: &ExtrasSource<'_>) -> Result<u
             .into_iter()
             .filter(|planned| {
                 let destination = series_path.join(&planned.row.relative_path);
-                let moved = transfer::place(&planned.source, &destination, mode).and_then(
-                    |temporary| transfer::finish(&temporary, &destination, &planned.source, mode),
-                );
+                let moved = transfer::place_with(&planned.source, &destination, mode, reflinks)
+                    .and_then(|temporary| {
+                        transfer::finish(&temporary, &destination, &planned.source, mode)
+                    });
                 if let Err(error) = &moved {
                     tracing::warn!(file = %planned.source.display(), %error, "extra file not imported");
                 }

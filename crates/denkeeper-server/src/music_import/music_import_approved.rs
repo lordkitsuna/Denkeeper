@@ -606,11 +606,13 @@ async fn import_one(
             Err(error) => return Ok(Err(error)),
         }
     }
+    let reflinks = crate::media_settings::use_reflinks(pool).await?;
     let placed = Staged::stage(
         &artist_path,
         &source,
         &destination,
         transfer_mode(context.options, &source),
+        reflinks,
     )
     .await;
     let staged = match placed {
@@ -870,11 +872,18 @@ async fn import_scripted(
                 ))));
             }
         }
-        let staged =
-            match Staged::stage(scripted.artist_path, &script_file, renamed, Mode::Move).await {
-                Ok(staged) => staged,
-                Err(error) => return Ok(Err(not_renamed(error))),
-            };
+        let staged = match Staged::stage(
+            scripted.artist_path,
+            &script_file,
+            renamed,
+            Mode::Move,
+            false,
+        )
+        .await
+        {
+            Ok(staged) => staged,
+            Err(error) => return Ok(Err(not_renamed(error))),
+        };
         let (file_id, old_extras, transaction) = staged
             .recorded(record_import(
                 pool,

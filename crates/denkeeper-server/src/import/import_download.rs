@@ -761,16 +761,18 @@ impl Placement<'_> {
                 .import_scripted(pool, decision, output, &relative_path, &replaced)
                 .await;
         }
+        let reflinks = crate::media_settings::use_reflinks(pool).await?;
         // The folders this import makes get the permissions (D93).
-        let staged = match Staged::stage(&series_folder, &source, &destination, mode).await {
-            Ok(staged) => staged,
-            Err(error) => {
-                return Ok(Err(format!(
-                    "Couldn't place the file in {}: {error}",
-                    destination.display()
-                )));
-            }
-        };
+        let staged =
+            match Staged::stage(&series_folder, &source, &destination, mode, reflinks).await {
+                Ok(staged) => staged,
+                Err(error) => {
+                    return Ok(Err(format!(
+                        "Couldn't place the file in {}: {error}",
+                        destination.display()
+                    )));
+                }
+            };
         // The replaced files' extras go with them (D69); their rows go
         // with the files' rows.
         let replaced_ids: Vec<i32> = replaced.iter().map(|file| file.id).collect();
@@ -954,7 +956,9 @@ impl Placement<'_> {
                 )
             };
             let staged =
-                match Staged::stage(&series_folder, &scripted, &destination, Mode::Move).await {
+                match Staged::stage(&series_folder, &scripted, &destination, Mode::Move, false)
+                    .await
+                {
                     Ok(staged) => staged,
                     Err(error) => return Ok(Err(renamed(error))),
                 };

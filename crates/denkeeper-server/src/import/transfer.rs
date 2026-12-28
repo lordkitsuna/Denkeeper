@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use denkeeper_db::sqlx;
 
+use crate::import::reflink;
+
 /// How the file reaches the library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -54,6 +56,33 @@ pub fn temporary_path(destination: &Path) -> PathBuf {
 /// # Errors
 /// The folder can't be made or the file can't be linked or copied.
 pub fn place(source: &Path, destination: &Path, mode: Mode) -> io::Result<PathBuf> {
+    place_by(source, destination, mode, None)
+}
+
+/// [`place`], with Use Reflinks on (D216) a reflink tried first: before
+/// the hard link of a hardlink-or-copy and of Hardlinks Only (a reflink
+/// takes no space either), and in place of every copy, a move's between
+/// filesystems included, which is made only when no reflink can be.
+///
+/// # Errors
+/// [`place`]'s.
+pub fn place_with(
+    source: &Path,
+    destination: &Path,
+    mode: Mode,
+    reflinks: bool,
+) -> io::Result<PathBuf> {
+    let clone: reflink::Cloner = reflink::ficlone;
+    place_by(source, destination, mode, reflinks.then_some(clone))
+}
+
+/// [`place`], reflinks made by `clone` when there is one.
+fn place_by(
+    source: &Path,
+    destination: &Path,
+    mode: Mode,
+    clone: Option<reflink::Cloner>,
+) -> io::Result<PathBuf> {
     crate::dry_run::writes_allowed()?;
     if let Some(folder) = destination.parent() {
         fs::create_dir_all(folder)?;
@@ -61,6 +90,12 @@ pub fn place(source: &Path, destination: &Path, mode: Mode) -> io::Result<PathBu
     let temporary = temporary_path(destination);
     if temporary.exists() {
         fs::remove_file(&temporary)?;
+    }
+    let cloned = || clone.is_some_and(|cloner| reflink::try_clone(source, &temporary, cloner));
+    // A move within a filesystem is a rename once the import is recorded
+    // (the link stands in for it until then), so it never reflinks.
+    if mode != Mode::Move && cloned() {
+        return Ok(temporary);
     }
     if mode == Mode::Hardlink {
         fs::hard_link(source, &temporary).map_err(|error| {
@@ -76,6 +111,9 @@ pub fn place(source: &Path, destination: &Path, mode: Mode) -> io::Result<PathBu
         // A move between filesystems is a copy too; within one, a rename
         // waits until the import is recorded.
         if mode == Mode::Move && fs::hard_link(source, &temporary).is_ok() {
+            return Ok(temporary);
+        }
+        if mode == Mode::Move && cloned() {
             return Ok(temporary);
         }
         copy_checked(source, &temporary)?;
@@ -397,8 +435,8 @@ pub(crate) struct Staged {
 }
 
 impl Staged {
-    /// [`place`] on the blocking pool, the folders it makes under `root`
-    /// counted first.
+    /// [`place_with`] on the blocking pool, the folders it makes under
+    /// `root` counted first; `reflinks` is Use Reflinks (D216).
     ///
     /// # Errors
     /// [`place`]'s, or the blocking task's.
@@ -407,6 +445,7 @@ impl Staged {
         source: &Path,
         destination: &Path,
         mode: Mode,
+        reflinks: bool,
     ) -> io::Result<Self> {
         let (root, source, destination) = (
             root.to_path_buf(),
@@ -415,7 +454,7 @@ impl Staged {
         );
         tokio::task::spawn_blocking(move || {
             let made_folders = crate::import::file_attributes::missing_folders(&root, &destination);
-            place(&source, &destination, mode).map(|temporary| Self {
+            place_with(&source, &destination, mode, reflinks).map(|temporary| Self {
                 temporary,
                 destination,
                 made_folders,
@@ -514,6 +553,65 @@ mod tests {
         let error =
             place(&missing, &root.path().join("tv/x.mkv"), Mode::Hardlink).expect_err("no copy");
         assert!(error.to_string().contains("Hardlinks Only"), "{error}");
+    }
+
+    /// Use Reflinks on (D216) where no reflink can be made: each mode goes
+    /// on as it would without it.
+    #[test]
+    fn without_reflinks_each_mode_takes_its_next_way() {
+        let root = tempfile::tempdir().expect("folder");
+        let source = root.path().join("dl/Show.S01E01.mkv");
+        fs::create_dir_all(source.parent().expect("parent")).expect("folder");
+        fs::write(&source, b"video").expect("file");
+        let ino = fs::metadata(&source).expect("source").ino();
+        let failing: Option<reflink::Cloner> = Some(reflink::tests::no_reflinks);
+        let placed = |name: &str, mode: Mode| {
+            let temporary =
+                place_by(&source, &root.path().join(name), mode, failing).expect("placed");
+            let metadata = fs::metadata(&temporary).expect("placed");
+            assert_eq!(fs::read(&temporary).expect("read"), b"video", "{name}");
+            metadata.ino() == ino
+        };
+        assert!(placed("tv/a.mkv", Mode::HardlinkOrCopy), "hardlinked");
+        assert!(
+            placed("tv/b.mkv", Mode::Hardlink),
+            "Hardlinks Only: hardlinked"
+        );
+        assert!(!placed("tv/c.mkv", Mode::Copy), "copied");
+        assert!(placed("tv/d.mkv", Mode::Move), "a move links first");
+        assert_eq!(
+            fs::metadata(&source).expect("source").nlink(),
+            4,
+            "three hardlinks and the move's link"
+        );
+    }
+
+    /// Use Reflinks on, wherever the test runs: a filesystem that makes
+    /// reflinks gives a hardlink-or-copy and a copy a file of its own,
+    /// which can be written without touching the source; one that makes
+    /// none hardlinks and copies as before (D216).
+    #[test]
+    fn with_reflinks_the_clone_comes_first_where_it_can() {
+        let root = tempfile::tempdir().expect("folder");
+        let supported = reflink::tests::reflinks_in(root.path());
+        let source = root.path().join("dl/Show.S01E01.mkv");
+        fs::create_dir_all(source.parent().expect("parent")).expect("folder");
+        fs::write(&source, b"video").expect("file");
+        let ino = fs::metadata(&source).expect("source").ino();
+        for (name, mode) in [("tv/a.mkv", Mode::HardlinkOrCopy), ("tv/b.mkv", Mode::Copy)] {
+            let destination = root.path().join(name);
+            let temporary = place_with(&source, &destination, mode, true).expect("placed");
+            finish(&temporary, &destination, &source, mode).expect("named");
+            let placed = fs::metadata(&destination).expect("placed");
+            assert_eq!(fs::read(&destination).expect("read"), b"video", "{name}");
+            let linked = mode == Mode::HardlinkOrCopy && !supported;
+            assert_eq!(placed.ino() == ino, linked, "{name}: supported {supported}");
+            if !linked {
+                assert_eq!(placed.nlink(), 1, "{name}: a file of its own");
+                fs::write(&destination, b"retagged").expect("written");
+                assert_eq!(fs::read(&source).expect("read"), b"video", "{name}");
+            }
+        }
     }
 
     #[test]

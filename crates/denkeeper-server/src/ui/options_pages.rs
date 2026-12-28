@@ -256,11 +256,12 @@ const REMOVE_DELETED: &str = "removeDeletedDownloads";
 /// once its client's seed goal is met.
 const REMOVE_AWAITING_ON_SEED_GOAL: &str = "removeAwaitingOnSeedGoal";
 
-/// Denkeeper's own media management option (D191), stored beside
-/// upstream's in their JSON.
+/// Denkeeper's own media management options, Hardlinks Only (D191) and
+/// Use Reflinks (D216), stored beside upstream's in their JSON.
 const HARDLINKS_ONLY: &str = "hardlinksOnly";
+const USE_REFLINKS: &str = "useReflinks";
 
-/// Whether `part` holds [`HARDLINKS_ONLY`].
+/// Whether `part` holds [`HARDLINKS_ONLY`] and [`USE_REFLINKS`].
 fn holds_hardlinks_only(part: &Part) -> bool {
     part.api == MEDIA_MANAGEMENT_OPTIONS.api
 }
@@ -351,6 +352,12 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
                     HARDLINKS_ONLY,
                     "Hardlinks Only",
                     "Never copy a torrent's files: when a hardlink can't be made (the library is on another filesystem), the import fails and says why, instead of filling the disk with a copy. Needs Use Hardlinks instead of Copy.",
+                    Kind::Toggle,
+                ),
+                setting(
+                    USE_REFLINKS,
+                    "Use Reflinks",
+                    "Where the filesystem can (Btrfs, XFS made with reflink=1, bcachefs, ZFS 2.2 or later), a file that would be hardlinked or copied into the library is reflinked instead: it takes no extra space, and retagging or changing the library's copy never touches the download's. Tools that look for hardlinks to decide what a torrent client may delete (qbit_manage's noHL tag, cross-seed setups) see reflinked files as unlinked; leave this off if you use them.",
                     Kind::Toggle,
                 ),
                 setting(
@@ -830,6 +837,10 @@ async fn show(ui: &UiState, viewer: &Viewer, section: &Section, query: &OptionsQ
                 Ok(only) => saved[HARDLINKS_ONLY] = json!(only),
                 Err(error) => return page_frame::server_error(&error),
             }
+            match crate::media_settings::use_reflinks(&ui.pool).await {
+                Ok(on) => saved[USE_REFLINKS] = json!(on),
+                Err(error) => return page_frame::server_error(&error),
+            }
         }
         values.push(saved);
     }
@@ -922,12 +933,18 @@ async fn save_part(
     let id = saved["id"].as_i64().unwrap_or(1);
     // Denkeeper's own settings go beside the API's resource.
     let mut sent = merged(part, saved, posted);
-    let hardlinks_only = if holds_hardlinks_only(part) {
-        sent.as_object_mut()
-            .and_then(|object| object.remove(HARDLINKS_ONLY))
-            .and_then(|value| value.as_bool())
+    let own_media: serde_json::Map<String, Value> = if holds_hardlinks_only(part) {
+        [HARDLINKS_ONLY, USE_REFLINKS]
+            .into_iter()
+            .filter_map(|name| {
+                sent.as_object_mut()
+                    .and_then(|object| object.remove(name))
+                    .filter(Value::is_boolean)
+                    .map(|value| (name.to_owned(), value))
+            })
+            .collect()
     } else {
-        None
+        serde_json::Map::new()
     };
     let remove_deleted = if holds_stalled(part) {
         sent.as_object_mut()
@@ -996,10 +1013,10 @@ async fn save_part(
             {
                 return Some(page_frame::server_error(&error));
             }
-            if let Some(only) = hardlinks_only
+            if !own_media.is_empty()
                 && let Err(error) = denkeeper_db::client_settings::save_media_management_settings(
                     &ui.pool,
-                    &json!({ HARDLINKS_ONLY: only }),
+                    &Value::Object(own_media),
                 )
                 .await
             {

@@ -112,6 +112,21 @@ pub async fn hardlinks_only(executor: impl sqlx::PgExecutor<'_>) -> Result<bool,
         .unwrap_or(false))
 }
 
+/// Denkeeper's Use Reflinks (D216): a file that would be hardlinked or
+/// copied into the library is reflinked when its filesystem can
+/// ([`crate::import::reflink`]). Stored beside upstream's options as
+/// `useReflinks`, in none of the APIs' resources; off when unset.
+///
+/// # Errors
+/// The database's.
+pub async fn use_reflinks(executor: impl sqlx::PgExecutor<'_>) -> Result<bool, sqlx::Error> {
+    let stored = client_settings::media_management_settings(executor).await?;
+    Ok(stored
+        .get("useReflinks")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false))
+}
+
 /// Radarr's own media management options (D171), stored beside the
 /// shared ones; Radarr's defaults where unset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

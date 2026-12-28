@@ -262,14 +262,16 @@ pub async fn import_movie_extras(
     } else {
         Mode::Copy
     };
+    let reflinks = crate::media_settings::use_reflinks(pool).await?;
     let placed = tokio::task::spawn_blocking(move || {
         plan(&source, &wanted)
             .into_iter()
             .filter(|planned| {
                 let destination = source.movie_path.join(&planned.row.relative_path);
-                let moved = transfer::place(&planned.source, &destination, mode).and_then(
-                    |temporary| transfer::finish(&temporary, &destination, &planned.source, mode),
-                );
+                let moved = transfer::place_with(&planned.source, &destination, mode, reflinks)
+                    .and_then(|temporary| {
+                        transfer::finish(&temporary, &destination, &planned.source, mode)
+                    });
                 if let Err(error) = &moved {
                     tracing::warn!(file = %planned.source.display(), %error, "extra file not imported");
                 }

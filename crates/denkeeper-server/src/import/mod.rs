@@ -18,6 +18,7 @@ pub mod movie_import_download;
 pub mod movie_manual_import;
 pub mod movie_rename;
 pub mod recycle_bin;
+pub mod reflink;
 pub mod rename;
 pub mod rename_step;
 pub mod scene_name;

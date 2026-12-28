@@ -651,17 +651,25 @@ impl Placement<'_> {
                 Err(error) => return Ok(Err(error)),
             }
         }
+        let reflinks = crate::media_settings::use_reflinks(pool).await?;
         // The folders this import makes get the permissions (D93).
-        let staged =
-            match Staged::stage(&movie_path, &decision.file.path, &destination, self.mode).await {
-                Ok(staged) => staged,
-                Err(error) => {
-                    return Ok(Err(format!(
-                        "Failed to import movie: {} ({error})",
-                        destination.display()
-                    )));
-                }
-            };
+        let staged = match Staged::stage(
+            &movie_path,
+            &decision.file.path,
+            &destination,
+            self.mode,
+            reflinks,
+        )
+        .await
+        {
+            Ok(staged) => staged,
+            Err(error) => {
+                return Ok(Err(format!(
+                    "Failed to import movie: {} ({error})",
+                    destination.display()
+                )));
+            }
+        };
         // The replaced file's extras go to the recycle bin with it; their
         // rows go with its row.
         // A version's file has no extras of its own (D186).
@@ -956,6 +964,7 @@ impl Placement<'_> {
                 &script_file,
                 &destination,
                 transfer::Mode::Move,
+                false,
             )
             .await
             {

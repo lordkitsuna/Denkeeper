@@ -278,11 +278,13 @@ file updates its line here. Decision numbers (`D186`) point into
     (`MoveSeries`, `MoveMovie` and `MoveArtist`, D49, D145, D177;
     deleting a deleted series', movie's or artist's folder; `move_refused`
     keeps moves out of other folders, D181), `recycle_bin.rs` (the recycle bin and
-    `CleanUpRecycleBin`; D54; listing, restoring and deleting its files, D191), `rename.rs` (rename
+    `CleanUpRecycleBin`; D54; listing, restoring and deleting its files, D191),
+    `reflink.rs` (a file cloned with `FICLONE`, the reflink every placing
+    tries first with Use Reflinks on; D216), `rename.rs` (rename
     previews and the rename commands; D44), `rename_step.rs` (one file's
     rename in every library: plan, move, record or put back, permissions;
     D200), `import_decision.rs` (upstream's import
-    specifications per file), `transfer.rs` (hardlink or copy, move, via a
+    specifications per file), `transfer.rs` (reflink, hardlink or copy, move, via a
     destination told by device, inode and name, D204; via a
     `.partial~` name, named before the import's record commits; D180;
     a replaced file `SetAside` and recycled after the commit, D181), `import_download.rs` (importing `importPending`
