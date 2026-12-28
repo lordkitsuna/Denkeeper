@@ -209,6 +209,7 @@ async fn history_filters_details_mark_failed_and_blocklist_bulk(pool: PgPool) {
     denkeeper_metadata::refresh_series(&pool, &tmdb, series)
         .await
         .unwrap();
+    denkeeper_test_support::fixtures::apply_add_choices(&pool, series).await;
     let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={series}")).await;
     let episode = i32::try_from(episodes[0]["id"].as_i64().unwrap()).unwrap();
     let quality = json!({"quality": {"id": 4, "name": "HDTV-720p", "source": "television",

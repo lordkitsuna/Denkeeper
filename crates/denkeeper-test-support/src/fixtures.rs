@@ -1,5 +1,6 @@
 //! Fixtures several server suites use: made-up ids, a TMDB client of the
-//! fake, a command as the worker hands it out, and tagged FLAC files.
+//! fake, a command as the worker hands it out, a new series' add choices
+//! applied, and tagged FLAC files.
 //! Nothing here is real TMDB or MusicBrainz data.
 
 use std::path::Path;
@@ -8,6 +9,7 @@ use std::time::Duration;
 
 use denkeeper_db::Secret;
 use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
+use denkeeper_db::sqlx::PgPool;
 use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_metadata::tmdb::TmdbClient;
 use serde_json::Value;
@@ -35,6 +37,28 @@ pub fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
         .expect("a TMDB client of the fake")
         .with_image_base(format!("{}/t/p", fake.base_url)),
     )
+}
+
+/// A new series' add choices applied, as the `RefreshSeries` command does
+/// after the first refresh and scan (D18), for tests that refresh with
+/// `denkeeper_metadata::refresh_series` alone and have no files on disk.
+///
+/// # Panics
+///
+/// On a database error.
+pub async fn apply_add_choices(pool: &PgPool, series_id: i32) {
+    let mut transaction = pool.begin().await.expect("a transaction");
+    denkeeper_db::library::apply_pending_add(
+        &mut transaction,
+        series_id,
+        chrono::Utc::now().date_naive(),
+    )
+    .await
+    .expect("the add choices applied");
+    transaction
+        .commit()
+        .await
+        .expect("the add choices committed");
 }
 
 /// A command as the worker hands it to a handler: started manually, its

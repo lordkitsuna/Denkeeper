@@ -3,8 +3,9 @@
 //! share it.
 //!
 //! One transaction writes the series, its first metadata, the user's
-//! choices and pending add, and queues its refresh; the refresh applies the
-//! choices once the episodes exist (`library::apply_pending_add`).
+//! choices and pending add, and queues its refresh; the refresh's command
+//! applies the choices once the episodes exist and the folder is scanned
+//! (`library::apply_pending_add`).
 
 use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, CommandFlags, NewCommand, Priority, Trigger};

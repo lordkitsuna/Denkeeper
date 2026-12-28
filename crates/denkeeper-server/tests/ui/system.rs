@@ -463,6 +463,7 @@ async fn system_and_calendar_pages(pool: PgPool) {
     denkeeper_metadata::refresh_series(&pool, &tmdb, id)
         .await
         .unwrap();
+    denkeeper_test_support::fixtures::apply_add_choices(&pool, id).await;
     let page = signed_in(&app, "GET", "/calendar?week=2002-06-12", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     for text in [

@@ -753,6 +753,18 @@ fn pending(monitor: MonitorType, season_type: &str) -> PendingAdd {
     }
 }
 
+/// The add choices applied, as the server's refresh command does once the
+/// refresh and the scan after it are done (D18).
+async fn apply_add(pool: &PgPool, series: i32) -> Option<library::AppliedAdd> {
+    let mut transaction = pool.begin().await.unwrap();
+    let applied =
+        library::apply_pending_add(&mut transaction, series, chrono::Utc::now().date_naive())
+            .await
+            .unwrap();
+    transaction.commit().await.unwrap();
+    applied
+}
+
 async fn monitored(pool: &PgPool, series: i32) -> Vec<i32> {
     sqlx::query_scalar("SELECT id FROM episodes WHERE series_id = $1 AND monitored ORDER BY id")
         .bind(series)
@@ -872,8 +884,9 @@ async fn a_refresh_monitors_new_seasons_and_episodes_as_the_series_says(pool: Pg
     }
 }
 
-/// D18: the first refresh applies the add choices with the episodes, over the
-/// chosen display ordering, and clears them.
+/// D18: the add choices wait out the first refresh (the scan after it
+/// records the files they read), then apply over the episodes and the
+/// chosen display ordering, and are cleared.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn first_refresh_applies_the_add_choices(pool: PgPool) {
     let fake = FakeTmdb::start().await;
@@ -889,8 +902,12 @@ async fn first_refresh_applies_the_add_choices(pool: PgPool) {
     .unwrap();
     drop(connection);
 
-    let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
-    let applied = report.applied_add.expect("choices applied");
+    refresh_series(&pool, &client(&fake), series).await.unwrap();
+    assert!(
+        library::has_pending_add(&pool, series).await.unwrap(),
+        "the refresh leaves the add choices for after the scan"
+    );
+    let applied = apply_add(&pool, series).await.expect("choices applied");
     assert!(
         applied.search_for_missing_episodes,
         "recorded for the search step"
@@ -927,9 +944,9 @@ async fn first_refresh_applies_the_add_choices(pool: PgPool) {
     assert_eq!(display, "dvd", "the chosen season type is displayed");
 
     // Later refreshes leave monitoring alone.
-    let again = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    refresh_series(&pool, &client(&fake), series).await.unwrap();
     assert!(
-        again.applied_add.is_none(),
+        apply_add(&pool, series).await.is_none(),
         "later refreshes apply no add choices"
     );
     assert_eq!(monitored(&pool, series).await, wanted);
@@ -962,9 +979,9 @@ async fn a_failed_first_refresh_keeps_the_add_choices(pool: PgPool) {
     );
 
     serve_first_version(&fake);
-    let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    refresh_series(&pool, &client(&fake), series).await.unwrap();
     assert!(
-        report.applied_add.is_some(),
+        apply_add(&pool, series).await.is_some(),
         "the next good refresh applies the kept choices"
     );
     assert!(monitored(&pool, series).await.is_empty(), "monitor none");

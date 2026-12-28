@@ -15,7 +15,7 @@ use sqlx::PgPool;
 use crate::SPEC;
 use crate::common::{
     app, app_with_folders, app_with_tmdb, episode_flags, first_validation_failure,
-    library_with_show, root_folder, send, serve_show,
+    library_with_show, root_folder, send, serve_show, write_file,
 };
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -361,6 +361,94 @@ async fn a_new_series_is_searched_after_its_first_refresh(pool: PgPool) {
     assert_eq!(fetches(), before + 2, "a user's refresh fetches all");
 }
 
+/// Adds the show with `monitor` over a folder already holding S01E03's
+/// file (every order agrees on it; S01E01 and S01E02 swap in the DVD
+/// order), runs the queued refresh, and gives every episode's
+/// `(season, episode, monitored)`.
+async fn monitored_after_adding_over_a_file(pool: &PgPool, monitor: &str) -> Vec<(i64, i64, bool)> {
+    let server_folders = TestFolders::new();
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_folders(pool.clone(), Some(tmdb.clone()), &server_folders);
+    let (_disk, root) = root_folder(&app).await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v5/series",
+        Some(json!({
+            "title": "Possible Agents", "tmdbId": SHOW, "rootFolderPath": root,
+            "qualityProfileId": 1, "seasonType": "official", "monitored": true,
+            "seasonFolder": true, "tags": [], "addOptions": {"monitor": monitor}
+        })),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let id = i32::try_from(added.body["id"].as_i64().unwrap()).unwrap();
+    let path = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    write_file(
+        &path.join("Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv"),
+        1024,
+    );
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(tmdb),
+        None,
+        server_folders.cloned(),
+    );
+    registry
+        .get("RefreshSeries")
+        .unwrap()
+        .start(command(
+            "RefreshSeries",
+            json!({"seriesIds": [id], "isNewSeries": true}),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        !library::has_pending_add(pool, id).await.unwrap(),
+        "the refresh command completes the add"
+    );
+    episode_flags(&app, id).await
+}
+
+/// `monitor: existing` over a folder with a file monitors that episode:
+/// the add's choices apply after the first scan, as upstream's
+/// `SeriesScannedHandler` (D18).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn adding_existing_episodes_monitors_the_files_already_there(pool: PgPool) {
+    assert_eq!(
+        monitored_after_adding_over_a_file(&pool, "existing").await,
+        vec![
+            (0, 1, false),
+            (1, 1, false),
+            (1, 2, false),
+            (1, 3, true),
+            (2, 1, false),
+            (2, 2, false)
+        ],
+        "only S01E03, whose file the scan found"
+    );
+}
+
+/// `monitor: missing` over a folder with a file leaves that episode
+/// unmonitored and monitors the rest (D18).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn adding_missing_episodes_leaves_the_files_already_there(pool: PgPool) {
+    assert_eq!(
+        monitored_after_adding_over_a_file(&pool, "missing").await,
+        vec![
+            (0, 1, false),
+            (1, 1, true),
+            (1, 2, true),
+            (1, 3, false),
+            (2, 1, true),
+            (2, 2, true)
+        ],
+        "every regular episode but S01E03, whose file the scan found"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn add_refresh_and_delete_a_series(pool: PgPool) {
     let spec: &Spec = &SPEC;
@@ -397,11 +485,13 @@ async fn add_refresh_and_delete_a_series(pool: PgPool) {
     assert_eq!(refresh["body"]["seriesIds"], json!([id]));
     assert_eq!(refresh["body"]["isNewSeries"], true);
 
-    // Running it applies "first season".
+    // Running it applies "first season" (the refresh, then the add's
+    // choices as the command applies them after its scan).
     let series_id = i32::try_from(id).unwrap();
     denkeeper_metadata::refresh_series(&pool, &tmdb, series_id)
         .await
         .unwrap();
+    denkeeper_test_support::fixtures::apply_add_choices(&pool, series_id).await;
     let episodes = send(&app, "GET", &format!("/api/v5/episode?seriesId={id}"), None).await;
     let watched: Vec<(i64, bool)> = episodes
         .body

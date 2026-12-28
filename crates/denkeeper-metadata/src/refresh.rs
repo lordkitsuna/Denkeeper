@@ -9,8 +9,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use chrono::NaiveDate;
 use denkeeper_db::constraint;
 use denkeeper_db::library::{
-    self, AppliedAdd, ExternalProvider, NewEpisode, NewOrdering, NewOrderingEntry,
-    OrderingProvider, OrderingSeason, SeriesMetadata, SeriesStatus, TmdbEpisode,
+    self, ExternalProvider, NewEpisode, NewOrdering, NewOrderingEntry, OrderingProvider,
+    OrderingSeason, SeriesMetadata, SeriesStatus, TmdbEpisode,
 };
 use denkeeper_db::sqlx::{self, PgConnection, PgPool};
 use serde_json::{Value, json};
@@ -42,8 +42,6 @@ pub struct RefreshReport {
     pub orderings: usize,
     /// External ids another series already has, left off this one.
     pub external_ids_skipped: Vec<String>,
-    /// The add choices this refresh applied, on a series' first refresh (D18).
-    pub applied_add: Option<AppliedAdd>,
     /// Set when TMDB withdrew the display ordering and another is shown.
     pub display_ordering_replaced: Option<DisplayOrderingChange>,
     /// Episode groups TMDB lists but answers 404 for: skipped, their
@@ -432,17 +430,8 @@ async fn write(
         library::monitor_added_episodes(connection, series_id, &added).await?;
     }
 
-    // A new series: the user's choices now that its episodes exist (D18).
-    let today = chrono::Utc::now().date_naive();
-    report.applied_add = library::apply_pending_add(connection, series_id, today).await?;
-    if let Some(applied) = &report.applied_add {
-        tracing::info!(
-            series_id,
-            monitored_episodes = applied.monitored_episodes,
-            seasons = ?applied.monitored_seasons,
-            "applied the choices made when the series was added"
-        );
-    }
+    // A new series' add choices wait for the scan that follows (D18):
+    // they read which episodes have files.
     Ok(report)
 }
 

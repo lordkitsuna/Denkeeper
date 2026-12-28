@@ -4,8 +4,9 @@
 //! `AddSeriesValidator`; D18, D65).
 //!
 //! Adding writes the series, its first metadata and the user's choices, and
-//! queues its refresh, in one transaction. The refresh applies the choices
-//! once the episodes exist (`library::apply_pending_add`).
+//! queues its refresh, in one transaction. The refresh's command applies
+//! the choices once the episodes exist and the folder is scanned
+//! (`library::apply_pending_add`).
 
 use axum::Json;
 use axum::body::Bytes;

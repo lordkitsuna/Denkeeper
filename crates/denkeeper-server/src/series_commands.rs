@@ -167,27 +167,23 @@ async fn refresh(
     // if any did, naming them.
     let mut failures = Vec::new();
     for id in &ids {
+        // A new series (its add choices pending) is scanned after its
+        // refresh whatever the settings, then has its add completed.
+        let adding = library::has_pending_add(pool, *id)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(series_id = id, %error, "pending add unreadable");
+                false
+            });
         let refreshed = denkeeper_metadata::refresh_series(pool, tmdb, *id).await;
         // Upstream's `UpdateTags` after a refresh, failed or not (D122).
         if let Err(error) = crate::auto_tagging::apply::apply_auto_tags(pool, &[*id]).await {
             tracing::warn!(series_id = id, %error, "auto tags not applied");
         }
-        let report = match refreshed {
-            Ok(report) => report,
-            Err(error) => {
-                tracing::warn!(series_id = id, %error, "series refresh failed");
-                failures.push(format!("series {id}: {error}"));
-                continue;
-            }
-        };
-        // The first refresh completes an add (upstream's
-        // `SeriesAddCompletedEvent`): connections hear of it now, with the
-        // series' details filled in. Queued after the refresh's own
-        // transaction, so a crash between the two loses this one notice.
-        if report.applied_add.is_some()
-            && let Err(error) = queue_series_added(pool, *id).await
-        {
-            tracing::warn!(series_id = id, %error, "series add notification not queued");
+        if let Err(error) = refreshed {
+            tracing::warn!(series_id = id, %error, "series refresh failed");
+            failures.push(format!("series {id}: {error}"));
+            continue;
         }
         // Upstream's `XemService` on `SeriesUpdatedEvent` (D77).
         if let Some(xem) = xem
@@ -198,7 +194,7 @@ async fn refresh(
         }
         // Upstream's `RescanSeries` after a refresh: always for a new
         // series, else as "Rescan Series Folder after Refresh" says (D93).
-        let rescan = report.applied_add.is_some()
+        let rescan = adding
             || match crate::media_settings::media_management(pool).await {
                 Ok(media) => crate::commands::rescan_after_refresh(
                     &media.rescan_after_refresh,
@@ -217,19 +213,12 @@ async fn refresh(
         } else if let Err(error) = scan_series_locked(pool, *id).await {
             tracing::warn!(series_id = id, %error, "series scan failed");
         }
-        // The add's searches, after the scan as upstream's
-        // `SeriesScannedHandler`. Queued after the refresh's transaction,
-        // as the add notice is: a crash between the two loses them.
-        if let Some(applied) = &report.applied_add {
-            for search in post_add_searches(
-                *id,
-                applied.search_for_missing_episodes,
-                applied.search_for_cutoff_unmet_episodes,
-            ) {
-                if let Err(error) = commands::push(pool, &search).await {
-                    tracing::warn!(series_id = id, %error, "search after add not queued");
-                }
-            }
+        // The add completed after the scan, as upstream's
+        // `SeriesScannedHandler`: a scan that failed or was skipped
+        // leaves the files as recorded, and the add is completed anyway
+        // (upstream's `SeriesScanSkippedEvent`), so it never stays pending.
+        if adding && let Err(error) = complete_add(pool, *id).await {
+            tracing::warn!(series_id = id, %error, "series add not completed");
         }
         // Upstream's `MediaCoverService` on `SeriesUpdatedEvent` (D67).
         match library::series_views(pool, Some(&[*id])).await {
@@ -261,14 +250,23 @@ async fn refresh(
     })
 }
 
-/// Queues connections' `SeriesAdd` notice for a series whose first
-/// refresh has just completed its add.
-async fn queue_series_added(
-    pool: &PgPool,
-    series_id: i32,
-) -> Result<(), denkeeper_db::sqlx::Error> {
+/// Upstream's `SeriesScannedHandler` for a new series, after its first
+/// refresh and scan: the add choices applied and cleared, connections'
+/// `SeriesAdd` notice (upstream's `SeriesAddCompletedEvent`) and the
+/// searches asked for queued, in one transaction, so a crash or a second
+/// refresh can neither apply the choices again nor tell or search twice.
+/// Nothing when there is no add left to complete (another refresh did it).
+///
+/// # Errors
+/// The database's; the add stays pending for the next refresh.
+async fn complete_add(pool: &PgPool, series_id: i32) -> Result<(), denkeeper_db::sqlx::Error> {
     use crate::notifications::notice_builder;
+    let today = chrono::Utc::now().date_naive();
     let mut transaction = pool.begin().await?;
+    let Some(applied) = library::apply_pending_add(&mut transaction, series_id, today).await?
+    else {
+        return Ok(());
+    };
     let notice = notice_builder::series_notice(
         &mut transaction,
         denkeeper_notifications::Event::SeriesAdd,
@@ -277,7 +275,21 @@ async fn queue_series_added(
     )
     .await?;
     notice_builder::queue(&mut transaction, &notice).await?;
-    transaction.commit().await
+    for search in post_add_searches(
+        series_id,
+        applied.search_for_missing_episodes,
+        applied.search_for_cutoff_unmet_episodes,
+    ) {
+        commands::push_in(&mut transaction, &search).await?;
+    }
+    transaction.commit().await?;
+    tracing::info!(
+        series_id,
+        monitored_episodes = applied.monitored_episodes,
+        seasons = ?applied.monitored_seasons,
+        "applied the choices made when the series was added"
+    );
+    Ok(())
 }
 
 /// Sonarr's `SeriesScannedHandler` for a new series: both searches are

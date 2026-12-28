@@ -38,6 +38,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     denkeeper_metadata::refresh_series(&pool, &tmdb, id)
         .await
         .unwrap();
+    denkeeper_test_support::fixtures::apply_add_choices(&pool, id).await;
     let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={id}")).await;
     let first = episodes
         .as_array()
@@ -356,6 +357,7 @@ async fn the_wanted_pages_list_and_search(pool: PgPool) {
     denkeeper_metadata::refresh_series(&pool, &tmdb, id)
         .await
         .unwrap();
+    denkeeper_test_support::fixtures::apply_add_choices(&pool, id).await;
 
     let page = signed_in(&app, "GET", "/wanted/missing", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);

@@ -699,6 +699,7 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     denkeeper_metadata::refresh_series(&pool, &tmdb, id)
         .await
         .unwrap();
+    denkeeper_test_support::fixtures::apply_add_choices(&pool, id).await;
 
     // The details page.
     let page = signed_in(

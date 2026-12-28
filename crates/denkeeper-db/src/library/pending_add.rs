@@ -1,5 +1,5 @@
-//! Adding a series: the user's choices kept until the first refresh applies
-//! them (D18), and upstream's monitoring rules (`EpisodeMonitoredService`,
+//! Adding a series: the user's choices kept until the first refresh and
+//! scan are done (D18), and upstream's monitoring rules (`EpisodeMonitoredService`,
 //! `EpisodeRepository.SetMonitored`) on our display ordering.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -85,7 +85,7 @@ pub struct AppliedAdd {
     pub search_for_cutoff_unmet_episodes: bool,
 }
 
-/// Stores the choices for the first refresh.
+/// Stores the choices for the first refresh and scan.
 pub async fn set_pending_add(
     connection: &mut PgConnection,
     series_id: i32,
@@ -103,7 +103,8 @@ pub async fn set_pending_add(
     Ok(())
 }
 
-/// Whether the series still waits for its first refresh to apply the add.
+/// Whether the series still waits for its first refresh and scan to apply
+/// the add.
 pub async fn has_pending_add(pool: &PgPool, series_id: i32) -> Result<bool, sqlx::Error> {
     let pending = sqlx::query_scalar!(
         r#"SELECT pending_add IS NOT NULL AS "pending!" FROM series WHERE id = $1"#,
@@ -114,10 +115,12 @@ pub async fn has_pending_add(pool: &PgPool, series_id: i32) -> Result<bool, sqlx
     Ok(pending.unwrap_or(false))
 }
 
-/// Applies and clears the series' pending add, if any. Call inside the
-/// refresh transaction, after episodes and orderings are written, so the
-/// choices and the episodes they apply to commit together. `today` decides
-/// what has aired.
+/// Applies and clears the series' pending add, if any (upstream's
+/// `SeriesScannedHandler`). Call in a transaction after the first refresh
+/// has written the episodes and orderings and the scan that follows has
+/// recorded the files already in the folder: `existing` and `missing`, and
+/// the ignore flags, read which episodes have a file. The series row is
+/// locked, so two callers apply it once. `today` decides what has aired.
 pub async fn apply_pending_add(
     connection: &mut PgConnection,
     series_id: i32,
