@@ -147,7 +147,8 @@ Unavailable and the log says why.
 - **Settings:** as above; Settings > General holds sign-in, the account,
   the API key and the limited API key, the proxy, backups and dry run mode; Settings > UI the
   theme; Settings > Import the Sonarr, Radarr and Lidarr imports.
-- **System:** status and health, scheduled tasks, backups, the recycle
+- **System:** status and health, scheduled tasks, backups, Library
+  Reset (the music library's records cleared, files kept), the recycle
   bin, events, dry run's plans, log files.
 
 ## Music already on disk
@@ -197,8 +198,25 @@ shows every album with files as a cover, searchable and paged, with
 local ones marked. An artist's page can show only the albums with files.
 
 Artists added by the earlier, artist-first Library Import keep their
-folders as their paths. To have their albums listed again, delete those
-artists without deleting their files, then look at the folders again.
+folders as their paths, and their albums aren't listed again. To start
+over, use System > Library Reset, then Music > Library Import:
+1. System > Library Reset shows what goes (artists, albums, track file
+   records, extra and metadata file records, music history, Library
+   Import's albums and leftovers, held releases, the music blocklist)
+   and what stays: every file on disk (nothing is moved, deleted or
+   recycled), music root folders, profiles, naming, import lists and
+   their exclusions, tags, settings, indexers and download clients.
+   Downloads stay in their clients; tracked music downloads only lose
+   their link to an artist or album. Music only, for now.
+2. Type `RESET MUSIC` and click Reset Music Library. The reset waits for
+   running tasks, takes a manual backup first (with the database when
+   `[backup] database_dump` is on; without it the backup holds only the
+   config file, and the page warns), then clears the records in one go.
+   If the backup fails, nothing is reset and System > Tasks says why.
+   It is refused in dry run mode (the backup can't be written) and
+   while Library Import is adding albums.
+3. On Music > Library Import, look at each music root folder again and
+   add the albums as above.
 
 ## Season packs before episodes
 
