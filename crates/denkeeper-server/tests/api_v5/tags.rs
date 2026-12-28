@@ -384,3 +384,48 @@ async fn release_profiles_are_validated_and_show_in_tag_details(pool: PgPool) {
     let gone = send(&app, "GET", &format!("/api/v5/releaseprofile/{id}"), None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
+
+/// The clean library's tag can't be deleted while it tags with it
+/// (`keepAndTag`): the delete would turn the setting into `keep` without a
+/// word. Our own guard; another level leaves the tag free.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_list_sync_tag_isnt_deleted_while_it_tags(pool: PgPool) {
+    let app = app(pool.clone());
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/tag",
+        Some(json!({"label": "unlisted"})),
+    )
+    .await;
+    let tag = created.body["id"].as_i64().unwrap();
+    let settings = json!({"id": 1, "listSyncLevel": "keepAndTag", "listSyncTag": tag});
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/importlist/1",
+        Some(settings.clone()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let refused = send(&app, "DELETE", &format!("/api/v5/tag/{tag}"), None).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(
+        refused.body["message"],
+        "'unlisted' cannot be deleted since it's still in use"
+    );
+    let kept = send(&app, "GET", "/api/v5/settings/importlist", None).await;
+    assert_eq!(kept.body, settings, "the clean library still tags");
+
+    let changed = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/importlist/1",
+        Some(json!({"id": 1, "listSyncLevel": "logOnly", "listSyncTag": tag})),
+    )
+    .await;
+    assert_eq!(changed.status, StatusCode::ACCEPTED, "{}", changed.body);
+    let deleted = send(&app, "DELETE", &format!("/api/v5/tag/{tag}"), None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+}

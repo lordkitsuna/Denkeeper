@@ -185,6 +185,11 @@ pub async fn tag_usage(pool: &PgPool) -> Result<Vec<TagUsage>, sqlx::Error> {
 
 /// Upstream's `TagService.Delete`: refused while anything uses the tag.
 /// True when it existed.
+///
+/// Also refused while the clean library tags with it (`keepAndTag`), our
+/// own guard: upstream's details don't count `ListSyncTag`, and here the
+/// column's `ON DELETE SET NULL` would quietly stop the tagging. The
+/// settings row is locked, so a save of the settings can't slip between.
 pub async fn delete_tag(pool: &PgPool, id: i32) -> Result<bool, TagChangeError> {
     let Some(usage) = tag_usage(pool)
         .await?
@@ -196,11 +201,25 @@ pub async fn delete_tag(pool: &PgPool, id: i32) -> Result<bool, TagChangeError> 
     if usage.in_use() {
         return Err(TagChangeError::InUse(usage.label));
     }
+    let mut transaction = pool.begin().await?;
+    let list_sync = sqlx::query!(
+        "SELECT list_sync_level, list_sync_tag FROM import_list_config WHERE id = 1 FOR UPDATE"
+    )
+    .fetch_optional(&mut *transaction)
+    .await?;
+    if list_sync
+        .is_some_and(|row| row.list_sync_level == "keepAndTag" && row.list_sync_tag == Some(id))
+    {
+        return Err(TagChangeError::InUse(usage.label));
+    }
     match sqlx::query!("DELETE FROM tags WHERE id = $1", id)
-        .execute(pool)
+        .execute(&mut *transaction)
         .await
     {
-        Ok(_) => Ok(true),
+        Ok(_) => {
+            transaction.commit().await?;
+            Ok(true)
+        }
         // Something took it meanwhile.
         Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => {
             Err(TagChangeError::InUse(usage.label))
