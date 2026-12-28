@@ -721,6 +721,42 @@ async fn a_leftover_that_became_a_library_file_stays(pool: PgPool) {
     );
 }
 
+/// Showing the cleanup list drops no leftover's row: a copy behind a
+/// broken link (a disk offline) keeps its row through the list and a
+/// removal; once nothing is at its path, a removal drops the row, the
+/// list still doesn't.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_cleanup_list_drops_no_leftover_and_a_removal_only_a_gone_one(pool: PgPool) {
+    let folders = TestFolders::new();
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path();
+    let fake = FakeMusicBrainz::start().await;
+    let (lossy, _) = add_uneven_copies(&pool, &folders, root, &fake).await;
+    let rows = || async { music::music_leftovers(&pool).await.unwrap().len() };
+    assert_eq!(rows().await, 1, "the copy of track 1");
+    std::fs::remove_file(&lossy[0]).unwrap();
+    std::os::unix::fs::symlink(root.join("Offline").join("01.opus"), &lossy[0]).unwrap();
+
+    assert!(
+        listed_leftovers(&pool).await.is_empty(),
+        "a copy out of reach isn't listed"
+    );
+    assert_eq!(rows().await, 1, "showing the list keeps its row");
+    let report = cleanup::remove_items(&pool, &[]).await.unwrap();
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(
+        rows().await,
+        1,
+        "a removal keeps the row of one out of reach"
+    );
+
+    std::fs::remove_file(&lossy[0]).unwrap();
+    assert!(listed_leftovers(&pool).await.is_empty(), "gone");
+    assert_eq!(rows().await, 1, "showing the list drops nothing");
+    cleanup::remove_items(&pool, &[]).await.unwrap();
+    assert_eq!(rows().await, 0, "a removal drops the gone copy's row");
+}
+
 /// Removing a listed copy with a recycle bin set moves it there, under
 /// its folder in the root folder; the copy's unlisted file stays, and
 /// the folder holding it.

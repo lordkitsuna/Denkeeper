@@ -683,8 +683,9 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
 
 /// Music > Library Import's leftovers (D198) on the cleanup list: under
 /// their own reason and the music library, a row whose file is gone
-/// dropped, Clean All taking them to the confirmation, and the removal
-/// deleting the files, their rows and the folders they emptied.
+/// left off (and dropped by the removal, never by showing the list),
+/// Clean All taking them to the confirmation, and the removal deleting
+/// the files, their rows and the folders they emptied.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
     setup(&pool).await;
@@ -815,7 +816,13 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
         .fetch_all(&pool)
         .await
         .unwrap();
-    assert_eq!(ids.len(), 2, "the gone file's row is dropped");
+    assert_eq!(
+        ids.len(),
+        3,
+        "showing the list drops no row, not even the gone file's"
+    );
+    // By path: the two listed copies, then the gone file's.
+    let ids = &ids[..2];
 
     let confirm = signed_in(
         &app,
@@ -830,7 +837,7 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
         "{}",
         confirm.body
     );
-    for id in &ids {
+    for id in ids {
         assert!(
             html::input_values(&confirm.body, "item").contains(&format!("m:{id}")),
             "{}",

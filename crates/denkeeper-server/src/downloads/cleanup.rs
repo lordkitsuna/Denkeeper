@@ -228,18 +228,52 @@ async fn cleanup_list_for(
 ) -> Result<CleanupList, denkeeper_db::sqlx::Error> {
     let mut list = download_list_for(pool, deleted).await?;
     if deleted.is_none() {
-        list.items.extend(music_leftover_items(pool).await?);
+        list.items
+            .extend(music_leftover_items(pool, Leftovers::List).await?);
     }
     Ok(list)
 }
 
+/// What reading Music > Library Import's leftovers may do to their rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leftovers {
+    /// Only list them: the page's GET changes nothing.
+    List,
+    /// Also drop the rows that no longer serve, as a removal reads them.
+    Prune,
+}
+
+/// Where a leftover's file stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnDisk {
+    /// A file, there to remove.
+    File,
+    /// Nothing at its path any more.
+    Gone,
+    /// Something that can't be read or isn't a file: a broken link, a
+    /// mount offline, a permission refused. Its row stays.
+    OutOfReach,
+}
+
+/// Blocking.
+fn on_disk(path: &Path) -> OnDisk {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => OnDisk::Gone,
+        _ if path.is_file() => OnDisk::File,
+        _ => OnDisk::OutOfReach,
+    }
+}
+
 /// Music > Library Import's leftovers still on disk that may go, by path,
-/// under the reason they were left for. The rows of files no longer
-/// there, and of files that may not go (a library file now, or a copy of
-/// a track whose album or library file is gone), are dropped; their
-/// files stay where they are.
+/// under the reason they were left for. With [`Leftovers::Prune`] the rows
+/// of files gone from disk, and of files that may not go (a library file
+/// now, or a copy of a track whose album or library file is gone), are
+/// dropped; their files stay where they are. A file that can't be read
+/// (a broken link, a mount offline) is left off the list and its row
+/// kept.
 async fn music_leftover_items(
     pool: &PgPool,
+    leftovers: Leftovers,
 ) -> Result<Vec<CleanupItem>, denkeeper_db::sqlx::Error> {
     let rows = music::music_leftovers(pool).await?;
     if rows.is_empty() {
@@ -248,25 +282,29 @@ async fn music_leftover_items(
     let paths: Vec<String> = rows.iter().map(|row| row.path.clone()).collect();
     let count = paths.len();
     // A failed check keeps every row: a file is never dropped unseen.
-    let present: Vec<bool> = tokio::task::spawn_blocking(move || {
+    let found: Vec<OnDisk> = tokio::task::spawn_blocking(move || {
         paths
             .iter()
-            .map(|path| Path::new(path).is_file())
-            .collect::<Vec<bool>>()
+            .map(|path| on_disk(Path::new(path)))
+            .collect::<Vec<OnDisk>>()
     })
     .await
-    .unwrap_or_else(|_| vec![true; count]);
-    let (kept, gone): (Vec<_>, Vec<_>) = rows
-        .into_iter()
-        .zip(present)
-        .partition(|(row, present)| *present && row.spare);
-    if !gone.is_empty() {
-        let ids: Vec<i64> = gone.iter().map(|(row, _)| row.id).collect();
-        music::delete_music_leftovers(pool, &ids).await?;
+    .unwrap_or_else(|_| vec![OnDisk::OutOfReach; count]);
+    let mut kept = Vec::new();
+    let mut spent = Vec::new();
+    for (row, found) in rows.into_iter().zip(found) {
+        match found {
+            OnDisk::File if row.spare => kept.push(row),
+            OnDisk::OutOfReach => {}
+            OnDisk::File | OnDisk::Gone => spent.push(row.id),
+        }
+    }
+    if leftovers == Leftovers::Prune && !spent.is_empty() {
+        music::delete_music_leftovers(pool, &spent).await?;
     }
     Ok(kept
         .into_iter()
-        .map(|(row, _)| CleanupItem {
+        .map(|row| CleanupItem {
             client_id: 0,
             client_name: MUSIC_LIBRARY.to_owned(),
             download_id: None,
@@ -397,12 +435,17 @@ pub struct RemoveReport {
 
 /// Removes the items of the current list whose [`CleanupItem::key`] is in
 /// `keys`: downloads through their client with their data, leftovers as
-/// files. Anything else in `keys` is skipped.
+/// files. Anything else in `keys` is skipped. The list is read again
+/// here, and only here (the page's POST): the rows of Library Import
+/// leftovers whose file is gone, or that may no longer go, are dropped;
+/// showing the list drops nothing.
 pub async fn remove_items(
     pool: &PgPool,
     keys: &[String],
 ) -> Result<RemoveReport, denkeeper_db::sqlx::Error> {
-    let list = cleanup_list(pool).await?;
+    let mut list = download_list_for(pool, None).await?;
+    list.items
+        .extend(music_leftover_items(pool, Leftovers::Prune).await?);
     remove_listed(pool, &list, keys).await
 }
 
