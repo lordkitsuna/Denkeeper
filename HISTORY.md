@@ -3830,3 +3830,9 @@ An audit checked that settings and functions do what they say and are called whe
 - One transaction each for an album's add, an album's or artist's delete with its exclusion, a provider bulk PUT, the UI movie edit and a library import's adds.
 - Downloads: a poll leaves a grab made while it ran alone; a queue action during an import stands; a failed TMDB lookup on a movie list cleans nothing.
 - Each fix's tests fail with it switched off; 101 binaries, 1,892 tests.
+
+## 2026-12-27: Data integrity, fourth round (D215)
+
+- The audit's low findings, each checked first: file moves, renames and replaces that keep what they touch; music links, nested artists, numbered extras, linked tracks and a Cleanup page that deletes nothing on view; dry run plans four more actions; queue removals that match upstream or are narrower; partial naming PUTs, the unreadable recycle bin shown and guarded, provider saves, tag deletes, XEM and Recheck.
+- Tests write stand-in programs through a child process everywhere.
+- Each fix's tests fail with it switched off (the hard-link error test only fails to build); 101 binaries, 1,918 tests. Findings kept as upstream are listed in D215.

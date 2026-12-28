@@ -102,7 +102,7 @@ Decisions:
 - D74. Cast, ratings, season posters and episode thumbs in Kodi files (2026-12-15)
 - D75. The calendar feed (2026-12-15)
 - D76. Pushed releases (2026-12-15)
-- D77. Scene numbering from TheXEM (2026-12-15)
+- D77. Scene numbering from TheXEM (2026-12-15), amended by D215
 - D78. Searching by scene numbers (2026-12-15)
 - D79. XEM's scene names (2026-12-15)
 - D80. Deluge (2026-12-15)
@@ -155,7 +155,7 @@ Decisions:
 - D127. Movie translations and Radarr's clean titles (2026-12-19)
 - D128. Matching a release to a movie (2026-12-19)
 - D129. Indexers per library, linked (2026-12-19), amended by D214
-- D130. Download clients per library, linked (2026-12-19), amended by D131
+- D130. Download clients per library, linked (2026-12-19), amended by D131, D215
 - D131. Connections per library, linked (2026-12-19)
 - D132. One settings entry per linked provider (2026-12-19), amended by D212
 - D133. Judging a movie release (2026-12-19), amended by D141
@@ -203,7 +203,7 @@ Decisions:
 - D175. Movies on the Calendar and Wanted pages (2026-12-21)
 - D176. Importing a Radarr database (2026-12-21), amended by D206
 - D177. Music beside shows and movies (Lidarr) (2026-12-21), amended by D205, D206, D213
-- D178. Dry run mode (2026-12-22)
+- D178. Dry run mode (2026-12-22), amended by D215
 - D179. The code audit's fixes (2026-12-22)
 - D180. The audit's leftovers (2026-12-22), amended by D181
 - D181. The final audit's fixes (2026-12-22), amended by D182, D208
@@ -238,8 +238,9 @@ Decisions:
 - D210. Maintainability, third round: structure (2026-12-27)
 - D211. Maintainability, fourth round: tests (2026-12-27)
 - D212. Data integrity, first round: files and downloads (2026-12-27)
-- D213. Data integrity, second round: records and identity (2026-12-27)
-- D214. Data integrity, third round: atomic writes and importers (2026-12-27)
+- D213. Data integrity, second round: records and identity (2026-12-27), amended by D215
+- D214. Data integrity, third round: atomic writes and importers (2026-12-27), amended by D215
+- D215. Data integrity, fourth round: the low findings (2026-12-27)
 
 ## Gotchas
 
@@ -2195,6 +2196,7 @@ mappings stored as D14 planned: a scene ordering of its own.
 - Matching reads releases in the new ordering like any other (D21).
   XEM's scene names (`/allNames`) and searching indexers by scene
   numbers come next.
+- Amended by D215: XEM mappings that name no episode keep the stored scene numbering.
 
 ## D78. Searching by scene numbers (2026-12-15)
 Upstream's `ReleaseSearchService` asks indexers by scene numbers
@@ -3317,6 +3319,7 @@ Radarr's `/api/v3/downloadclient` the movies'.
 
 - Amended by D131: the movie clients' URL base messages give the `/radarr`
   example.
+- Amended by D215: a download client's save replaces only the shared settings the saved copy has.
 
 ## D131. Connections per library, linked (2026-12-19)
 Step 17f3, as D129 and D130: migration 60 gives each connection a
@@ -5807,6 +5810,7 @@ can be checked before anything happens to it.
 - **System > Dry Run** (`/system/dryrun`) lists the plans, newest
   first, 50 a page, with Clear; every page carries a banner while the
   mode is on. No API: Sonarr, Radarr and Lidarr have nothing like it.
+- Amended by D215: in-place manual imports, a gone artist folder's track rows, a movie list's clean and a due mark-imported are planned, not done.
 
 ## D179. The code audit's fixes (2026-12-22)
 After dry run mode the owner asked for a code audit: performance, bugs,
@@ -7975,6 +7979,7 @@ double records.
   only main files. This is how a download waiting for removal (D212)
   goes in as another version. The page's Recheck still judges against
   the main version.
+- Amended by D215: Manual Import's Recheck judges a row against its version.
 
 ## D214. Data integrity, third round: atomic writes and importers (2026-12-27)
 
@@ -8034,3 +8039,72 @@ half done.
   up and its path checked against the library and the other items, then
   all are stored in one transaction. An item already in the library is
   still refused (D65), where Sonarr skips it.
+- Amended by D215: a bulk PUT runs each provider's after-save step.
+
+## D215. Data integrity, fourth round: the low findings (2026-12-27)
+
+The audit's (2026-12-27) low findings, each checked against the code
+first.
+- **Files.** A series version's rename holds DISK_ACCESS, as a movie
+  version's does. A movie version can't be named as a quality, as a
+  series version can't. A movie file's extras are recycled only once
+  the file is gone (Radarr's `DeleteMovieFile`, then
+  `MovieFileDeletedEvent`). A rename falls back from a hard link to a
+  rename only where links can't be made (EXDEV, EPERM, EOPNOTSUPP,
+  ENOSYS, EMLINK); other link errors fail the move. Each file a replace
+  sets aside has its own numbered folder in `.replaced~`, so none is
+  overwritten. Saving `config.toml` through a symlink writes the file it
+  leads to and keeps the link.
+- **Music files.** A scan follows links for extras as for audio, and an
+  extra behind a broken or unreadable path keeps its record (as D212's
+  track files). An artist's move repaths only its own files, not those
+  of an artist nested in its folder. A folder move failing part way puts
+  back what it moved (series, movies, artists, the recycle bin). A
+  track's extras of one extension are numbered `.1`, `.2` on import and
+  rename instead of overwriting each other (Lidarr overwrites). A
+  symlinked track file is never retagged: writing through could change
+  a seeding download (Lidarr writes through). A refresh's tag sync
+  leaves a file tagged as another recording than its track. Showing
+  Activity > Cleanup deletes nothing; leftover rows are pruned by the
+  removal, only when nothing is at their path.
+- **Dry run** (amends D178): a manual import of a file already in the
+  library is planned and not done, like other manual imports; a track
+  file of a gone artist folder keeps its row ("Delete file" planned); a
+  movie list's clean plans "Remove from library"; a due mark-imported is
+  planned without being claimed, so it is still due once dry run ends.
+- **Queue.** A TV blocklisting removal that leaves the download in the
+  client (ignore, change category) still removes it as failed handling
+  does (Sonarr's `DownloadFailedEvent`), as movies and music did.
+  Removing a held release takes the series' others only for the same
+  episodes, else the same air date or absolute numbers; a title naming
+  none matches only itself (upstream's empty lists match each other). A
+  `failedPending` download without its grab shows upstream's "Unable to
+  mark download as failed, no grabbed history available" as a warning.
+- **Settings and providers.** A download client's save replaces only the
+  shared settings the saved copy has (amends D130). The secret mask with
+  nothing stored is no secret, never the mask. The clean library's
+  `keepAndTag` tag can't be deleted while it tags (409, upstream's
+  message). Secret inputs are `autocomplete="new-password"`. The v3 and
+  v1 naming PUTs are partial, as D212's v5 settings. An unreadable
+  recycle bin (D212) shows as empty in GETs, as a health warning and as
+  "unknown" on System > Recycle Bin; a save naming it empty is refused
+  while it can't be read, so a round trip never turns it off. A bulk
+  PUT runs each provider's after-save step after its commit (amends
+  D214). XEM mappings that name no episode keep the stored scene
+  numbering (amends D77). Manual Import's Recheck judges a row against
+  its `versionId` (amends D213).
+- **Tests** write stand-in programs through a child process
+  (`denkeeper_test_support::stand_in_program`), so none is busy when run.
+- **Kept as upstream**: a changed known track file is deleted and
+  reinserted by a scan, a replaced music file's row goes before its
+  recycle, imported TV extras overwrite untracked files, an unmounted
+  artist folder isn't scanned, a movie list answering an empty 200 is
+  cleaned, upstream databases are read table by table, and a grab is
+  sent before it is recorded. Also kept: stalled torrents aren't removed
+  (D187), a season TMDB drops from its list is a removal (D213), rows
+  doubled before migration 139 stay, an album delete removes no
+  downloads (Lidarr removes none; D188 covers series, movies and
+  artists), and a TMDB lookup error on a show list's item can't clean
+  the show (its items are stored before any lookup). Albums don't
+  move between two artists: each settles on the artist MusicBrainz
+  credits first.
