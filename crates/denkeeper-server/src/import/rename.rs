@@ -433,7 +433,9 @@ pub async fn rename_series_files(
 /// to; that is told by the file itself, not by the names, which on a
 /// case-sensitive filesystem may be two files (D181). The new name is
 /// taken by a hard link, which fails rather than replace a file that
-/// appears in the meantime, where the filesystem has them.
+/// appears in the meantime, where the filesystem has them; a plain
+/// rename only where it doesn't ([`links_unavailable`]). Any other
+/// failure of the link fails the move.
 pub(crate) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     crate::dry_run::writes_allowed()?;
@@ -461,9 +463,30 @@ pub(crate) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
             let _ = std::fs::remove_file(to);
         }),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(already()),
-        // No hard links here (another filesystem, some network shares).
-        Err(_) => std::fs::rename(from, to),
+        Err(error) if links_unavailable(&error) => std::fs::rename(from, to),
+        Err(error) => Err(error),
     }
+}
+
+/// Whether a hard link failed because none can be made there, so a
+/// rename may stand in: another filesystem (`EXDEV`), one without hard
+/// links (`EPERM`; `EOPNOTSUPP`, which is Linux's `ENOTSUP`; `ENOSYS`
+/// from a FUSE filesystem with no link call: some network shares and
+/// FAT), or a file with the most links it can have (`EMLINK`). Other
+/// failures (no space, no permission to write the folder, an I/O error)
+/// say nothing about links, and the move fails with them.
+fn links_unavailable(error: &std::io::Error) -> bool {
+    use rustix::io::Errno;
+    Errno::from_io_error(error).is_some_and(|errno| {
+        [
+            Errno::XDEV,
+            Errno::PERM,
+            Errno::OPNOTSUPP,
+            Errno::NOSYS,
+            Errno::MLINK,
+        ]
+        .contains(&errno)
+    })
 }
 
 /// Upstream's `RemoveEmptySubfolders`: folders under `root` left empty.
@@ -618,6 +641,35 @@ async fn notify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_link_impossible_there_falls_back_to_a_rename() {
+        use rustix::io::Errno;
+        for errno in [
+            Errno::XDEV,
+            Errno::PERM,
+            Errno::OPNOTSUPP,
+            Errno::NOSYS,
+            Errno::MLINK,
+        ] {
+            let error = std::io::Error::from_raw_os_error(errno.raw_os_error());
+            assert!(links_unavailable(&error), "{error}: no links there");
+        }
+        for errno in [
+            Errno::NOSPC,
+            Errno::ACCESS,
+            Errno::IO,
+            Errno::ROFS,
+            Errno::NOENT,
+        ] {
+            let error = std::io::Error::from_raw_os_error(errno.raw_os_error());
+            assert!(!links_unavailable(&error), "{error}: the move fails");
+        }
+        assert!(
+            !links_unavailable(&std::io::Error::other("not an OS error")),
+            "an error without an OS number isn't one of them"
+        );
+    }
 
     #[test]
     fn a_rename_never_replaces_another_file() {
