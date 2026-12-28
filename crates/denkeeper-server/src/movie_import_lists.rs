@@ -95,14 +95,16 @@ fn earlier<'a>(
 }
 
 /// An item as stored: the list's TMDB id, else a match stored earlier, or
-/// TMDB asked (a miss kept a day). A TMDB failure leaves it unmatched
-/// this time, as Radarr's mapping does.
+/// TMDB asked (a miss kept a day). TMDB failing to answer is an error:
+/// Radarr leaves the item unmatched, so its clean library takes the
+/// movie for off every list and removes it; here the list's fetch fails
+/// instead ([`fetch_list`]).
 async fn store_item(
     tmdb: &TmdbClient,
     list_id: i32,
     item: &MovieListItem,
     stored: &[MovieListItemRow],
-) -> MovieListItemRow {
+) -> Result<MovieListItemRow, TmdbError> {
     let mut row = MovieListItemRow {
         import_list_id: list_id,
         title: item.title.clone(),
@@ -112,39 +114,39 @@ async fn store_item(
         tmdb_lookup_failed_at: None,
     };
     if row.tmdb_id > 0 {
-        return row;
+        return Ok(row);
     }
     if let Some(old) = earlier(stored, item) {
         if old.tmdb_id > 0 {
             row.tmdb_id = old.tmdb_id;
-            return row;
+            return Ok(row);
         }
         if old
             .tmdb_lookup_failed_at
             .is_some_and(|failed| failed + LOOKUP_RETRY > Utc::now())
         {
             row.tmdb_lookup_failed_at = old.tmdb_lookup_failed_at;
-            return row;
+            return Ok(row);
         }
     }
-    match tmdb_match(tmdb, item).await {
-        Ok(Some(id)) => row.tmdb_id = id,
-        Ok(None) => {
+    match tmdb_match(tmdb, item).await? {
+        Some(id) => row.tmdb_id = id,
+        None => {
             tracing::warn!(
                 title = %item.title,
                 "Couldn't map movie to a movie on The Movie DB. It will not be added"
             );
             row.tmdb_lookup_failed_at = Some(Utc::now());
         }
-        Err(error) => {
-            tracing::warn!(title = %item.title, %error, "Couldn't map movie to a movie on The Movie DB");
-        }
     }
-    row
+    Ok(row)
 }
 
 /// One list's fetch: its items matched and stored, the list's status
-/// recorded. `Ok(None)` when the list failed (it backs off).
+/// recorded. `Ok(None)` when the list failed (it backs off): it couldn't
+/// be read, or TMDB couldn't be asked about one of its items. Either way
+/// its earlier items stay stored and the sync cleans nothing, so a movie
+/// the list still names isn't taken for off it.
 async fn fetch_list(
     pool: &PgPool,
     tmdb: &TmdbClient,
@@ -171,7 +173,24 @@ async fn fetch_list(
     tracing::debug!(list = %name, count = items.len(), "movie import list fetched");
     let mut rows: Vec<MovieListItemRow> = Vec::with_capacity(items.len());
     for item in &items {
-        let next = store_item(tmdb, row.id, item, stored).await;
+        let next = match store_item(tmdb, row.id, item, stored).await {
+            Ok(next) => next,
+            Err(error) => {
+                tracing::warn!(
+                    list = %name,
+                    title = %item.title,
+                    %error,
+                    "Couldn't map movie to a movie on The Movie DB; the list's sync counts as failed, so the library isn't cleaned"
+                );
+                movies::record_movie_list_failure(
+                    pool,
+                    row.id,
+                    list_fetch::failure(&list_error(error)),
+                )
+                .await?;
+                return Ok(None);
+            }
+        };
         // Radarr keeps a movie once per list.
         if next.tmdb_id > 0 && rows.iter().any(|known| known.tmdb_id == next.tmdb_id) {
             continue;

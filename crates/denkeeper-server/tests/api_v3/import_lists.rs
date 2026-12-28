@@ -690,6 +690,99 @@ async fn movie_lists_sync_add_and_clean(pool: PgPool) {
     );
 }
 
+/// A list item given only by its title, whose TMDB lookup fails, isn't
+/// taken for off the list: the list's sync counts as failed and the
+/// clean library removes nothing. Radarr drops the item and removes the
+/// movie.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_failed_title_lookup_cleans_nothing(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let client = tmdb_client(&tmdb);
+    let app = app_with_folders(pool.clone(), Some(client.clone()), &server_folders);
+    let registry = denkeeper_server::commands::registry(
+        pool.clone(),
+        Some(client),
+        None,
+        server_folders.cloned(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let router = Router::new().route(
+            "/titles",
+            axum::routing::get(|| async { axum::Json(json!([{"title": "Possible Heist"}])) }),
+        );
+        axum::serve(listener, router).await.unwrap();
+    });
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let profiles = send(&app, "GET", "/api/v3/qualityprofile", None).await;
+    let profile = profiles.body[0]["id"].as_i64().unwrap();
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(json!({"tmdbId": MOVIE, "qualityProfileId": profile,
+                    "rootFolderPath": movies_path, "monitored": true})),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/importlist",
+        Some(json!({
+            "name": "Titles", "implementation": "StevenLuImport",
+            "configContract": "StevenLuSettings",
+            "enabled": true, "enableAuto": true, "monitor": "none",
+            "rootFolderPath": movies_path, "qualityProfileId": profile,
+            "searchOnAdd": false, "minimumAvailability": "released",
+            "fields": [{"name": "link", "value": format!("http://127.0.0.1:{port}/titles")}]
+        })),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    send(
+        &app,
+        "PUT",
+        "/api/v3/config/importlist/1",
+        Some(json!({"listSyncLevel": "removeAndKeep"})),
+    )
+    .await;
+
+    // TMDB's search fails, every retry included.
+    tmdb.fail_next(&[StatusCode::SERVICE_UNAVAILABLE; 4]);
+    registry
+        .get("ImportListSync")
+        .unwrap()
+        .start(command("ImportListSync", json!({})))
+        .await
+        .unwrap();
+    assert!(
+        tmdb.seen().iter().any(|seen| seen.path == "/search/movie"),
+        "the title was looked up: {:?}",
+        tmdb.seen()
+    );
+    let library = send(&app, "GET", "/api/v3/movie", None).await;
+    let kept: Vec<i64> = library
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|movie| movie["tmdbId"].as_i64().unwrap())
+        .collect();
+    assert_eq!(kept, [MOVIE], "the list's movie stays in the library");
+}
+
 /// Radarr's import list exclusions: added, listed, paged, edited and
 /// deleted, one at a time and in bulk (D159).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
