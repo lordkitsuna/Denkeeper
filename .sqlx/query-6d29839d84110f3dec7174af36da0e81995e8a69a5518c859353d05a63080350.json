@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT download_id, title FROM tracked_downloads\n         WHERE download_client_id = $1 AND gone_at IS NULL AND state = 'imported'\n           AND NOT client_marked_imported\n         ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "6d29839d84110f3dec7174af36da0e81995e8a69a5518c859353d05a63080350"
+}

@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT list_sync_level, list_sync_tag FROM import_list_config WHERE id = 1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "list_sync_level",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_list_config",
+            "name": "list_sync_level"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "list_sync_tag",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_list_config",
+            "name": "list_sync_tag"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "c02f6a874a86f2d04240cea84df2f202d28b7ca8c2104b6a1da5cfe7617dda52"
+}
