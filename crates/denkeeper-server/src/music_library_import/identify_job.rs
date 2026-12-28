@@ -46,6 +46,10 @@ const FINGERPRINT_RECORDINGS: usize = 3;
 pub enum IdentifyError {
     #[error("the music root folder {0} can't be read")]
     Unreadable(String),
+    /// As the disk scans refuse it (D93): likely a share not mounted, so
+    /// the albums listed for it, and the user's choices, are kept.
+    #[error("the music root folder {0} is empty or missing (not mounted?); nothing was changed")]
+    EmptyRoot(String),
     #[error("MusicBrainz's client couldn't be set up, so the albums can't be identified")]
     NoMusicBrainz,
     #[error("MusicBrainz failed: {0}")]
@@ -122,7 +126,8 @@ pub async fn resume(pool: &PgPool) -> Result<usize, sqlx::Error> {
 /// summary for the command's message.
 ///
 /// # Errors
-/// The root folder unreadable, MusicBrainz missing or failing (the
+/// The root folder unreadable, empty or missing (nothing is changed
+/// then: the disk may not be mounted), MusicBrainz missing or failing (the
 /// group it was on says so, and the rest stay pending for the next
 /// try), or the database's.
 pub async fn identify_root(
@@ -140,10 +145,21 @@ pub async fn identify_root(
         .into_iter()
         .collect();
     let path = PathBuf::from(&root.path);
-    let walked = tokio::task::spawn_blocking(move || folder_walk::walk_root(&path, &owned)).await;
+    let walked = tokio::task::spawn_blocking(move || {
+        let empty = std::fs::read_dir(&path).is_ok_and(|mut entries| entries.next().is_none());
+        if !path.is_dir() || empty {
+            return None;
+        }
+        Some(folder_walk::walk_root(&path, &owned))
+    })
+    .await;
     let found = match walked {
-        Ok(Ok(found)) => found,
-        Ok(Err(error)) => {
+        Ok(None) => {
+            tracing::warn!(root = %root.path, "music library import: root folder empty or missing; nothing changed");
+            return Err(IdentifyError::EmptyRoot(root.path));
+        }
+        Ok(Some(Ok(found))) => found,
+        Ok(Some(Err(error))) => {
             tracing::warn!(root = %root.path, %error, "music library import: root folder unreadable");
             return Err(IdentifyError::Unreadable(root.path));
         }

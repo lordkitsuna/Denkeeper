@@ -149,7 +149,9 @@ MusicBrainz which release each album is, comparing the track list,
 durations and titles. With an AcoustID key it also tries the files'
 fingerprints. MusicBrainz allows about one request a second, so a large
 library takes a while; the page fills in as it goes, 50 albums a page,
-and the work goes on after a restart.
+and the work goes on after a restart. A root folder that is empty or
+missing (a share not mounted yet) is not looked at: the albums listed
+for it and your choices stay as they were.
 
 Each album shows the release Denkeeper takes it for and how well its
 tracks fit. "Match" means it is sure; "Check" means look before

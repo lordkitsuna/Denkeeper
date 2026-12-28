@@ -385,6 +385,58 @@ async fn album_folders_are_identified_as_releases(pool: PgPool) {
     assert_eq!(zed.status, "local", "{zed:?}");
 }
 
+/// A root folder that is empty (a share not mounted yet at start-up,
+/// when the identification resumes) or missing is not walked: the
+/// albums listed for it and the user's choices stay.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_empty_or_missing_root_folder_changes_nothing(pool: PgPool) {
+    let disk = tempfile::tempdir().expect("a temporary folder");
+    let base = disk.path().join("Share");
+    let root = base.to_str().expect("a UTF-8 path").to_owned();
+    album(&base, "Mystery", "Unknown Thing", &["Something"], None);
+    let fake = FakeMusicBrainz::start().await;
+    fake.serve_release_group_search(
+        "releasegroup:(unknown thing) AND artist:(made up band)",
+        Vec::new(),
+    );
+    fake.serve_release_group_search("unknown thing", Vec::new());
+    let client = client(&fake);
+    let root_id = music_root(&pool, &root).await;
+    identify_job::identify_root(&pool, Some(&client), root_id)
+        .await
+        .expect("the album is identified");
+    let local = by_name(&rows(&pool, root_id).await, "Mystery").clone();
+    assert!(
+        music::skip_folder_album(&pool, local.id)
+            .await
+            .expect("skipped"),
+        "left out"
+    );
+
+    std::fs::remove_dir_all(base.join("Mystery")).expect("the share is emptied");
+    let empty = identify_job::identify_root(&pool, Some(&client), root_id).await;
+    assert!(
+        matches!(empty, Err(identify_job::IdentifyError::EmptyRoot(_))),
+        "{empty:?}"
+    );
+    std::fs::remove_dir(&base).expect("the share is gone");
+    let missing = identify_job::identify_root(&pool, Some(&client), root_id).await;
+    assert!(
+        matches!(missing, Err(identify_job::IdentifyError::EmptyRoot(_))),
+        "{missing:?}"
+    );
+    let kept: Vec<(String, String)> = rows(&pool, root_id)
+        .await
+        .into_iter()
+        .map(|row| (row.name, row.status))
+        .collect();
+    assert_eq!(
+        kept,
+        [("Mystery".to_owned(), "skipped".to_owned())],
+        "the listed album and the user's choice are kept"
+    );
+}
+
 fn found(folder: &str, key: &str, album: &str, files: &[&str]) -> FoundFolderAlbum {
     FoundFolderAlbum {
         folder: folder.to_owned(),
