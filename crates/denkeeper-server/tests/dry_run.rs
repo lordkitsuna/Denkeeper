@@ -617,3 +617,239 @@ async fn a_later_removal_of_a_waiting_download_is_planned(pool: PgPool) {
         .unwrap();
     assert_eq!(state, "awaitingRemoval", "it still waits");
 }
+
+/// F9: a manual import of a file already in the series folder is planned
+/// as the others are: it fails as not done, and the row of the file it
+/// would replace stays with that file.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_manual_import_in_place_is_planned_and_the_rows_stay(pool: PgPool) {
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    let (series, file) = show_in(&pool, disk.path()).await;
+    let folders = denkeeper_test_support::app::TestFolders::new();
+    let mut connection = pool.acquire().await.unwrap();
+    let first = library::episodes_by_external_id(&mut connection, series, "tmdb")
+        .await
+        .unwrap()["1101"];
+    drop(connection);
+    let mine = disk.path().join("Possible Agents/Season 1/mine.mkv");
+    std::fs::write(&mine, b"video").unwrap();
+    let imported = denkeeper_server::import::manual_import::run_manual_import(
+        &pool,
+        &folders,
+        &denkeeper_test_support::fixtures::command(
+            "ManualImport",
+            json!({"files": [{
+                "path": mine.to_str().unwrap(),
+                "seriesId": series,
+                "episodeIds": [first],
+                "quality": {"quality": {"id": 6}, "revision": {"version": 1, "real": 0}},
+            }]}),
+        ),
+    )
+    .await;
+    assert!(imported.is_err(), "the only file isn't imported");
+    let files: Vec<(i32, String)> = library::series_files(&pool, series)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|stored| (stored.id, stored.relative_path))
+        .collect();
+    assert_eq!(
+        files,
+        [(file, "Season 1/s01e01.mkv".to_owned())],
+        "the replaced file's row stays"
+    );
+    let mine = mine.to_string_lossy().into_owned();
+    assert_eq!(
+        planned(&pool).await,
+        [(
+            "Import".to_owned(),
+            "Possible Agents".to_owned(),
+            mine.clone(),
+            mine
+        )],
+        "planned, in place"
+    );
+}
+
+/// A fictional movie; nothing here is real TMDB data.
+const MOVIE: i64 = 910_002;
+
+/// The app with a fake TMDB serving [`MOVIE`], and the movie added under
+/// a root folder in `folder`: the app, the client, the movie's id and
+/// its folder (made here: the test isn't sandboxed).
+async fn movie_in(
+    pool: &PgPool,
+    folder: &Path,
+) -> (Router, FakeTmdb, Arc<TmdbClient>, i64, std::path::PathBuf) {
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(
+        &format!("/movie/{MOVIE}"),
+        json!({
+            "id": MOVIE, "imdb_id": "tt9100020", "title": "Possible Caper",
+            "original_title": "Possible Caper", "original_language": "en",
+            "overview": "A made-up film.", "release_date": "2021-03-05",
+            "runtime": 100, "popularity": 1.5, "vote_average": 6.0, "vote_count": 10,
+            "genres": [], "alternative_titles": {"titles": []},
+            "release_dates": {"results": []}
+        }),
+    );
+    let client = denkeeper_test_support::fixtures::tmdb_client(&tmdb);
+    let app = TestApp::new(pool.clone())
+        .with_stub_commands(&["RefreshMovie", "ImportListSync"])
+        .with_tmdb(Some(client.clone()))
+        .router();
+    let root = folder.display().to_string();
+    let rooted = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": root})),
+    )
+    .await;
+    assert!(rooted.status.is_success(), "{}", rooted.body);
+    let profiles = send(&app, "GET", "/api/v3/qualityprofile", None).await;
+    let profile = profiles.json()[0]["id"].as_i64().unwrap();
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(json!({"tmdbId": MOVIE, "qualityProfileId": profile,
+                    "rootFolderPath": root, "monitored": true,
+                    "addOptions": {"searchForMovie": false}})),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie = added.json();
+    let path = std::path::PathBuf::from(movie["path"].as_str().unwrap());
+    std::fs::create_dir_all(&path).unwrap();
+    (app, tmdb, client, movie["id"].as_i64().unwrap(), path)
+}
+
+/// F9: a movie's manual import of a file already in its folder is
+/// planned; no file row is written.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_manual_import_in_place_is_planned(pool: PgPool) {
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    let (_app, _tmdb, _client, movie, folder) = movie_in(&pool, disk.path()).await;
+    let folders = denkeeper_test_support::app::TestFolders::new();
+    let video = folder.join("Possible.Caper.2021.1080p.BluRay.x264-GRP.mkv");
+    std::fs::write(&video, vec![1_u8; 4096]).unwrap();
+    let imported = denkeeper_server::import::movie_manual_import::run_movie_manual_import(
+        &pool,
+        &folders,
+        &denkeeper_test_support::fixtures::command(
+            "ManualImport",
+            json!({"files": [{"path": video.to_str().unwrap(), "movieId": movie,
+                              "quality": {"quality": {"id": 7}}}]}),
+        ),
+    )
+    .await;
+    assert!(imported.is_err(), "the only file isn't imported");
+    let movie = i32::try_from(movie).unwrap();
+    assert!(
+        denkeeper_db::movies::movie_files(&pool, Some(&[movie]), None)
+            .await
+            .unwrap()
+            .is_empty(),
+        "no file row is written"
+    );
+    let video = video.to_string_lossy().into_owned();
+    let imports: Vec<(String, String, String, String)> = planned(&pool)
+        .await
+        .into_iter()
+        .filter(|(action, ..)| action == "Import")
+        .collect();
+    assert_eq!(
+        imports,
+        [(
+            "Import".to_owned(),
+            "Possible Caper".to_owned(),
+            video.clone(),
+            video
+        )],
+        "planned, in place"
+    );
+}
+
+/// F9: a track file whose artist folder is gone keeps its row in dry run
+/// mode, as every deleted file does there.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_track_file_of_a_gone_artist_folder_keeps_its_row(pool: PgPool) {
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    // The root holds a folder (Lidarr's guard), not the artist's.
+    std::fs::create_dir(disk.path().join("Another Band")).unwrap();
+    let artist_path = disk.path().join("Made Up Band");
+    let track = artist_path.join("First/01 - One.flac");
+    let metadata: i32 = sqlx::query_scalar(
+        "INSERT INTO artist_metadata (foreign_artist_id, name, sort_name)
+         VALUES ('11111111-2222-3333-4444-000000000001', 'Made Up Band', 'Band, Made Up')
+         RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO artists (artist_metadata_id, clean_name, sort_name, path,
+                              quality_profile_id, metadata_profile_id)
+         VALUES ($1, 'madeupband', 'band, made up', $2,
+                 (SELECT min(id) FROM music_quality_profiles),
+                 (SELECT min(id) FROM music_metadata_profiles))",
+    )
+    .bind(metadata)
+    .bind(artist_path.to_str().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let album: i32 = sqlx::query_scalar(
+        "INSERT INTO albums (artist_metadata_id, foreign_album_id, title, clean_title, album_type)
+         VALUES ($1, 'aaaaaaaa-2222-3333-4444-000000000001', 'First', 'first', 'Album')
+         RETURNING id",
+    )
+    .bind(metadata)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let file: i32 = sqlx::query_scalar(
+        "INSERT INTO track_files (album_id, path, size, modified, quality_id)
+         VALUES ($1, $2, 1000, now(), 6) RETURNING id",
+    )
+    .bind(album)
+    .bind(track.to_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let selection = denkeeper_db::music::TrackFileSelection::Ids(vec![file]);
+    let rows = denkeeper_db::music::track_files(&pool, &selection)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1, "the file's row, before");
+    denkeeper_server::music_import::track_file_deletion::delete_track_files(&pool, &rows)
+        .await
+        .unwrap();
+    assert_eq!(
+        denkeeper_db::music::track_files(&pool, &selection)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "the row stays"
+    );
+    let actions: Vec<(String, String, String)> = planned(&pool)
+        .await
+        .into_iter()
+        .map(|(action, subject, source, _)| (action, subject, source))
+        .collect();
+    assert_eq!(
+        actions,
+        [(
+            "Delete file".to_owned(),
+            "Made Up Band".to_owned(),
+            track.to_string_lossy().into_owned()
+        )],
+        "the deletion is planned"
+    );
+}

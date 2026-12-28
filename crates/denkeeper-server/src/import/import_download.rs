@@ -1388,6 +1388,18 @@ impl Placement<'_> {
                 decision.file.path.display()
             )));
         };
+        // Planned (D178): a manual import fails as "not done", and the
+        // rows of the files it would replace stay with their files.
+        if crate::dry_run::active() {
+            return Ok(Err(crate::dry_run::plan_import(
+                pool,
+                denkeeper_profiles::Library::Series,
+                &self.judge.info.title,
+                &decision.file.path,
+                &decision.file.path,
+            )
+            .await));
+        }
         let relative_path = relative.to_string_lossy().into_owned();
         let episode_ids = decision.episode_ids();
         let replaced_ids: Vec<i32> = stored

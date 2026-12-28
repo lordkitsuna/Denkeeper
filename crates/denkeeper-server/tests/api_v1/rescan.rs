@@ -207,7 +207,10 @@ async fn a_rescan_keeps_a_linked_extra_and_one_behind_a_broken_link(pool: PgPool
             .unwrap()
             .start(command(
                 "RescanFolders",
-                json!({"folders": [artist_path.display().to_string()]}),
+                // The artist named, as an artist's rescan names it: the
+                // extras are checked once its scan is done (Lidarr's
+                // `ArtistScannedEvent`), which a scan of folders alone skips.
+                json!({"folders": [artist_path.display().to_string()], "artistIds": [artist]}),
             ))
             .await
             .unwrap()

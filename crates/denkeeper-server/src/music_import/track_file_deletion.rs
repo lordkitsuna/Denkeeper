@@ -63,6 +63,20 @@ pub async fn delete_track_files(
         let subfolder = match artist {
             Some(artist) => match artist_subfolder(artist, &file.path).await? {
                 Some(subfolder) => subfolder,
+                None if crate::dry_run::active() => {
+                    // Planned (D178): the row stays, as every deleted
+                    // file's does in the mode.
+                    crate::dry_run::plan_paths(
+                        pool,
+                        denkeeper_profiles::Library::Music,
+                        crate::dry_run::PlannedKind::DeleteFile,
+                        &artist.name,
+                        Path::new(&file.path),
+                        Path::new(&media.recycle_bin),
+                    )
+                    .await;
+                    continue;
+                }
                 None => {
                     // The artist's folder is gone: only the record goes.
                     let extras = forget(pool, file, "Manual").await?;

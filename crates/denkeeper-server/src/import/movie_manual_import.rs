@@ -966,6 +966,18 @@ impl MovieManualImport<'_> {
         let mut decision = decide_chosen_movie_file(&context, found, &chosen);
         decision.outcome = Outcome::Approved;
         if existing_file && tracked.is_none() {
+            // Planned (D178): a manual import fails as "not done", and
+            // the movie's file row stays with its file.
+            if crate::dry_run::active() {
+                return Ok(Err(crate::dry_run::plan_import(
+                    self.pool,
+                    denkeeper_profiles::Library::Movies,
+                    &state.loaded.row.title,
+                    &path,
+                    &path,
+                )
+                .await));
+            }
             let relative = path
                 .strip_prefix(&movie_path)
                 .map(|relative| relative.to_string_lossy().into_owned())
