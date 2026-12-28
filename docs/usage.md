@@ -92,10 +92,12 @@ Denkeeper would then do with your files before it does any of it.
 Settings > General > Dry Run. Turning it on restarts Denkeeper so that it
 **can't change anything on disk**, and records instead what it would have
 done: imports, renames, moves, deletions, grabs sent to download clients,
-removals from them, tag and metadata writes, backups. System > Dry Run
+removals from them, tag and metadata writes, backups, and movies a list
+sync's clean would remove from the library. System > Dry Run
 lists the plans; every page shows a banner while it's on. Its own
 database (the library, settings) still changes normally, so you can add
-libraries and edit settings and see what follows.
+libraries and edit settings and see what follows; only the records of
+files on disk stay as they were.
 
 Nothing is lost by it: downloads stay in the client and pending, held
 releases stay held, and turning the mode off (the same switch; another

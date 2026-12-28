@@ -113,6 +113,9 @@ pub enum PlannedKind {
     EmptyRecycleBin,
     /// A cue sheet image cut into tracks (D191).
     CutImage,
+    /// An item an automatic step would remove from the library (a list
+    /// sync's clean): its records, files' rows included, stay.
+    RemoveFromLibrary,
 }
 
 impl PlannedKind {
@@ -135,6 +138,7 @@ impl PlannedKind {
             Self::DeleteBackup => "Delete backup",
             Self::EmptyRecycleBin => "Empty recycle bin",
             Self::CutImage => "Cut cue sheet image",
+            Self::RemoveFromLibrary => "Remove from library",
         }
     }
 }

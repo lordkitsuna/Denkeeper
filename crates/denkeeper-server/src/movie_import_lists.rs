@@ -459,6 +459,18 @@ async fn clean_library(pool: &PgPool, folders: &Folders) -> Result<(), CommandEr
                     delete_files,
                     "was in your library, but not found in your lists --> Removing from library"
                 );
+                // Planned (D178): the movie and its file's row stay, so
+                // the library is as it was once the mode is off.
+                let planned = crate::dry_run::Planned {
+                    library: Some(denkeeper_profiles::Library::Movies),
+                    kind: crate::dry_run::PlannedKind::RemoveFromLibrary,
+                    subject: title,
+                    source: &movie.path,
+                    target: "",
+                };
+                if crate::dry_run::instead(pool, &planned).await {
+                    continue;
+                }
                 crate::movie_removal::remove_movie(pool, folders, movie.id, delete_files, false)
                     .await
                     .map_err(database)?;

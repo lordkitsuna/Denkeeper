@@ -853,3 +853,78 @@ async fn a_track_file_of_a_gone_artist_folder_keeps_its_row(pool: PgPool) {
         "the deletion is planned"
     );
 }
+
+/// X6: the movie lists' clean library plans removing a movie on no list;
+/// the movie stays.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_movie_lists_clean_is_planned_and_the_movie_stays(pool: PgPool) {
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    let (app, _tmdb, client, movie, folder) = movie_in(&pool, disk.path()).await;
+    // A list that names no movie.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let router = Router::new().route(
+            "/movies",
+            axum::routing::get(|| async { axum::Json(json!([])) }),
+        );
+        axum::serve(listener, router).await.unwrap();
+    });
+    let profiles = send(&app, "GET", "/api/v3/qualityprofile", None).await;
+    let profile = profiles.json()[0]["id"].as_i64().unwrap();
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/importlist?forceSave=true",
+        Some(json!({
+            "name": "Empty", "implementation": "StevenLuImport",
+            "configContract": "StevenLuSettings",
+            "enabled": true, "enableAuto": true, "monitor": "none",
+            "rootFolderPath": disk.path().display().to_string(),
+            "qualityProfileId": profile,
+            "searchOnAdd": false, "minimumAvailability": "released",
+            "fields": [{"name": "link", "value": format!("http://127.0.0.1:{port}/movies")}]
+        })),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let level = send(
+        &app,
+        "PUT",
+        "/api/v3/config/importlist/1",
+        Some(json!({"listSyncLevel": "removeAndDelete"})),
+    )
+    .await;
+    assert!(level.status.is_success(), "{}", level.body);
+
+    let folders = denkeeper_test_support::app::TestFolders::new();
+    denkeeper_server::movie_import_lists::sync_movie_lists(&pool, &folders, &client, None)
+        .await
+        .unwrap();
+    let library = send(&app, "GET", "/api/v3/movie", None).await;
+    let kept: Vec<i64> = library
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|movie| movie["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(kept, [movie], "the movie stays in the library");
+    assert!(folder.is_dir(), "and its folder");
+    let removals: Vec<(String, String, String, String)> = planned(&pool)
+        .await
+        .into_iter()
+        .filter(|(action, ..)| action == "Remove from library")
+        .collect();
+    assert_eq!(
+        removals,
+        [(
+            "Remove from library".to_owned(),
+            "Possible Caper".to_owned(),
+            folder.to_string_lossy().into_owned(),
+            String::new()
+        )],
+        "the removal is planned"
+    );
+}
