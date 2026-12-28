@@ -1360,3 +1360,46 @@ async fn the_activity_pages_show_and_act_on_downloads(pool: PgPool) {
     let (_, page) = ui_page(&app, "GET", "/activity/blocklist", None).await;
     assert!(page.contains("Blocklist is empty"), "{page}");
 }
+
+/// D4: a blocklisting removal that leaves the download in the client
+/// (`ignore` here) still removes it as the failed download handling does
+/// (Sonarr's `DownloadFailedEvent` handler: when the client removes
+/// failed downloads and the item can be removed).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn blocklisting_without_removing_still_removes_a_failed_download(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let title = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", title, 5)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let hash = format!("{:040x}", 5);
+    transmission.with(|state| state.torrents = vec![torrent(&hash, title, "tv-sonarr", 0)]);
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+        .await
+        .unwrap();
+    // Held by the import as it was left (no files), and removable.
+    sqlx::query("UPDATE tracked_downloads SET state = 'importBlocked', can_be_removed = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let removals_before = transmission.calls("torrent-remove").len();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let id = queue.body["records"][0]["id"].as_i64().unwrap();
+    let removed = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/queue/{id}?removalMethod=ignore&blocklistMethod=blocklistOnly"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    assert_eq!(
+        transmission.calls("torrent-remove").len(),
+        removals_before + 1,
+        "the failed download leaves the client"
+    );
+    let listed = send(&app, "GET", "/api/v5/blocklist", None).await;
+    assert_eq!(listed.body["totalRecords"], 1, "{}", listed.body);
+}

@@ -889,7 +889,9 @@ async fn remove(
                     .unwrap_or_else(|| "Manually marked as failed".to_owned()),
                 source: request.source.clone(),
                 skip_redownload: request.blocklist == Blocklist::Only,
-                remove_from_client: false,
+                // Sonarr's `DownloadFailedEvent` handler removes it (when
+                // the client allows) unless the queue already did.
+                remove_from_client: request.removal != Removal::RemoveFromClient,
             },
         )
         .await?;
