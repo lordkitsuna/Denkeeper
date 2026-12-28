@@ -13,7 +13,7 @@ use denkeeper_db::music::{self, MusicExtraFile, NewMusicExtraFile, TrackFileSele
 use denkeeper_db::sqlx::{self, PgPool};
 
 use crate::import::extra_files::{extension_of, stem_of, wanted_extensions};
-use crate::import::media_files::list_non_audio_files;
+use crate::import::media_files::{LibraryListing, list_library_non_audio_files};
 use crate::import::recycle_bin;
 use crate::import::transfer::{self, Mode};
 
@@ -344,8 +344,11 @@ pub(crate) async fn move_extras_after_rename(
 
 /// After a scan of the artist (Lidarr's `ExistingExtraFileService`): the
 /// records of extras no longer among the folder's non-audio files go.
-/// Lidarr's lyric and other importers find no new files (their tracks
-/// stay empty), so none are added. The number forgotten.
+/// Links are followed, as the scan follows them for the audio, and an
+/// extra behind a broken link or anything else that can't be read keeps
+/// its record (as D212 keeps a track file's). Lidarr's lyric and other
+/// importers find no new files (their tracks stay empty), so none are
+/// added. The number forgotten.
 ///
 /// # Errors
 /// The database's.
@@ -359,27 +362,44 @@ pub(crate) async fn forget_missing_extras(
         return Ok(0);
     }
     let folder = artist_path.to_path_buf();
-    let on_disk: Option<HashSet<String>> = tokio::task::spawn_blocking(move || {
+    let listing: Option<LibraryListing> = tokio::task::spawn_blocking(move || {
         folder
             .is_dir()
-            .then(|| list_non_audio_files(&folder).ok())
+            .then(|| list_library_non_audio_files(&folder).ok())
             .flatten()
-            .map(|files| files.into_iter().collect())
     })
     .await
     .unwrap_or_default();
-    let Some(on_disk) = on_disk else {
+    let Some(listing) = listing else {
         return Ok(0);
     };
-    let gone: Vec<i32> = extras
-        .iter()
-        .filter(|extra| !on_disk.contains(&extra.relative_path.replace('\\', "/")))
-        .map(|extra| extra.id)
-        .collect();
+    let gone = missing_extras(&extras, artist_path, &listing);
     if gone.is_empty() {
         return Ok(0);
     }
     music::delete_music_extra_files(pool, &gone).await
+}
+
+/// The ids of `extras` that `listing` (of `artist_path`) shows gone: not
+/// among its files, and not under a path it couldn't read.
+fn missing_extras(
+    extras: &[MusicExtraFile],
+    artist_path: &Path,
+    listing: &LibraryListing,
+) -> Vec<i32> {
+    let on_disk: HashSet<&str> = listing
+        .files
+        .iter()
+        .map(|file| file.relative_path.as_str())
+        .collect();
+    extras
+        .iter()
+        .filter(|extra| {
+            let relative = extra.relative_path.replace('\\', "/");
+            !on_disk.contains(relative.as_str()) && !listing.hides(&artist_path.join(&relative))
+        })
+        .map(|extra| extra.id)
+        .collect()
 }
 
 #[cfg(test)]

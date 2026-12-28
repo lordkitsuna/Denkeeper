@@ -420,6 +420,24 @@ pub fn list_non_audio_files(root: &Path) -> io::Result<Vec<String>> {
     list_relative_files_except(root, is_audio, &MUSIC_EXCLUDED_FOLDERS)
 }
 
+/// [`list_non_audio_files`] for a library scan, as
+/// [`list_library_audio_files`] lists the audio: links to files and to
+/// folders followed, and what couldn't be read (a broken link, a mount
+/// offline) noted, so the records of the extras there are kept.
+/// Blocking.
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_library_non_audio_files(root: &Path) -> io::Result<LibraryListing> {
+    list_files_where(
+        root,
+        |path| !is_audio(path),
+        &MUSIC_EXCLUDED_FOLDERS,
+        Links::Follow,
+    )
+    .map(|walk| walk.listing)
+}
+
 fn list_relative_files_except(
     root: &Path,
     skip: fn(&Path) -> bool,

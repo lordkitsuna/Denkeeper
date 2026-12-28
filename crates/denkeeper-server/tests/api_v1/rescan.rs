@@ -168,3 +168,78 @@ async fn a_rescan_keeps_a_track_file_behind_a_broken_link(pool: PgPool) {
     .unwrap();
     assert_eq!(deleted, 0, "no deletion in the history");
 }
+
+/// An extra linked from another disk is read through its link, as the
+/// track files are: the scan keeps its record, and keeps it still once
+/// the link is broken (the disk offline). Only an extra gone from the
+/// folder loses its record.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_rescan_keeps_a_linked_extra_and_one_behind_a_broken_link(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let (_music, artist, artist_path) = rescan_library(&pool, &server_folders).await;
+    let album = artist_path.join("First (2001)");
+    std::fs::create_dir_all(&album).unwrap();
+    tagged_flac(
+        &album.join("01 One.flac"),
+        "Made Up Band",
+        "First",
+        "One",
+        1,
+    );
+    let other_disk = tempfile::tempdir().unwrap();
+    let target = other_disk.path().join("booklet.pdf");
+    std::fs::write(&target, b"booklet").unwrap();
+    let linked = album.join("booklet.pdf");
+    std::os::unix::fs::symlink(&target, &linked).unwrap();
+    sqlx::query(
+        "INSERT INTO music_extra_files (artist_id, kind, relative_path, extension)
+         VALUES ($1, 'other', 'First (2001)/booklet.pdf', '.pdf')",
+    )
+    .bind(i32::try_from(artist).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let registry =
+        denkeeper_server::commands::registry(pool.clone(), None, None, server_folders.cloned());
+    let rescan = || async {
+        registry
+            .get("RescanFolders")
+            .unwrap()
+            .start(command(
+                "RescanFolders",
+                json!({"folders": [artist_path.display().to_string()]}),
+            ))
+            .await
+            .unwrap()
+    };
+    let recorded = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT relative_path FROM music_extra_files WHERE kind = 'other'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+
+    let scanned = rescan().await;
+    assert_eq!(
+        recorded().await,
+        ["First (2001)/booklet.pdf"],
+        "the linked extra is on disk: {scanned:?}"
+    );
+    // The other disk goes offline.
+    std::fs::remove_file(&target).unwrap();
+    let scanned = rescan().await;
+    assert_eq!(
+        recorded().await,
+        ["First (2001)/booklet.pdf"],
+        "the record behind the broken link is kept: {scanned:?}"
+    );
+    // The link itself goes: the extra is gone.
+    std::fs::remove_file(&linked).unwrap();
+    let scanned = rescan().await;
+    assert!(
+        recorded().await.is_empty(),
+        "an extra gone from the folder is forgotten: {scanned:?}"
+    );
+}
