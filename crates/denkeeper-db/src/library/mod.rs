@@ -50,8 +50,8 @@ pub use monitoring::{
 };
 pub use ordering::{
     NewOrdering, NewOrderingEntry, Ordering, OrderingProvider, OrderingSeason, delete_ordering,
-    insert_entry, insert_ordering, orderings_of, replace_entries, set_display_ordering,
-    sync_ordering_seasons, upsert_ordering,
+    insert_entry, insert_ordering, ordering_seasons, orderings_of, replace_entries,
+    set_display_ordering, sync_ordering_seasons, upsert_ordering,
 };
 pub use pending_add::{
     AppliedAdd, MonitorRow, MonitorType, PendingAdd, SeasonChoice, apply_pending_add,

@@ -4,7 +4,7 @@
 //! a TMDB failure halfway leaves the library as it was and no transaction waits
 //! on the network.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::NaiveDate;
 use denkeeper_db::constraint;
@@ -33,6 +33,12 @@ pub struct RefreshReport {
     /// Episodes TMDB re-created under a new id at the same aired number:
     /// kept, with their history and choices, under the new id.
     pub episodes_rekeyed: Vec<i32>,
+    /// Aired-order seasons TMDB answered with no episodes while we had
+    /// some: their episodes were kept, numbers and all, not deleted.
+    pub empty_seasons_kept: Vec<i32>,
+    /// TMDB answered with no episodes at all while the series had some:
+    /// every episode was kept.
+    pub empty_show_kept: bool,
     pub orderings: usize,
     /// External ids another series already has, left off this one.
     pub external_ids_skipped: Vec<String>,
@@ -194,8 +200,42 @@ async fn write(
             ours.insert(episode.id, id);
         }
     }
-    // What TMDB no longer lists: neither matched nor re-keyed.
-    let taken: HashSet<i32> = ours.values().copied().collect();
+    let mut taken: HashSet<i32> = ours.values().copied().collect();
+
+    // An empty answer is not a removal (TMDB serves partial ones): what an
+    // empty season, or a show with no episodes at all, would delete stays,
+    // with its aired numbers. Upstream deletes; here history goes with the
+    // episode.
+    let empty = kept_from_empty_answer(&stored, &fetched.seasons);
+    let mut kept_entries = Vec::new();
+    let mut kept_seasons = BTreeSet::new();
+    let mut kept = 0_usize;
+    for episode in empty.episodes {
+        if !taken.insert(episode.id) {
+            continue;
+        }
+        kept += 1;
+        if let Ok(tmdb_id) = episode.tmdb_id.parse::<i64>() {
+            ours.insert(tmdb_id, episode.id);
+        }
+        if let (Some(season), Some(number)) = (episode.season_number, episode.episode_number) {
+            kept_seasons.insert(season);
+            kept_entries.push((episode.id, season, number));
+        }
+    }
+    if kept > 0 {
+        report.empty_seasons_kept = kept_seasons.iter().copied().collect();
+        report.empty_show_kept = empty.whole_show;
+        tracing::warn!(
+            series_id,
+            seasons = ?report.empty_seasons_kept,
+            whole_show = empty.whole_show,
+            episodes = kept,
+            "TMDB answered with no episodes where the series has some; kept them"
+        );
+    }
+
+    // What TMDB no longer lists: neither matched, re-keyed nor kept.
     let mut gone = Vec::new();
     for episode in &stored {
         if !taken.contains(&episode.id) {
@@ -244,6 +284,16 @@ async fn write(
             }
         }
     }
+    for &(episode_id, season_number, episode_number) in &kept_entries {
+        entries.push(NewOrderingEntry {
+            ordering_id: official,
+            episode_id,
+            part: 0,
+            season_number,
+            episode_number,
+            absolute_number: None,
+        });
+    }
     library::replace_entries(connection, official, &entries).await?;
     let mut seasons = Vec::with_capacity(details.seasons.len());
     for season in &details.seasons {
@@ -256,6 +306,14 @@ async fn write(
                 .map(|path| cover("poster", path))
                 .collect(),
         });
+    }
+    // A kept season TMDB no longer lists keeps its stored row (and the
+    // user's monitoring of it).
+    let listed: HashSet<i32> = seasons.iter().map(|season| season.season_number).collect();
+    for season in library::ordering_seasons(&mut *connection, official).await? {
+        if kept_seasons.contains(&season.season_number) && !listed.contains(&season.season_number) {
+            seasons.push(season);
+        }
     }
     library::sync_ordering_seasons(connection, official, &seasons, new_items).await?;
 
@@ -334,6 +392,44 @@ async fn write(
         );
     }
     Ok(report)
+}
+
+/// Stored episodes an empty TMDB answer would otherwise delete.
+struct EmptyAnswer<'a> {
+    /// TMDB listed no episode at all.
+    whole_show: bool,
+    episodes: Vec<&'a TmdbEpisode>,
+}
+
+/// The stored episodes of each season TMDB answers with no episodes (by
+/// their aired season), or every stored one when TMDB answers with no
+/// episodes at all. Some may still be listed elsewhere; the caller skips
+/// those.
+fn kept_from_empty_answer<'a>(
+    stored: &'a [TmdbEpisode],
+    seasons: &[SeasonDetails],
+) -> EmptyAnswer<'a> {
+    let whole_show = !stored.is_empty() && seasons.iter().all(|season| season.episodes.is_empty());
+    let mut empty = HashSet::new();
+    for season in seasons {
+        if season.episodes.is_empty() {
+            empty.insert(season.season_number);
+        }
+    }
+    let mut episodes = Vec::new();
+    for episode in stored {
+        if whole_show
+            || episode
+                .season_number
+                .is_some_and(|season| empty.contains(&season))
+        {
+            episodes.push(episode);
+        }
+    }
+    EmptyAnswer {
+        whole_show,
+        episodes,
+    }
 }
 
 /// Pairs each fetched episode whose TMDB id is unknown with the stored
@@ -718,6 +814,27 @@ mod tests {
         let stored = [stored(1, "101", Some((1, 1)))];
         let seasons = [season(1, &[(201, 1), (101, 2)])];
         assert!(rekeys(&stored, &seasons).is_empty(), "101 is matched by id");
+    }
+
+    #[test]
+    fn an_empty_season_keeps_its_episodes_and_an_empty_show_all() {
+        let stored = [
+            stored(1, "101", Some((1, 1))),
+            stored(2, "201", Some((2, 1))),
+            stored(3, "103", None),
+        ];
+        let partial = [season(1, &[(101, 1)]), season(2, &[])];
+        let empty = kept_from_empty_answer(&stored, &partial);
+        assert!(!empty.whole_show, "season 1 has episodes");
+        let ids: Vec<_> = empty.episodes.iter().map(|episode| episode.id).collect();
+        assert_eq!(ids, vec![2], "season 2's");
+
+        let empty = kept_from_empty_answer(&stored, &[]);
+        assert!(empty.whole_show, "no season at all");
+        assert_eq!(empty.episodes.len(), 3, "every one");
+
+        let nothing_stored = kept_from_empty_answer(&[], &[]);
+        assert!(!nothing_stored.whole_show, "a new series keeps nothing");
     }
 
     #[test]

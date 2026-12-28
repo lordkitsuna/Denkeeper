@@ -1,6 +1,6 @@
 //! Orderings: the ways of numbering a series, and their entries (D14).
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgExecutor};
 
 /// Who defined an ordering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
@@ -221,6 +221,36 @@ pub async fn replace_entries(
     .execute(connection)
     .await?;
     Ok(())
+}
+
+/// The ordering's seasons as stored, by number.
+pub async fn ordering_seasons(
+    executor: impl PgExecutor<'_>,
+    ordering_id: i32,
+) -> Result<Vec<OrderingSeason>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT season_number, title, images FROM ordering_seasons
+        WHERE ordering_id = $1 ORDER BY season_number
+        "#,
+        ordering_id,
+    )
+    .fetch_all(executor)
+    .await?;
+    let mut seasons = Vec::with_capacity(rows.len());
+    for row in rows {
+        // The schema checks `images` is an array.
+        let images = match row.images {
+            serde_json::Value::Array(images) => images,
+            _ => Vec::new(),
+        };
+        seasons.push(OrderingSeason {
+            season_number: row.season_number,
+            title: row.title,
+            images,
+        });
+    }
+    Ok(seasons)
 }
 
 /// Makes the ordering's seasons exactly `seasons`, keeping the user's

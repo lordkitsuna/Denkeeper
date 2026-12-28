@@ -487,6 +487,97 @@ async fn a_withdrawn_display_ordering_gives_way_to_one_of_its_kind(pool: PgPool)
     assert_eq!(change.new_group, None, "TMDB's aired order");
 }
 
+/// The episodes' numbers as displayed, by our episode id.
+async fn numbers(pool: &PgPool, series: i32) -> Vec<(i32, Option<i32>, Option<i32>)> {
+    let mut shown: Vec<_> = library::displayed_episodes(pool, series)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.id, e.season_number, e.episode_number))
+        .collect();
+    shown.sort_unstable();
+    shown
+}
+
+/// A season TMDB answers with no episodes is not a removal: its episodes
+/// stay, numbered, and the report says so. The rest still updates.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_season_answered_empty_keeps_its_episodes(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let tmdb = client(&fake);
+    refresh_series(&pool, &tmdb, series).await.unwrap();
+    let before = numbers(&pool, series).await;
+
+    fake.serve(
+        &format!("/tv/{SHOW}/season/2"),
+        json!({"season_number": 2, "episodes": []}),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/1"),
+        json!({"season_number": 1, "episodes": [episode(1101, 1, 1, "One"), episode(1102, 1, 2, "Renamed"),
+                                                 episode(1103, 1, 3, "Three"), episode(1104, 1, 4, "Four")]}),
+    );
+    let report = refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(report.episodes_removed, 0, "season 2's episodes stay");
+    assert_eq!(report.empty_seasons_kept, vec![2]);
+    assert!(!report.empty_show_kept, "only one season was empty");
+    assert_eq!(numbers(&pool, series).await, before, "still numbered");
+    assert_eq!(
+        season_flags(&pool, series).await,
+        vec![(0, false), (1, true), (2, true)]
+    );
+    let renamed: Option<String> = sqlx::query_scalar("SELECT title FROM episodes WHERE id = $1")
+        .bind(ours(&pool, series, 1102).await)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        renamed.as_deref(),
+        Some("Renamed"),
+        "season 1 still updates"
+    );
+}
+
+/// TMDB answers with no seasons at all: every episode stays, with its
+/// numbers and season flags.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_show_answered_without_episodes_keeps_them_all(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let tmdb = client(&fake);
+    refresh_series(&pool, &tmdb, series).await.unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    library::set_season_monitored(&mut connection, series, 2, false)
+        .await
+        .unwrap();
+    drop(connection);
+    let before = numbers(&pool, series).await;
+    let flags = season_flags(&pool, series).await;
+
+    let mut bare = details(&[("grp-dvd", "DVD Order", 3), ("grp-abs", "Absolute", 2)]);
+    bare["seasons"] = json!([]);
+    fake.serve(&format!("/tv/{SHOW}"), bare);
+    let report = refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(report.episodes_removed, 0, "nothing deleted");
+    assert!(report.empty_show_kept, "the whole show was empty");
+    assert_eq!(report.empty_seasons_kept, vec![0, 1, 2]);
+    assert_eq!(numbers(&pool, series).await, before, "still numbered");
+    assert_eq!(
+        season_flags(&pool, series).await,
+        flags,
+        "seasons and choices stay"
+    );
+    let dvd = ordering_id(&pool, series, "dvd").await.unwrap();
+    assert_eq!(
+        library::episodes_numbered(&pool, dvd, 1, 1).await.unwrap(),
+        vec![ours(&pool, series, 1102).await],
+        "the episode groups still place them"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_external_id_owned_by_another_series_is_skipped_not_fatal(pool: PgPool) {
     let fake = FakeTmdb::start().await;

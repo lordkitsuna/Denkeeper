@@ -328,6 +328,10 @@ A refresh takes what TMDB says now, but it doesn't lose what you have:
   (Season Type), another group of the same kind is displayed if TMDB has
   one, else TMDB's aired order; a later rename of the files uses its
   numbers. The log warns which ordering replaced which.
+- A season TMDB answers with no episodes, or a series it answers with no
+  episodes at all, is taken for a bad answer, not a removal: those
+  episodes stay as they were (TMDB sometimes serves such answers for a
+  while). The log warns. Everything else from that refresh still applies.
 
 ## Deleting a series, movie or artist
 
