@@ -244,6 +244,8 @@ Decisions:
 - D216. Reflinks before hardlinks, and hardlinks made reflinks (2026-12-27)
 - D217. Music library reset (2026-12-27)
 - D218. WMA tags read, and a busy MusicBrainz waited out (2026-12-28)
+- D219. Running tasks in the sidebar (2026-12-28)
+- D220. Interactive search opens before its results (2026-12-28)
 
 ## Gotchas
 
@@ -8209,3 +8211,43 @@ and identifying stopped again and again.
   A transient error (5xx, 429, a network failure) now pauses 30 s, 1, 2,
   5 and 10 minutes, trying the same album again after each, before
   stopping as before with the album marked.
+
+## D219. Running tasks in the sidebar (2026-12-28)
+
+The owner asked for Sonarr's sidebar activity: seeing that a search is
+running.
+- Every signed-in page ends its sidebar with the running commands (named
+  as System > Tasks names them, with the command's message when set) and
+  the queued count, linking to System > Tasks. An idle queue shows
+  nothing.
+- Housekeeping nobody watches is left out (none sets
+  `SendUpdatesToClient` upstream): RefreshMonitoredDownloads,
+  CheckForFinishedDownload, RemoveDeletedDownloads, MessagingCleanup,
+  ProcessPendingReleases, CheckHealth, ArchiveLogFiles, ArchiveHistory,
+  CleanUpRecycleBin; ImportListSync when the scheduler starts it. The
+  `send_updates_to_client` column can't decide it: the API sets it for
+  everything.
+- One statement with a LIMIT, read in `require_viewer` for requests that
+  render the sidebar (not `/events` or covers) and kept on the `Viewer`;
+  a failed read shows the sidebar idle.
+- Live as D29 allows: `GET /system/activity` sends the block alone, and
+  the script fetches it again on the `commands` topic, over the page's
+  one `/events` stream, now open on every signed-in page. Without script
+  the block is as of page load.
+- Denkeeper's commands post no progress while running (the message is
+  written when they finish), so the block mostly shows names.
+
+## D220. Interactive search opens before its results (2026-12-28)
+
+The owner: the click on interactive search seemed to do nothing until
+the indexers had answered.
+- The search pages' GETs answer at once with the page and a waiting
+  results area. The page's script fetches the same address with
+  `results=1`, which runs the search and renders the results area alone;
+  `run=1` renders the whole page with its results, linked from a
+  `<noscript>` (D29).
+- The variants are the same routes, so `same_origin_navigation` (D192)
+  still refuses cross-site requests; the script's same-origin fetch
+  passes. A failed fetch says "The search failed; reload to try again".
+- No results cache: each variant searches when asked, and a grab or
+  blocklist still returns to the item's page.

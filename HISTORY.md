@@ -3854,3 +3854,9 @@ An audit checked that settings and functions do what they say and are called whe
 
 - WMA files' tags, durations and streams are read from their ASF headers (lofty reads none).
 - Library Import pauses up to about 18 minutes through MusicBrainz's busy spells instead of stopping.
+
+## 2026-12-28: Sidebar activity and interactive search opening first (D219, D220)
+
+- Every signed-in page's sidebar shows the running commands and the queued count, live over `/events`.
+- Interactive search pages open at once; their results load into the page (`results=1`), with a no-script variant (`run=1`).
+- 101 binaries, 1,947 tests.
