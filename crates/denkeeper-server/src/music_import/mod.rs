@@ -2,6 +2,7 @@
 //! as library releases, judging them for import, importing them with their extra files,
 //! deleting track files; cue sheet images cut into tracks (D191).
 
+pub mod asf_tag;
 pub mod audio_tag;
 pub mod audio_tag_write;
 pub mod cue_import;

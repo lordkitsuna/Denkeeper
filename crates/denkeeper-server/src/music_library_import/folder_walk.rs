@@ -18,7 +18,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use denkeeper_db::music::FoundFolderAlbum;
-use denkeeper_matching::music_distance::{FileTrackInfo, LocalTrack};
+use denkeeper_matching::music_distance::LocalTrack;
 use denkeeper_matching::music_filename::aggregate_filename_info;
 use denkeeper_matching::music_grouping::{group_tracks, is_various_artists};
 
@@ -344,11 +344,6 @@ pub fn album_units(root: &Path, in_library: &HashSet<String>) -> io::Result<Vec<
     Ok(walker.units)
 }
 
-/// Whether the file is WMA, whose tags can't be read here.
-fn is_wma(path: &str) -> bool {
-    extension(path) == "wma"
-}
-
 /// The file's extension, lowercase; empty without one.
 fn extension(path: &str) -> String {
     Path::new(path)
@@ -357,19 +352,15 @@ fn extension(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The files' tags as identification reads them; WMA files, and files
-/// whose tags can't be read, with none. Blocking.
+/// The files' tags as identification reads them; files whose tags can't
+/// be read with none. Blocking.
 #[must_use]
 pub fn read_tracks(files: &[String]) -> Vec<LocalTrack> {
     files
         .iter()
         .map(|path| LocalTrack {
             path: path.clone(),
-            info: if is_wma(path) {
-                FileTrackInfo::default()
-            } else {
-                file_track_info(&read_audio_tag(Path::new(path)), country_name)
-            },
+            info: file_track_info(&read_audio_tag(Path::new(path)), country_name),
             acoust_id_results: None,
         })
         .collect()
@@ -605,6 +596,7 @@ pub fn walk_root(root: &Path, in_library: &HashSet<String>) -> io::Result<Vec<Fo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use denkeeper_matching::music_distance::FileTrackInfo;
 
     fn touch(root: &Path, relative: &str) {
         let path = root.join(relative);

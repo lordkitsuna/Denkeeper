@@ -172,12 +172,18 @@ impl<'a> Tags<'a> {
     }
 }
 
-/// Lidarr's `AudioTag.Read`. A file `lofty` can't read (corrupt, or a
-/// kind it doesn't know, such as WMA) gives an invalid tag whose quality
-/// comes from the path, as upstream's.
+/// Lidarr's `AudioTag.Read`. WMA, which `lofty` doesn't know, is read
+/// from its ASF header ([`super::asf_tag`]), as TagLib reads it for
+/// Lidarr. A file neither can read (corrupt, or another kind) gives an
+/// invalid tag whose quality comes from the path, as upstream's.
 #[must_use]
 pub fn read_audio_tag(path: &Path) -> AudioTag {
-    match read_valid(path) {
+    let read = if super::asf_tag::is_asf(path) {
+        super::asf_tag::read(path).map(|asf| from_asf(path, &asf))
+    } else {
+        read_valid(path).map_err(std::io::Error::other)
+    };
+    match read {
         Ok(tag) => tag,
         Err(error) => {
             tracing::warn!(path = %path.display(), %error, "tag reading failed");
@@ -276,6 +282,90 @@ fn read_valid(path: &Path) -> Result<AudioTag, FileParseError> {
         audio_sample_rate: i32::try_from(properties.sample_rate().unwrap_or(0)).unwrap_or(0),
     };
     Ok(tag)
+}
+
+/// A WMA file's tag: the attribute names Windows Media Player and
+/// MusicBrainz Picard write, as TagLib maps them. The quality is read
+/// from the path and the stream's bitrate, as Lidarr's for WMA.
+fn from_asf(path: &Path, asf: &super::asf_tag::AsfTag) -> AudioTag {
+    let number = |text: Option<String>| -> u32 {
+        text.and_then(|text| {
+            let digits: String = text
+                .trim()
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .unwrap_or(0)
+    };
+    // `WM/PartOfSet` is "1" or "1/2".
+    let part_of_set = asf.first("WM/PartOfSet").unwrap_or_default();
+    let (disc, disc_count) = part_of_set
+        .split_once('/')
+        .map_or((part_of_set.as_str(), ""), |(disc, count)| (disc, count));
+    let track = match number(asf.first("WM/TrackNumber")) {
+        // `WM/Track` is the older, zero-based number.
+        0 => asf
+            .first("WM/Track")
+            .and_then(|track| track.trim().parse::<u32>().ok())
+            .map_or(0, |track| track + 1),
+        track => track,
+    };
+    let original = asf
+        .first("WM/OriginalReleaseTime")
+        .or_else(|| asf.first("WM/OriginalReleaseYear"));
+    let original_release_date = original.as_deref().and_then(parse_date);
+    let bitrate = match i32::try_from(asf.bitrate).unwrap_or(0) {
+        0 => estimate_bitrate(path, asf.duration),
+        bitrate => bitrate,
+    };
+    let bits = i32::from(asf.bits);
+    let performers = match asf.texts("Author") {
+        texts if !texts.is_empty() => texts,
+        _ => asf.author.iter().cloned().collect(),
+    };
+    AudioTag {
+        title: asf.title.clone().or_else(|| asf.first("Title")),
+        performers,
+        album_artists: asf.texts("WM/AlbumArtist"),
+        track,
+        track_count: 0,
+        album: asf.first("WM/AlbumTitle"),
+        disc: number(Some(disc.to_owned())),
+        disc_count: number(Some(disc_count.to_owned())),
+        media: asf.first("WM/Media"),
+        date: asf.first("WM/Year").as_deref().and_then(parse_date),
+        original_release_date,
+        year: number(asf.first("WM/Year")),
+        original_year: original_release_date.map_or_else(
+            || number(original.clone()),
+            |date| u32::try_from(chrono::Datelike::year(&date)).unwrap_or(0),
+        ),
+        publisher: asf.first("WM/Publisher"),
+        duration: asf.duration,
+        genres: asf.texts("WM/Genre"),
+        image_size: asf.bytes("WM/Picture").map_or(0, |bytes| bytes as u64),
+        musicbrainz_release_country: asf.first("MusicBrainz/Album Release Country"),
+        musicbrainz_release_status: asf.first("MusicBrainz/Album Status"),
+        musicbrainz_release_type: asf.first("MusicBrainz/Album Type"),
+        musicbrainz_release_id: asf.first("MusicBrainz/Album Id"),
+        musicbrainz_artist_id: asf.first("MusicBrainz/Artist Id"),
+        musicbrainz_release_artist_id: asf.first("MusicBrainz/Album Artist Id"),
+        musicbrainz_release_group_id: asf.first("MusicBrainz/Release Group Id"),
+        musicbrainz_track_id: asf.first("MusicBrainz/Release Track Id"),
+        musicbrainz_recording_id: asf.first("MusicBrainz/Track Id"),
+        musicbrainz_album_comment: asf.first("MusicBrainz/Album Comment"),
+        is_valid: true,
+        quality: parse_music_quality(&path.to_string_lossy(), None, bitrate, bits),
+        media_info: MediaInfo {
+            audio_format: None,
+            audio_bitrate: bitrate,
+            audio_channels: i32::from(asf.channels),
+            audio_bits: bits,
+            audio_sample_rate: i32::try_from(asf.sample_rate).unwrap_or(0),
+        },
+    }
 }
 
 fn first_of(first: Vec<String>, second: Vec<String>) -> Vec<String> {
@@ -554,6 +644,59 @@ mod tests {
 
     use super::test_files::{flac, mp3};
     use super::*;
+
+    #[test]
+    fn wma_attributes_map_as_taglibs() {
+        use super::super::asf_tag::{AsfTag, Value};
+        let text = |value: &str| vec![Value::Text(value.to_owned())];
+        let asf = AsfTag {
+            title: Some("High Voltage".to_owned()),
+            author: Some("AC/DC".to_owned()),
+            attributes: [
+                ("WM/AlbumTitle", text("High Voltage")),
+                ("WM/AlbumArtist", text("AC/DC")),
+                ("WM/TrackNumber", vec![Value::Number(9)]),
+                ("WM/PartOfSet", text("2/3")),
+                ("WM/Year", text("1976")),
+                ("WM/Genre", text("Rock")),
+                ("MusicBrainz/Album Id", text("an-id")),
+            ]
+            .into_iter()
+            .map(|(name, values)| (name.to_owned(), values))
+            .collect(),
+            duration: 255.5,
+            channels: 2,
+            sample_rate: 44_100,
+            bitrate: 128,
+            bits: 16,
+        };
+        let tag = from_asf(Path::new("/m/High Voltage/09 High Voltage.wma"), &asf);
+        assert!(tag.is_valid, "read");
+        assert_eq!(tag.title.as_deref(), Some("High Voltage"));
+        assert_eq!(tag.performers, ["AC/DC"]);
+        assert_eq!(tag.album_artists, ["AC/DC"]);
+        assert_eq!(tag.album.as_deref(), Some("High Voltage"));
+        assert_eq!((tag.track, tag.disc, tag.disc_count), (9, 2, 3));
+        assert_eq!(tag.year, 1976);
+        assert_eq!(tag.genres, ["Rock"]);
+        assert_eq!(tag.musicbrainz_release_id.as_deref(), Some("an-id"));
+        assert!((tag.duration - 255.5).abs() < f64::EPSILON, "the duration");
+        assert_eq!(tag.media_info.audio_bitrate, 128);
+        assert_eq!(
+            tag.quality.quality,
+            denkeeper_parser::music_quality::MusicQuality::WMA,
+            "WMA by its extension"
+        );
+        let older = AsfTag {
+            attributes: [("WM/Track".to_owned(), vec![Value::Number(0)])].into(),
+            ..AsfTag::default()
+        };
+        assert_eq!(
+            from_asf(Path::new("/m/01.wma"), &older).track,
+            1,
+            "the older WM/Track counts from zero"
+        );
+    }
 
     fn tag(tag_type: TagType) -> Tag {
         let mut tag = Tag::new(tag_type);
