@@ -242,6 +242,7 @@ Decisions:
 - D214. Data integrity, third round: atomic writes and importers (2026-12-27), amended by D215
 - D215. Data integrity, fourth round: the low findings (2026-12-27)
 - D216. Reflinks before hardlinks, and hardlinks made reflinks (2026-12-27)
+- D217. Music library reset (2026-12-27)
 
 ## Gotchas
 
@@ -8159,3 +8160,31 @@ seeds. Upstream has none.
   user guide warns, and the option stays off by default.
 - Tests probe whether the build's target folder makes reflinks and
   assert the clone where it does, the fallback where it doesn't.
+
+## D217. Music library reset (2026-12-27)
+
+The owner asked for a way to clear, all at once, the artists the
+earlier, artist-first Library Import added, and then redo Music >
+Library Import.
+- System > Library Reset (`/system/libraryreset`), music only for now.
+  It counts what goes and says what stays. Typing `RESET MUSIC` queues
+  `ResetMusicLibrary`, Denkeeper's own command. No upstream has one.
+- The command is exclusive and holds the disk lock. It refuses without
+  the confirmation in its body (an API client naming it alone resets
+  nothing), in dry run mode (its backup can't be written there, as D178
+  refuses a restore), and while Library Import has albums queued or
+  adding.
+- A manual backup comes first. If it fails, or a dump was configured and
+  not made, nothing is reset. With dumps off, the backup holds only the
+  config and the page warns.
+- One transaction, with the written tables locked against writers,
+  deletes: artists, albums (releases and tracks), artist metadata, track
+  files, extra and metadata file records, music history, blocklist, held
+  releases, Library Import's albums and leftovers, and the downloads'
+  artist and album links. It cancels queued artist and album commands
+  and Library Import's jobs.
+- Files, root folders, profiles, naming, import lists and exclusions,
+  tags, settings, indexers, download clients, the downloads themselves
+  (unlike D188) and `reflinked_sources` (D216: the files stay, and a
+  re-import's move keeps their inodes) stay.
+- No ArtistDelete notices; one info event records the counts.

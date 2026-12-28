@@ -3843,3 +3843,9 @@ An audit checked that settings and functions do what they say and are called whe
 - A task and a button replace hardlinked library files with reflinks; dry run plans them.
 - Activity > Cleanup keeps downloads Denkeeper reflinked (migration 141, `reflinked_sources`), through renames.
 - Tests probe the target folder's filesystem; 101 binaries, 1,935 tests.
+
+## 2026-12-27: Music library reset (D217)
+
+- System > Library Reset clears every music record after a backup, keeping files, root folders, profiles, settings and client downloads, so Library Import can start over.
+- Typed confirmation, exclusive command, refused in dry run and while Library Import adds.
+- 101 binaries, 1,939 tests.
