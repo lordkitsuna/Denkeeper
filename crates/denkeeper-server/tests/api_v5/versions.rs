@@ -409,15 +409,29 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     denkeeper_db::library::update_series_version(&pool, show.series, version, "UHD", 1, true)
         .await
         .unwrap();
-    let moved = denkeeper_server::import::episode_version_files::rename_version_files(
-        &pool,
-        show.series,
-        version,
-        "2160p",
-        "UHD",
-    )
-    .await
-    .unwrap();
+    // Not beside a scan or an import of the same files: it waits for
+    // the disk-access lock, as a movie version's rename does (D181).
+    let disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+    let renaming = tokio::spawn({
+        let (pool, series) = (pool.clone(), show.series);
+        async move {
+            denkeeper_server::import::episode_version_files::rename_version_files(
+                &pool, series, version, "2160p", "UHD",
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        !renaming.is_finished()
+            && folders
+                .series
+                .join("Season 1/Possible Agents 1x03 - 2160p.mkv")
+                .exists(),
+        "the version's rename waits while another holds the disk"
+    );
+    drop(disk);
+    let moved = renaming.await.unwrap().unwrap();
     assert_eq!(moved, 1);
     let renamed = denkeeper_db::library::episode_version_files(&pool, show.series, Some(version))
         .await

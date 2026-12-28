@@ -244,7 +244,8 @@ pub async fn forget_version_file(
 /// with `episodeFileRenamed` history linked to the version. Left with
 /// the old ending, no version would end the names (D192). Dry run plans
 /// the moves; a file that can't be moved keeps its name and record (it
-/// is still the version's by its record). Returns how many were renamed.
+/// is still the version's by its record). Holds the disk-access lock
+/// throughout. Returns how many were renamed.
 ///
 /// # Errors
 /// The database's.
@@ -255,6 +256,9 @@ pub async fn rename_version_files(
     old_name: &str,
     new_name: &str,
 ) -> Result<usize, denkeeper_db::sqlx::Error> {
+    // Not beside a scan, rename or import of the same files (D181), as a
+    // movie version's rename.
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let Some(view) = library::series_views(pool, Some(&[series_id]))
         .await?
         .into_iter()
