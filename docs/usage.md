@@ -56,10 +56,14 @@ background, a few series, movies or artists at a time, each fetched from
 TMDB or MusicBrainz; they appear in the library as they're done. The page
 shows the stage, how many are added (as a bar), which ones are being
 added now and what failed, and updates itself; it says so if nothing has
-moved for a few minutes. Adding goes on after a restart; if it ever
-stops, the page's Continue starts it again. Another import of the same
-program waits until the library is in. Recent imports stay listed on the
-page for 30 days.
+moved for a few minutes. Adding goes on after a restart, each item from
+where it stopped; if it ever stops, the page's Continue starts it again.
+An item that failed after it was added (TMDB or MusicBrainz failing
+during its refresh, say) is listed as failed; the next import of the
+same program finishes it, with its monitoring and files, on the series,
+movie or artist already added. Another import of the same program waits
+until the library is in. Recent imports stay listed on the page for 30
+days.
 
 The same from a shell (this adds the library before it returns, one item
 after another):

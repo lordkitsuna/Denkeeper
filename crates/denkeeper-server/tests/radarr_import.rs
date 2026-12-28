@@ -770,3 +770,143 @@ async fn a_page_import_stages_movies_then_collections(pool: PgPool) {
         .unwrap();
     assert_eq!(possible.path, "/movies/Possible Heist (2021)");
 }
+
+/// The movie's files, and the `RefreshMovie` commands queued for it.
+async fn movie_files_and_refreshes(pool: &PgPool, movie_id: i32) -> (i64, i64) {
+    let files: i64 = sqlx::query_scalar("SELECT count(*) FROM movie_files WHERE movie_id = $1")
+        .bind(movie_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let refreshes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commands WHERE name = 'RefreshMovie'
+           AND body -> 'movieIds' @> to_jsonb(ARRAY[$1::integer])",
+    )
+    .bind(movie_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (files, refreshes)
+}
+
+/// A stop between a movie's row and its file (A1): on the restart the
+/// item, back to pending at its step, goes on with the movie it made
+/// instead of failing as "already in Denkeeper"; Radarr's file lands and
+/// the movie's first refresh is queued.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_a_stop_left_without_its_file_goes_on_from_its_step(pool: PgPool) {
+    use denkeeper_server::import_job::import_progress::ImportProgress;
+    use denkeeper_server::import_job::library_job::{LibraryClients, after_import, run_library};
+    use denkeeper_server::radarr_import::radarr_run::run_radarr_import_with;
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = radarr_database(folder.path(), "") else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        "/movie/910001",
+        movie_details(910_001, "tt9100010", "Possible Heist"),
+    );
+    fake.serve(
+        "/collection/910100",
+        json!({"id": 910_100, "name": "Heist Collection", "overview": "Jobs.",
+               "parts": [{"id": 910_001, "title": "Possible Heist", "release_date": "2021-03-05"}]}),
+    );
+    let tmdb = tmdb_client(&fake);
+    let progress = ImportProgress::start(&pool, "radarr", false, None, path.to_str().unwrap())
+        .await
+        .unwrap();
+    let run_id = progress.run_id().unwrap();
+    let report = run_radarr_import_with(&pool, Some(&tmdb), &path, "sqlite3", false, &progress)
+        .await
+        .unwrap();
+    after_import(&pool, &progress, &report.text(), &report.items)
+        .await
+        .unwrap();
+    let payload: serde_json::Value =
+        sqlx::query_scalar("SELECT payload FROM import_items WHERE run_id = $1 AND position = 0")
+            .bind(run_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let clients = LibraryClients {
+        tmdb: Some(tmdb),
+        musicbrainz: None,
+    };
+    run_library(&pool, &clients, run_id).await.unwrap();
+    let movie_id = movies::movie_by_tmdb_id(&pool, 910_001)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    assert_eq!(
+        movie_files_and_refreshes(&pool, movie_id).await,
+        (1, 1),
+        "the first run's"
+    );
+
+    // Back to how a stop just after the movie's transaction leaves it.
+    sqlx::query("DELETE FROM movie_files WHERE movie_id = $1")
+        .bind(movie_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM commands WHERE name = 'RefreshMovie'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE import_items SET status = 'working', step = 'added', created_id = $2, outcome = NULL
+         WHERE run_id = $1 AND position = 0",
+    )
+    .bind(run_id)
+    .bind(movie_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE import_runs SET stage = 'library', finished_at = NULL WHERE id = $1")
+        .bind(run_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE import_items SET payload = $2 WHERE run_id = $1 AND position = 0")
+        .bind(run_id)
+        .bind(&payload)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        movie_files_and_refreshes(&pool, movie_id).await,
+        (0, 0),
+        "the stop's state"
+    );
+
+    let summary = run_library(&pool, &clients, run_id).await.unwrap();
+    assert_eq!(summary, "Added the import's 2 movies and collections");
+    let (status, step, outcome): (String, String, String) = sqlx::query_as(
+        "SELECT status, step, outcome FROM import_items WHERE run_id = $1 AND position = 0",
+    )
+    .bind(run_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), step.as_str(), outcome.as_str()),
+        (
+            "done",
+            "finished",
+            "Possible Heist (2021): added with its file"
+        ),
+        "gone on with its file, not 'already in Denkeeper'"
+    );
+    assert_eq!(
+        movie_files_and_refreshes(&pool, movie_id).await,
+        (1, 1),
+        "Radarr's file came, and the refresh was queued"
+    );
+    let movies_in: i64 = sqlx::query_scalar("SELECT count(*) FROM movies")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(movies_in, 1, "no second movie");
+}

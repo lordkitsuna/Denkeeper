@@ -919,10 +919,17 @@ async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
         .await
         .unwrap();
 
-    // Tried again after an earlier try added it: left as it is.
+    // Staged again while it is in Denkeeper (added outside this item):
+    // left as it is.
+    let fresh = denkeeper_db::imports::ClaimedItem {
+        id: 0,
+        title: "Kim Possible".to_owned(),
+        payload: kim_payload,
+        step: denkeeper_db::imports::ItemStep::Staged,
+        created_id: None,
+    };
     let again =
-        denkeeper_server::sonarr_import::apply_library::add_staged(&pool, &tmdb, &kim_payload)
-            .await;
+        denkeeper_server::sonarr_import::apply_library::add_staged(&pool, &tmdb, &fresh).await;
     assert_eq!(again.failures, 0);
     assert!(
         again.lines[0].contains("Kim Possible: already in Denkeeper"),
@@ -934,6 +941,28 @@ async fn a_page_import_stages_its_series_for_the_background(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(kims, 1);
+}
+
+/// Stages the Sonarr database at `path` in a new run from the page, as
+/// the import command does; the run's id and its report.
+async fn stage_page_import(
+    pool: &PgPool,
+    tmdb: &denkeeper_metadata::tmdb::TmdbClient,
+    path: &std::path::Path,
+) -> (i32, String) {
+    use denkeeper_server::import_job::import_progress::ImportProgress;
+    use denkeeper_server::import_job::library_job::after_import;
+    use denkeeper_server::sonarr_import::import_run::run_import_with;
+    let progress = ImportProgress::start(pool, "sonarr", false, None, path.to_str().unwrap())
+        .await
+        .unwrap();
+    let report = run_import_with(pool, Some(tmdb), path, "sqlite3", false, &progress)
+        .await
+        .unwrap();
+    let text = after_import(pool, &progress, &report.text(), &report.items)
+        .await
+        .unwrap();
+    (progress.run_id().unwrap(), text)
 }
 
 /// The run's stage and its staged items are written together (A4): when
@@ -996,6 +1025,218 @@ async fn a_run_that_cant_move_to_its_library_stages_nothing(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(queued, 0, "nothing queued to add");
+}
+
+/// Kim Possible's episodes holding a file, and the `RefreshSeries`
+/// commands queued for it.
+async fn kim_files_and_refreshes(pool: &PgPool) -> (i64, i64) {
+    let files: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM episodes e JOIN series s ON s.id = e.series_id
+         WHERE s.title = 'Kim Possible' AND e.episode_file_id IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let refreshes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commands c, series s
+         WHERE c.name = 'RefreshSeries' AND s.title = 'Kim Possible'
+           AND c.body -> 'seriesIds' @> to_jsonb(ARRAY[s.id])",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (files, refreshes)
+}
+
+/// A series whose refresh from TMDB failed after its row went in
+/// (A1): the item fails, keeping its step, the series it made and what
+/// Sonarr had; nothing is queued for it. The next import of Sonarr,
+/// whose plan finds the series in Denkeeper, carries the item in and
+/// finishes it from there: its episodes, monitoring and files land and
+/// its first refresh is queued, on the same series.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_series_whose_refresh_failed_is_finished_by_the_next_import(pool: PgPool) {
+    use denkeeper_server::import_job::library_job::{LibraryClients, run_library};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    // The series' own details answer, so it is added; its season 1
+    // doesn't, so its refresh fails.
+    fake.forget("/tv/2045/season/1");
+    let tmdb = tmdb_client(&fake);
+    let clients = LibraryClients {
+        tmdb: Some(tmdb.clone()),
+        musicbrainz: None,
+    };
+    let (first, _) = stage_page_import(&pool, &tmdb, &path).await;
+    let summary = run_library(&pool, &clients, first).await.unwrap();
+    assert!(summary.contains("1 failed"), "{summary}");
+    let kim_id: i32 = sqlx::query_scalar("SELECT id FROM series WHERE title = 'Kim Possible'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (status, step, created, outcome, kept): (String, String, Option<i32>, String, bool) =
+        sqlx::query_as(
+            "SELECT status, step, created_id, outcome, payload <> '{}'::jsonb
+             FROM import_items WHERE run_id = $1 AND position = 0",
+        )
+        .bind(first)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        (status.as_str(), step.as_str(), created, kept),
+        ("failed", "added", Some(kim_id), true),
+        "failed half added, with the series it made and its payload: {outcome}"
+    );
+    assert!(
+        outcome.contains("refreshing from TMDB failed"),
+        "the report says why: {outcome}"
+    );
+    assert_eq!(
+        kim_files_and_refreshes(&pool).await,
+        (0, 0),
+        "no files and no refresh queued yet"
+    );
+
+    // TMDB answers again; the next import finishes it.
+    serve_series(&fake);
+    let (second, text) = stage_page_import(&pool, &tmdb, &path).await;
+    assert!(
+        text.contains(
+            "1 item(s) an earlier import left half added are finished in the background too"
+        ),
+        "{text}"
+    );
+    let summary = run_library(&pool, &clients, second).await.unwrap();
+    assert_eq!(summary, "Added the import's 1 series");
+    let (status, step, outcome): (String, String, String) = sqlx::query_as(
+        "SELECT status, step, outcome FROM import_items WHERE run_id = $1 AND title = 'Kim Possible'",
+    )
+    .bind(second)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), step.as_str()),
+        ("done", "finished"),
+        "{outcome}"
+    );
+    assert!(
+        outcome.contains("Kim Possible added: 3 of 3 episodes matched, 1 of 1 files linked"),
+        "{outcome}"
+    );
+    assert_eq!(
+        kim_files_and_refreshes(&pool).await,
+        (2, 1),
+        "its file came, and its refresh was queued once"
+    );
+    let kims: Vec<i32> = sqlx::query_scalar("SELECT id FROM series WHERE title = 'Kim Possible'")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kims, [kim_id], "finished on the series it made");
+}
+
+/// A stop after a series' row went in, before its files (A1): on the
+/// restart the item, back to pending at its step, goes on with the
+/// series it made instead of counting it done as "already in
+/// Denkeeper"; its files land and its refresh is queued.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_series_a_stop_left_half_added_goes_on_from_its_step(pool: PgPool) {
+    use denkeeper_server::import_job::library_job::{LibraryClients, run_library};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    let tmdb = tmdb_client(&fake);
+    let clients = LibraryClients {
+        tmdb: Some(tmdb.clone()),
+        musicbrainz: None,
+    };
+    let (run_id, _) = stage_page_import(&pool, &tmdb, &path).await;
+    let payload: serde_json::Value =
+        sqlx::query_scalar("SELECT payload FROM import_items WHERE run_id = $1 AND position = 0")
+            .bind(run_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    run_library(&pool, &clients, run_id).await.unwrap();
+    let kim_id: i32 = sqlx::query_scalar("SELECT id FROM series WHERE title = 'Kim Possible'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // Back to how a stop just after its row's transaction leaves it: the
+    // series in, with its step, and nothing after.
+    sqlx::query("DELETE FROM episode_files WHERE series_id = $1")
+        .bind(kim_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM commands WHERE name = 'RefreshSeries'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE import_items SET status = 'working', step = 'added', created_id = $2, outcome = NULL
+         WHERE run_id = $1 AND position = 0",
+    )
+    .bind(run_id)
+    .bind(kim_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE import_runs SET stage = 'library', finished_at = NULL WHERE id = $1")
+        .bind(run_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE import_items SET payload = $2 WHERE run_id = $1 AND position = 0")
+        .bind(run_id)
+        .bind(&payload)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        kim_files_and_refreshes(&pool).await,
+        (0, 0),
+        "the stop's state"
+    );
+
+    let summary = run_library(&pool, &clients, run_id).await.unwrap();
+    assert_eq!(summary, "Added the import's 2 series");
+    let (status, step, outcome): (String, String, String) = sqlx::query_as(
+        "SELECT status, step, outcome FROM import_items WHERE run_id = $1 AND position = 0",
+    )
+    .bind(run_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), step.as_str()),
+        ("done", "finished"),
+        "{outcome}"
+    );
+    assert!(
+        outcome.contains("Kim Possible added: 3 of 3 episodes matched, 1 of 1 files linked"),
+        "gone on with its files, not 'already in Denkeeper': {outcome}"
+    );
+    assert_eq!(
+        kim_files_and_refreshes(&pool).await,
+        (2, 1),
+        "its file came, and its refresh was queued"
+    );
+    let kims: i64 = sqlx::query_scalar("SELECT count(*) FROM series WHERE title = 'Kim Possible'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kims, 1, "no second series");
 }
 
 /// A database from another program is refused before anything is read,

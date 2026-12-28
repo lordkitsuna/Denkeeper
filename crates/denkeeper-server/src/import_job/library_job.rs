@@ -3,13 +3,14 @@
 //! MusicBrainz under the clients' shared pace. The import itself finished
 //! when it staged them; this goes on in the background. Items are claimed
 //! one by one from the run, so a restart picks up from those still
-//! pending (an item left half-added says so when tried again).
+//! pending; an item left half added goes on from the step it reached
+//! (`import_items.step`), on the row it made.
 
 use std::sync::Arc;
 
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, Registry};
-use denkeeper_db::imports::{self, ClaimedItem, ItemCounts};
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::imports::{self, ClaimedItem, ItemCounts, ItemStep};
+use denkeeper_db::sqlx::{PgConnection, PgPool};
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
 use serde_json::{Value, json};
@@ -68,6 +69,75 @@ impl ItemResult {
     pub fn into_log(self, log: &mut ImportLog) {
         log.lines.extend(self.lines);
         log.failures += self.failures;
+    }
+}
+
+/// Where adding one item is: its row of `import_items` (none for the
+/// command line's inline import), the step an earlier try reached and
+/// the row that try made. The add writes each step in the transaction of
+/// the write it names, and goes on from the step it finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemPlace {
+    item_id: Option<i64>,
+    pub step: ItemStep,
+    created_id: Option<i32>,
+}
+
+impl ItemPlace {
+    /// An item added there and then, with no row to record steps in.
+    pub const INLINE: Self = Self {
+        item_id: None,
+        step: ItemStep::Staged,
+        created_id: None,
+    };
+
+    #[must_use]
+    pub fn of(item: &ClaimedItem) -> Self {
+        Self {
+            item_id: Some(item.id),
+            step: item.step,
+            created_id: item.created_id,
+        }
+    }
+
+    /// The series, movie or artist an earlier try made, when it got that
+    /// far: the add goes on with it instead of looking it up.
+    #[must_use]
+    pub fn resumed(&self) -> Option<i32> {
+        match self.step {
+            ItemStep::Staged => None,
+            ItemStep::Added | ItemStep::Finished => self.created_id,
+        }
+    }
+
+    /// Records the row the item made, in the transaction that inserts it.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn mark_added(
+        &self,
+        connection: &mut PgConnection,
+        created_id: i32,
+    ) -> Result<(), denkeeper_db::sqlx::Error> {
+        match self.item_id {
+            Some(item_id) => imports::mark_added(connection, item_id, created_id).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Records that all of the item is in, in the transaction that queues
+    /// its first refresh.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn mark_finished(
+        &self,
+        connection: &mut PgConnection,
+    ) -> Result<(), denkeeper_db::sqlx::Error> {
+        match self.item_id {
+            Some(item_id) => imports::mark_finished(connection, item_id).await,
+            None => Ok(()),
+        }
     }
 }
 
@@ -140,10 +210,12 @@ pub async fn refuse_while_adding(pool: &PgPool, program: &str) -> Result<(), Com
 }
 
 /// Ends an import's own part, in one transaction: `items` (title and
-/// payload) are staged in the run, and with any item the run moves to
-/// its library, `report` kept, and its library is queued for the
-/// background; with none the run is done. So a stop can't leave a run at
-/// a stage with half its items. The report as the run keeps it.
+/// payload) are staged in the run, the items earlier imports of its
+/// program left half added are carried in to be finished, and with any
+/// item the run moves to its library, `report` kept, and its library is
+/// queued for the background; with none the run is done. So a stop can't
+/// leave a run at a stage with half its items. The report as the run
+/// keeps it, with a line for the carried items.
 ///
 /// # Errors
 /// The database's; then nothing of it is written.
@@ -156,14 +228,21 @@ pub async fn after_import(
     let Some(run_id) = progress.run_id() else {
         return Ok(report.to_owned());
     };
+    let mut kept = report.to_owned();
     imports::stage_library(pool, run_id, items, &queued(run_id), |staged| {
+        if staged.carried > 0 {
+            kept.push_str(&format!(
+                "\n{} item(s) an earlier import left half added are finished in the background too.",
+                staged.carried
+            ));
+        }
         (
-            report.to_owned(),
-            format!("Adding {staged} in the background"),
+            kept.clone(),
+            format!("Adding {} in the background", staged.total),
         )
     })
     .await?;
-    Ok(report.to_owned())
+    Ok(kept)
 }
 
 /// Adds the run's pending items, [`AT_ONCE`] at a time, then ends the
@@ -242,18 +321,14 @@ pub async fn add_item(
 ) -> ItemResult {
     match program {
         "sonarr" => match &clients.tmdb {
-            Some(tmdb) => {
-                crate::sonarr_import::apply_library::add_staged(pool, tmdb, &item.payload).await
-            }
+            Some(tmdb) => crate::sonarr_import::apply_library::add_staged(pool, tmdb, item).await,
             None => ItemResult::failed(format!(
                 "{}: adding needs a TMDB key ([metadata] tmdb_api_key)",
                 item.title
             )),
         },
         "radarr" => match &clients.tmdb {
-            Some(tmdb) => {
-                crate::radarr_import::radarr_library::add_staged(pool, tmdb, &item.payload).await
-            }
+            Some(tmdb) => crate::radarr_import::radarr_library::add_staged(pool, tmdb, item).await,
             None => ItemResult::failed(format!(
                 "{}: adding needs a TMDB key ([metadata] tmdb_api_key)",
                 item.title
@@ -261,7 +336,7 @@ pub async fn add_item(
         },
         "lidarr" => match &clients.musicbrainz {
             Some(client) => {
-                crate::lidarr_import::lidarr_library::add_staged(pool, client, &item.payload).await
+                crate::lidarr_import::lidarr_library::add_staged(pool, client, item).await
             }
             None => ItemResult::failed(format!(
                 "artist {}: adding needs MusicBrainz, whose client couldn't be set up",

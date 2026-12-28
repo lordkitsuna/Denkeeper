@@ -17,12 +17,12 @@ use denkeeper_db::library::{
 use std::collections::HashMap;
 
 use denkeeper_db::commands::command_names;
+use denkeeper_db::imports::{ClaimedItem, ItemStep};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::lookup_series;
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
 use denkeeper_parser::language::Language;
 use denkeeper_parser::quality::{Quality, QualityModel, Revision};
-use serde_json::Value;
 
 use super::apply_settings::IdMap;
 use super::episode_match::match_episodes;
@@ -30,7 +30,7 @@ use super::import_plan::ImportPlan;
 use super::sonarr_model::{
     SonarrData, SonarrEpisode, SonarrEpisodeFile, SonarrSeries, SonarrSeriesType,
 };
-use crate::import_job::library_job::ItemResult;
+use crate::import_job::library_job::{ItemPlace, ItemResult};
 use crate::upstream_import::import_error::ImportError;
 use crate::upstream_import::import_log::ImportLog;
 use crate::upstream_import::plan_item::Action;
@@ -63,7 +63,9 @@ pub async fn apply_library(
         return Ok(());
     };
     for series in staged {
-        add_staged_series(pool, tmdb, series).await.into_log(log);
+        add_staged_series(pool, tmdb, series, ItemPlace::INLINE)
+            .await
+            .into_log(log);
     }
     Ok(())
 }
@@ -154,27 +156,50 @@ pub async fn stage_library(
 }
 
 /// Adds one series staged by [`stage_library`] and kept as JSON: the
-/// background job's unit. One an earlier try added already (a stop in
-/// the middle) is left as it is.
-pub async fn add_staged(pool: &PgPool, tmdb: &TmdbClient, payload: &Value) -> ItemResult {
-    let staged: StagedSeries = match serde_json::from_value(payload.clone()) {
+/// background job's unit. An item an earlier try added goes on from the
+/// step it reached, on the series that try made; one already in
+/// Denkeeper otherwise (added outside this import) is left as it is.
+pub async fn add_staged(pool: &PgPool, tmdb: &TmdbClient, item: &ClaimedItem) -> ItemResult {
+    let staged: StagedSeries = match serde_json::from_value(item.payload.clone()) {
         Ok(staged) => staged,
         Err(error) => return ItemResult::failed(format!("its staged data is unreadable: {error}")),
     };
-    match library::series_by_external_id(pool, ExternalProvider::Tmdb, &staged.tmdb_id.to_string())
-        .await
-    {
-        Ok(Some(_)) => ItemResult::done(format!(
-            "{}: already in Denkeeper (an earlier try added it); rescan it for files it lacks",
+    let place = ItemPlace::of(item);
+    if place.step == ItemStep::Finished {
+        return ItemResult::done(format!(
+            "{}: an earlier try finished adding it",
             staged.series.title
-        )),
-        Ok(None) => add_staged_series(pool, tmdb, staged).await,
-        Err(error) => ItemResult::failed(format!("{}: {error}", staged.series.title)),
+        ));
     }
+    if place.resumed().is_none() {
+        match library::series_by_external_id(
+            pool,
+            ExternalProvider::Tmdb,
+            &staged.tmdb_id.to_string(),
+        )
+        .await
+        {
+            Ok(Some(_)) => {
+                return ItemResult::done(format!(
+                    "{}: already in Denkeeper (added outside this import); rescan it for files it lacks",
+                    staged.series.title
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => return ItemResult::failed(format!("{}: {error}", staged.series.title)),
+        }
+    }
+    add_staged_series(pool, tmdb, staged, place).await
 }
 
-/// Adds one staged series; its log lines and failures.
-async fn add_staged_series(pool: &PgPool, tmdb: &TmdbClient, staged: StagedSeries) -> ItemResult {
+/// Adds one staged series from `place`'s step; its log lines and
+/// failures.
+async fn add_staged_series(
+    pool: &PgPool,
+    tmdb: &TmdbClient,
+    staged: StagedSeries,
+    place: ItemPlace,
+) -> ItemResult {
     let data = SonarrData {
         episodes: staged.episodes,
         episode_files: staged.files,
@@ -190,7 +215,7 @@ async fn add_staged_series(pool: &PgPool, tmdb: &TmdbClient, staged: StagedSerie
         quality_profile_id: staged.quality_profile_id,
     };
     let mut log = ImportLog::default();
-    if let Err(reason) = add_series(pool, tmdb, &data, &ids, &target, &mut log).await {
+    if let Err(reason) = add_series(pool, tmdb, &data, &ids, &target, place, &mut log).await {
         log.failed(format!("{}: {reason}", staged.series.title));
     }
     ItemResult::from_log(log)
@@ -224,25 +249,70 @@ struct SeriesToAdd<'a> {
     quality_profile_id: i32,
 }
 
+/// Adds the series, or goes on with the one an earlier try made
+/// (`place`), then fills it in ([`fill_series`]).
 async fn add_series(
     pool: &PgPool,
     tmdb: &TmdbClient,
     data: &SonarrData,
     ids: &IdMap,
     target: &SeriesToAdd<'_>,
+    place: ItemPlace,
     log: &mut ImportLog,
 ) -> Result<(), String> {
+    let (series_id, title) = match place.resumed() {
+        Some(series_id) => (series_id, target.series.title.clone()),
+        None => match insert_series(pool, tmdb, ids, target, place, log).await? {
+            Some(added) => added,
+            None => return Ok(()),
+        },
+    };
+    fill_series(
+        pool,
+        tmdb,
+        data,
+        target.series,
+        (series_id, &title),
+        place,
+        log,
+    )
+    .await
+}
+
+/// The series from TMDB, stored with Sonarr's settings and, in the same
+/// transaction, as the item's step. Its id and TMDB's title; `None`
+/// (logged) when the series TMDB has now is in Denkeeper already.
+async fn insert_series(
+    pool: &PgPool,
+    tmdb: &TmdbClient,
+    ids: &IdMap,
+    target: &SeriesToAdd<'_>,
+    place: ItemPlace,
+    log: &mut ImportLog,
+) -> Result<Option<(i32, String)>, String> {
     let SeriesToAdd {
         series,
         tmdb_id,
         quality_profile_id,
     } = *target;
+    let database = |error: denkeeper_db::sqlx::Error| error.to_string();
     let details = match tmdb.tv_details(tmdb_id).await {
         Ok(details) => details,
         Err(TmdbError::NotFound(_)) => {
             let (found, by) = find_again(tmdb, series).await.ok_or_else(|| {
                 format!("TMDB has no series {tmdb_id}, and none with its TVDB or IMDb id")
             })?;
+            if library::series_by_external_id(pool, ExternalProvider::Tmdb, &found.to_string())
+                .await
+                .map_err(database)?
+                .is_some()
+            {
+                log.done(format!(
+                    "{}: TMDB no longer has {tmdb_id}; {found}, found by its {by} id, is in Denkeeper already: left as it is",
+                    series.title
+                ));
+                return Ok(None);
+            }
             log.done(format!(
                 "{}: TMDB no longer has {tmdb_id}; using {found}, found by its {by} id",
                 series.title
@@ -254,7 +324,6 @@ async fn add_series(
         Err(error) => return Err(format!("TMDB: {error}")),
     };
     let metadata = denkeeper_metadata::metadata_from_details(&details);
-    let database = |error: denkeeper_db::sqlx::Error| error.to_string();
 
     let mut transaction = pool.begin().await.map_err(database)?;
     let series_id = library::insert_series(
@@ -314,13 +383,46 @@ async fn add_series(
             .await
             .map_err(database)?;
     }
+    place
+        .mark_added(&mut transaction, series_id)
+        .await
+        .map_err(database)?;
     transaction.commit().await.map_err(database)?;
+    Ok(Some((series_id, metadata.title)))
+}
 
+/// An added series' episodes from TMDB, then Sonarr's season and episode
+/// monitoring and its files, then its first refresh queued with the
+/// item's last step. Each part can run again: a try that stopped or
+/// failed after the series went in goes on from here.
+async fn fill_series(
+    pool: &PgPool,
+    tmdb: &TmdbClient,
+    data: &SonarrData,
+    series: &SonarrSeries,
+    (series_id, title): (i32, &str),
+    place: ItemPlace,
+    log: &mut ImportLog,
+) -> Result<(), String> {
+    let database = |error: denkeeper_db::sqlx::Error| error.to_string();
+    if place.resumed().is_some()
+        && library::series_library(pool, series_id)
+            .await
+            .map_err(database)?
+            .is_none()
+    {
+        log.done(format!(
+            "{title}: deleted from Denkeeper since an earlier try added it; not added again"
+        ));
+        return Ok(());
+    }
     // Episodes and orderings, as an added series gets them.
     denkeeper_metadata::refresh_series(pool, tmdb, series_id)
         .await
         .map_err(|error| {
-            format!("added, but refreshing from TMDB failed ({error}); refresh it to finish")
+            format!(
+                "added, but refreshing from TMDB failed ({error}); its monitoring and files come when the import is run again"
+            )
         })?;
     let Some(ours) = library::series_library(pool, series_id)
         .await
@@ -353,6 +455,13 @@ async fn add_series(
             .map_err(database)?;
     }
 
+    // Files an earlier try stored already.
+    let stored: std::collections::HashSet<String> = library::series_files(pool, series_id)
+        .await
+        .map_err(database)?
+        .into_iter()
+        .map(|file| file.relative_path)
+        .collect();
     let mut linked = 0;
     let mut left = 0;
     let files: Vec<&SonarrEpisodeFile> = data
@@ -374,6 +483,10 @@ async fn add_series(
             left += 1;
             continue;
         };
+        if stored.contains(relative_path) {
+            linked += 1;
+            continue;
+        }
         let coverage: Vec<Coverage> = held
             .into_iter()
             .flatten()
@@ -404,8 +517,7 @@ async fn add_series(
     }
 
     let mut line = format!(
-        "{} added: {} of {} episodes matched",
-        metadata.title,
+        "{title} added: {} of {} episodes matched",
         matches.matched.len(),
         theirs.len()
     );
@@ -432,14 +544,21 @@ async fn add_series(
     // numbering, auto tags, metadata files and the rescan), as Sonarr's
     // `SeriesAddedHandler` queues it and the Radarr and Lidarr imports
     // do; queued once its episodes and files are in, so the worker's
-    // refresh and scan can't race the matching above.
+    // refresh and scan can't race the matching above, and with the
+    // item's last step.
     let refresh = crate::command_queue::queued(
         command_names::REFRESH_SERIES,
         serde_json::json!({"seriesIds": [series_id], "isNewSeries": true}),
     );
-    denkeeper_db::commands::push(pool, &refresh)
+    let mut transaction = pool.begin().await.map_err(database)?;
+    denkeeper_db::commands::push_in(&mut transaction, &refresh)
         .await
         .map_err(database)?;
+    place
+        .mark_finished(&mut transaction)
+        .await
+        .map_err(database)?;
+    transaction.commit().await.map_err(database)?;
     log.done(line);
     Ok(())
 }

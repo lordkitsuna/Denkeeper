@@ -18,6 +18,7 @@
 
 use denkeeper_db::commands;
 use denkeeper_db::commands::command_names;
+use denkeeper_db::imports::{ClaimedItem, ItemStep};
 use denkeeper_db::music::{self, AlbumEdit, NewTrackFile};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
@@ -28,7 +29,7 @@ use super::lidarr_plan::LidarrPlan;
 use super::lidarr_run::LidarrIds;
 use crate::command_queue::queued;
 use crate::disk;
-use crate::import_job::library_job::ItemResult;
+use crate::import_job::library_job::{ItemPlace, ItemResult};
 use crate::music_artists::{self, ArtistAddChoices, ArtistAddError, ArtistFolder};
 use crate::upstream_import::import_error::ImportError;
 use crate::upstream_import::import_log::ImportLog;
@@ -66,7 +67,9 @@ pub async fn apply_music_library(
     let staged = stage_music_library(pool, musicbrainz.is_some(), data, plan, ids, log).await?;
     if let Some(client) = musicbrainz {
         for artist in staged {
-            add_staged_artist(pool, client, artist).await.into_log(log);
+            add_staged_artist(pool, client, artist, ItemPlace::INLINE)
+                .await
+                .into_log(log);
         }
     }
     apply_music_exclusions(pool, data, plan, log).await;
@@ -166,10 +169,15 @@ pub async fn apply_music_exclusions(
 }
 
 /// Adds one artist staged by [`stage_music_library`] and kept as JSON:
-/// the background job's unit.
-pub async fn add_staged(pool: &PgPool, client: &MusicBrainzClient, payload: &Value) -> ItemResult {
-    match serde_json::from_value::<StagedArtist>(payload.clone()) {
-        Ok(artist) => add_staged_artist(pool, client, artist).await,
+/// the background job's unit. An artist an earlier try added goes on
+/// from the step it reached, on the artist that try made.
+pub async fn add_staged(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    item: &ClaimedItem,
+) -> ItemResult {
+    match serde_json::from_value::<StagedArtist>(item.payload.clone()) {
+        Ok(artist) => add_staged_artist(pool, client, artist, ItemPlace::of(item)).await,
         Err(error) => ItemResult::failed(format!("its staged data is unreadable: {error}")),
     }
 }
@@ -178,6 +186,7 @@ async fn add_staged_artist(
     pool: &PgPool,
     client: &MusicBrainzClient,
     staged: StagedArtist,
+    place: ItemPlace,
 ) -> ItemResult {
     let data = LidarrData {
         albums: staged.albums,
@@ -186,34 +195,51 @@ async fn add_staged_artist(
     };
     let defaults = (staged.first_quality, staged.first_metadata);
     let mut log = ImportLog::default();
-    match add_artist(
-        pool,
-        client,
-        &data,
-        &staged.ids,
-        defaults,
-        &staged.artist,
-        &mut log,
-    )
-    .await
-    {
+    let added = match (place.step, place.resumed()) {
+        (ItemStep::Finished, _) => Ok("an earlier try finished adding it".to_owned()),
+        (_, Some(id)) => {
+            finish_artist(pool, client, &data, &staged.artist, id, place, &mut log).await
+        }
+        (_, None) => {
+            let target = ArtistToAdd {
+                artist: &staged.artist,
+                ids: &staged.ids,
+                defaults,
+            };
+            add_artist(pool, client, &data, &target, place, &mut log).await
+        }
+    };
+    match added {
         Ok(line) => log.done(format!("Artist {}: {line}", staged.name)),
         Err(reason) => log.failed(format!("artist {}: {reason}", staged.name)),
     }
     ItemResult::from_log(log)
 }
 
-/// One artist: added, refreshed, its albums' monitoring and its files.
-/// A line for the log, or why it failed.
+/// One artist to add: Lidarr's, with Lidarr's ids as Denkeeper's and
+/// the music's first quality and metadata profiles for one whose
+/// profiles didn't come.
+struct ArtistToAdd<'a> {
+    artist: &'a LidarrArtist,
+    ids: &'a LidarrIds,
+    defaults: (Option<i32>, Option<i32>),
+}
+
+/// One artist: added, recorded as the item's step (`place`), then filled
+/// in ([`fill_artist`]). A line for the log, or why it failed.
 async fn add_artist(
     pool: &PgPool,
     client: &MusicBrainzClient,
     data: &LidarrData,
-    ids: &LidarrIds,
-    (first_quality, first_metadata): (Option<i32>, Option<i32>),
-    artist: &LidarrArtist,
+    target: &ArtistToAdd<'_>,
+    place: ItemPlace,
     log: &mut ImportLog,
 ) -> Result<String, String> {
+    let ArtistToAdd {
+        artist,
+        ids,
+        defaults: (first_quality, first_metadata),
+    } = *target;
     let database = |error: denkeeper_db::sqlx::Error| error.to_string();
     let quality_profile_id = ids
         .quality_profiles
@@ -237,35 +263,57 @@ async fn add_artist(
         tags,
         add_options: None,
     };
-    let id =
-        match music_artists::add_imported_artist(pool, client, &artist.foreign_artist_id, &choices)
-            .await
-        {
-            Ok(id) => id,
-            Err(ArtistAddError::Exists) => {
-                // An earlier try that stopped before its refresh was queued
-                // (or an add meanwhile): queued now, so the artist isn't left
-                // without its first refresh and scan.
-                if let Some(existing) = music::artist_id_by_foreign(pool, &artist.foreign_artist_id)
-                    .await
-                    .map_err(database)?
-                {
-                    queue_refresh(pool, existing).await?;
-                }
-                return Ok("already in Denkeeper".to_owned());
+    let id = match music_artists::add_imported_artist(
+        pool,
+        client,
+        &artist.foreign_artist_id,
+        &choices,
+        place,
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(ArtistAddError::Exists) => {
+            // Added outside this import (an earlier try's is found by
+            // the item's step): its refresh is queued now, so the artist
+            // isn't left without its first refresh and scan.
+            if let Some(existing) = music::artist_id_by_foreign(pool, &artist.foreign_artist_id)
+                .await
+                .map_err(database)?
+            {
+                queue_refresh(pool, existing).await?;
             }
-            Err(error) => return Err(error.to_string()),
-        };
-    let outcome = fill_artist(pool, client, data, artist, id, log).await;
-    // The added artist's first refresh (covers, auto tags, the folder
-    // scan), as for any added artist; queued only once Lidarr's track
-    // files are in, so that its scan can't record them first without
-    // Lidarr's quality, release group and dates.
-    queue_refresh(pool, id).await?;
-    outcome
+            return Ok("already in Denkeeper (added outside this import)".to_owned());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    fill_artist(pool, client, data, artist, id, place, log).await
 }
 
-/// Queues an imported artist's first refresh.
+/// Goes on with the artist an earlier try added (`id`): filled in
+/// unless it was deleted since.
+async fn finish_artist(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    data: &LidarrData,
+    artist: &LidarrArtist,
+    id: i32,
+    place: ItemPlace,
+    log: &mut ImportLog,
+) -> Result<String, String> {
+    if music::artist_for_refresh(pool, id)
+        .await
+        .map_err(|error| error.to_string())?
+        .is_none()
+    {
+        return Ok(
+            "deleted from Denkeeper since an earlier try added it; not added again".to_owned(),
+        );
+    }
+    fill_artist(pool, client, data, artist, id, place, log).await
+}
+
+/// Queues the first refresh of an artist already in Denkeeper.
 async fn queue_refresh(pool: &PgPool, artist_id: i32) -> Result<(), String> {
     let refresh = music_artists::new_artist_refresh(
         queued(command_names::REFRESH_ARTIST, Value::Null),
@@ -280,13 +328,20 @@ async fn queue_refresh(pool: &PgPool, artist_id: i32) -> Result<(), String> {
 }
 
 /// An added artist's added date, refresh, albums' monitoring and track
-/// files as Lidarr has them. A line for the log, or why it failed.
+/// files as Lidarr has them, then its first refresh (covers, auto tags,
+/// the folder scan), as for any added artist, queued with the item's
+/// last step: only once Lidarr's track files are in, so that its scan
+/// can't record them first without Lidarr's quality, release group and
+/// dates. Each part can run again. A failed refresh fails the item, left
+/// to be finished from here when the import is run again. A line for the
+/// log, or why it failed.
 async fn fill_artist(
     pool: &PgPool,
     client: &MusicBrainzClient,
     data: &LidarrData,
     artist: &LidarrArtist,
     id: i32,
+    place: ItemPlace,
     log: &mut ImportLog,
 ) -> Result<String, String> {
     let database = |error: denkeeper_db::sqlx::Error| error.to_string();
@@ -295,20 +350,35 @@ async fn fill_artist(
             .await
             .map_err(database)?;
     }
-    let refreshed =
-        denkeeper_metadata::refresh_artist(pool, client, id, &music_artists::AlbumDeleteNotices)
-            .await;
-    if let Err(error) = refreshed {
-        return Ok(format!(
-            "added; its refresh failed ({error}): its albums' monitoring and files come with a rescan after the next refresh"
-        ));
-    }
+    denkeeper_metadata::refresh_artist(pool, client, id, &music_artists::AlbumDeleteNotices)
+        .await
+        .map_err(|error| {
+            format!(
+                "added, but its refresh from MusicBrainz failed ({error}); its albums' monitoring and track files come when the import is run again"
+            )
+        })?;
     let albums = apply_albums(pool, data, artist, log)
         .await
         .map_err(database)?;
     let files = apply_track_files(pool, data, artist, log)
         .await
         .map_err(database)?;
+    let refresh =
+        music_artists::new_artist_refresh(queued(command_names::REFRESH_ARTIST, Value::Null), id);
+    let queue_failed = |error: denkeeper_db::sqlx::Error| {
+        format!(
+            "added, but its refresh couldn't be queued ({error}); it is finished when the import is run again"
+        )
+    };
+    let mut transaction = pool.begin().await.map_err(queue_failed)?;
+    commands::push_in(&mut transaction, &refresh)
+        .await
+        .map_err(queue_failed)?;
+    place
+        .mark_finished(&mut transaction)
+        .await
+        .map_err(queue_failed)?;
+    transaction.commit().await.map_err(queue_failed)?;
     Ok(format!(
         "added with {albums} albums as in Lidarr and {files} track files"
     ))

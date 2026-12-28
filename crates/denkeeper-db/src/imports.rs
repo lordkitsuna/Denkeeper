@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 
 use crate::commands::{self, NewCommand};
 
@@ -40,12 +40,51 @@ pub struct ItemCounts {
     pub working: Vec<String>,
 }
 
+/// How far adding a staged item got. Each step is written in the
+/// transaction of the write it names, so a stop or a failure in between
+/// leaves the item at the step before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemStep {
+    /// Nothing of it written yet.
+    Staged,
+    /// Its series, movie or artist row is in ([`ClaimedItem::created_id`]);
+    /// its refresh, monitoring and files may not be.
+    Added,
+    /// All of it is in, its first refresh queued.
+    Finished,
+}
+
+impl ItemStep {
+    /// The step as `import_items.step` stores it; an unknown value (none
+    /// passes the column's check) reads as [`Self::Staged`].
+    fn from_column(step: &str) -> Self {
+        match step {
+            "added" => Self::Added,
+            "finished" => Self::Finished,
+            _ => Self::Staged,
+        }
+    }
+}
+
 /// A staged item claimed for adding.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClaimedItem {
     pub id: i64,
     pub title: String,
     pub payload: Value,
+    pub step: ItemStep,
+    /// The id of the series, movie or artist an earlier try made, from
+    /// [`ItemStep::Added`] on.
+    pub created_id: Option<i32>,
+}
+
+/// What [`stage_library`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Staged {
+    /// The items the run adds: the new ones and the carried ones.
+    pub total: usize,
+    /// Items earlier runs of the program left half added, now the run's.
+    pub carried: usize,
 }
 
 /// A finished item as the page lists it.
@@ -156,11 +195,14 @@ pub async fn finish_run(
 }
 
 /// Stages `items` (title and payload, in the old program's order) for
-/// the run's library, in one transaction with the run's stage: with any
-/// item, the run moves to `library` with the report and what it's on
-/// that `describe(staged)` gives, and `library_command` is queued to add
-/// them; without one the run ends, done, with the report. A run already
-/// finished is left as it is. How many were staged.
+/// the run's library, in one transaction with the run's stage: the
+/// items earlier finished runs of the same program left half added
+/// (failed after their row went in) are carried into this one after
+/// them, to be finished from their step; then, with any item, the run
+/// moves to `library` with the report and what it's on that
+/// `describe(staged)` gives, and `library_command` is queued to add
+/// them; without one the run ends, done, with the report. A dry run
+/// carries nothing. A run already finished is left as it is.
 ///
 /// # Errors
 /// The database's; then nothing of it is written.
@@ -169,19 +211,19 @@ pub async fn stage_library(
     run_id: i32,
     items: &[(String, Value)],
     library_command: &NewCommand,
-    describe: impl FnOnce(usize) -> (String, String),
-) -> Result<usize, sqlx::Error> {
+    describe: impl FnOnce(Staged) -> (String, String),
+) -> Result<Staged, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    let running = sqlx::query!(
+    let Some(run) = sqlx::query!(
         "SELECT program, dry_run FROM import_runs
          WHERE id = $1 AND finished_at IS NULL FOR UPDATE",
         run_id,
     )
     .fetch_optional(&mut *transaction)
-    .await?;
-    if running.is_none() {
-        return Ok(0);
-    }
+    .await?
+    else {
+        return Ok(Staged::default());
+    };
     let positions: Vec<i32> = (0..items.len())
         .map(|index| i32::try_from(index).unwrap_or(i32::MAX))
         .collect();
@@ -198,9 +240,33 @@ pub async fn stage_library(
     )
     .execute(&mut *transaction)
     .await?;
-    let staged = items.len();
+    let carried = if run.dry_run {
+        0
+    } else {
+        let first = i32::try_from(items.len()).unwrap_or(i32::MAX);
+        sqlx::query!(
+            "UPDATE import_items i
+             SET run_id = $1, position = $2 + half.rank::integer, status = 'pending',
+                 outcome = NULL, updated_at = now()
+             FROM (SELECT item.id, row_number() OVER (ORDER BY item.run_id, item.position) AS rank
+                   FROM import_items item JOIN import_runs r ON r.id = item.run_id
+                   WHERE r.program = $3 AND r.id <> $1 AND r.finished_at IS NOT NULL
+                     AND item.status = 'failed' AND item.step = 'added') half
+             WHERE i.id = half.id",
+            run_id,
+            first,
+            run.program,
+        )
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected()
+    };
+    let staged = Staged {
+        total: items.len() + usize::try_from(carried).unwrap_or(usize::MAX),
+        carried: usize::try_from(carried).unwrap_or(usize::MAX),
+    };
     let (report, current) = describe(staged);
-    if staged == 0 {
+    if staged.total == 0 {
         sqlx::query!(
             "UPDATE import_runs
              SET stage = 'done', current = NULL, report = $2, updated_at = now(),
@@ -227,6 +293,37 @@ pub async fn stage_library(
     Ok(staged)
 }
 
+/// Records that the item's series, movie or artist row (`created_id`) is
+/// in: written in the transaction that inserts it.
+pub async fn mark_added(
+    executor: impl PgExecutor<'_>,
+    item_id: i64,
+    created_id: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE import_items SET step = 'added', created_id = $2, updated_at = now()
+         WHERE id = $1",
+        item_id,
+        created_id,
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// Records that all of the item is in: written in the transaction that
+/// queues its first refresh.
+pub async fn mark_finished(executor: impl PgExecutor<'_>, item_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE import_items SET step = 'finished', updated_at = now()
+         WHERE id = $1 AND step = 'added'",
+        item_id,
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 /// Puts the run's items left `working` (by a job that stopped) back to
 /// pending; how many.
 pub async fn reset_working(pool: &PgPool, run_id: i32) -> Result<u64, sqlx::Error> {
@@ -242,22 +339,30 @@ pub async fn reset_working(pool: &PgPool, run_id: i32) -> Result<u64, sqlx::Erro
 
 /// The run's next pending item, in order, now `working`.
 pub async fn claim_item(pool: &PgPool, run_id: i32) -> Result<Option<ClaimedItem>, sqlx::Error> {
-    sqlx::query_as!(
-        ClaimedItem,
+    let row = sqlx::query!(
         "UPDATE import_items SET status = 'working', updated_at = now()
          WHERE id = (SELECT id FROM import_items
                      WHERE run_id = $1 AND status = 'pending'
                      ORDER BY position LIMIT 1
                      FOR UPDATE SKIP LOCKED)
-         RETURNING id, title, payload",
+         RETURNING id, title, payload, step, created_id",
         run_id,
     )
     .fetch_optional(pool)
-    .await
+    .await?;
+    Ok(row.map(|row| ClaimedItem {
+        id: row.id,
+        title: row.title,
+        payload: row.payload,
+        step: ItemStep::from_column(&row.step),
+        created_id: row.created_id,
+    }))
 }
 
-/// Ends an item with what adding it did; its payload is dropped, being
-/// no longer needed.
+/// Ends an item with what adding it did. Its payload is dropped, being
+/// no longer needed, except for an item that failed half added
+/// ([`ItemStep::Added`]): the next import of its program finishes it
+/// ([`stage_library`]).
 pub async fn finish_item(
     pool: &PgPool,
     id: i64,
@@ -267,7 +372,8 @@ pub async fn finish_item(
     sqlx::query!(
         "UPDATE import_items
          SET status = CASE WHEN $2 THEN 'failed' ELSE 'done' END, outcome = $3,
-             payload = '{}'::jsonb, updated_at = now()
+             payload = CASE WHEN $2 AND step = 'added' THEN payload ELSE '{}'::jsonb END,
+             updated_at = now()
          WHERE id = $1",
         id,
         failed,

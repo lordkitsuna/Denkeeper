@@ -897,3 +897,135 @@ async fn the_lidarr_import_command_leaves_its_artists_to_the_background(pool: Pg
         .unwrap();
     assert_eq!(finished.stage, "done");
 }
+
+/// Stages the Lidarr database at `path` in a new run from the page, as
+/// the import command does; the run's id and its report.
+async fn stage_page_import(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    path: &std::path::Path,
+) -> (i32, String) {
+    use denkeeper_server::import_job::import_progress::ImportProgress;
+    use denkeeper_server::import_job::library_job::after_import;
+    use denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import_with;
+    let progress = ImportProgress::start(pool, "lidarr", false, None, path.to_str().unwrap())
+        .await
+        .unwrap();
+    let report = run_lidarr_import_with(pool, Some(client), path, "sqlite3", false, &progress)
+        .await
+        .unwrap();
+    let text = after_import(pool, &progress, &report.text(), &report.items)
+        .await
+        .unwrap();
+    (progress.run_id().unwrap(), text)
+}
+
+/// The `RefreshArtist` commands queued.
+async fn artist_refreshes(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM commands WHERE name = 'RefreshArtist'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// An artist whose refresh from MusicBrainz failed after its row went
+/// in (A1): the item fails, where it counted done before with its
+/// albums' monitoring and track files never applied, keeping its step
+/// and the artist it made; nothing is queued for it. The next import of
+/// Lidarr carries it in and finishes it: Lidarr's album monitoring and
+/// track files land and the artist's first refresh is queued.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_artist_whose_refresh_failed_is_finished_by_the_next_import(pool: PgPool) {
+    use std::sync::Arc;
+
+    use denkeeper_server::import_job::library_job::{LibraryClients, run_library};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = lidarr_database(folder.path(), LIBRARY_ROWS) else {
+        return;
+    };
+    let fake = FakeMusicBrainz::start().await;
+    // Only the artist answers, so it is added; its albums don't, so its
+    // refresh fails.
+    fake.serve(
+        &format!("/artist/{ARTIST}?inc=aliases+genres+ratings+url-rels"),
+        json!({"id": ARTIST, "name": "Made Up Band", "sort-name": "Band, Made Up",
+               "type": "Group", "life-span": {"ended": false}}),
+    );
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let clients = LibraryClients {
+        tmdb: None,
+        musicbrainz: Some(client.clone()),
+    };
+    let (first, _) = stage_page_import(&pool, &client, &path).await;
+    let summary = run_library(&pool, &clients, first).await.unwrap();
+    assert!(summary.contains("1 failed"), "{summary}");
+    let artist_id = music::artist_id_by_foreign(&pool, ARTIST)
+        .await
+        .unwrap()
+        .unwrap();
+    let (status, step, created, outcome): (String, String, Option<i32>, String) = sqlx::query_as(
+        "SELECT status, step, created_id, outcome FROM import_items WHERE run_id = $1",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), step.as_str(), created),
+        ("failed", "added", Some(artist_id)),
+        "failed half added, with the artist it made: {outcome}"
+    );
+    assert!(
+        outcome.contains("its refresh from MusicBrainz failed"),
+        "{outcome}"
+    );
+    assert_eq!(artist_refreshes(&pool).await, 0, "no refresh queued yet");
+
+    // MusicBrainz answers again; the next import finishes it.
+    serve_artist(&fake);
+    let (second, text) = stage_page_import(&pool, &client, &path).await;
+    assert!(
+        text.contains(
+            "1 item(s) an earlier import left half added are finished in the background too"
+        ),
+        "{text}"
+    );
+    let summary = run_library(&pool, &clients, second).await.unwrap();
+    assert_eq!(summary, "Added the import's 1 artists");
+    let (status, step, outcome): (String, String, String) =
+        sqlx::query_as("SELECT status, step, outcome FROM import_items WHERE run_id = $1")
+            .bind(second)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), step.as_str()),
+        ("done", "finished"),
+        "{outcome}"
+    );
+    assert!(
+        outcome.contains("Artist Made Up Band: added with 2 albums as in Lidarr and 2 track files"),
+        "{outcome}"
+    );
+    let albums: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT foreign_album_id, monitored, any_release_ok FROM albums ORDER BY foreign_album_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        albums,
+        [
+            ("a1".to_owned(), false, false),
+            ("a3".to_owned(), true, true)
+        ],
+        "Lidarr's monitoring applied"
+    );
+    assert_eq!(artist_refreshes(&pool).await, 1, "its refresh queued once");
+    assert_eq!(
+        music::artist_views(&pool, None).await.unwrap().len(),
+        1,
+        "finished on the artist it made"
+    );
+}

@@ -12,6 +12,7 @@ use denkeeper_organizer::movie_file_name_builder::{MovieNamingConfig, NamingMovi
 use serde_json::{Value, json};
 
 use crate::disk;
+use crate::import_job::library_job::ItemPlace;
 
 /// Where the new movie's folder goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,14 +69,24 @@ pub async fn add_movie(
     choices: &MovieAddChoices,
     refresh: NewCommand,
 ) -> Result<(i32, String), MovieAddError> {
-    add(pool, tmdb, tmdb_id, choices, Some(refresh), true).await
+    add(
+        pool,
+        tmdb,
+        tmdb_id,
+        choices,
+        Some(refresh),
+        true,
+        ItemPlace::INLINE,
+    )
+    .await
 }
 
 /// [`add_movie`] for a movie an import brings over (D176): no
 /// `MovieAddedEvent`, as the movie was added long ago, elsewhere, and
 /// no refresh queued: the import queues it ([`new_movie_refresh`]) once
 /// Radarr's file is in, so that the refresh's scan can't record the
-/// file first without Radarr's quality, languages and dates.
+/// file first without Radarr's quality, languages and dates. The import
+/// item's step (`place`) is recorded with the movie.
 ///
 /// # Errors
 /// As [`add_movie`].
@@ -84,8 +95,9 @@ pub async fn add_imported_movie(
     tmdb: &TmdbClient,
     tmdb_id: i32,
     choices: &MovieAddChoices,
+    place: ItemPlace,
 ) -> Result<(i32, String), MovieAddError> {
-    add(pool, tmdb, tmdb_id, choices, None, false).await
+    add(pool, tmdb, tmdb_id, choices, None, false, place).await
 }
 
 /// `refresh` as a new movie's first `RefreshMovie`: the movie's id, and
@@ -103,10 +115,12 @@ async fn add(
     choices: &MovieAddChoices,
     refresh: Option<NewCommand>,
     announce: bool,
+    place: ItemPlace,
 ) -> Result<(i32, String), MovieAddError> {
     let new = resolve_movie(pool, tmdb, tmdb_id, choices).await?;
     let mut transaction = pool.begin().await?;
     let id = store_movie(&mut transaction, &new, refresh, announce).await?;
+    place.mark_added(&mut transaction, id).await?;
     transaction.commit().await?;
     after_added(pool, &[(id, new.metadata.title.as_str())]).await;
     Ok((id, new.metadata.title))

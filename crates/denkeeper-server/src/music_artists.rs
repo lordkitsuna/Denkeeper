@@ -24,6 +24,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::folders::Folders;
+use crate::import_job::library_job::ItemPlace;
 use crate::music_import::music_disk_scan::{FilterFiles, RescanFoldersArguments, queue_rescan};
 use crate::{disk, music_covers};
 
@@ -202,13 +203,22 @@ pub async fn add_artist(
     choices: &ArtistAddChoices,
     refresh: NewCommand,
 ) -> Result<i32, ArtistAddError> {
-    store_artist(pool, client, foreign_artist_id, choices, Some(refresh)).await
+    store_artist(
+        pool,
+        client,
+        foreign_artist_id,
+        choices,
+        Some(refresh),
+        ItemPlace::INLINE,
+    )
+    .await
 }
 
 /// [`add_artist`] for an artist the Lidarr import brings over, with no
 /// refresh queued: the import queues it ([`new_artist_refresh`]) once
 /// Lidarr's track files are in, so that the refresh's folder scan can't
 /// record them first without Lidarr's quality, release group and dates.
+/// The import item's step (`place`) is recorded with the artist.
 ///
 /// # Errors
 /// As [`add_artist`].
@@ -217,8 +227,9 @@ pub async fn add_imported_artist(
     client: &MusicBrainzClient,
     foreign_artist_id: &str,
     choices: &ArtistAddChoices,
+    place: ItemPlace,
 ) -> Result<i32, ArtistAddError> {
-    store_artist(pool, client, foreign_artist_id, choices, None).await
+    store_artist(pool, client, foreign_artist_id, choices, None, place).await
 }
 
 /// `refresh` as a new artist's first `RefreshArtist`: the artist's id,
@@ -235,6 +246,7 @@ async fn store_artist(
     foreign_artist_id: &str,
     choices: &ArtistAddChoices,
     refresh: Option<NewCommand>,
+    place: ItemPlace,
 ) -> Result<i32, ArtistAddError> {
     if music::artist_id_by_foreign(pool, foreign_artist_id)
         .await?
@@ -303,6 +315,7 @@ async fn store_artist(
     if let Some(refresh) = refresh {
         commands::push_in(&mut transaction, &new_artist_refresh(refresh, id)).await?;
     }
+    place.mark_added(&mut transaction, id).await?;
     transaction.commit().await?;
     tracing::info!(artist_id = id, name = %artist.name, "artist added");
     Ok(id)
