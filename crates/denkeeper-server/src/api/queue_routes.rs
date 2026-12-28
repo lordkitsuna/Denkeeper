@@ -736,7 +736,9 @@ pub async fn delete(
 }
 
 /// Upstream's pending `Remove`: blocklisted when asked, then every held
-/// release of the series for the same season and episode numbers goes.
+/// release of the series for the same season and episode numbers goes
+/// ([`pending_numbers`]: by absolute numbers or air date when a title
+/// has neither, and only itself when it names nothing).
 async fn remove_pending(
     api: &ApiState,
     pending_id: i32,
@@ -794,18 +796,56 @@ async fn remove_pending(
         let mut connection = api.pool.acquire().await?;
         blocked.insert(&mut connection).await?;
     }
-    let numbers = |title: &str| {
-        parse_title(title).map(|parsed| (parsed.season_numbers, parsed.episode_numbers))
-    };
-    let wanted = numbers(&target.title);
+    let wanted = pending_numbers(&target.title);
     let ids: Vec<i32> = held
         .iter()
         .filter(|pending| pending.series_id == target.series_id)
-        .filter(|pending| pending.id == target.id || numbers(&pending.title) == wanted)
+        .filter(|pending| {
+            pending.id == target.id
+                || wanted
+                    .as_ref()
+                    .is_some_and(|wanted| pending_numbers(&pending.title).as_ref() == Some(wanted))
+        })
         .map(|pending| pending.id)
         .collect();
     downloads::delete_pending_releases(&api.pool, &ids).await?;
     Ok(())
+}
+
+/// What a held release is for, as [`remove_pending`] matches others to
+/// it.
+#[derive(Debug, PartialEq, Eq)]
+enum PendingNumbers {
+    /// Upstream's `RemovePendingQueueItems` match: the same season and
+    /// episode numbers (a season pack's episodes empty).
+    Episodes(Vec<i32>, Vec<i32>),
+    /// Neither, so not upstream's empty lists that would match every such
+    /// release of the series: an anime release's absolute numbers.
+    Absolute(Vec<i32>),
+    /// A daily release's air date.
+    AirDate(String),
+}
+
+/// [`PendingNumbers`] of `title`; `None` for a title that parses to none
+/// of them, which matches no other release.
+fn pending_numbers(title: &str) -> Option<PendingNumbers> {
+    let parsed = parse_title(title)?;
+    // A daily title parses to season 0 with no episodes, so its air date
+    // comes before a season pack's empty episode list.
+    if !parsed.episode_numbers.is_empty() {
+        Some(PendingNumbers::Episodes(
+            parsed.season_numbers,
+            parsed.episode_numbers,
+        ))
+    } else if let Some(air_date) = parsed.air_date {
+        Some(PendingNumbers::AirDate(air_date))
+    } else if !parsed.absolute_episode_numbers.is_empty() {
+        Some(PendingNumbers::Absolute(parsed.absolute_episode_numbers))
+    } else if !parsed.season_numbers.is_empty() {
+        Some(PendingNumbers::Episodes(parsed.season_numbers, Vec::new()))
+    } else {
+        None
+    }
 }
 
 /// 204; ids not in the queue are skipped, as upstream.

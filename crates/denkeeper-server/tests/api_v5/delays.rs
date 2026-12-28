@@ -760,3 +760,63 @@ async fn held_releases_are_grabbed_now_from_the_queue(pool: PgPool) {
         "no second job in the client"
     );
 }
+
+/// D7: removing a held release takes the series' others for the same
+/// numbers, not every one whose title names no season or episode: daily
+/// releases of other dates stay.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn removing_a_held_release_keeps_others_without_its_numbers(pool: PgPool) {
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/delayprofile/1",
+        Some(delayed_profile_preferring("usenet")),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            fresh_magnet_item("web", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 1, 5),
+            fresh_magnet_item("hdtv", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 2, 5),
+        ]);
+    });
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "both are held"
+    );
+    assert_eq!(pending_rows(&pool).await.len(), 2, "both are held");
+    // Held as daily releases of two dates: no season or episode numbers.
+    sqlx::query(
+        "UPDATE pending_releases SET title = CASE
+             WHEN title LIKE '%WEB-DL%' THEN 'Possible.Agents.2002.06.13.1080p.WEB-DL-GRP'
+             ELSE 'Possible.Agents.2002.06.14.720p.HDTV.x264-GRP' END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let item = &queue.body["records"][0];
+    let removed_title = item["title"].as_str().unwrap().to_owned();
+    let id = item["id"].as_i64().unwrap();
+    let removed = send(
+        &app,
+        "DELETE",
+        &format!(
+            "/api/v5/queue/{id}?removalMethod=removeFromClient&blocklistMethod=doNotBlocklist"
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let left: Vec<String> = pending_rows(&pool)
+        .await
+        .into_iter()
+        .map(|(title, _)| title)
+        .collect();
+    assert_eq!(left.len(), 1, "the other date stays: {left:?}");
+    assert_ne!(left[0], removed_title, "the removed one goes");
+}
