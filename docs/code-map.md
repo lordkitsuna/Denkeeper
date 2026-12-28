@@ -185,7 +185,9 @@ file updates its line here. Decision numbers (`D186`) point into
     (the album's cover kept and `cover.jpg` left in its folder).
   - `src/music_import/`: importing tracks (D177): `audio_tag.rs`
     (Lidarr's `AudioTag` read with `lofty`, TagLib's codec
-    descriptions, the identification's track info),
+    descriptions, the identification's track info), `asf_tag.rs`
+    (WMA's tags and stream read from its ASF header, which `lofty`
+    can't; D218),
     `fingerprint.rs` (a file's AcoustID fingerprint: `symphonia`
     decodes, `rusty-chromaprint` prints, as `fpcalc`),
     `audio_tag_write.rs` (Lidarr's `AudioTag.Write` and `Diff`, each

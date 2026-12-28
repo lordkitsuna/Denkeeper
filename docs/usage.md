@@ -162,7 +162,11 @@ MusicBrainz which release each album is, comparing the track list,
 durations and titles. With an AcoustID key it also tries the files'
 fingerprints. MusicBrainz allows about one request a second, so a large
 library takes a while; the page fills in as it goes, 50 albums a page,
-and the work goes on after a restart. A root folder that is empty or
+and the work goes on after a restart. When MusicBrainz is busy, the
+work pauses and tries the same album again, for up to about 18
+minutes, before it stops; "Go on" then picks it up. WMA files' tags and
+durations are read like any other's, though tags are never written into
+WMA files. A root folder that is empty or
 missing (a share not mounted yet) is not looked at: the albums listed
 for it and your choices stay as they were.
 

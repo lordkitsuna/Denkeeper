@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::Datelike;
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, NewCommand, Registry};
@@ -40,6 +41,18 @@ const ACOUSTID_THRESHOLD: f64 = 0.5;
 /// up on MusicBrainz from them.
 const FINGERPRINTED_FILES: usize = 5;
 const FINGERPRINT_RECORDINGS: usize = 3;
+
+/// The pauses before an album is tried again while MusicBrainz stays
+/// busy or unreachable past its client's own retries: about 18 minutes
+/// in all before identifying stops (D218). A big library meets
+/// MusicBrainz's busy spells, which used to stop the run at each one.
+const BUSY_PAUSES: [Duration; 5] = [
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(300),
+    Duration::from_secs(600),
+];
 
 /// Why identifying a root folder stopped.
 #[derive(Debug, thiserror::Error)]
@@ -135,6 +148,20 @@ pub async fn identify_root(
     client: Option<&MusicBrainzClient>,
     root_folder_id: i32,
 ) -> Result<String, IdentifyError> {
+    identify_root_pausing(pool, client, root_folder_id, &BUSY_PAUSES).await
+}
+
+/// [`identify_root`] with `pauses` before an album is tried again while
+/// MusicBrainz is busy (tests pass short ones).
+///
+/// # Errors
+/// As [`identify_root`]'s.
+pub async fn identify_root_pausing(
+    pool: &PgPool,
+    client: Option<&MusicBrainzClient>,
+    root_folder_id: i32,
+    pauses: &[Duration],
+) -> Result<String, IdentifyError> {
     let Some(root) = music::music_root_folder(pool, root_folder_id).await? else {
         return Ok(format!(
             "Music root folder {root_folder_id} is gone; nothing to identify"
@@ -184,7 +211,25 @@ pub async fn identify_root(
         if !seen.insert((row.id, row.updated_at)) {
             break;
         }
-        match identify_album(pool, client, acoustid.as_deref(), &row, current_year).await {
+        let mut pause = pauses.iter();
+        let outcome = loop {
+            match identify_album(pool, client, acoustid.as_deref(), &row, current_year).await {
+                Err(IdentifyError::MusicBrainz(error)) if error.is_transient() => {
+                    let Some(wait) = pause.next() else {
+                        break Err(IdentifyError::MusicBrainz(error));
+                    };
+                    tracing::warn!(
+                        folder = %row.folder,
+                        %error,
+                        retry_in = ?wait,
+                        "music library import: MusicBrainz busy; waiting, then the same album again"
+                    );
+                    tokio::time::sleep(*wait).await;
+                }
+                outcome => break outcome,
+            }
+        };
+        match outcome {
             Ok(found) => {
                 music::write_folder_album_identification(pool, row.id, &row.files, &found).await?;
                 identified += 1;

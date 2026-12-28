@@ -61,6 +61,20 @@ pub enum MusicBrainzError {
     Setup(reqwest::Error),
 }
 
+impl MusicBrainzError {
+    /// Whether trying again later may succeed: MusicBrainz busy or down
+    /// (a 5xx or 429, its retries spent) or the network failing; not a
+    /// 4xx, a missing entity or an answer that can't be read.
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Status { status, .. } => *status >= 500 || *status == 429,
+            Self::Request { .. } => true,
+            Self::NotFound(_) | Self::Decode { .. } | Self::Setup(_) => false,
+        }
+    }
+}
+
 /// Whether `url`'s host is musicbrainz.org or one of its subdomains,
 /// whose rate limit applies, a fully qualified `musicbrainz.org.` too
 /// (D192); an unreadable URL counts as one, to be safe.

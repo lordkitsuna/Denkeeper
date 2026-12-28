@@ -385,6 +385,45 @@ async fn album_folders_are_identified_as_releases(pool: PgPool) {
     assert_eq!(zed.status, "local", "{zed:?}");
 }
 
+/// D218: MusicBrainz busy past its client's retries pauses the run and
+/// tries the same album again, instead of stopping it; still busy after
+/// the last pause, it stops as before, the album marked.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_busy_musicbrainz_pauses_identifying_instead_of_stopping_it(pool: PgPool) {
+    let disk = tempfile::tempdir().expect("a temporary folder");
+    let base = disk.path().join("Music");
+    let root = base.to_str().expect("a UTF-8 path").to_owned();
+    album(&base, "Mystery", "Unknown Thing", &["Something"], None);
+    let fake = FakeMusicBrainz::start().await;
+    fake.serve_release_group_search(
+        "releasegroup:(unknown thing) AND artist:(made up band)",
+        Vec::new(),
+    );
+    fake.serve_release_group_search("unknown thing", Vec::new());
+    let client = client(&fake);
+    let root_id = music_root(&pool, &root).await;
+    let pause = [Duration::from_millis(10)];
+
+    // Busy through one request's every retry: still identified.
+    fake.fail_next(&[StatusCode::SERVICE_UNAVAILABLE; 4]);
+    identify_job::identify_root_pausing(&pool, Some(&client), root_id, &pause)
+        .await
+        .expect("identified after the pause");
+    let mystery = by_name(&rows(&pool, root_id).await, "Mystery").clone();
+    assert_eq!(mystery.status, "local", "{mystery:?}");
+
+    // Busy past the last pause: stopped, the album marked.
+    album(&base, "Second", "Other Thing", &["Else"], None);
+    fake.fail_next(&[StatusCode::SERVICE_UNAVAILABLE; 8]);
+    let failed = identify_job::identify_root_pausing(&pool, Some(&client), root_id, &pause).await;
+    assert!(
+        matches!(failed, Err(identify_job::IdentifyError::MusicBrainz(_))),
+        "{failed:?}"
+    );
+    let second = by_name(&rows(&pool, root_id).await, "Second").clone();
+    assert_eq!(second.status, "error", "{second:?}");
+}
+
 /// A root folder that is empty (a share not mounted yet at start-up,
 /// when the identification resumes) or missing is not walked: the
 /// albums listed for it and the user's choices stay.
