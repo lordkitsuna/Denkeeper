@@ -262,7 +262,9 @@ Files of a deleted series, movie or artist can't be restored there, as
 nothing in the library has their folder any more. If the stored
 recycle bin setting can't be read, nothing is deleted or recycled (and
 the bin isn't cleaned up) until Media Management is saved with a bin
-again; it is never taken as "no bin".
+again; it is never taken as "no bin". System > Status warns about it,
+and System > Recycle Bin says the bin is unknown. The settings form
+shows the bin empty then: saving it empty means no bin from then on.
 
 ## Health issues
 

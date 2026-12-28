@@ -721,6 +721,45 @@ async fn unreadable_media_settings_delete_nothing_permanently(pool: PgPool) {
         partial.body
     );
     assert_eq!(partial.body[0]["propertyName"], "RecycleBin");
+    // Shown as no bin, never as its placeholder; Radarr's and Lidarr's
+    // routes still refuse a save that leaves it out.
+    for path in [
+        "/api/v5/settings/mediamanagement",
+        "/api/v3/config/mediamanagement",
+        "/api/v1/config/mediamanagement",
+    ] {
+        let shown = send(&app, "GET", path, None).await;
+        assert_eq!(shown.body["recycleBin"], "", "{path}: {}", shown.body);
+    }
+    let partial = send(
+        &app,
+        "PUT",
+        "/api/v3/config/mediamanagement/1",
+        Some(json!({"recycleBinCleanupDays": 3})),
+    )
+    .await;
+    assert_eq!(
+        partial.status,
+        StatusCode::BAD_REQUEST,
+        "Radarr's save must name the bin too: {}",
+        partial.body
+    );
+    let health = send(&app, "GET", "/api/v5/health", None).await;
+    let spec: &Spec = &SPEC;
+    spec.check("get", "/api/v5/health", health.status, &health.body);
+    let issue = health
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|issue| issue["source"] == "RecyclingBinCheck")
+        .unwrap_or_else(|| panic!("a recycle bin warning: {}", health.body))
+        .clone();
+    assert_eq!(issue["type"], "warning", "{issue}");
+    assert!(
+        !issue["message"].as_str().unwrap().contains('\0'),
+        "{issue}"
+    );
 
     // Another field that doesn't read: the bin, which does, is used.
     denkeeper_db::client_settings::save_media_management_settings(

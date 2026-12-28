@@ -41,6 +41,9 @@ struct RecycleBinPage {
     frame: PageFrame,
     here: String,
     bin: String,
+    /// The settings' recycle bin can't be read (D212): which bin is meant
+    /// is unknown, and nothing is deleted.
+    unreadable: bool,
     notice: Option<String>,
     error: Option<String>,
     rows: Vec<BinRow>,
@@ -65,6 +68,8 @@ pub async fn page(
         Ok(bin) => bin,
         Err(response) => return *response,
     };
+    let unreadable = crate::media_settings::is_unreadable_bin(&bin);
+    let bin = if unreadable { String::new() } else { bin };
     let folders = match item_folders(&ui).await {
         Ok(folders) => folders,
         Err(response) => return *response,
@@ -118,6 +123,7 @@ pub async fn page(
         frame: PageFrame::new(&ui, &viewer, "Recycle Bin", "/system/recyclebin"),
         here: format!("{}/system/recyclebin", ui.url_base),
         bin,
+        unreadable,
         notice,
         // A key for one of the fixed texts: a link can't put its own
         // words on the page (D192).

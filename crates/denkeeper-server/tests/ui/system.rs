@@ -948,6 +948,27 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
     );
 }
 
+/// A recycle bin the settings can't read (D212) shows as unknown, never as
+/// its placeholder or as "no bin" (which would mean deletes are final).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_recycle_bin_page_says_an_unreadable_bin_is_unknown(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    denkeeper_db::client_settings::save_media_management_settings(&pool, &json!({"recycleBin": 5}))
+        .await
+        .unwrap();
+    let page = signed_in(&app, "GET", "/system/recyclebin", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("Recycle bin unknown")
+            && !page.body.contains("No recycle bin")
+            && !page.body.contains("media management settings unreadable)"),
+        "{}",
+        page.body
+    );
+}
+
 /// System > Recycle Bin (D191): a series' file restored to its folder,
 /// another deleted, the rest emptied.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

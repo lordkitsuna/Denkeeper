@@ -34,14 +34,31 @@ pub async fn get(
     get_by_id(State(api), Path(1)).await
 }
 
-/// Upstream answers with the id asked (`GetResourceById`).
+/// Upstream answers with the id asked (`GetResourceById`). A recycle bin
+/// that can't be read (D212) shows as none: its placeholder is no path.
+/// The health check says why, and nothing is deleted until a `PUT` names
+/// the bin again.
 pub async fn get_by_id(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<MediaManagementSettingsResource>, ApiError> {
+    let mut settings = current(&api, id).await?;
+    if media_settings::is_unreadable_bin(&settings.recycle_bin) {
+        settings.recycle_bin = String::new();
+    }
+    Ok(Json(settings))
+}
+
+/// The stored settings a `PUT` is laid over, with the id asked; an
+/// unreadable recycle bin stays its placeholder, so a body that leaves the
+/// bin out is refused.
+pub(crate) async fn current(
+    api: &ApiState,
+    id: i32,
+) -> Result<MediaManagementSettingsResource, ApiError> {
     let mut settings = media_settings::media_management(&api.pool).await?;
     settings.id = id;
-    Ok(Json(settings))
+    Ok(settings)
 }
 
 /// An enum value as upstream names it, matched case-insensitively.
@@ -198,8 +215,8 @@ pub async fn update(
 ) -> Result<Response, ApiError> {
     let what = "media management settings";
     let sent: Value = read_body(&headers, &body, what)?;
-    let current = media_settings::media_management(&api.pool).await?;
-    let mut request: MediaManagementSettingsResource = laid_over(&current, &sent, what)?;
+    let stored = current(&api, id).await?;
+    let mut request: MediaManagementSettingsResource = laid_over(&stored, &sent, what)?;
     request.download_propers_and_repacks = named(
         "downloadPropersAndRepacks",
         &request.download_propers_and_repacks,

@@ -268,7 +268,12 @@ pub(crate) async fn save(
         Section::Host => "host settings",
     };
     let sent: Value = read_body(&headers, &body, what)?;
-    let current = shared(&api, id, section).await?;
+    // The media settings as stored: an unreadable recycle bin keeps its
+    // placeholder, which the shows' route refuses unless the bin is sent.
+    let current = match section {
+        Section::Media => to_value(&media_management_routes::current(&api, id).await?),
+        Section::Ui | Section::Host => shared(&api, id, section).await?,
+    };
     let (shared, own) = split(&sent, current, shape)?;
     let (state, body, own) = (State(api.clone()), json_body(&shared), Value::Object(own));
     match section {

@@ -428,8 +428,20 @@ fn proxy_check(input: &HealthInput) -> Option<HealthIssue> {
 }
 
 /// Upstream's `RecyclingBinCheck`: only a bin that is set is checked.
-/// Denkeeper has one bin for every library, so each report says so.
+/// Denkeeper has one bin for every library, so each report says so. A bin
+/// that can't be read (D212) is a warning of our own: nothing is deleted
+/// until the settings are saved again.
 fn recycling_bin_check(input: &HealthInput) -> Option<HealthIssue> {
+    if crate::media_settings::is_unreadable_bin(&input.recycle_bin) {
+        return Some(HealthIssue::new(
+            "RecyclingBinCheck",
+            IssueKind::Warning,
+            // v5's reasons are an enum: the nearest of upstream's.
+            "recycleBinUnableToWrite",
+            "The recycle bin setting can't be read: nothing is deleted or recycled until the media management settings are saved again".to_owned(),
+            "#cannot-write-recycle-bin",
+        ));
+    }
     (!input.recycle_bin.trim().is_empty() && input.recycle_bin_unwritable).then(|| {
         HealthIssue::new(
             "RecyclingBinCheck",
@@ -848,7 +860,12 @@ pub async fn health_report(
     let recycle_bin = crate::media_settings::media_management(pool)
         .await?
         .recycle_bin;
-    let bin = recycle_bin.trim().to_owned();
+    // A bin that can't be read names no folder to probe.
+    let bin = if crate::media_settings::is_unreadable_bin(&recycle_bin) {
+        String::new()
+    } else {
+        recycle_bin.trim().to_owned()
+    };
     let (root_folders, clients, missing_collection_roots, recycle_bin_unwritable) =
         tokio::task::spawn_blocking(move || {
             let root_folders = folders
@@ -1252,6 +1269,26 @@ mod tests {
         assert!(
             run_checks(&input).is_empty(),
             "no bin set: nothing to check, as upstream"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_recycle_bin_is_a_warning_without_its_placeholder() {
+        let mut input = healthy();
+        input.recycle_bin = crate::media_settings::UNREADABLE_BIN.to_owned();
+        input.recycle_bin_unwritable = true;
+        let issues = run_checks(&input);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].source, "RecyclingBinCheck");
+        assert_eq!(issues[0].kind, IssueKind::Warning);
+        assert_eq!(
+            issues[0].reason, "recycleBinUnableToWrite",
+            "upstream's reasons only"
+        );
+        assert!(
+            !issues[0].message.contains('\0') && issues[0].message.contains("can't be read"),
+            "says what is wrong, not the placeholder: {:?}",
+            issues[0].message
         );
     }
 
