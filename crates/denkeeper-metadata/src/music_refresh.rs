@@ -445,17 +445,25 @@ pub async fn refresh_album<R: RemovedAlbums + Sync>(
     let Some(KeptAlbum { details: found, .. }) =
         kept_album_details(client, &album.foreign_album_id).await?
     else {
+        // Read again, its row locked, in the delete's transaction: an
+        // import may have given it a file during the request, or the
+        // user added it by hand.
         if album.deletable {
-            tracing::warn!(album_id, mbid = %album.foreign_album_id, "Album not found in metadata and is being deleted");
             let mut transaction = pool.begin().await?;
-            if let Some(artist_id) = album.artist_id {
-                removed
-                    .removing(&mut transaction, artist_id, &[album_id])
-                    .await?;
+            if music::lock_deletable_album(&mut transaction, album_id).await? {
+                tracing::warn!(album_id, mbid = %album.foreign_album_id, "Album not found in metadata and is being deleted");
+                if let Some(artist_id) = album.artist_id {
+                    removed
+                        .removing(&mut transaction, artist_id, &[album_id])
+                        .await?;
+                }
+                if music::delete_album_row(&mut *transaction, album_id).await? {
+                    transaction.commit().await?;
+                    return Ok(AlbumRefreshOutcome::Deleted);
+                }
             }
-            music::delete_album_row(&mut transaction, album_id).await?;
-            transaction.commit().await?;
-            return Ok(AlbumRefreshOutcome::Deleted);
+            // What was said of its removal goes with the transaction.
+            transaction.rollback().await?;
         }
         tracing::error!(album_id, mbid = %album.foreign_album_id, "Album was not found, it may have been removed from Metadata sources.");
         return Ok(AlbumRefreshOutcome::Kept);

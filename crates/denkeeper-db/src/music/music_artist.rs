@@ -418,15 +418,57 @@ pub async fn album_for_refresh(
     .await
 }
 
-/// Deletes one album, with its releases and tracks.
-pub async fn delete_album_row(
+/// Locks an album's row for the rest of the transaction, then tells
+/// whether a refresh not finding it may delete it now: still automatic,
+/// not local, without track files. The lock comes first, in its own
+/// statement, so the check sees every file linked to the album before
+/// it (an import adding one meanwhile waits for the lock, then fails
+/// its link, instead of losing it to the delete). False when there's no
+/// such album.
+pub async fn lock_deletable_album(
     connection: &mut PgConnection,
     album_id: i32,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!("DELETE FROM albums WHERE id = $1", album_id)
-        .execute(connection)
-        .await?;
-    Ok(())
+) -> Result<bool, sqlx::Error> {
+    if sqlx::query_scalar!("SELECT id FROM albums WHERE id = $1 FOR UPDATE", album_id)
+        .fetch_optional(&mut *connection)
+        .await?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar!(
+        r#"
+        SELECT (al.add_type = 'automatic' AND NOT al.local
+                AND NOT EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id))
+                   AS "deletable!"
+        FROM albums al WHERE al.id = $1
+        "#,
+        album_id
+    )
+    .fetch_optional(connection)
+    .await?
+    .unwrap_or(false))
+}
+
+/// Deletes one album, with its releases and tracks, if it is still
+/// automatic, not local and without track files (what
+/// [`lock_deletable_album`] checked); whether it did.
+pub async fn delete_album_row(
+    executor: impl PgExecutor<'_>,
+    album_id: i32,
+) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query!(
+        r#"
+        DELETE FROM albums al
+        WHERE al.id = $1 AND al.add_type = 'automatic' AND NOT al.local
+          AND NOT EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id)
+        "#,
+        album_id
+    )
+    .execute(executor)
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 /// An artist's albums flagged to be searched once added, the flags

@@ -1071,3 +1071,63 @@ async fn a_moved_release_takes_its_history_leftovers_and_download(pool: PgPool) 
         "the download stays"
     );
 }
+
+/// Gives the albums a file as they are about to be removed, as an import
+/// committing while the refresh waited on MusicBrainz would.
+struct FileArrives;
+
+impl RemovedAlbums for FileArrives {
+    async fn removing(
+        &self,
+        connection: &mut PgConnection,
+        _artist_id: i32,
+        album_ids: &[i32],
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO track_files (album_id, path, size, modified, quality_id)
+             SELECT id, '/music/Made Up Band/Album a1/01.flac', 1, now(),
+                    (SELECT min(quality) FROM music_quality_definitions)
+             FROM albums WHERE id = ANY($1)",
+        )
+        .bind(album_ids)
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+}
+
+/// `RefreshAlbum` of an album MusicBrainz no longer has, automatic and
+/// without files when read: one that has a file by the time it would be
+/// deleted is kept, and what was said of its removal is taken back.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_album_given_a_file_during_its_refresh_is_not_deleted(pool: PgPool) {
+    let fake = FakeMusicBrainz::start().await;
+    let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
+    let artist = add(&pool).await;
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a1", "2001")],
+        &[(
+            "a1",
+            json!({"release-count": 1, "releases": [release("b1", vec![track("c1", 1, ARTIST)])]}),
+        )],
+    );
+    refresh_artist(&pool, &client, artist, &Removals::default())
+        .await
+        .unwrap();
+    let a1 = album_id(&pool, "a1").await;
+    assert_eq!(
+        refresh_album(&pool, &client, a1, &FileArrives)
+            .await
+            .unwrap(),
+        AlbumRefreshOutcome::Kept,
+        "an album with a file is not deleted"
+    );
+    assert_eq!(album_id(&pool, "a1").await, a1, "a1 is still there");
+    let files: i64 = sqlx::query_scalar("SELECT count(*) FROM track_files")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(files, 0, "the removal's transaction was rolled back");
+}

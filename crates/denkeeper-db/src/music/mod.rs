@@ -41,8 +41,8 @@ pub use music_artist::{
     artist_id_by_foreign, artist_path_for_move, artist_views, artist_views_of, change_artist_tags,
     clear_artist_add_options, delete_album_row, delete_albums_except, delete_artist,
     finish_artist_move, finish_artist_refresh, insert_artist, is_local_id, kept_albums,
-    mark_album_added, merge_album, note_credited_artist, removable_albums, removed_artists,
-    repath_track_files, set_albums_monitored, set_artist_added, set_artist_images,
+    lock_deletable_album, mark_album_added, merge_album, note_credited_artist, removable_albums,
+    removed_artists, repath_track_files, set_albums_monitored, set_artist_added, set_artist_images,
     set_artist_metadata_status, set_artist_pending_path, stored_albums, take_albums_to_search,
     update_artist, update_artist_metadata, upsert_artist_metadata, write_album,
 };
