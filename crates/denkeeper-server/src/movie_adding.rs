@@ -6,7 +6,7 @@ use chrono::Utc;
 use denkeeper_db::commands::{self, NewCommand};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieMetadata, NewMovie};
-use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_db::sqlx::{self, PgConnection, PgPool};
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
 use denkeeper_organizer::movie_file_name_builder::{MovieNamingConfig, NamingMovie, movie_folder};
 use serde_json::{Value, json};
@@ -104,6 +104,26 @@ async fn add(
     refresh: Option<NewCommand>,
     announce: bool,
 ) -> Result<(i32, String), MovieAddError> {
+    let new = resolve_movie(pool, tmdb, tmdb_id, choices).await?;
+    let mut transaction = pool.begin().await?;
+    let id = store_movie(&mut transaction, &new, refresh, announce).await?;
+    transaction.commit().await?;
+    after_added(pool, &[(id, new.metadata.title.as_str())]).await;
+    Ok((id, new.metadata.title))
+}
+
+/// The work of an add before anything is written: not in the library,
+/// TMDB's details mapped by the certification country, and the folder
+/// named by the naming settings under a root folder and checked.
+///
+/// # Errors
+/// As [`add_movie`]; nothing is written.
+pub(crate) async fn resolve_movie(
+    pool: &PgPool,
+    tmdb: &TmdbClient,
+    tmdb_id: i32,
+    choices: &MovieAddChoices,
+) -> Result<NewMovie, MovieAddError> {
     if movies::movie_by_tmdb_id(pool, tmdb_id).await?.is_some() {
         return Err(MovieAddError::Exists);
     }
@@ -147,7 +167,7 @@ async fn add(
             built
         }
     };
-    let new = NewMovie {
+    Ok(NewMovie {
         title_slug: denkeeper_metadata::movie_title_slug(&metadata.title, metadata.tmdb_id),
         metadata,
         path,
@@ -156,20 +176,34 @@ async fn add(
         quality_profile_id: choices.quality_profile_id,
         tags: choices.tags.clone(),
         add_options: choices.add_options.clone(),
-    };
-    let mut transaction = pool.begin().await?;
-    let id = match movies::insert_movie(&mut transaction, &new).await {
+    })
+}
+
+/// Stores a [`resolve_movie`]d movie on the caller's transaction, with
+/// Radarr's `MovieAddedEvent` when `announce` and `refresh` queued for it:
+/// an import's movies are stored together or none is. Its id.
+///
+/// # Errors
+/// [`MovieAddError::Exists`] when another add stored the movie or its path
+/// first; else the database's.
+pub(crate) async fn store_movie(
+    connection: &mut PgConnection,
+    new: &NewMovie,
+    refresh: Option<NewCommand>,
+    announce: bool,
+) -> Result<i32, MovieAddError> {
+    let id = match movies::insert_movie(connection, new).await {
         Ok(id) => id,
         Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
             return Err(MovieAddError::Exists);
         }
         Err(error) => return Err(error.into()),
     };
-    movies::update_movie_metadata(&mut transaction, id, &new.metadata).await?;
+    movies::update_movie_metadata(connection, id, &new.metadata).await?;
     // Radarr's `MovieAddedEvent` (D166), with `AddMovieOptions.AddMethod`.
     if announce {
         let mut notice = crate::notifications::notice_builder::movie_notice(
-            &mut transaction,
+            connection,
             denkeeper_notifications::Event::MovieAdded,
             id,
         )
@@ -181,19 +215,25 @@ async fn add(
                 .unwrap_or("manual")
                 .to_owned(),
         );
-        crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
+        crate::notifications::notice_builder::queue(connection, &notice).await?;
     }
     if let Some(refresh) = refresh {
-        commands::push_in(&mut transaction, &new_movie_refresh(refresh, id)).await?;
+        commands::push_in(connection, &new_movie_refresh(refresh, id)).await?;
     }
-    transaction.commit().await?;
-    tracing::info!(movie_id = id, title = %new.metadata.title, "movie added");
-    // Radarr's `UpdateTags` in `AddMovie` (D173); the movie is added
-    // either way.
-    if let Err(error) = crate::auto_tagging::apply::apply_movie_auto_tags(pool, &[id]).await {
-        tracing::warn!(movie_id = id, %error, "auto tags not applied");
+    Ok(id)
+}
+
+/// After the movies [`store_movie`] wrote are committed, as ids and
+/// titles: the log, and Radarr's `UpdateTags` in `AddMovie` (D173). The
+/// movies are added either way, so a tagging failure is only logged.
+pub(crate) async fn after_added(pool: &PgPool, added: &[(i32, &str)]) {
+    for &(id, title) in added {
+        tracing::info!(movie_id = id, %title, "movie added");
     }
-    Ok((id, new.metadata.title))
+    let ids: Vec<i32> = added.iter().map(|(id, _)| *id).collect();
+    if let Err(error) = crate::auto_tagging::apply::apply_movie_auto_tags(pool, &ids).await {
+        tracing::warn!(movie_ids = ?ids, %error, "auto tags not applied");
+    }
 }
 
 /// What naming reads of a movie's metadata.

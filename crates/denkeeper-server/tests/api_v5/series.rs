@@ -1243,6 +1243,56 @@ async fn series_on_disk_are_imported_all_or_none(pool: PgPool) {
     assert_eq!(again.status, StatusCode::BAD_REQUEST);
 }
 
+/// A path built from a root folder is known only once the series is
+/// resolved: when it is another one's in the same import, nothing is added,
+/// and the answer says so.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_import_whose_built_paths_collide_adds_none(pool: PgPool) {
+    const NAMESAKE: i64 = 919_191;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    fake.serve(
+        &format!("/tv/{NAMESAKE}"),
+        json!({
+            "id": NAMESAKE, "name": "Possible Agents", "original_name": "Possible Agents",
+            "status": "Ended", "first_air_date": "2019-01-04", "origin_country": ["US"],
+            "original_language": "en", "seasons": [{"season_number": 1}],
+            "external_ids": {"tvdb_id": 70_999}
+        }),
+    );
+    let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
+    let (_disk, root) = root_folder(&app).await;
+    let folder = format!("{root}/Possible Agents");
+    std::fs::create_dir_all(&folder).unwrap();
+
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v5/series/import",
+        Some(json!([
+            {"title": "Possible Agents", "tmdbId": SHOW, "path": folder,
+             "qualityProfileId": 1, "seasonType": "official", "monitored": true,
+             "seasonFolder": true},
+            {"title": "Possible Agents", "tmdbId": NAMESAKE, "rootFolderPath": root,
+             "qualityProfileId": 1, "seasonType": "official", "monitored": true,
+             "seasonFolder": true}
+        ])),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(
+        refused.body[0]["errorCode"], "SeriesPathValidator",
+        "{}",
+        refused.body
+    );
+    let listed = send(&app, "GET", "/api/v5/series", None).await;
+    assert_eq!(
+        listed.body,
+        json!([]),
+        "neither series added, as the answer says"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_covers_are_kept_and_served(pool: PgPool) {
     let server_folders = TestFolders::new();

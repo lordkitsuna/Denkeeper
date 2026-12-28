@@ -976,6 +976,22 @@ async fn radarrs_import_parse_folder_and_filters(pool: PgPool) {
     assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.body);
     let none = send(&app, "GET", "/api/v3/movie", None).await;
     assert_eq!(none.body, json!([]), "nothing added");
+    // One TMDB doesn't know, found only on looking it up: refused, and the
+    // first isn't added either (Radarr's `AddMovies` looks every movie up
+    // before inserting any).
+    let unknown = send(
+        &app,
+        "POST",
+        "/api/v3/movie/import",
+        Some(json!([
+            {"tmdbId": MOVIE, "qualityProfileId": 4, "path": first_path},
+            {"tmdbId": MOVIE + 2, "qualityProfileId": 4, "path": second_path},
+        ])),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.body);
+    let none = send(&app, "GET", "/api/v3/movie", None).await;
+    assert_eq!(none.body, json!([]), "nothing added, as the answer says");
     let imported = send(
         &app,
         "POST",

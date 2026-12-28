@@ -35,7 +35,7 @@ use crate::disk;
 use crate::naming;
 use crate::naming_inputs;
 pub(crate) use crate::series_adding::path_failure;
-use crate::series_adding::{self, AddChoices, AddError};
+use crate::series_adding::{self, AddChoices, AddError, ResolvedSeries};
 
 const ALREADY_ADDED: &str = "This series has already been added";
 
@@ -188,19 +188,28 @@ fn exists(tmdb_id: i64) -> ApiError {
 
 /// Adds a prepared series; its id.
 async fn add_prepared(api: &ApiState, prepared: &Prepared) -> Result<i32, ApiError> {
-    match series_adding::add_series(&api.pool, &prepared.details, &prepared.choices).await {
-        Ok(added) => Ok(added.series_id),
-        Err(AddError::Exists) => Err(exists(prepared.details.id)),
-        Err(AddError::Path(code, message, path)) => {
-            Err(ApiError::Validation(vec![ValidationFailure::rule(
-                "Path",
-                code,
-                message,
-                Value::String(path),
-            )]))
-        }
-        Err(AddError::Database(error)) => Err(error.into()),
+    series_adding::add_series(&api.pool, &prepared.details, &prepared.choices)
+        .await
+        .map(|added| added.series_id)
+        .map_err(|error| add_error(error, prepared.details.id))
+}
+
+/// An [`AddError`] as the API answers it.
+fn add_error(error: AddError, tmdb_id: i64) -> ApiError {
+    match error {
+        AddError::Exists => exists(tmdb_id),
+        AddError::Path(code, message, path) => path_refused(code, message, path),
+        AddError::Database(error) => error.into(),
     }
+}
+
+fn path_refused(code: &str, message: String, path: String) -> ApiError {
+    ApiError::Validation(vec![ValidationFailure::rule(
+        "Path",
+        code,
+        message,
+        Value::String(path),
+    )])
 }
 
 fn read_request<T: serde::de::DeserializeOwned>(
@@ -241,9 +250,11 @@ pub async fn create(
 
 /// `POST /api/v5/series/import` (upstream's `SeriesImportController`,
 /// D65): series already on disk, each with its folder as `path`. Every
-/// series is checked and resolved before any is added, so one that
-/// can't be added (upstream's `ignoreErrors = false`) adds none; the
-/// same TMDB series twice is refused too. 200 with the added series.
+/// series is checked and resolved, its path decided, before any is
+/// added, so one that can't be added (upstream's `ignoreErrors = false`)
+/// adds none; the same TMDB series or path twice is refused too. Then all
+/// are stored in one transaction (upstream's `InsertMany`): a failure
+/// there adds none either. 200 with the added series.
 pub async fn import(
     State(api): State<ApiState>,
     headers: HeaderMap,
@@ -276,13 +287,35 @@ pub async fn import(
         }
         prepared.push(next);
     }
-    let mut ids = Vec::with_capacity(prepared.len());
+    let mut resolved: Vec<ResolvedSeries> = Vec::with_capacity(prepared.len());
     for series in &prepared {
-        ids.push(add_prepared(&api, series).await?);
+        let next = series_adding::resolve_series(&api.pool, &series.details, &series.choices)
+            .await
+            .map_err(|error| add_error(error, series.details.id))?;
+        // Paths built from root folders, checked against each other as the
+        // library's are.
+        let earlier: Vec<String> = resolved.iter().map(|other| other.path.clone()).collect();
+        if let Some((code, message)) = path_failure(&next.path, &[], &earlier) {
+            return Err(path_refused(code, message, next.path));
+        }
+        resolved.push(next);
     }
-    if ids.is_empty() {
+    if resolved.is_empty() {
         return Ok(Json(Vec::new()));
     }
+    let mut transaction = api.pool.begin().await?;
+    let mut added = Vec::with_capacity(resolved.len());
+    for (series, ready) in prepared.iter().zip(&resolved) {
+        let stored = series_adding::store_series(&mut transaction, ready, &series.choices)
+            .await
+            .map_err(|error| add_error(error, series.details.id))?;
+        added.push(stored);
+    }
+    transaction.commit().await?;
+    for series in &added {
+        series_adding::log_added(series);
+    }
+    let ids: Vec<i32> = added.iter().map(|series| series.series_id).collect();
     let mut resources = series_resources(&api.pool, Some(&ids)).await?;
     resources.sort_by_key(|resource| ids.iter().position(|id| *id == resource.id));
     Ok(Json(resources))

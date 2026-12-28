@@ -11,9 +11,10 @@ use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, CommandFlags, NewCommand, Priority, Trigger};
 use denkeeper_db::constraint;
 use denkeeper_db::library::{
-    self, ExternalProvider, MetadataProvider, NewSeries, PendingAdd, SeriesChoices, SeriesType,
+    self, ExternalProvider, MetadataProvider, NewSeries, PendingAdd, SeriesChoices, SeriesMetadata,
+    SeriesType,
 };
-use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_db::sqlx::{self, PgConnection, PgPool};
 use denkeeper_metadata::tmdb::models::TvDetails;
 use serde_json::json;
 
@@ -155,12 +156,37 @@ async fn final_path_failure(pool: &PgPool, path: &str) -> Result<Option<AddError
         .map(|(code, message)| AddError::Path(code, message, path.to_owned())))
 }
 
-/// Adds the series and queues its refresh.
+/// A series ready to store: not in the library, its path decided and
+/// checked against the library's.
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedSeries {
+    tmdb_id: String,
+    metadata: SeriesMetadata,
+    /// Clean.
+    pub path: String,
+}
+
+/// Adds the series and queues its refresh, in one transaction.
 pub(crate) async fn add_series(
     pool: &PgPool,
     details: &TvDetails,
     choices: &AddChoices,
 ) -> Result<Added, AddError> {
+    let resolved = resolve_series(pool, details, choices).await?;
+    let mut transaction = pool.begin().await?;
+    let added = store_series(&mut transaction, &resolved, choices).await?;
+    transaction.commit().await?;
+    log_added(&added);
+    Ok(added)
+}
+
+/// The checks before an add, which write nothing: not in the library yet,
+/// and the path upstream's `AddSeriesValidator` allows.
+pub(crate) async fn resolve_series(
+    pool: &PgPool,
+    details: &TvDetails,
+    choices: &AddChoices,
+) -> Result<ResolvedSeries, AddError> {
     let tmdb_id = details.id.to_string();
     if library::series_by_external_id(pool, ExternalProvider::Tmdb, &tmdb_id)
         .await?
@@ -173,16 +199,30 @@ pub(crate) async fn add_series(
     if let Some(failure) = final_path_failure(pool, &path).await? {
         return Err(failure);
     }
+    Ok(ResolvedSeries {
+        tmdb_id,
+        metadata,
+        path,
+    })
+}
 
-    let mut transaction = pool.begin().await?;
+/// Writes a [`resolve_series`]d series, its first metadata, the user's
+/// choices and pending add, and queues its refresh, all on the caller's
+/// transaction: an import adds its series together (D65) or none.
+pub(crate) async fn store_series(
+    connection: &mut PgConnection,
+    resolved: &ResolvedSeries,
+    choices: &AddChoices,
+) -> Result<Added, AddError> {
+    let metadata = &resolved.metadata;
     let series_id = library::insert_series(
-        &mut transaction,
+        connection,
         &NewSeries {
             title: metadata.title.clone(),
             sort_title: metadata.sort_title.clone(),
             clean_title: metadata.clean_title.clone(),
             title_slug: denkeeper_metadata::title_slug(&metadata.title),
-            path: path.clone(),
+            path: resolved.path.clone(),
             metadata_provider: MetadataProvider::Tmdb,
             series_type: choices.series_type,
             quality_profile_id: choices.quality_profile_id,
@@ -192,10 +232,10 @@ pub(crate) async fn add_series(
     )
     .await?;
     match library::set_series_external_id(
-        &mut transaction,
+        connection,
         series_id,
         ExternalProvider::Tmdb,
-        &tmdb_id,
+        &resolved.tmdb_id,
     )
     .await
     {
@@ -206,9 +246,9 @@ pub(crate) async fn add_series(
         }
         Err(error) => return Err(error.into()),
     }
-    library::update_series_metadata(&mut transaction, series_id, &metadata).await?;
+    library::update_series_metadata(connection, series_id, metadata).await?;
     library::set_series_choices(
-        &mut transaction,
+        connection,
         series_id,
         &SeriesChoices {
             monitor_new_items: choices.monitor_new_items.clone(),
@@ -217,7 +257,7 @@ pub(crate) async fn add_series(
         },
     )
     .await?;
-    library::set_pending_add(&mut transaction, series_id, &choices.pending).await?;
+    library::set_pending_add(connection, series_id, &choices.pending).await?;
     // Upstream's SeriesAddedHandler: refresh the new series. Long running,
     // as `RefreshSeries` is registered.
     let refresh = NewCommand {
@@ -235,12 +275,15 @@ pub(crate) async fn add_series(
         max_attempts: 2,
         suppress_messages: false,
     };
-    commands::push_in(&mut transaction, &refresh).await?;
-    transaction.commit().await?;
-    tracing::info!(series_id, title = %metadata.title, %path, "series added");
+    commands::push_in(connection, &refresh).await?;
     Ok(Added {
         series_id,
-        title: metadata.title,
-        path,
+        title: metadata.title.clone(),
+        path: resolved.path.clone(),
     })
+}
+
+/// The log line for a series [`store_series`] wrote, once committed.
+pub(crate) fn log_added(added: &Added) {
+    tracing::info!(series_id = added.series_id, title = %added.title, path = %added.path, "series added");
 }

@@ -12,9 +12,9 @@ use denkeeper_api::{
     MovieStatisticsResource, parse_minimum_availability,
 };
 use denkeeper_db::commands::command_names;
-use denkeeper_db::commands::{self, Priority, Trigger};
+use denkeeper_db::commands::{self, NewCommand, Priority, Trigger};
 use denkeeper_db::library;
-use denkeeper_db::movies::{self, MovieFileRow, MovieRow};
+use denkeeper_db::movies::{self, MovieFileRow, MovieRow, NewMovie};
 use denkeeper_metadata::{MovieCandidate, RELEASE_AFTER_CINEMAS};
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
 use denkeeper_parser::language::{IsoLanguage, Language};
@@ -587,9 +587,11 @@ pub async fn create(
 }
 
 /// Radarr's `MovieImportController`: 200 with the movies added, in the
-/// order sent. Every movie is checked before any is added, so one that
-/// fails adds none (Radarr validates the list, then inserts it); the
-/// same movie or path twice is refused as already added.
+/// order sent. Every movie is checked and looked up on TMDB, its path
+/// decided, before any is added, so one that fails adds none (Radarr's
+/// `AddMovies` validates the list, then inserts it); the same movie or
+/// path twice is refused as already added. Then all are stored in one
+/// transaction: a failure there adds none either.
 pub async fn import(
     State(api): State<ApiState>,
     headers: HeaderMap,
@@ -622,10 +624,39 @@ pub async fn import(
         }
         prepared.push(next);
     }
-    let mut ids = Vec::with_capacity(prepared.len());
-    for movie in &prepared {
-        ids.push(add_prepared(&api, movie).await?);
+    if prepared.is_empty() {
+        return Ok(Json(Vec::new()));
     }
+    let client = tmdb(&api)?;
+    let mut ready: Vec<(i32, NewMovie)> = Vec::with_capacity(prepared.len());
+    for movie in &prepared {
+        let new = movie_adding::resolve_movie(&api.pool, client, movie.tmdb_id, &movie.choices)
+            .await
+            .map_err(|error| add_error(error, movie.tmdb_id))?;
+        // Paths built from root folders, checked against each other as the
+        // library's are.
+        let earlier: Vec<String> = ready.iter().map(|(_, other)| other.path.clone()).collect();
+        if let Some((code, message)) = movie_path_failure(&new.path, &[], &earlier) {
+            return Err(path_refused(code, message, &new.path));
+        }
+        ready.push((movie.tmdb_id, new));
+    }
+    let mut transaction = api.pool.begin().await?;
+    let mut ids = Vec::with_capacity(ready.len());
+    for (tmdb_id, new) in &ready {
+        let refresh = refresh_command(&api)?;
+        let id = movie_adding::store_movie(&mut transaction, new, Some(refresh), true)
+            .await
+            .map_err(|error| add_error(error, *tmdb_id))?;
+        ids.push(id);
+    }
+    transaction.commit().await?;
+    let stored: Vec<(i32, &str)> = ids
+        .iter()
+        .zip(&ready)
+        .map(|(id, (_, new))| (*id, new.metadata.title.as_str()))
+        .collect();
+    movie_adding::after_added(&api.pool, &stored).await;
     let mut added = Vec::with_capacity(ids.len());
     for id in ids {
         added.push(movie_resource(&api, id).await?);
@@ -756,27 +787,44 @@ async fn prepare_add(api: &ApiState, request: &MovieRequest) -> Result<PreparedM
 async fn add_prepared(api: &ApiState, prepared: &PreparedMovie) -> Result<i32, ApiError> {
     let PreparedMovie { tmdb_id, choices } = prepared;
     let tmdb_id = *tmdb_id;
-    // Radarr's `MovieAddedHandler`: refresh the new movie, which scans its
-    // folder and then runs the add options (D153).
-    let refresh = api
-        .registry
+    let refresh = refresh_command(api)?;
+    movie_adding::add_movie(&api.pool, tmdb(api)?, tmdb_id, choices, refresh)
+        .await
+        .map(|(id, _)| id)
+        .map_err(|error| add_error(error, tmdb_id))
+}
+
+/// Radarr's `MovieAddedHandler`: refresh the new movie, which scans its
+/// folder and then runs the add options (D153).
+fn refresh_command(api: &ApiState) -> Result<NewCommand, ApiError> {
+    api.registry
         .new_command(
             command_names::REFRESH_MOVIE,
             Value::Null,
             Priority::Normal,
             Trigger::Unspecified,
         )
-        .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
-    match movie_adding::add_movie(&api.pool, tmdb(api)?, tmdb_id, choices, refresh).await {
-        Ok((id, _)) => Ok(id),
-        Err(MovieAddError::Exists) => Err(exists(tmdb_id)),
-        Err(error @ MovieAddError::NotFound(_)) => Err(ApiError::BadRequest(error.to_string())),
-        Err(error @ MovieAddError::Tmdb(_)) => Err(ApiError::Unavailable(error.to_string())),
-        Err(MovieAddError::Path(code, message, built)) => Err(ApiError::Validation(vec![
-            denkeeper_api::ValidationFailure::rule("Path", code, message, json!(built)),
-        ])),
-        Err(MovieAddError::Database(error)) => Err(error.into()),
+        .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))
+}
+
+/// A [`MovieAddError`] as the API answers it.
+fn add_error(error: MovieAddError, tmdb_id: i32) -> ApiError {
+    match error {
+        MovieAddError::Exists => exists(tmdb_id),
+        error @ MovieAddError::NotFound(_) => ApiError::BadRequest(error.to_string()),
+        error @ MovieAddError::Tmdb(_) => ApiError::Unavailable(error.to_string()),
+        MovieAddError::Path(code, message, built) => path_refused(code, message, &built),
+        MovieAddError::Database(error) => error.into(),
     }
+}
+
+fn path_refused(code: &str, message: String, path: &str) -> ApiError {
+    ApiError::Validation(vec![denkeeper_api::ValidationFailure::rule(
+        "Path",
+        code,
+        message,
+        json!(path),
+    )])
 }
 
 /// The title the web UI's edit page chose for a movie (D191): `None` for
