@@ -1588,7 +1588,9 @@ pub async fn set_artist_pending_path(
 
 /// Lidarr's `ArtistMovedEvent` handler: the track files under `from`
 /// (an artist's old folder, cleaned) are under `to` now; their paths
-/// only. The number changed.
+/// only. A file under another artist's folder inside `from` (an artist
+/// at `/music/A/B` beside one at `/music/A`) is that artist's and stays;
+/// `/music/AB` never matches `/music/A`. The number changed.
 ///
 /// # Errors
 /// The database's.
@@ -1598,8 +1600,11 @@ pub async fn repath_track_files(
     to: &str,
 ) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query!(
-        "UPDATE track_files SET path = $2 || substr(path, length($1) + 1)
-         WHERE starts_with(path, $1 || '/')",
+        "UPDATE track_files f SET path = $2 || substr(f.path, length($1) + 1)
+         WHERE starts_with(f.path, $1 || '/')
+           AND NOT EXISTS (SELECT 1 FROM artists other
+                           WHERE starts_with(other.path, $1 || '/')
+                             AND starts_with(f.path, other.path || '/'))",
         from,
         to
     )

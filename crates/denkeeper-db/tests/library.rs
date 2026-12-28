@@ -1604,3 +1604,70 @@ async fn history_event_types_are_the_database_enums(pool: PgPool) {
     let names: Vec<&str> = all.iter().map(|event| event.as_str()).collect();
     assert_eq!(bound, names, "the music history's names");
 }
+
+/// An artist's move repaths its own track files only: not a file of an
+/// artist whose folder sits inside its own, nor one in a folder whose
+/// name merely starts with its folder's.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_artist_move_leaves_a_nested_artists_files(pool: PgPool) {
+    let mut artist_ids = Vec::new();
+    for (foreign, name, path) in [
+        ("move-outer", "Outer", "/music/A"),
+        ("move-inner", "Inner", "/music/A/B"),
+    ] {
+        let id: i32 = sqlx::query_scalar(
+            "WITH m AS (INSERT INTO artist_metadata (foreign_artist_id, name, sort_name)
+                        VALUES ($1, $2, $2) RETURNING id)
+             INSERT INTO artists (artist_metadata_id, clean_name, sort_name, path,
+                                  quality_profile_id, metadata_profile_id)
+             SELECT m.id, lower($2), $2, $3,
+                    (SELECT min(id) FROM music_quality_profiles),
+                    (SELECT min(id) FROM music_metadata_profiles)
+             FROM m
+             RETURNING id",
+        )
+        .bind(foreign)
+        .bind(name)
+        .bind(path)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        artist_ids.push(id);
+    }
+    for path in [
+        "/music/A/First/01.flac",
+        "/music/A/B/Second/01.flac",
+        "/music/AB/Third/01.flac",
+    ] {
+        sqlx::query(
+            "INSERT INTO track_files (path, size, modified, quality_id)
+             SELECT $1, 4, now(), min(quality) FROM music_quality_definitions",
+        )
+        .bind(path)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let moved = denkeeper_db::music::finish_artist_move(
+        &pool,
+        artist_ids[0],
+        "/music/Moved",
+        Some("/music/A"),
+    )
+    .await
+    .unwrap();
+    assert!(moved, "the artist is there");
+    let paths: Vec<String> = sqlx::query_scalar("SELECT path FROM track_files ORDER BY path")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        paths,
+        [
+            "/music/A/B/Second/01.flac",
+            "/music/AB/Third/01.flac",
+            "/music/Moved/First/01.flac",
+        ],
+        "only the moved artist's own file follows it"
+    );
+}

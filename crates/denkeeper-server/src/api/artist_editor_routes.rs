@@ -164,7 +164,12 @@ pub async fn update(
             } else {
                 path = editor_common::rehome(root, &stored_path);
                 if path != disk::clean_path(&stored_path) {
-                    music::repath_track_files(&mut transaction, &stored_path, &path).await?;
+                    music::repath_track_files(
+                        &mut transaction,
+                        &disk::clean_path(&stored_path),
+                        &path,
+                    )
+                    .await?;
                 }
             }
         }
