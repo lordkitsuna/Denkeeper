@@ -1,4 +1,5 @@
-{# One control for an API field; the caller loops with `field`. #}
+{# One control for an API field; the caller loops with `field`. A secret is
+   a new password to the browser, so it never fills in a saved sign-in. #}
     {% if field.control == "checkbox" %}
     <label class="checkbox{% if field.advanced %} advanced{% endif %}"><input type="checkbox" name="{{ field.input }}" value="on"{% if field.checked %} checked{% endif %}> {{ field.label }}</label>
     {% if !field.help.is_empty() %}<span class="help field-help">{{ field.help }}</span>{% endif %}
@@ -19,7 +20,7 @@
       <textarea name="{{ field.input }}" rows="3" placeholder="Name: value">{{ field.value }}</textarea>
       <span class="help">One per line, as Name: value.</span>
       {% else if field.control == "password" %}
-      <input type="password" name="{{ field.input }}" value="{{ field.value }}" autocomplete="off">
+      <input type="password" name="{{ field.input }}" value="{{ field.value }}" autocomplete="new-password">
       {% else %}
       <input type="text" name="{{ field.input }}" value="{{ field.value }}">
       {% endif %}

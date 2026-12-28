@@ -46,6 +46,14 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
         "{}",
         form.body
     );
+    // A secret is a new password to the browser: "off" doesn't stop it
+    // filling in the saved Denkeeper sign-in, which the save would store.
+    assert!(
+        form.body
+            .contains(r#"name="field.password" value="" autocomplete="new-password""#),
+        "{}",
+        form.body
+    );
 
     let url = form_urlencoded::byte_serialize(receiver.url("/hook").as_bytes()).collect::<String>();
     let posted = format!(
