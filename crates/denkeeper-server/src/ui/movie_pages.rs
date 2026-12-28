@@ -8,12 +8,13 @@ use askama::Template;
 use axum::Extension;
 use axum::Form;
 use axum::extract::{Path, Query, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{Extensions, Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use denkeeper_db::commands::command_names;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::api::movie_routes::MovieTitleChoice;
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::format::format_bytes;
@@ -927,28 +928,27 @@ pub async fn save_edit(
     raw["minimumAvailability"] = json!(form.minimum_availability);
     raw["qualityProfileId"] = json!(form.quality_profile_id);
     raw["path"] = json!(form.path.trim());
+    // The title goes with the settings, so the API saves both in one
+    // transaction or refuses both.
+    let mut extensions = Extensions::new();
+    if let Some(title) = form.title.as_deref() {
+        let choice = Some(title.trim())
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned);
+        extensions.insert(MovieTitleChoice(choice));
+    }
     let sent = ui
         .api()
-        .send(
+        .send_with(
             Method::PUT,
             &format!("/api/v3/movie/{}", movie.id),
             Some(&raw),
             Some(&client),
+            extensions,
         )
         .await;
     match sent {
         Ok(_) => {
-            if let Some(title) = form.title.as_deref() {
-                let choice = Some(title.trim()).filter(|title| !title.is_empty());
-                match denkeeper_db::movies::set_title_choice(&ui.pool, movie.id, choice).await {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        let error = format!("'{title}' isn't one of this movie's titles");
-                        return edit_page(&ui, &viewer, &slug, &movie, Some(error)).await;
-                    }
-                    Err(error) => return page_frame::server_error(&error),
-                }
-            }
             Redirect::to(&format!("{}/movies/{slug}?notice=saved", ui.url_base)).into_response()
         }
         Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {

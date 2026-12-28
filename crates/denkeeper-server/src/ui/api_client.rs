@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{self, Body};
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{Extensions, Method, Request, StatusCode, header};
 use denkeeper_db::Secret;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -125,6 +125,23 @@ impl ApiClient {
         body: Option<&Value>,
         client: Option<&ClientInfo>,
     ) -> Result<Value, ApiCallError> {
+        self.send_with(method, path, body, client, Extensions::new())
+            .await
+    }
+
+    /// [`Self::send`] with request extensions only the UI can give, for
+    /// what the API's wire has no field for (a movie's chosen title).
+    ///
+    /// # Errors
+    /// See [`ApiCallError`].
+    pub async fn send_with(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        client: Option<&ClientInfo>,
+        extensions: Extensions,
+    ) -> Result<Value, ApiCallError> {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
@@ -140,6 +157,7 @@ impl ApiClient {
         let mut request = request
             .body(body)
             .map_err(|error| ApiCallError::Unreadable(error.to_string()))?;
+        request.extensions_mut().extend(extensions);
         if let Some(client) = client {
             request.extensions_mut().insert(client.clone());
         }

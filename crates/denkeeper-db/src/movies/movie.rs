@@ -477,7 +477,7 @@ pub async fn title_choices(
 /// title or one of its alternative titles may be chosen: `false` for any
 /// other, and for an unknown movie.
 pub async fn set_title_choice(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     movie_id: i32,
     choice: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
@@ -495,7 +495,7 @@ pub async fn set_title_choice(
         movie_id,
         choice,
     )
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(done.rows_affected() == 1)
 }

@@ -242,6 +242,27 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         "{}",
         refused.body
     );
+    // A refused title refuses the whole form: the other fields stay too.
+    let refused = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/edit"),
+        &cookie,
+        Some(&format!(
+            "title=Nope&minimumAvailability=inCinemas&qualityProfileId=5&path={}",
+            format!("{root}/Possible Heist (2021)")
+                .replace('/', "%2F")
+                .replace(' ', "+")
+        )),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let movie = api_json(&app, "/api/v3/movie").await;
+    assert_eq!(
+        (&movie[0]["minimumAvailability"], &movie[0]["monitored"]),
+        (&json!("announced"), &json!(true)),
+        "nothing of the refused edit saved: {movie}"
+    );
     let chosen = signed_in(
         &app,
         "POST",

@@ -1,11 +1,11 @@
 //! `/api/v3/movie` (upstream Radarr's `MovieController`, `MovieLookupController`,
 //! `AddMovieService` and `AddMovieValidator`; D98, D101).
 
-use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use denkeeper_api::{
     AlternativeTitleResource, MovieCollectionResource, MovieRequest, MovieResource,
@@ -779,14 +779,23 @@ async fn add_prepared(api: &ApiState, prepared: &PreparedMovie) -> Result<i32, A
     }
 }
 
+/// The title the web UI's edit page chose for a movie (D191): `None` for
+/// TMDB's. It reaches [`update`] as a request extension, which only the UI's
+/// in-process calls can set: Radarr's wire has no such field. The UI sends it
+/// with the settings so that both are saved in one transaction or neither is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MovieTitleChoice(pub Option<String>);
+
 /// 202 with the movie: the user's settings (monitored, minimum
 /// availability, profile, path, tags). With `moveFiles=true` a new path
 /// is where `MoveMovie` moves the folder to: the path changes when the
-/// folder has moved (D145).
+/// folder has moved (D145). A [`MovieTitleChoice`] is saved with them, or
+/// refuses the whole edit (400) when the movie has no such title.
 pub async fn update(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
     RawQuery(raw): RawQuery,
+    title: Option<Extension<MovieTitleChoice>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
@@ -841,6 +850,21 @@ pub async fn update(
         )));
     }
     let mut transaction = api.pool.begin().await?;
+    if let Some(Extension(MovieTitleChoice(choice))) = &title {
+        // First, so a refused title writes nothing (the transaction rolls
+        // back).
+        if !movies::set_title_choice(&mut *transaction, id, choice.as_deref()).await? {
+            let chosen = choice.clone().unwrap_or_default();
+            return Err(ApiError::Validation(vec![
+                denkeeper_api::ValidationFailure::rule(
+                    "Title",
+                    "TitleChoiceValidator",
+                    format!("'{chosen}' isn't one of this movie's titles"),
+                    json!(chosen),
+                ),
+            ]));
+        }
+    }
     let (stored_path, pending) = movies::movie_path_for_move(&mut transaction, id)
         .await?
         .ok_or(ApiError::NotFound)?;
