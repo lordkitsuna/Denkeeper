@@ -205,21 +205,26 @@ pub(crate) fn exclusive<T>(write: impl FnOnce() -> T) -> Option<T> {
 /// Numbers this process's temporary files.
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
-/// [`save`] to the file at `path`.
+/// [`save`] to the file at `path`. A `path` that is a symbolic link
+/// (a config kept elsewhere and linked in) stays one: the file it leads
+/// to is rewritten, its new copy written beside it.
 ///
 /// # Errors
 /// [`SaveError`].
 pub(crate) fn save_to(path: &Path, change: &GeneralChange) -> Result<(), SaveError> {
-    let path = path.to_path_buf();
     // A save that panicked left the file whole (the new one is renamed
     // over it only once written), but a poisoned lock isn't reached into
     // (STYLE.md): saving waits for a restart.
     let Ok(_saving) = SAVING.lock() else {
         return Err(SaveError::Io(
-            path,
+            path.to_path_buf(),
             std::io::Error::other("an earlier save failed midway; restart Denkeeper"),
         ));
     };
+    // Renamed over, a link would become a file of its own, and the file
+    // it led to would keep the old settings.
+    let path =
+        std::fs::canonicalize(path).map_err(|error| SaveError::Io(path.to_path_buf(), error))?;
     let text =
         std::fs::read_to_string(&path).map_err(|error| SaveError::Io(path.clone(), error))?;
     let updated = apply(&text, change).map_err(|error| SaveError::Toml(path.clone(), error))?;
@@ -354,6 +359,39 @@ mod tests {
             std::fs::read_to_string(&file).expect("read"),
             "not = [toml",
             "left whole"
+        );
+    }
+
+    #[test]
+    fn a_linked_file_is_saved_through_its_link() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let kept = folder.path().join("elsewhere");
+        std::fs::create_dir(&kept).expect("made");
+        let target = kept.join("denkeeper.toml");
+        std::fs::write(&target, "[log]\nlevel = \"info\"\n").expect("written");
+        let link = folder.path().join("denkeeper.toml");
+        std::os::unix::fs::symlink(&target, &link).expect("linked");
+        let change = GeneralChange {
+            log_level: Some("debug".to_owned()),
+            ..GeneralChange::default()
+        };
+        save_to(&link, &change).expect("saved");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .expect("there")
+                .file_type()
+                .is_symlink(),
+            "the link stays a link"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read"),
+            "[log]\nlevel = \"debug\"\n",
+            "the file it leads to has the change"
+        );
+        assert_eq!(
+            only_files(&kept),
+            ["denkeeper.toml"],
+            "no temporary file left beside the file"
         );
     }
 
