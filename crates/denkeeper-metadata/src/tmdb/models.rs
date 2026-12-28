@@ -124,7 +124,10 @@ pub struct SeasonDetails {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Episode {
-    /// TMDB's episode id: stable across renumbering, so episodes are matched on it.
+    /// TMDB's episode id: stable across renumbering, so a refresh matches
+    /// episodes on it first. An id no stored episode has pairs with one TMDB
+    /// no longer lists at the same aired season and episode number (TMDB
+    /// re-created it), which takes the new id (D213).
     pub id: i64,
     pub season_number: i32,
     pub episode_number: i32,
