@@ -33,7 +33,7 @@ Decisions:
 - D5. Web UI: server-rendered with axum, minimal JS (2026-12-06)
 - D6. State is persistent and explicit (2026-12-06)
 - D7. Pure Rust where reasonable (2026-12-06)
-- D8. A download whose files are all handled leaves the queue (2026-12-06)
+- D8. A download whose files are all handled leaves the queue (2026-12-06), amended by D212
 - D9. Database stack details (2026-12-06)
 - D10. Season searches try packs first, for every series type (2026-12-06)
 - D11. API key: generated, stored in the database, overridable (2026-12-06)
@@ -114,7 +114,7 @@ Decisions:
 - D86. The Ember theme (2026-12-15), amended by D125
 - D87. Extra files already on disk (2026-12-15)
 - D88. Extras of episode files gone from disk (2026-12-15)
-- D89. Deleting source folders after an import (2026-12-15)
+- D89. Deleting source folders after an import (2026-12-15), amended by D212
 - D90. Season and episode images in the v5 API (2026-12-15)
 - D91. Roksbox, WDTV and Plex metadata (2026-12-16)
 - D92. Options pages for the settings resources (2026-12-16)
@@ -157,7 +157,7 @@ Decisions:
 - D129. Indexers per library, linked (2026-12-19)
 - D130. Download clients per library, linked (2026-12-19), amended by D131
 - D131. Connections per library, linked (2026-12-19)
-- D132. One settings entry per linked provider (2026-12-19)
+- D132. One settings entry per linked provider (2026-12-19), amended by D212
 - D133. Judging a movie release (2026-12-19), amended by D141
 - D134. Searching for a movie (2026-12-20)
 - D135. Grabbing a movie (2026-12-20)
@@ -213,7 +213,7 @@ Decisions:
 - D185. The UX pass's gaps closed (2026-12-23)
 - D186. Versions: their own tables beside the main ones (2026-12-23), amended by D205
 - D187. Stalled downloads failed as failed ones (2026-12-23)
-- D188. A deleted item's downloads removed as Cleanup removes them (2026-12-23)
+- D188. A deleted item's downloads removed as Cleanup removes them (2026-12-23), amended by D212
 - D189. OR in custom filters: groups of rows (2026-12-23)
 - D190. Health issues dismissed or snoozed (2026-12-23)
 - D191. The small wins (2026-12-23), amended by D192
@@ -230,13 +230,14 @@ Decisions:
 - D202. TV's missing Sonarr checks; the import script everywhere (2026-12-26)
 - D203. Behaviour audit, third round: API inputs and the rest (2026-12-26)
 - D204. Data safety audit, first fixes (2026-12-26)
-- D205. Data safety audit, second round (2026-12-26), amended by D206, D207
-- D206. Data safety audit, third round (2026-12-27), amended by D207
+- D205. Data safety audit, second round (2026-12-26), amended by D206, D207, D212
+- D206. Data safety audit, third round (2026-12-27), amended by D207, D212
 - D207. The audit's open items (2026-12-27)
 - D208. Maintainability, first round (2026-12-27)
 - D209. Maintainability, second round: types and the database (2026-12-27)
 - D210. Maintainability, third round: structure (2026-12-27)
 - D211. Maintainability, fourth round: tests (2026-12-27)
+- D212. Data integrity, first round: files and downloads (2026-12-27)
 
 ## Gotchas
 
@@ -395,6 +396,7 @@ How we do it:
   removal turned off), we keep tracking it for later removal but don't list it in
   the queue. API v5's `TrackedDownloadState` enum is unchanged; we just stop
   returning finished items.
+- Amended by D212: a download where nothing imported because every file was no upgrade waits for removal instead (D212).
 
 ## D9. Database stack details (2026-12-06)
 - sqlx 0.9 with `tls-rustls-ring-webpki`. `ring` contains some C and assembly;
@@ -2428,6 +2430,7 @@ Upstream's `ShouldDeleteFolder` and the deletes after `ManualImport` and
 - Deleted for good, not to the recycle bin, as upstream. Never a root or
   series folder, or one holding or inside one (a guard of our own; upstream
   refuses to import from series folders instead).
+- Amended by D212: the scanned folder goes only when its own name gave the item, or it is the named download's output; never a client's own folder.
 
 ## D90. Season and episode images in the v5 API (2026-12-15)
 From the owner's list (2026-12-15), fourth; D73 stored them. As upstream's
@@ -3357,6 +3360,7 @@ checkbox for the other library:
 - Removing an entry from the list removes every copy. "for Movies" next
   to each implementation adds a movie copy first.
 Import lists and metadata stay the shows' only.
+- Amended by D212: unticking removes only a copy the form showed as linked.
 
 ## D133. Judging a movie release (2026-12-19)
 Step 17g1: the pure half of Radarr's `DownloadDecisionMaker`, in
@@ -6580,6 +6584,7 @@ path that cleanup does."
   sits beside Sonarr's resource, not in it.
 - **All three libraries**: the owner named movies; the path is the
   same for series and artists, so they share it.
+- Amended by D212: only Denkeeper's grabs go with their item, not downloads the poll only matched.
 
 ## D189. OR in custom filters: groups of rows (2026-12-23)
 
@@ -7579,6 +7584,7 @@ The audit's medium findings (D204):
 - Amended by D206: a grab's fetch failure puts the indexer in back-off,
   and a rebuilt download takes the state its later history left.
 - Amended by D207: open grabs stay out of the history archive.
+- Amended by D212: any read error under a library folder, not only a broken link, keeps the records there.
 
 ## D206. Data safety audit, third round (2026-12-27)
 
@@ -7647,6 +7653,7 @@ The audit's last findings (D204, D205):
 
 - Amended by D207: one restore at a time, and a restore cut short is put
   right at the next start.
+- Amended by D212: metadata files keep that rule through later writes, and a release's file is never moved aside over another.
 
 ## D207. The audit's open items (2026-12-27)
 
@@ -7816,3 +7823,73 @@ takes the bugs and quick wins:
 - Test asserts: clippy's `missing_assert_message` doesn't look at test
   code. `assert_eq!` prints both values, so a message adds little;
   a bare `assert!` prints only its expression.
+
+## D212. Data integrity, first round: files and downloads (2026-12-27)
+
+From the data-integrity audit (2026-12-27), its findings that lose files
+or downloads.
+- **A downloads scan deletes only the release's own folder.**
+  `DownloadedEpisodesScan`, `DownloadedMoviesScan` and
+  `DownloadedAlbumsScan` delete the scanned folder after a move only when
+  its own name gives the series, movie or artist every imported file went
+  to, or it is the output folder of the download the scan names. A folder
+  whose files were matched one by one (`/downloads`) stays, with whatever
+  else is in it; files are still imported one by one (D68). Upstream's
+  `ProcessFolder` imports nothing from a folder whose name gives no
+  series (Sonarr `DownloadedEpisodesImportService.cs`, Radarr
+  `DownloadedMovieImportService.cs`).
+- **No delete after an import touches a download client's own folder**:
+  a folder that is or holds a client's completed folder (category, label,
+  directory, watch folder) or incomplete folder, as the poll stores them
+  (D15), is never deleted, in all three libraries. Our own guard.
+- **A deleted item takes only Denkeeper's grabs** (amends D188): a
+  tracked download with `added` set, or a `grabbed` history row for that
+  download and item. The poll title-matches every download a client
+  lists; one it only matched stays when its item is deleted.
+- **Unticking a library on a provider form removes only the copy the
+  form showed** (amends D132): the form posts the ids of the other
+  libraries' copies it rendered as linked. A copy the API linked a new
+  one to (D129 to D131), or one linked since, is kept and the page says
+  so.
+- **Settings PUTs are partial**: every v5 settings PUT lays the sent keys
+  over the stored resource (case ignored), as the v3 and v1 routes did,
+  so a field left out keeps its value. Upstream resets a missing field to
+  its type's default; a partial body turned the recycle bin off. The
+  general settings take upstream's mask `********` for the password (no
+  change) and the proxy, certificate and sign-in secrets (kept).
+- **Unreadable settings never delete permanently.** Media management
+  settings are read field by field when the whole doesn't read; a recycle
+  bin that can't be read is a placeholder the recycle functions and the
+  bin's cleanup refuse ("nothing deleted"). Unreadable backup settings
+  still back up but delete no old backup; a retention under a day counts
+  as a day.
+- **A download of no upgrade waits for removal** (amends D8; the owner's
+  design). When nothing of a download was ever imported and its files
+  were skipped only as not upgrades (quality, revision or custom format
+  score), it goes to `awaitingRemoval` instead of `imported`, and is
+  never removed on its own by default: private trackers want seed time.
+  The v5 and v3 queues show it as `importBlocked` with the reasons. The
+  Activity page offers: import anyway (only the three upgrade checks
+  passed over), remove now (with or without the data), remove later (on
+  the client's seed goal, or after a number of days, stored on the row,
+  carried out by the poll and planned in dry run). A health warning names
+  downloads waiting over 7 days. A Download Clients option, off by
+  default, removes new waiting downloads on the seed goal. A pack where
+  anything imported is done, as before (D8). Shows and movies, versions
+  included; music only skips files already imported. The seed goal is
+  known only from clients with Remove Completed on (they report
+  `can_be_removed` only then).
+- **Library scans keep what they can't read** (amends D205): any read
+  error under a series, movie or artist folder other than NotFound is
+  logged and treated like a broken link: the records there are kept and
+  nothing there is imported. Download listings fail on such an error, so
+  a download isn't imported in part.
+- **Music Library Import removes a spent folder only as it listed it**:
+  a folder that can't be listed whole is never spent; the listed files go
+  one by one, then the folders deepest first, each only while empty.
+- **Metadata files never take a name another file holds** (amends
+  D206): a metadata file whose new name is taken stays on its old name
+  through later writes, which retry the move without overwriting; TV
+  Kodi moves a recorded other extra at the new name aside first, as
+  upstream; a release's file moved aside to `-orig` never replaces a file
+  there (upstream's `MoveFile`).

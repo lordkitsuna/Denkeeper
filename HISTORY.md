@@ -3808,3 +3808,10 @@ An audit checked that settings and functions do what they say and are called whe
 - `denkeeper-fakes` (the fake servers, no workspace dependencies) and `denkeeper-test-support` (`TestApp`, requests, `Spec`, fixtures, `html` element checks) replace the copied helpers and 23 `#[path]` includes.
 - The covers root and the restore staging folder are explicit state (`Folders`); tests no longer shift id sequences.
 - `api_v5`, `api_v3`, `api_v1` and `ui` are folders of modules, one binary each; the three longest tests split into named parts; 189 raw-markup checks read by element.
+
+## 2026-12-27: Data integrity, first round (D212)
+
+- From the data-integrity audit: a downloads scan deletes only the release's own folder, never a client's; a deleted item takes only Denkeeper's grabs; a provider form unlinks only what it showed; v5 settings PUTs are partial; unreadable settings never delete permanently.
+- New queue state "waiting for removal" for downloads none of whose files was an upgrade (migration 138): import anyway, remove now, remove later on the seed goal or a date; a health warning after 7 days; an optional seed-goal default.
+- Library scans keep records they can't read; Music Library Import removes only what it listed; metadata files never take a name another file holds.
+- Each fix's tests fail with it reverted; 101 binaries, 1,851 tests. A flaky restore test (ETXTBSY on stand-in scripts) fixed.
