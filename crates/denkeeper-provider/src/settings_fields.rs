@@ -43,7 +43,10 @@ pub fn field_values<'a>(
 
 /// Settings from incoming `(name, value)` fields. As upstream: names match
 /// exactly, a field not sent takes its default (not the stored value), and
-/// [`PRIVATE_VALUE`] for a secret keeps the value in `existing`.
+/// [`PRIVATE_VALUE`] for a secret keeps the value in `existing`. With no
+/// value there (a new provider, or a row stored without it) the mask means
+/// none and the secret takes its default: upstream stores the mask itself
+/// on an add, which a later save then keeps as the secret.
 pub fn read_fields(
     definitions: &[FieldDefinition],
     incoming: &[(String, Value)],
@@ -59,10 +62,10 @@ pub fn read_fields(
         let value = match sent {
             None => definition.default.clone(),
             Some(value) if definition.is_secret() && value.as_str() == Some(PRIVATE_VALUE) => {
-                match existing.and_then(|stored| stored.get(definition.name)) {
-                    Some(stored) => stored.clone(),
-                    None => value.clone(),
-                }
+                existing
+                    .and_then(|stored| stored.get(definition.name))
+                    .cloned()
+                    .unwrap_or_else(|| definition.default.clone())
             }
             Some(value) => match convert(definition.value_kind, value) {
                 Some(converted) => converted,
@@ -281,6 +284,21 @@ mod tests {
             json!(false),
             "unsent fields take their default"
         );
+    }
+
+    #[test]
+    fn a_mask_with_nothing_stored_is_no_secret() {
+        let definitions = definitions();
+        let sent = incoming(json!({"host": "box", "password": PRIVATE_VALUE}));
+        let stored = json!({"host": "box"});
+        for existing in [None, stored.as_object()] {
+            let read = read_fields(&definitions, &sent, existing).expect("valid fields");
+            assert_eq!(
+                read["password"],
+                Value::Null,
+                "the mask is never stored ({existing:?})"
+            );
+        }
     }
 
     #[test]
