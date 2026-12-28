@@ -920,3 +920,154 @@ async fn an_album_merged_into_a_stored_one_is_folded_into_it(pool: PgPool) {
         "a1's history is a9's"
     );
 }
+
+/// The MusicBrainz id of the album a leftover is recorded under.
+async fn leftover_album(pool: &PgPool, leftover: i64) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT al.foreign_album_id FROM music_library_leftovers l
+         LEFT JOIN albums al ON al.id = l.album_id WHERE l.id = $1",
+    )
+    .bind(leftover)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// The MusicBrainz ids of a tracked download's albums.
+async fn download_albums(pool: &PgPool, download: i32) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT al.foreign_album_id FROM tracked_download_albums tda
+         JOIN albums al ON al.id = tda.album_id WHERE tda.tracked_download_id = $1",
+    )
+    .bind(download)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Release b1 moves from a1 to a2 at MusicBrainz: its track's history,
+/// the grab that history came from, its leftover and the download it
+/// was imported from go to a2 with its file, so a1's removal after
+/// takes none of them along.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_moved_release_takes_its_history_leftovers_and_download(pool: PgPool) {
+    let fake = FakeMusicBrainz::start().await;
+    let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
+    let artist = add(&pool).await;
+    let b1 = release("b1", vec![track("c1", 1, ARTIST)]);
+    let b2 = release("b2", vec![track("c2", 1, ARTIST)]);
+    let b3 = release("b3", vec![track("c3", 1, ARTIST)]);
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a1", "2001"), ("a2", "2005")],
+        &[
+            (
+                "a1",
+                json!({"release-count": 2, "releases": [b1.clone(), b2.clone()]}),
+            ),
+            ("a2", json!({"release-count": 1, "releases": [b3.clone()]})),
+        ],
+    );
+    let removals = Removals::default();
+    refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
+    let file = add_file(&pool, "a1", "c1", "/music/Made Up Band/Album a1/01.flac").await;
+    let imported = add_history(&pool, artist, "a1", Some("c1")).await;
+    let grabbed = add_history(&pool, artist, "a1", None).await;
+    let leftover: i64 = sqlx::query_scalar(
+        "INSERT INTO music_library_leftovers (path, size, album_id, reason, track_id)
+         SELECT '/music/Made Up Band/Album a1/01 (2).flac', 1, al.id, 'a worse copy', t.id
+         FROM albums al, tracks t
+         WHERE al.foreign_album_id = 'a1' AND t.foreign_track_id = 'c1' RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO download_clients (name, implementation, config_contract, protocol, library)
+         VALUES ('Transmission', 'Transmission', 'TransmissionSettings', 'torrent', 'music')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let download: i32 = sqlx::query_scalar(
+        "INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title,
+                                        output_path, total_size, remaining_size, client_status,
+                                        state, artist_id)
+         SELECT id, 'download-1', 'torrent', 'Made Up Band - Album', '/downloads/album', 1, 0,
+                'completed', 'imported', $1
+         FROM download_clients RETURNING id",
+    )
+    .bind(artist)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO tracked_download_albums (tracked_download_id, album_id, position)
+         SELECT $1, id, 1 FROM albums WHERE foreign_album_id = 'a1'",
+    )
+    .bind(download)
+    .execute(&pool)
+    .await
+    .unwrap();
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a1", "2001"), ("a2", "2005")],
+        &[
+            ("a1", json!({"release-count": 1, "releases": [b2]})),
+            (
+                "a2",
+                json!({"release-count": 2, "releases": [b3.clone(), b1.clone()]}),
+            ),
+        ],
+    );
+    refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
+    assert_eq!(file_album(&pool, file).await.as_deref(), Some("a2"));
+    for (history, what) in [(imported, "the track's history"), (grabbed, "its grab")] {
+        assert_eq!(
+            history_album(&pool, history).await.as_deref(),
+            Some("a2"),
+            "{what} went with the release"
+        );
+    }
+    assert_eq!(
+        leftover_album(&pool, leftover).await.as_deref(),
+        Some("a2"),
+        "the leftover went with the release"
+    );
+    assert_eq!(
+        download_albums(&pool, download).await,
+        ["a2"],
+        "the download went with the release"
+    );
+
+    // MusicBrainz drops a1, which has no file left: it goes alone.
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a2", "2005")],
+        &[("a2", json!({"release-count": 2, "releases": [b3, b1]}))],
+    );
+    let a1 = album_id(&pool, "a1").await;
+    refresh_artist(&pool, &client, artist, &removals)
+        .await
+        .unwrap();
+    assert_eq!(removals.taken(), [(artist, vec![a1])], "a1 is removed");
+    for (history, what) in [(imported, "the track's history"), (grabbed, "the grab")] {
+        assert_eq!(
+            history_album(&pool, history).await.as_deref(),
+            Some("a2"),
+            "{what} stays"
+        );
+    }
+    assert_eq!(
+        download_albums(&pool, download).await,
+        ["a2"],
+        "the download stays"
+    );
+}

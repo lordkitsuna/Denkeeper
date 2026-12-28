@@ -869,6 +869,48 @@ pub async fn write_album(
         .execute(&mut *connection)
         .await?;
     }
+    // So are their tracks' history and leftovers, the grab and the
+    // download those came from (Lidarr's `MergeEntity` moves history
+    // with releases), so the album they left takes none of it along
+    // when it goes.
+    sqlx::query!(
+        r#"
+        WITH moved AS (
+            SELECT h.id, h.album_id AS from_album, h.download_id
+            FROM music_history h
+            JOIN tracks t ON t.id = h.track_id
+            JOIN album_releases r ON r.id = t.album_release_id
+            WHERE r.album_id = $1 AND h.album_id IS DISTINCT FROM $1
+        ), grabs AS (
+            SELECT h.id FROM music_history h
+            JOIN moved m ON h.album_id = m.from_album AND h.download_id = m.download_id
+            WHERE h.track_id IS NULL
+        ), downloads AS (
+            UPDATE tracked_download_albums tda SET album_id = $1
+            FROM tracked_downloads td,
+                 (SELECT download_id, min(from_album) AS from_album FROM moved
+                  GROUP BY download_id) m
+            WHERE td.id = tda.tracked_download_id AND td.download_id = m.download_id
+              AND tda.album_id = m.from_album
+              AND NOT EXISTS (SELECT 1 FROM tracked_download_albums kept
+                              WHERE kept.tracked_download_id = tda.tracked_download_id
+                                AND kept.album_id = $1)
+        )
+        UPDATE music_history SET album_id = $1
+        WHERE id IN (SELECT id FROM moved UNION SELECT id FROM grabs)
+        "#,
+        album_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "UPDATE music_library_leftovers l SET album_id = $1
+         FROM tracks t JOIN album_releases r ON r.id = t.album_release_id
+         WHERE r.album_id = $1 AND l.track_id = t.id AND l.album_id IS DISTINCT FROM $1",
+        album_id
+    )
+    .execute(&mut *connection)
+    .await?;
     Ok(album_id)
 }
 
