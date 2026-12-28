@@ -861,3 +861,103 @@ async fn manual_import_leaves_a_versions_files_alone(pool: PgPool) {
     .await;
     assert!(doubled.is_err(), "{doubled:?}");
 }
+
+/// Recheck judges a row meant for an extra version against that version's
+/// files (D213), as its import will: Denkeeper's own `versionId`.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn recheck_judges_a_row_against_its_version(pool: PgPool) {
+    use denkeeper_db::library::{Coverage, ImportedFile};
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let episodes = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    // S01E03: the orderings agree on it, and the main version has no file.
+    let third = episodes
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|episode| episode["seasonNumber"] == 1 && episode["episodeNumber"] == 3)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let version = denkeeper_db::library::add_series_version(&pool, show.series, "2160p", 1, true)
+        .await
+        .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::library::replace_episode_version_files(
+        &mut connection,
+        version,
+        &[],
+        &ImportedFile {
+            series_id: show.series,
+            relative_path: "Season 1/Possible Agents - S01E03 - 2160p.mkv".to_owned(),
+            size: 48,
+            scene_name: None,
+            release_group: None,
+            original_file_path: None,
+            release_type: "singleEpisode".to_owned(),
+            indexer_flags: 0,
+            indexer: None,
+            quality: json!({"quality": {"id": 3}, "revision": {"version": 1, "real": 0}}),
+            languages: json!([]),
+            coverage: vec![Coverage {
+                episode_id: i32::try_from(third).unwrap(),
+                part: 0,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    drop(connection);
+    let folder = tempfile::tempdir().unwrap();
+    let path = format!(
+        "{}/Possible.Agents.S01E03.720p.HDTV.x264-GRP.mkv",
+        folder.path().to_str().unwrap()
+    );
+    std::fs::write(&path, b"video").unwrap();
+
+    let recheck = |version_id: Option<i32>| {
+        let mut row = json!({"path": path, "seriesId": show.series, "episodeIds": [third]});
+        if let Some(id) = version_id {
+            row["versionId"] = json!(id);
+        }
+        let app = app.clone();
+        async move {
+            let rechecked = send(&app, "POST", "/api/v5/manualimport", Some(json!([row]))).await;
+            assert_eq!(rechecked.status, StatusCode::OK, "{}", rechecked.body);
+            rechecked.body[0]["rejections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|rejection| rejection["message"].as_str().unwrap().to_owned())
+                .collect::<Vec<String>>()
+        }
+    };
+    let against_main = recheck(None).await;
+    assert!(
+        !against_main
+            .iter()
+            .any(|message| message.starts_with("Not an upgrade")),
+        "the main version has no file for it: {against_main:?}"
+    );
+    let against_version = recheck(Some(version)).await;
+    assert!(
+        against_version
+            .iter()
+            .any(|message| message.starts_with("Not an upgrade for existing episode file(s)")),
+        "judged against the version's file: {against_version:?}"
+    );
+    let unknown = recheck(Some(9999)).await;
+    assert!(
+        unknown
+            .iter()
+            .any(|message| message == &format!("Series {} has no version 9999", show.series)),
+        "{unknown:?}"
+    );
+}

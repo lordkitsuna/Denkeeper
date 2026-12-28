@@ -128,6 +128,7 @@ pub async fn reprocess(
             download_id: request.download_id,
             indexer_flags: request.indexer_flags,
             release_type: release_type_static(request.release_type.as_deref().unwrap_or("")),
+            version_id: request.version_id.filter(|id| *id > 0),
         };
         // Upstream's `GetSeries` throws for a series that doesn't exist.
         let item = manual

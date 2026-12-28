@@ -650,7 +650,10 @@ impl<'a> ManualImport<'a> {
     /// `POST /manualimport`: one file judged again with what the user
     /// chose (upstream's `ReprocessItem`). With episodes, they are taken as
     /// chosen; with only a season, the file is rejected until episodes are
-    /// picked; otherwise it is processed as a file of the series.
+    /// picked; otherwise it is processed as a file of the series. A row
+    /// meant for an extra version is judged against that version's files
+    /// and profile, as its import will be (D213); an unknown version is a
+    /// rejection.
     ///
     /// # Errors
     /// The database.
@@ -692,10 +695,33 @@ impl<'a> ManualImport<'a> {
         };
         let working_folders = self.working_folders.clone();
         let minimum_free_space = self.minimum_free_space;
+        let pool = self.pool;
+        let (version, unknown_version) = match request.version_id {
+            Some(id) => match library::series_version(pool, request.series_id, id).await? {
+                Some(version) => (Some(version), None),
+                None => (None, Some(id)),
+            },
+            None => (None, None),
+        };
+        let version_state = match &version {
+            Some(version) => {
+                let judge =
+                    SeriesJudge::load_for(pool, request.series_id, &[], Some(version.clone()));
+                let Some(judge) = judge.await? else {
+                    return Ok(None);
+                };
+                let stored = stored_files(pool, request.series_id, Some(version)).await?;
+                Some((judge, stored))
+            }
+            None => None,
+        };
         let Some(state) = self.series_state(request.series_id).await? else {
             return Ok(None);
         };
-        let judge = &state.judge;
+        let (judge, files_now) = match &version_state {
+            Some((judge, stored)) => (judge, stored.as_slice()),
+            None => (&state.judge, state.stored.as_slice()),
+        };
         let version_file = state.is_version_file(&path);
         let mut languages = parse_languages(&request.path);
         if languages.len() <= 1
@@ -737,7 +763,7 @@ impl<'a> ManualImport<'a> {
             } else {
                 let context = ImportContext {
                     judge,
-                    files: &state.stored,
+                    files: files_now,
                     grabbed_episode_ids: facts
                         .as_ref()
                         .map_or(&[], |facts| &facts.grabbed_episode_ids),
@@ -758,7 +784,7 @@ impl<'a> ManualImport<'a> {
         } else {
             let context = ImportContext {
                 judge,
-                files: &state.stored,
+                files: files_now,
                 grabbed_episode_ids: facts
                     .as_ref()
                     .map_or(&[], |facts| &facts.grabbed_episode_ids),
@@ -814,6 +840,10 @@ impl<'a> ManualImport<'a> {
         item.download_id = request.download_id.clone();
         if version_file {
             item.rejections.push(VERSION_FILE.to_owned());
+        }
+        if let Some(id) = unknown_version {
+            item.rejections
+                .push(format!("Series {} has no version {id}", request.series_id));
         }
         Ok(Some(item))
     }
@@ -1379,6 +1409,9 @@ pub struct Reprocess {
     pub download_id: Option<String>,
     pub indexer_flags: i32,
     pub release_type: &'static str,
+    /// The extra version the file is meant for (D213), judged against its
+    /// files; `None` for the main version.
+    pub version_id: Option<i32>,
 }
 
 /// A decision as manual import shows it (upstream's `MapItem`): the

@@ -63,4 +63,7 @@ pub struct ManualImportReprocessRequest {
     pub download_id: Option<String>,
     pub indexer_flags: i32,
     pub release_type: Option<String>,
+    /// Denkeeper's own (D213): the series version the row is meant for,
+    /// judged against that version's files; `0` or none is the main one.
+    pub version_id: Option<i32>,
 }

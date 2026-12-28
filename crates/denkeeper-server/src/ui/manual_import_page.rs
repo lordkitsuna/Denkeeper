@@ -578,6 +578,8 @@ pub async fn submit(
                 "releaseGroup": (!row.release_group.is_empty()).then_some(&row.release_group),
                 "indexerFlags": row.indexer_flags,
                 "downloadId": (!row.download_id.is_empty()).then_some(&row.download_id),
+                // Denkeeper's own (D213): judged against the row's version.
+                "versionId": row.version_id,
             })
         })
         .collect();
