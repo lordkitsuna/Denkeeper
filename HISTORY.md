@@ -3815,3 +3815,11 @@ An audit checked that settings and functions do what they say and are called whe
 - New queue state "waiting for removal" for downloads none of whose files was an upgrade (migration 138): import anyway, remove now, remove later on the seed goal or a date; a health warning after 7 days; an optional seed-goal default.
 - Library scans keep records they can't read; Music Library Import removes only what it listed; metadata files never take a name another file holds.
 - Each fix's tests fail with it reverted; 101 binaries, 1,851 tests. A flaky restore test (ETXTBSY on stand-in scripts) fixed.
+
+## 2026-12-27: Data integrity, second round (D213)
+
+- TV refresh: an episode TMDB re-creates is re-keyed by its number, a withdrawn display ordering gives way to one of its kind, an empty answer deletes nothing, a series gone from TMDB is marked deleted.
+- Add choices wait for the first scan, for series and artists, each add finished in one transaction.
+- Music: albums MusicBrainz merged keep their rows, moved releases take their history, RefreshAlbum deletes nothing that gained a file, Library Import refuses an empty root.
+- TV Manual Import leaves versions' files alone (migration 139, `episode_file_path_once`) and can import into a chosen version.
+- Each fix's tests fail with it switched off; 101 binaries, 1,874 tests.

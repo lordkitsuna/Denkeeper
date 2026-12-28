@@ -43,7 +43,7 @@ Decisions:
 - D15. Download folder cleanup from tracked downloads (2026-12-06)
 - D16. Library reads in API v5 (2026-12-06)
 - D17. Root folders (2026-12-06)
-- D18. Adding and deleting series (2026-12-06), amended by D153
+- D18. Adding and deleting series (2026-12-06), amended by D153, D213
 - D19. Editing series and monitoring (2026-12-06)
 - D20. Release parsing on upstream's regexes (2026-12-06)
 - D21. Matching reads a release in every ordering (2026-12-06)
@@ -178,7 +178,7 @@ Decisions:
 - D150. The other movie consumers and existing metadata (2026-12-20)
 - D151. Manual import for movies (2026-12-20)
 - D152. The movie pages for files, manual import and naming (2026-12-20)
-- D153. The movie editor and searches after an add (2026-12-20)
+- D153. The movie editor and searches after an add (2026-12-20), amended by D213
 - D154. The movie calendar, its feed and Wanted (2026-12-20)
 - D155. Alternative titles and the certification country (2026-12-20)
 - D156. Scheduled library refreshes (2026-12-20)
@@ -202,7 +202,7 @@ Decisions:
 - D174. The movies' auto tagging rules on Settings > Tags (2026-12-21)
 - D175. Movies on the Calendar and Wanted pages (2026-12-21)
 - D176. Importing a Radarr database (2026-12-21), amended by D206
-- D177. Music beside shows and movies (Lidarr) (2026-12-21), amended by D205, D206
+- D177. Music beside shows and movies (Lidarr) (2026-12-21), amended by D205, D206, D213
 - D178. Dry run mode (2026-12-22)
 - D179. The code audit's fixes (2026-12-22)
 - D180. The audit's leftovers (2026-12-22), amended by D181
@@ -211,7 +211,7 @@ Decisions:
 - D183. A UX pass over the web UI (2026-12-23)
 - D184. The feature program after the UX pass (2026-12-23)
 - D185. The UX pass's gaps closed (2026-12-23)
-- D186. Versions: their own tables beside the main ones (2026-12-23), amended by D205
+- D186. Versions: their own tables beside the main ones (2026-12-23), amended by D205, D213
 - D187. Stalled downloads failed as failed ones (2026-12-23)
 - D188. A deleted item's downloads removed as Cleanup removes them (2026-12-23), amended by D212
 - D189. OR in custom filters: groups of rows (2026-12-23)
@@ -238,6 +238,7 @@ Decisions:
 - D210. Maintainability, third round: structure (2026-12-27)
 - D211. Maintainability, fourth round: tests (2026-12-27)
 - D212. Data integrity, first round: files and downloads (2026-12-27)
+- D213. Data integrity, second round: records and identity (2026-12-27)
 
 ## Gotchas
 
@@ -630,6 +631,7 @@ How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
 
 - Amended by D153: the searches after an add run, after the new series'
   refresh and scan.
+- Amended by D213: a new series' add choices are applied after its first scan.
 
 ## D19. Editing series and monitoring (2026-12-06)
 - `PUT /api/v5/series/{id}` applies upstream's `ApplyChanges` fields in one
@@ -4011,6 +4013,7 @@ and Sonarr's `SeriesScannedHandler`:
 - Commands queued this way have the unspecified trigger, as upstream's
   event handlers push them: a search after an add isn't user-invoked.
 - The Add Movie page gets "Start search for missing movie".
+- Amended by D213: the shows' searches and add notice are written with the add choices in one transaction, after the scan.
 
 ## D154. The movie calendar, its feed and Wanted (2026-12-20)
 Step 17i2. Ported from Radarr's `CalendarController`,
@@ -5732,6 +5735,7 @@ owner's choices:
   new ones are in.
 - Amended by D206: the Lidarr import queues a new artist's refresh only
   once its files and dates are stored.
+- Amended by D213: a new artist's folder is scanned in its first refresh, and the add finishes in one transaction.
 
 ## D178. Dry run mode (2026-12-22)
 The owner asked for a switch in the settings that restarts Denkeeper
@@ -6516,6 +6520,7 @@ duplicated queries for the version files.
 
 - Amended by D205: a version import's `download_files` rows link its
   version file.
+- Amended by D213: TV Manual Import leaves versions' files alone, and the UI can import into a chosen version.
 
 ## D187. Stalled downloads failed as failed ones (2026-12-23)
 
@@ -7893,3 +7898,73 @@ or downloads.
   Kodi moves a recorded other extra at the new name aside first, as
   upstream; a release's file moved aside to `-orig` never replaces a file
   there (upstream's `MoveFile`).
+
+## D213. Data integrity, second round: records and identity (2026-12-27)
+
+From the data-integrity audit (2026-12-27), its findings that lose or
+double records.
+- **An episode TMDB re-creates keeps its row.** A refresh matches
+  episodes on TMDB's id first; an unknown id then pairs with a stored
+  episode TMDB no longer lists at the same aired season and episode
+  number, as upstream's `RefreshEpisodeService` matches on numbers. That
+  row takes the new id and keeps its history, monitoring, files and
+  queue links; only what stays unpaired is added or removed. Each re-key
+  is logged and reported.
+- **A withdrawn display ordering gives way to one of its kind**: a
+  returned episode group of the same type is displayed, else TMDB's
+  aired order, with a warning and a report entry. Never a silent fall
+  to aired order, which renames every file (D14).
+- **An empty answer is not a removal**: the episodes of a season TMDB
+  answers with no episodes, or all of them when the show comes back
+  with none, are kept with their numbers, orderings and season rows,
+  with a warning; the rest of the refresh applies. Upstream deletes;
+  here history goes with the episode. A season dropped from the list
+  while others answer is still a removal.
+- **A series gone from TMDB** (its own 404) is marked `deleted` and the
+  refresh fails, as upstream; nothing else is written, and the next good
+  refresh sets TMDB's status again. A listed episode group answering 404
+  is skipped and its stored ordering kept; a listed season answering 404
+  still fails the refresh.
+- **A new series' add choices wait for its first scan** (amends D18 and
+  D153): refresh, then scan, then the choices, the SeriesAdd notice and
+  the searches in one transaction, as Sonarr's `SeriesScannedHandler`;
+  `existing` and `missing` now see the files on disk. A failed or
+  skipped scan still finishes the add with the files as recorded.
+- **A new artist's add waits for its folder's scan** (amends D177): the
+  first RefreshArtist scans the new artist's folder inline (under the
+  disk lock) instead of queueing it, then in one transaction sets the
+  monitoring from the albums with files, queues the ArtistAdd notice and
+  the MissingAlbumSearch, and clears the options only if still set, so
+  two refreshes finish an add once (Lidarr's `ArtistScannedHandler`).
+- **An album MusicBrainz merged keeps its row.** A stored album no
+  longer listed whose releases now belong to a listed album, or whose
+  own lookup answers a listed id, is re-keyed to it (MusicBrainz gives no
+  old ids, so the releases' stable ids find it), keeping monitoring,
+  release choice, files and history. When both are stored they are
+  folded into one, Lidarr's way (`MergeEntity`): into the listed album,
+  unless it has no releases (an empty copy an earlier refresh left).
+- **A release moved to another album takes along** its tracks' history
+  and the matching grab rows, its leftovers and the tracked download's
+  link, not only its files.
+- **RefreshAlbum deletes nothing that gained a file**: it locks the
+  album, and the DELETE carries the "automatic, not local, no files"
+  test; otherwise the album is kept and its notices rolled back.
+- **Music Library Import refuses an empty or missing root** (an unmounted
+  share) as the disk scans do (D93), so the review choices stay.
+- **TV Manual Import leaves a version's files alone** (amends D186): a
+  file recorded as a version's, or named with a version's ending, is
+  left out of the series listing (and of folder listings when existing
+  files are filtered), rejected otherwise, and refused as a main file,
+  as movies do. Migration 139 (`episode_file_path_once`) keeps one path
+  in one of `episode_files` and `episode_version_files`, as 125 does for
+  movies; rows already doubled are left as they are.
+- **Manual import into a chosen version** (amends D186: "Manual import
+  stays the main version's" no longer holds). The UI's TV Manual Import
+  picks a version per row, starting on the download's version, else
+  Main, sent as the command's own `versionId` (the v5 resources are
+  unchanged). A file imported into a version is judged against that
+  version's files and named with its ending; one already in the series
+  folder isn't recorded in place as a version's. Import notices name
+  only main files. This is how a download waiting for removal (D212)
+  goes in as another version. The page's Recheck still judges against
+  the main version.
