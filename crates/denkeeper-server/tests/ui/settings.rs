@@ -1173,3 +1173,163 @@ async fn use_reflinks_is_a_setting_kept_beside_sonarrs_resource(pool: PgPool) {
         "saved off"
     );
 }
+
+/// Whether `folder`'s filesystem makes reflinks: a probe file cloned
+/// there and removed.
+fn reflinks_in(folder: &std::path::Path) -> bool {
+    let probe = folder.join("probe");
+    let clone = folder.join("probe-clone");
+    std::fs::write(&probe, b"probe").unwrap();
+    let made = denkeeper_server::import::reflink::clone_file(&probe, &clone).is_ok();
+    let _ = std::fs::remove_file(&clone);
+    std::fs::remove_file(&probe).unwrap();
+    made
+}
+
+/// D216: while Use Reflinks is on, the options page's button queues the
+/// conversion, which replaces a library file hardlinked to a download by
+/// a reflink where the filesystem (the build's own target folder,
+/// whichever it is) makes them, and leaves both as they were where it
+/// doesn't.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_reflink_button_converts_hardlinked_library_files(pool: PgPool) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    const BUTTON: &str = "Replace hardlinked library files with reflinks";
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = "/settings/mediamanagement/options";
+    let shown = signed_in(&app, "GET", page, &cookie, None).await;
+    assert!(
+        !shown.body.contains(BUTTON),
+        "off: no button: {}",
+        shown.body
+    );
+    let off = denkeeper_server::import::reflink_conversion::convert_hardlinks_to_reflinks(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        off.as_deref(),
+        Some("Use Reflinks is off: nothing converted"),
+        "off: the command does nothing"
+    );
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"useReflinks": true}),
+    )
+    .await
+    .unwrap();
+    let shown = signed_in(&app, "GET", page, &cookie, None).await;
+    assert!(
+        shown.body.contains(BUTTON),
+        "on: the button: {}",
+        shown.body
+    );
+    let queued = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/reflinks",
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        queued.location.as_deref(),
+        Some("/system/tasks?queued=ConvertHardlinksToReflinks"),
+        "{}",
+        queued.body
+    );
+
+    // The command itself, on a library file hardlinked to a download.
+    let disk = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let supported = reflinks_in(disk.path());
+    let series_folder = disk.path().join("Possible Agents");
+    std::fs::create_dir_all(series_folder.join("Season 1")).unwrap();
+    std::fs::create_dir_all(disk.path().join("downloads")).unwrap();
+    let download = disk.path().join("downloads/e01.mkv");
+    std::fs::write(&download, b"video").unwrap();
+    std::fs::set_permissions(&download, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let library = series_folder.join("Season 1/e01.mkv");
+    std::fs::hard_link(&download, &library).unwrap();
+    let before = std::fs::metadata(&download).unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let series = denkeeper_db::library::insert_series(
+        &mut connection,
+        &denkeeper_db::library::NewSeries {
+            title: "Possible Agents".to_owned(),
+            sort_title: "possible agents".to_owned(),
+            clean_title: "possibleagents".to_owned(),
+            title_slug: "possible-agents".to_owned(),
+            path: series_folder.to_string_lossy().into_owned(),
+            metadata_provider: denkeeper_db::library::MetadataProvider::Tmdb,
+            series_type: denkeeper_db::library::SeriesType::Standard,
+            quality_profile_id: 1,
+            monitored: true,
+            season_folder: true,
+        },
+    )
+    .await
+    .unwrap();
+    denkeeper_db::library::insert_episode_file(
+        &mut connection,
+        &denkeeper_db::library::NewEpisodeFile {
+            series_id: series,
+            relative_path: "Season 1/e01.mkv".to_owned(),
+            size: 5,
+            scene_name: None,
+            release_group: None,
+            quality: json!({}),
+        },
+        &[],
+    )
+    .await
+    .unwrap();
+    drop(connection);
+    let message =
+        denkeeper_server::import::reflink_conversion::convert_hardlinks_to_reflinks(&pool)
+            .await
+            .unwrap();
+    let after = std::fs::metadata(&download).unwrap();
+    let converted = std::fs::metadata(&library).unwrap();
+    assert_eq!(after.ino(), before.ino(), "the download keeps its inode");
+    assert_eq!(std::fs::read(&library).unwrap(), b"video", "same bytes");
+    if supported {
+        assert_eq!(
+            message.as_deref(),
+            Some(
+                "1 files converted to reflinks, 0 skipped (0 filesystems without reflinks), 0 failed"
+            ),
+            "supported here"
+        );
+        assert_ne!(converted.ino(), after.ino(), "a file of its own");
+        assert_eq!(converted.nlink(), 1, "the library's file has one link");
+        assert_eq!(after.nlink(), 1, "and so has the download's");
+        assert_eq!(
+            converted.mode() & 0o777,
+            0o640,
+            "the original's permissions"
+        );
+        assert_eq!(
+            converted.modified().unwrap(),
+            before.modified().unwrap(),
+            "the original's time"
+        );
+        std::fs::write(&library, b"retagged").unwrap();
+        assert_eq!(
+            std::fs::read(&download).unwrap(),
+            b"video",
+            "writing the library's file leaves the download's"
+        );
+    } else {
+        assert_eq!(
+            message.as_deref(),
+            Some(
+                "0 files converted to reflinks, 1 skipped (1 filesystems without reflinks), 0 failed"
+            ),
+            "no reflinks here"
+        );
+        assert_eq!(converted.ino(), after.ino(), "still one file");
+        assert_eq!(after.nlink(), 2, "both links stay");
+    }
+}

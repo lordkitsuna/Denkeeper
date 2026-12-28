@@ -104,6 +104,7 @@ const STUB_COMMANDS: &[&str] = &[
     "CutoffUnmetAlbumSearch",
     "ArtistSearch",
     "RetagFiles",
+    "ConvertHardlinksToReflinks",
 ];
 
 pub(crate) fn app_with_all(

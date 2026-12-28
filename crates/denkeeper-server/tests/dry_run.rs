@@ -1005,3 +1005,48 @@ async fn a_due_mark_imported_is_planned_and_stays_due(pool: PgPool) {
         "the mark is planned"
     );
 }
+
+/// Use Reflinks' conversion (D216) plans each hardlinked library file and
+/// changes none.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_reflink_conversion_is_planned_and_the_links_stay(pool: PgPool) {
+    use std::os::unix::fs::MetadataExt;
+
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    show_in(&pool, disk.path()).await;
+    let library = disk.path().join("Possible Agents/Season 1/s01e01.mkv");
+    let download = disk.path().join("s01e01.mkv");
+    std::fs::hard_link(&library, &download).unwrap();
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"useReflinks": true}),
+    )
+    .await
+    .unwrap();
+    let message =
+        denkeeper_server::import::reflink_conversion::convert_hardlinks_to_reflinks(&pool)
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(
+        message.contains(denkeeper_server::dry_run::NOT_DONE),
+        "{message}"
+    );
+    let path = library.to_string_lossy().into_owned();
+    assert_eq!(
+        planned(&pool).await,
+        [(
+            "Reflink file".to_owned(),
+            "Hardlinked library file".to_owned(),
+            path,
+            String::new()
+        )],
+        "planned"
+    );
+    assert_eq!(
+        std::fs::metadata(&library).unwrap().ino(),
+        std::fs::metadata(&download).unwrap().ino(),
+        "still one file"
+    );
+}

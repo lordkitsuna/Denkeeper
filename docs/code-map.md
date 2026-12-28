@@ -90,7 +90,8 @@ file updates its line here. Decision numbers (`D186`) point into
     (the movies' D139 to D141, the music's D177, the versions' D186),
     `ImportSonarr`, `ImportRadarr` (D176), `ImportListSync`,
     `ArchiveLogFiles`, `ArchiveHistory`, `CheckHealth`, `RenameFiles` and
-    `ManualImport` (every library; D151, D177), and the music commands
+    `ManualImport` (every library; D151, D177), `ConvertHardlinksToReflinks`
+    (D216), and the music commands
     that need only the pool (`MoveArtist`, `DownloadedAlbumsScan`,
     `RescanFolders`, `RenameArtist`, `RetagFiles`, `RetagArtist`; D177).
     Elsewhere: `ImportLidarr` (`lidarr_import/lidarr_run.rs`),
@@ -280,7 +281,9 @@ file updates its line here. Decision numbers (`D186`) point into
     keeps moves out of other folders, D181), `recycle_bin.rs` (the recycle bin and
     `CleanUpRecycleBin`; D54; listing, restoring and deleting its files, D191),
     `reflink.rs` (a file cloned with `FICLONE`, the reflink every placing
-    tries first with Use Reflinks on; D216), `rename.rs` (rename
+    tries first with Use Reflinks on; D216), `reflink_conversion.rs`
+    (`ConvertHardlinksToReflinks`: hardlinked library files replaced by
+    reflinks; D216), `rename.rs` (rename
     previews and the rename commands; D44), `rename_step.rs` (one file's
     rename in every library: plan, move, record or put back, permissions;
     D200), `import_decision.rs` (upstream's import

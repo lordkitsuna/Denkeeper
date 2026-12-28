@@ -249,6 +249,16 @@ fn register_any_library(registry: &mut Registry, context: &CommandContext) {
             manual_import(&context.pool, &context.folders, &command).await
         },
     );
+    // Denkeeper's own (D216): the library's hardlinked files replaced by
+    // reflinks, from Media Management > Options.
+    context.register(
+        registry,
+        command_names::CONVERT_HARDLINKS_TO_REFLINKS,
+        DISK_LONG_RUNNING,
+        |context, _| async move {
+            crate::import::reflink_conversion::convert_hardlinks_to_reflinks(&context.pool).await
+        },
+    );
 }
 
 /// The download clients' polling and the cleanup after a deletion.

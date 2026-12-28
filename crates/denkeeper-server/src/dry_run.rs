@@ -116,6 +116,8 @@ pub enum PlannedKind {
     /// An item an automatic step would remove from the library (a list
     /// sync's clean): its records, files' rows included, stay.
     RemoveFromLibrary,
+    /// A hardlinked library file replaced by a reflink of itself (D216).
+    ReflinkFile,
 }
 
 impl PlannedKind {
@@ -139,6 +141,7 @@ impl PlannedKind {
             Self::EmptyRecycleBin => "Empty recycle bin",
             Self::CutImage => "Cut cue sheet image",
             Self::RemoveFromLibrary => "Remove from library",
+            Self::ReflinkFile => "Reflink file",
         }
     }
 }

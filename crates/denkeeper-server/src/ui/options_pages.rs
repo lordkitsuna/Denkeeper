@@ -261,6 +261,9 @@ const REMOVE_AWAITING_ON_SEED_GOAL: &str = "removeAwaitingOnSeedGoal";
 const HARDLINKS_ONLY: &str = "hardlinksOnly";
 const USE_REFLINKS: &str = "useReflinks";
 
+/// Where Use Reflinks' button sends ([`convert_hardlinks`]).
+const CONVERT_HARDLINKS: &str = "/settings/mediamanagement/reflinks";
+
 /// Whether `part` holds [`HARDLINKS_ONLY`] and [`USE_REFLINKS`].
 fn holds_hardlinks_only(part: &Part) -> bool {
     part.api == MEDIA_MANAGEMENT_OPTIONS.api
@@ -691,6 +694,9 @@ struct OptionsPage {
     notice: Option<&'static str>,
     error: Option<String>,
     groups: Vec<ShownGroup>,
+    /// Where the button replacing hardlinked library files with reflinks
+    /// sends, shown while Use Reflinks is on (D216).
+    convert_hardlinks: Option<String>,
 }
 
 fn text_of(value: &Value) -> String {
@@ -802,6 +808,11 @@ async fn render(
         notice,
         error: unplaced,
         groups: shown(section, values, errors),
+        convert_hardlinks: (section.api == MEDIA_MANAGEMENT_OPTIONS.api
+            && values
+                .first()
+                .is_some_and(|saved| saved[USE_REFLINKS].as_bool() == Some(true)))
+        .then(|| format!("{}{CONVERT_HARDLINKS}", ui.url_base)),
     };
     let status = if errors.is_empty() {
         StatusCode::OK
@@ -1057,6 +1068,26 @@ async fn save_part(
             Some(refused(ui, viewer, section, posted, &[], summary).await)
         }
         Err(error) => Some(page_frame::server_error(&error)),
+    }
+}
+
+/// `POST /settings/mediamanagement/reflinks`: queues
+/// `ConvertHardlinksToReflinks` (D216) and shows it on System > Tasks.
+pub async fn convert_hardlinks(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+) -> Response {
+    let name = denkeeper_db::commands::command_names::CONVERT_HARDLINKS_TO_REFLINKS;
+    let body = json!({ "name": name });
+    match ui
+        .api()
+        .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))
+        .await
+    {
+        Ok(_) => {
+            Redirect::to(&format!("{}/system/tasks?queued={name}", ui.url_base)).into_response()
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
     }
 }
 

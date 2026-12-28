@@ -69,6 +69,10 @@ fn media_management() -> Router<UiState> {
                 .post(options_pages::save_media_management_options),
         )
         .route(
+            "/settings/mediamanagement/reflinks",
+            routing::post(options_pages::convert_hardlinks),
+        )
+        .route(
             "/settings/mediamanagement",
             routing::get(settings_pages::media_management),
         )

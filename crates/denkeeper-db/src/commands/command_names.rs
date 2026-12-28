@@ -22,6 +22,9 @@ pub const REMOVE_DELETED_DOWNLOADS: &str = "RemoveDeletedDownloads";
 pub const IMPORT_LIST_SYNC: &str = "ImportListSync";
 pub const MANUAL_IMPORT: &str = "ManualImport";
 pub const RENAME_FILES: &str = "RenameFiles";
+/// Replacing the library's hardlinked files with reflinks (D216),
+/// Denkeeper's own.
+pub const CONVERT_HARDLINKS_TO_REFLINKS: &str = "ConvertHardlinksToReflinks";
 /// Importing a Sonarr database (D35).
 pub const IMPORT_SONARR: &str = "ImportSonarr";
 /// Importing a Radarr database (D176).

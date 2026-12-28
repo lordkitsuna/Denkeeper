@@ -34,5 +34,14 @@
     {% endfor %}
     <div class="form-actions form-page"><button class="button primary" type="submit">Save</button></div>
   </form>
+  {% if let Some(convert) = convert_hardlinks %}
+  <form action="{{ convert }}" method="post">
+    <section class="settings-section form-page">
+      <h2>Reflinks</h2>
+      <p class="help field-help">Each library file still hardlinked to another file (a download seeding it) is replaced by a reflink of itself, on filesystems that make them; the download's file stays as it is. It runs on System &gt; Tasks, which shows how many files were converted.</p>
+      <div class="form-actions"><button class="button" type="submit">Replace hardlinked library files with reflinks</button></div>
+    </section>
+  </form>
+  {% endif %}
 </div>
 {% endblock %}
