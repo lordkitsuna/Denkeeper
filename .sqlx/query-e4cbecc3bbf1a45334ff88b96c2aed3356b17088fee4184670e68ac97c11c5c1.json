@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT program, dry_run FROM import_runs\n         WHERE id = $1 AND finished_at IS NULL FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "program",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_runs",
+            "name": "program"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "dry_run",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "import_runs",
+            "name": "dry_run"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e4cbecc3bbf1a45334ff88b96c2aed3356b17088fee4184670e68ac97c11c5c1"
+}

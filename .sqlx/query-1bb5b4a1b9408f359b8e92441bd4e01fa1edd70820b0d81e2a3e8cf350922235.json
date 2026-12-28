@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE import_items i\n             SET run_id = $1, position = $2 + half.rank::integer, status = 'pending',\n                 outcome = NULL, updated_at = now()\n             FROM (SELECT item.id, row_number() OVER (ORDER BY item.run_id, item.position) AS rank\n                   FROM import_items item JOIN import_runs r ON r.id = item.run_id\n                   WHERE r.program = $3 AND r.id <> $1 AND r.finished_at IS NOT NULL\n                     AND item.status = 'failed' AND item.step = 'added') half\n             WHERE i.id = half.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1bb5b4a1b9408f359b8e92441bd4e01fa1edd70820b0d81e2a3e8cf350922235"
+}

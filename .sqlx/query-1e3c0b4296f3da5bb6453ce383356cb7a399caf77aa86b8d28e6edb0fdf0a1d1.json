@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE import_items SET status = 'working', updated_at = now()\n         WHERE id = (SELECT id FROM import_items\n                     WHERE run_id = $1 AND status = 'pending'\n                     ORDER BY position LIMIT 1\n                     FOR UPDATE SKIP LOCKED)\n         RETURNING id, title, payload, step, created_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "import_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_items",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "import_items",
+            "name": "payload"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "step",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_items",
+            "name": "step"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_items",
+            "name": "created_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "1e3c0b4296f3da5bb6453ce383356cb7a399caf77aa86b8d28e6edb0fdf0a1d1"
+}

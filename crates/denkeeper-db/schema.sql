@@ -1906,8 +1906,12 @@ CREATE TABLE public.import_items (
     status text DEFAULT 'pending'::text NOT NULL,
     outcome text,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    step text DEFAULT 'staged'::text NOT NULL,
+    created_id integer,
+    CONSTRAINT import_items_created_check CHECK (((step = 'staged'::text) = (created_id IS NULL))),
     CONSTRAINT import_items_payload_check CHECK ((jsonb_typeof(payload) = 'object'::text)),
-    CONSTRAINT import_items_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'working'::text, 'done'::text, 'failed'::text])))
+    CONSTRAINT import_items_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'working'::text, 'done'::text, 'failed'::text]))),
+    CONSTRAINT import_items_step_check CHECK ((step = ANY (ARRAY['staged'::text, 'added'::text, 'finished'::text])))
 );
 
 

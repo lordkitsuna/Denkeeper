@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE import_items SET step = 'finished', updated_at = now()\n         WHERE id = $1 AND step = 'added'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "595074187c826e870b96418f517d9198c434d5e91dbd17188263ac1150c30320"
+}
