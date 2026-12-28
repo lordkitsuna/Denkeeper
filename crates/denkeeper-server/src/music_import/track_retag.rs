@@ -184,14 +184,30 @@ fn planned(
     })
 }
 
+/// Whether the track file is a symbolic link. Its tags aren't written:
+/// the copy renamed over it would replace the link with a file, and
+/// writing through it would change the file it points to, which may be a
+/// download client's seeding copy. Logged. Blocking.
+fn is_link(path: &std::path::Path) -> bool {
+    let linked = std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink());
+    if linked {
+        tracing::warn!(path = %path.display(), "tags not written: the track file is a symbolic link");
+    }
+    linked
+}
+
 /// Reads the file's tags, compares, and writes the new ones when they
-/// differ (scrubbing first when asked). Blocking.
+/// differ (scrubbing first when asked); a link is left alone
+/// ([`is_link`]). Blocking.
 fn rewrite_file(
     path: &std::path::Path,
     new: AudioTag,
     cover: Option<PathBuf>,
     scrub: bool,
 ) -> Option<Rewritten> {
+    if is_link(path) {
+        return None;
+    }
     let Some(Planned {
         new,
         cover,
@@ -286,7 +302,7 @@ pub async fn write_tags(
         let (checked, artist) = (path.clone(), track.track_artist.clone());
         let changes = tokio::task::spawn_blocking(move || {
             let cover = cover.as_ref().and_then(|track| cover_file(&root, track));
-            planned(&checked, new, cover, scrub).is_some()
+            !is_link(&checked) && planned(&checked, new, cover, scrub).is_some()
         })
         .await
         .unwrap_or(false);
@@ -715,6 +731,33 @@ mod tests {
         let read = read_audio_tag(&path);
         assert_eq!(ids(&read), [None; 6], "the ids are gone: {read:?}");
         assert_eq!(read.title.as_deref(), Some("One"), "the rest stays");
+    }
+
+    /// A track file that is a link isn't retagged: the link stays a link
+    /// and the file it points to is untouched.
+    #[test]
+    fn a_retag_leaves_a_linked_track_file_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("seeding.flac");
+        flac(&target, 10);
+        let before = std::fs::read(&target).unwrap();
+        let path = folder.path().join("01 One.flac");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let mut new = read_audio_tag(&path);
+        new.title = Some("One".to_owned());
+        assert!(
+            rewrite_file(&path, new, None, false).is_none(),
+            "nothing written"
+        );
+        assert!(
+            std::fs::symlink_metadata(&path).unwrap().is_symlink(),
+            "still a link"
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            before,
+            "the file it points to"
+        );
     }
 
     #[test]
