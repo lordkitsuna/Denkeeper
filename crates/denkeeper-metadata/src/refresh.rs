@@ -46,6 +46,9 @@ pub struct RefreshReport {
     pub applied_add: Option<AppliedAdd>,
     /// Set when TMDB withdrew the display ordering and another is shown.
     pub display_ordering_replaced: Option<DisplayOrderingChange>,
+    /// Episode groups TMDB lists but answers 404 for: skipped, their
+    /// orderings kept as stored.
+    pub episode_groups_skipped: Vec<String>,
 }
 
 /// A display ordering TMDB withdrew, and the one shown in its place: an
@@ -69,6 +72,11 @@ pub enum RefreshError {
     NoTmdbId(i32),
     #[error("series {series_id} has an invalid TMDB id {value:?}")]
     BadTmdbId { series_id: i32, value: String },
+    /// TMDB answers 404 for the series itself: it was marked `deleted` and
+    /// nothing else was written (upstream's `RefreshSeriesService`, which
+    /// marks it and fails the refresh).
+    #[error("series {series_id} is no longer on TMDB (id {tmdb_id}); marked deleted")]
+    GoneFromTmdb { series_id: i32, tmdb_id: i64 },
     #[error(transparent)]
     Tmdb(#[from] TmdbError),
     #[error(transparent)]
@@ -80,6 +88,8 @@ struct Fetched {
     details: TvDetails,
     seasons: Vec<SeasonDetails>,
     groups: Vec<EpisodeGroup>,
+    /// Groups TMDB lists but answers 404 for.
+    skipped_groups: Vec<String>,
 }
 
 /// Refreshes one series from TMDB.
@@ -97,7 +107,23 @@ pub async fn refresh_series(
             series_id,
             value: tmdb_id,
         })?;
-    let fetched = fetch(tmdb, tmdb_id).await?;
+    let details = match tmdb.tv_details(tmdb_id).await {
+        Ok(details) => details,
+        Err(TmdbError::NotFound(_)) => {
+            // As upstream: marked, and the refresh fails. The status alone,
+            // so episodes and files stay; the next good refresh sets
+            // TMDB's status again.
+            library::set_series_status(pool, series_id, SeriesStatus::Deleted).await?;
+            tracing::warn!(
+                series_id,
+                tmdb_id,
+                "series no longer on TMDB; marked deleted"
+            );
+            return Err(RefreshError::GoneFromTmdb { series_id, tmdb_id });
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let fetched = fetch(tmdb, tmdb_id, details).await?;
 
     let mut transaction = pool.begin().await?;
     let report = write(&mut transaction, series_id, &fetched).await?;
@@ -114,22 +140,38 @@ pub async fn refresh_series(
     Ok(report)
 }
 
-async fn fetch(tmdb: &TmdbClient, tmdb_id: i64) -> Result<Fetched, TmdbError> {
-    let details = tmdb.tv_details(tmdb_id).await?;
+/// The seasons and episode groups `details` lists. A season TMDB answers
+/// 404 for fails the fetch: without it its episodes would read as removed.
+/// A group answering 404 is skipped (its ordering stays as stored), so one
+/// broken group doesn't fail every refresh of the series.
+async fn fetch(tmdb: &TmdbClient, tmdb_id: i64, details: TvDetails) -> Result<Fetched, TmdbError> {
     let mut seasons = Vec::with_capacity(details.seasons.len());
     for season in &details.seasons {
         seasons.push(tmdb.season(tmdb_id, season.season_number).await?);
     }
     let mut groups = Vec::new();
+    let mut skipped_groups = Vec::new();
     if let Some(list) = &details.episode_groups {
         for summary in &list.results {
-            groups.push(tmdb.episode_group(&summary.id).await?);
+            match tmdb.episode_group(&summary.id).await {
+                Ok(group) => groups.push(group),
+                Err(TmdbError::NotFound(_)) => {
+                    tracing::warn!(
+                        tmdb_id,
+                        group = %summary.id,
+                        "episode group TMDB lists answers 404; skipped"
+                    );
+                    skipped_groups.push(summary.id.clone());
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
     Ok(Fetched {
         details,
         seasons,
         groups,
+        skipped_groups,
     })
 }
 
@@ -138,7 +180,10 @@ async fn write(
     series_id: i32,
     fetched: &Fetched,
 ) -> Result<RefreshReport, RefreshError> {
-    let mut report = RefreshReport::default();
+    let mut report = RefreshReport {
+        episode_groups_skipped: fetched.skipped_groups.clone(),
+        ..RefreshReport::default()
+    };
     let details = &fetched.details;
 
     let metadata = series_metadata(details, &fetched.seasons);
@@ -340,7 +385,14 @@ async fn write(
     let mut has_display = false;
     let mut withdrawn_display = None;
     for ordering in library::orderings_of(connection, series_id).await? {
-        if ordering.provider == OrderingProvider::Tmdb && !current.contains(&ordering.id) {
+        let skipped = ordering
+            .provider_ref
+            .as_ref()
+            .is_some_and(|group| fetched.skipped_groups.contains(group));
+        if ordering.provider == OrderingProvider::Tmdb
+            && !current.contains(&ordering.id)
+            && !skipped
+        {
             library::delete_ordering(connection, ordering.id).await?;
             if ordering.is_display {
                 withdrawn_display = Some(ordering);

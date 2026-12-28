@@ -340,6 +340,25 @@ pub async fn update_series_metadata(
     Ok(done.rows_affected() == 1)
 }
 
+/// Sets the series' status alone; `false` if there is no such series. A
+/// refresh marks a series its provider no longer has `deleted` this way
+/// (upstream's `RefreshSeriesService`); the next good refresh sets TMDB's
+/// status again.
+pub async fn set_series_status(
+    executor: impl PgExecutor<'_>,
+    series_id: i32,
+    status: SeriesStatus,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE series SET status = $2 WHERE id = $1",
+        series_id,
+        status as SeriesStatus,
+    )
+    .execute(executor)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// The series' id at `provider`, if recorded.
 pub async fn series_external_id(
     pool: &PgPool,

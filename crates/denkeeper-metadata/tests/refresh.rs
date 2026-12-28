@@ -608,7 +608,9 @@ async fn an_external_id_owned_by_another_series_is_skipped_not_fatal(pool: PgPoo
 async fn a_failed_fetch_changes_nothing(pool: PgPool) {
     let fake = FakeTmdb::start().await;
     serve_first_version(&fake);
-    fake.forget("/tv/episode_group/grp-abs");
+    // A group TMDB answers without its type can't be read. (A group
+    // answering 404 is skipped instead; see below.)
+    fake.serve("/tv/episode_group/grp-abs", json!({"id": "grp-abs"}));
     let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
 
     let error = refresh_series(&pool, &client(&fake), series)
@@ -630,6 +632,82 @@ async fn a_failed_fetch_changes_nothing(pool: PgPool) {
             .title,
         "Placeholder"
     );
+}
+
+/// As upstream's `RefreshSeriesService`: a series TMDB answers 404 for is
+/// marked deleted, the refresh fails, and nothing else changes.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_series_tmdb_no_longer_has_is_marked_deleted(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let tmdb = client(&fake);
+    refresh_series(&pool, &tmdb, series).await.unwrap();
+    let before = library::displayed_episodes(&pool, series).await.unwrap();
+    let refreshed = library::get_series(&pool, series)
+        .await
+        .unwrap()
+        .unwrap()
+        .last_refreshed;
+
+    fake.forget(&format!("/tv/{SHOW}"));
+    let error = refresh_series(&pool, &tmdb, series).await.unwrap_err();
+    assert!(
+        matches!(error, RefreshError::GoneFromTmdb { series_id, tmdb_id }
+            if series_id == series && tmdb_id == SHOW),
+        "{error}"
+    );
+    let stored = library::get_series(&pool, series).await.unwrap().unwrap();
+    assert_eq!(stored.status, SeriesStatus::Deleted);
+    assert_eq!(stored.last_refreshed, refreshed, "nothing else written");
+    assert_eq!(
+        library::displayed_episodes(&pool, series).await.unwrap(),
+        before,
+        "the episodes stay"
+    );
+
+    // TMDB has it again: its status comes back.
+    serve_first_version(&fake);
+    refresh_series(&pool, &tmdb, series).await.unwrap();
+    let stored = library::get_series(&pool, series).await.unwrap().unwrap();
+    assert_eq!(stored.status, SeriesStatus::Ended);
+}
+
+/// An episode group TMDB lists but answers 404 for doesn't fail the
+/// refresh: it is skipped, its stored ordering kept, and reported.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_episode_group_answering_404_is_skipped(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let tmdb = client(&fake);
+    refresh_series(&pool, &tmdb, series).await.unwrap();
+    let dvd = ordering_id(&pool, series, "dvd").await.unwrap();
+
+    fake.forget("/tv/episode_group/grp-dvd");
+    fake.serve(
+        &format!("/tv/{SHOW}/season/1"),
+        json!({"season_number": 1, "episodes": [episode(1101, 1, 1, "One"), episode(1102, 1, 2, "Renamed"),
+                                                 episode(1103, 1, 3, "Three"), episode(1104, 1, 4, "Four")]}),
+    );
+    let report = refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(report.episode_groups_skipped, vec!["grp-dvd".to_owned()]);
+    assert_eq!(
+        ordering_id(&pool, series, "dvd").await,
+        Some(dvd),
+        "the stored DVD order stays"
+    );
+    assert_eq!(
+        library::episodes_numbered(&pool, dvd, 1, 1).await.unwrap(),
+        vec![ours(&pool, series, 1102).await],
+        "with its entries"
+    );
+    let renamed: Option<String> = sqlx::query_scalar("SELECT title FROM episodes WHERE id = $1")
+        .bind(ours(&pool, series, 1102).await)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(renamed.as_deref(), Some("Renamed"), "the rest is refreshed");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -73,7 +73,7 @@ pub use series::{
     series_by_external_id, series_external_id, series_id_by_slug, series_ids_by_provider,
     series_names, series_path_for_move, series_quality_profiles, series_refresh_facts,
     set_series_added, set_series_choices, set_series_external_id, set_series_pending_path,
-    set_series_tags, update_series, update_series_metadata,
+    set_series_status, set_series_tags, update_series, update_series_metadata,
 };
 pub use series_version::{
     EpisodeVersionFile, RecordedSeriesDownload, SaveSeriesVersionError, SeriesVersionDeletion,

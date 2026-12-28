@@ -330,8 +330,12 @@ A refresh takes what TMDB says now, but it doesn't lose what you have:
   numbers. The log warns which ordering replaced which.
 - A season TMDB answers with no episodes, or a series it answers with no
   episodes at all, is taken for a bad answer, not a removal: those
-  episodes stay as they were (TMDB sometimes serves such answers for a
-  while). The log warns. Everything else from that refresh still applies.
+  episodes stay as they were. The log warns. Everything else from that refresh still applies.
+- A series TMDB no longer has (its page answers "not found") is marked
+  Deleted, as Sonarr does, and its refresh fails; its episodes and files
+  stay. If TMDB has it again later, the next refresh sets its status
+  back. An episode group TMDB lists but can't find is skipped, its
+  ordering kept as it was, and the rest of the refresh goes on.
 
 ## Deleting a series, movie or artist
 
