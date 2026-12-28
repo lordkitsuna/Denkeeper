@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 
 use crate::downloads::failed_common::{
     failure_message, from_interactive_search, redownload_allowed, remove_failed_from_client,
-    search_command, text,
+    search_command, text, warn_no_grab_history,
 };
 
 /// One failed download: its `grabbed` history (newest first, at least one
@@ -285,6 +285,7 @@ pub async fn process_failed(pool: &PgPool, client_id: i32) -> Result<usize, sqlx
         let grabbed =
             denkeeper_db::history::grabbed_history(pool, &tracked.view.download_id).await?;
         if grabbed.is_empty() {
+            warn_no_grab_history(pool, &tracked).await?;
             continue;
         }
         let message = failure_message(&tracked);

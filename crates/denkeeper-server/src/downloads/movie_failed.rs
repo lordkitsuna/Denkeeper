@@ -205,6 +205,7 @@ pub async fn process_failed_movies(pool: &PgPool, client_id: i32) -> Result<usiz
     {
         let Some(grab) = movies::movie_grab_of_download(pool, &tracked.view.download_id).await?
         else {
+            crate::downloads::failed_common::warn_no_grab_history(pool, &tracked).await?;
             continue;
         };
         let message = failure_message(&tracked);

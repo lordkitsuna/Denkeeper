@@ -290,6 +290,7 @@ pub async fn process_failed_music(pool: &PgPool, client_id: i32) -> Result<usize
     {
         let (grabs, album_ids) = grabbed_history(pool, &tracked.view.download_id).await?;
         let Some(grab) = grabs.first() else {
+            crate::downloads::failed_common::warn_no_grab_history(pool, &tracked).await?;
             continue;
         };
         let message = failure_message(&tracked);

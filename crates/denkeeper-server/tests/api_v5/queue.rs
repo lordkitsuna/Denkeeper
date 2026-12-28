@@ -1403,3 +1403,54 @@ async fn blocklisting_without_removing_still_removes_a_failed_download(pool: PgP
     let listed = send(&app, "GET", "/api/v5/blocklist", None).await;
     assert_eq!(listed.body["totalRecords"], 1, "{}", listed.body);
 }
+
+/// D9: a `failedPending` download whose grab history is gone can't be
+/// failed; it says so in the queue (upstream's words) instead of
+/// waiting silently.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_failed_download_without_its_grab_says_so(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let title = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", title, 6)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let hash = format!("{:040x}", 6);
+    transmission.with(|state| state.torrents = vec![torrent(&hash, title, "tv-sonarr", 500)]);
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+        .await
+        .unwrap();
+    // The history cleared since the grab, then the client failed it.
+    sqlx::query("DELETE FROM history")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tracked_downloads SET state = 'failedPending'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let item = &queue.body["records"][0];
+    assert_eq!(item["trackedDownloadStatus"], "warning", "{item}");
+    assert_eq!(
+        item["statusMessages"][0]["messages"][0],
+        "Unable to mark download as failed, no grabbed history available",
+        "{item}"
+    );
+    // Said once: another poll keeps the one message.
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let item = &queue.body["records"][0];
+    assert_eq!(item["trackedDownloadState"], "failedPending", "{item}");
+    assert_eq!(
+        item["statusMessages"].as_array().map(Vec::len),
+        Some(1),
+        "{item}"
+    );
+}

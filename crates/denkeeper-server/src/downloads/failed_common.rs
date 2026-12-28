@@ -5,7 +5,9 @@
 //! with each library: upstream's differ there.
 
 use denkeeper_db::commands::{CommandFlags, NewCommand, Priority, Trigger};
-use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload};
+use denkeeper_db::downloads::{
+    self, DownloadClientRow, StatusMessage, TrackedDownload, TrackedState,
+};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_download::RemoveData;
 use denkeeper_profiles::Library;
@@ -69,6 +71,49 @@ fn message_or_default(message: Option<&str>) -> String {
     message
         .filter(|message| !message.trim().is_empty())
         .map_or_else(|| "Failed download detected".to_owned(), str::to_owned)
+}
+
+/// Upstream's words where a download can't be failed for want of its
+/// grab (`FailedDownloadService.MarkAsFailed`).
+pub(crate) const NO_GRAB_HISTORY: &str =
+    "Unable to mark download as failed, no grabbed history available";
+
+/// A `failedPending` download whose grab history is gone (cleared since
+/// the grab), so its failure can't be handled: logged once and shown in
+/// the queue as a warning ([`NO_GRAB_HISTORY`]) instead of waiting
+/// silently. It stays `failedPending` for a manual removal.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn warn_no_grab_history(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+) -> Result<(), sqlx::Error> {
+    let said = tracked
+        .status_messages
+        .iter()
+        .any(|message| message.messages.iter().any(|text| text == NO_GRAB_HISTORY));
+    if said {
+        return Ok(());
+    }
+    tracing::warn!(
+        title = %tracked.view.title,
+        download_id = %tracked.view.download_id,
+        "failed download has no grab history; not handled"
+    );
+    let messages = [StatusMessage {
+        title: tracked.view.title.clone(),
+        messages: vec![NO_GRAB_HISTORY.to_owned()],
+    }];
+    downloads::set_import_outcome(
+        pool,
+        tracked,
+        TrackedState::FailedPending,
+        "warning",
+        &messages,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Upstream's `DownloadEventHub`: only when the client removes failed
