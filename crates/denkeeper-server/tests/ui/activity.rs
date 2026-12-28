@@ -350,6 +350,161 @@ async fn history_filters_details_mark_failed_and_blocklist_bulk(pool: PgPool) {
     assert_eq!(api_json(&app, "/api/v5/blocklist").await["totalRecords"], 0);
 }
 
+/// D186: a series with extra versions gets a Version column on Manual
+/// Import, Main by default; a file imported into a version becomes the
+/// version's file, named with its ending, and no main file.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn manual_import_imports_into_a_chosen_version(pool: PgPool) {
+    use denkeeper_db::library::ExternalProvider;
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    add_series(&pool, "Possible Agents", true).await;
+    let series: i32 = sqlx::query_scalar("SELECT id FROM series")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::library::set_series_external_id(
+        &mut connection,
+        series,
+        ExternalProvider::Tmdb,
+        &SHOW.to_string(),
+    )
+    .await
+    .unwrap();
+    drop(connection);
+    denkeeper_metadata::refresh_series(&pool, &tmdb_client(&fake), series)
+        .await
+        .unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let series_folder = library.path().join("Possible Agents");
+    std::fs::create_dir_all(&series_folder).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(series_folder.to_string_lossy().into_owned())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut naming = denkeeper_db::naming_settings::naming_config(&pool)
+        .await
+        .unwrap();
+    naming.rename_episodes = true;
+    naming.standard_episode_format = "{Series Title} - S{season:00}E{episode:00}".to_owned();
+    naming.season_folder_format = "Season {season}".to_owned();
+    denkeeper_db::naming_settings::save_naming_config(&pool, &naming)
+        .await
+        .unwrap();
+    let version = denkeeper_db::library::add_series_version(&pool, series, "2160p", 1, true)
+        .await
+        .unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+    let root = downloads.path().to_str().unwrap().to_owned();
+    let named = "Possible.Agents.S01E02.2160p.WEB-DL.x264-GRP.mkv";
+    std::fs::write(format!("{root}/{named}"), b"video").unwrap();
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let encoded: String = url::form_urlencoded::byte_serialize(root.as_bytes()).collect();
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/wanted/import?folder={encoded}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let versions = html::select_options(&page.body, "version_0");
+    assert_eq!(
+        versions
+            .iter()
+            .map(|choice| (
+                choice.value.as_str(),
+                choice.label.as_str(),
+                choice.selected
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("0", "Main", true),
+            (version.to_string().as_str(), "2160p", false)
+        ],
+        "the series' versions, Main by default: {}",
+        page.body
+    );
+
+    let pair = |key: &str, value: &str| {
+        format!(
+            "{key}={}",
+            url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+        )
+    };
+    let form = [
+        pair("folder", &root),
+        pair("action", "import"),
+        pair("importMode", "copy"),
+        pair("path_0", &format!("{root}/{named}")),
+        pair("relativePath_0", named),
+        pair("import_0", "on"),
+        pair("series_0", &series.to_string()),
+        pair("episodes_0", "1x02"),
+        pair("quality_0", "18"),
+        pair("language_0", "1"),
+        pair("version_0", &version.to_string()),
+    ]
+    .join("&");
+    let queued = signed_in(&app, "POST", "/wanted/import", &cookie, Some(&form)).await;
+    assert_eq!(
+        queued.location.as_deref(),
+        Some("/system/tasks?queued=ManualImport"),
+        "{}",
+        queued.body
+    );
+    let body: Value = sqlx::query_scalar("SELECT body FROM commands WHERE name = 'ManualImport'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        body["files"][0]["versionId"], version,
+        "the chosen version is posted: {body}"
+    );
+
+    let folders = denkeeper_test_support::app::TestFolders::new();
+    let message = denkeeper_server::import::manual_import::run_manual_import(
+        &pool,
+        &folders,
+        &denkeeper_test_support::fixtures::command("ManualImport", body),
+    )
+    .await
+    .unwrap();
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|message| message.starts_with("Manually imported 1 files")),
+        "{message:?}"
+    );
+    let imported = denkeeper_db::library::episode_version_files(&pool, series, Some(version))
+        .await
+        .unwrap();
+    assert_eq!(imported.len(), 1, "the version's file: {imported:?}");
+    assert_eq!(
+        imported[0].relative_path, "Season 1/Possible Agents - S01E02 - 2160p.mkv",
+        "named as the main file would be, with the version's ending"
+    );
+    assert!(
+        series_folder
+            .join("Season 1/Possible Agents - S01E02 - 2160p.mkv")
+            .exists(),
+        "the version's file is placed"
+    );
+    assert!(
+        denkeeper_db::library::series_files(&pool, series)
+            .await
+            .unwrap()
+            .is_empty(),
+        "no main file"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn manual_import_lists_rechecks_and_queues(pool: PgPool) {
     use denkeeper_db::library::ExternalProvider;

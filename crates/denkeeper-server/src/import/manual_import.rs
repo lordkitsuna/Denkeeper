@@ -835,6 +835,11 @@ struct ImportFile {
     /// `unknown`, keeps the parsed type.
     release_type: Option<Value>,
     download_id: Option<String>,
+    /// Denkeeper's own: the series version to import into, chosen on the
+    /// Manual Import page (D186); `0` for the main version. Upstream's
+    /// `ManualImportFile` has none, and without it a download's file goes
+    /// to the version it was grabbed for, else the main one.
+    version_id: Option<i32>,
 }
 
 impl ImportFile {
@@ -861,8 +866,17 @@ struct ImportBody {
 /// What one tracked download gave in a command.
 struct DownloadImports {
     tracked: TrackedDownload,
+    /// The main version's files imported; a version's file ids aren't
+    /// `episode_files`' (D192), and connections follow the main files.
     file_ids: Vec<i32>,
     episode_ids: Vec<i32>,
+}
+
+/// A file a `ManualImport` command imported.
+struct Imported {
+    file_id: i32,
+    /// The extra version it went to; `None` for the main version.
+    version_id: Option<i32>,
 }
 
 impl ManualImport<'_> {
@@ -875,7 +889,7 @@ impl ManualImport<'_> {
         file: &ImportFile,
         mode: Option<Mode>,
         tracked: Option<&TrackedDownload>,
-    ) -> Result<Result<i32, String>, sqlx::Error> {
+    ) -> Result<Result<Imported, String>, sqlx::Error> {
         if file.episode_ids.is_empty() {
             return Ok(Err("No episodes chosen".to_owned()));
         }
@@ -904,12 +918,24 @@ impl ManualImport<'_> {
             return Ok(Err(format!("Series {} not found", file.series_id)));
         };
         let working_folders = self.working_folders.clone();
-        // A version's download, fixed here from the queue, goes to the
-        // version's files by its judge, as its own import would (D192);
-        // put in another series by the user, it is that series' main.
-        let version = match tracked {
-            Some(tracked) => version_of_download(pool, tracked, file.series_id).await?,
-            None => None,
+        // The version the user chose (D186), else: a version's download,
+        // fixed here from the queue, goes to the version's files by its
+        // judge, as its own import would (D192); put in another series by
+        // the user, it is that series' main.
+        let version = match (file.version_id, tracked) {
+            (Some(id), _) if id > 0 => {
+                match library::series_version(pool, file.series_id, id).await? {
+                    Some(version) => Some(version),
+                    None => {
+                        return Ok(Err(format!(
+                            "Series {} has no version {id}",
+                            file.series_id
+                        )));
+                    }
+                }
+            }
+            (Some(_), _) | (None, None) => None,
+            (None, Some(tracked)) => version_of_download(pool, tracked, file.series_id).await?,
         };
         let version_files = match &version {
             Some(version) => {
@@ -939,6 +965,13 @@ impl ManualImport<'_> {
         // the other's.
         if existing_file && state.is_version_file(&path) {
             return Ok(Err(VERSION_FILE.to_owned()));
+        }
+        // Recorded in place (below), a file keeps its name, which a
+        // version's file must end with its version's.
+        if existing_file && tracked.is_none() && version.is_some() {
+            return Ok(Err(
+                "A file already in the series folder can't be imported into a version".to_owned(),
+            ));
         }
         let quality = file
             .quality
@@ -1052,12 +1085,21 @@ impl ManualImport<'_> {
             folders,
         };
         let stored = stored_now.to_vec();
+        let version_id = version.as_ref().map(|version| version.id);
+        let imported = |result: Result<i32, String>| {
+            result.map(|file_id| Imported {
+                file_id,
+                version_id,
+            })
+        };
         // Upstream's `newDownload = !existingFile` for a file no download
         // holds: recorded where it is, not imported anew.
         if existing_file && tracked.is_none() {
-            return placement.record_in_place(pool, &decision, &stored).await;
+            return Ok(imported(
+                placement.record_in_place(pool, &decision, &stored).await?,
+            ));
         }
-        placement.import(pool, &decision, &stored).await
+        Ok(imported(placement.import(pool, &decision, &stored).await?))
     }
 }
 
@@ -1136,9 +1178,12 @@ async fn import_files(
             .await
             .map_err(database)?
         {
-            Ok(file_id) => {
+            Ok(Imported {
+                file_id,
+                version_id,
+            }) => {
                 imported += 1;
-                tracing::info!(path = %file.path, file_id, "manually imported");
+                tracing::info!(path = %file.path, file_id, ?version_id, "manually imported");
                 if let Some(tracked) = tracked {
                     let index = by_download
                         .iter()
@@ -1152,7 +1197,9 @@ async fn import_files(
                             by_download.len() - 1
                         });
                     let entry = &mut by_download[index];
-                    entry.file_ids.push(file_id);
+                    if version_id.is_none() {
+                        entry.file_ids.push(file_id);
+                    }
                     entry.episode_ids.extend(file.episode_ids.iter().copied());
                 }
             }
@@ -1223,6 +1270,7 @@ pub async fn run_downloaded_episodes_scan(
                     indexer_flags: item.indexer_flags,
                     release_type: None,
                     download_id: scan.download_id(),
+                    version_id: None,
                 });
             }
             _ => rejected.push(format!(
@@ -1270,10 +1318,9 @@ async fn finish_download(pool: &PgPool, entry: &DownloadImports) -> Result<(), s
     let Some((series_path, _)) = library::series_location(pool, series_id).await? else {
         return Ok(());
     };
-    // A version's imports are version files, whose ids aren't
-    // `episode_files`' (D192): connections follow the main files only.
-    let version = version_of_download(pool, tracked, series_id).await?;
-    let stored = if version.is_some() {
+    // Only the main version's imports are in `file_ids` (D192):
+    // connections follow the main files only.
+    let stored = if entry.file_ids.is_empty() {
         Vec::new()
     } else {
         library::series_files(pool, series_id).await?

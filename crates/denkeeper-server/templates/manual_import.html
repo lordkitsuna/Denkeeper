@@ -20,7 +20,7 @@
     <input type="hidden" name="downloadId" value="{{ download_id }}">
     <div class="table-scroll">
     <table class="list">
-      <thead><tr><th></th><th>File</th><th>Series</th><th>Episodes</th><th>Quality</th><th>Language</th><th>Group</th><th class="hide-small">Size</th></tr></thead>
+      <thead><tr><th></th><th>File</th><th>Series</th><th>Episodes</th>{% if has_versions %}<th>Version</th>{% endif %}<th>Quality</th><th>Language</th><th>Group</th><th class="hide-small">Size</th></tr></thead>
       <tbody>
         {% for row in rows %}
         <tr>
@@ -44,6 +44,12 @@
             </select>
           </td>
           <td><input type="text" name="episodes_{{ row.index }}" value="{{ row.episodes }}" placeholder="1x02 1x03" aria-label="Episodes for {{ row.relative_path }}"></td>
+          {% if has_versions %}<td>
+            {% if !row.versions.is_empty() %}<select name="version_{{ row.index }}" aria-label="Version for {{ row.relative_path }}">
+              <option value="0"{% if row.version_id == 0 %} selected{% endif %}>Main</option>
+              {% for choice in row.versions %}<option value="{{ choice.value }}"{% if choice.value == row.version_id %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>{% endif %}
+          </td>{% endif %}
           <td>
             <select name="quality_{{ row.index }}" aria-label="Quality for {{ row.relative_path }}">
               {% for choice in qualities %}<option value="{{ choice.value }}"{% if choice.value == row.quality_id %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
@@ -71,7 +77,7 @@
       <button class="button" type="submit" name="action" value="recheck">Recheck</button>
       <button class="button primary" type="submit" name="action" value="import">Import</button>
     </div>
-    <p class="help">Episodes as <code>1x02</code> or <code>S01E02</code>, several separated by spaces. Recheck judges the rows again with what you changed.</p>
+    <p class="help">Episodes as <code>1x02</code> or <code>S01E02</code>, several separated by spaces. Recheck judges the rows again with what you changed. {% if has_versions %}A file imported into a version is named as the main file would be, with the version's name at the end, and replaces only that version's file.{% endif %}</p>
   </form>
   {% endif %}
 </div>

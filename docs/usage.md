@@ -373,6 +373,13 @@ a name and its own quality profile, and can be monitored or not.
   of the main version's files. Programs using the Sonarr or Radarr
   API, and manual import, see only the main version: manual import
   leaves a version's files out and won't take one as a main file.
+- A series' Manual Import page has a Version column for a series with
+  versions: pick a version to import a file into it instead of the
+  main version (a download grabbed for a version starts on that
+  version). The file is named with the version's ending and replaces
+  only that version's file. A file already in the series folder can't
+  be imported into a version: rename it with the version's ending and
+  rescan instead.
 - Removing a version sends its files to the recycle bin. Music has no
   versions.
 

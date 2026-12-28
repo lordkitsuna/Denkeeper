@@ -2,7 +2,9 @@
 //! folder's or a download's files with their decisions, each row's
 //! series, episodes, quality, language and group editable, checked again
 //! with Recheck and imported with the `ManualImport` command. Over
-//! `/api/v5/manualimport` (D62, D63).
+//! `/api/v5/manualimport` (D62, D63). A row of a series with extra
+//! versions also picks the version to import into (D186), sent as the
+//! command's own `versionId`.
 
 use std::collections::HashMap;
 
@@ -53,6 +55,11 @@ struct ImportRow {
     /// import keeps them.
     indexer_flags: i64,
     rejections: Vec<String>,
+    /// The version to import into; `0` for the main one.
+    version_id: i64,
+    /// The row's series' extra versions, filled in by [`render`]; empty
+    /// for a series without any, whose row has no version to pick.
+    versions: Vec<Choice>,
 }
 
 struct Choice {
@@ -73,6 +80,8 @@ struct ImportPage {
     qualities: Vec<Choice>,
     languages: Vec<Choice>,
     mode: String,
+    /// A row's series has extra versions, so the table has their column.
+    has_versions: bool,
     /// The folder asked for isn't there, so the page says so rather than
     /// that it holds no files.
     folder_missing: bool,
@@ -139,6 +148,8 @@ fn row_of(index: usize, item: &Value) -> ImportRow {
         release_group: text("releaseGroup"),
         indexer_flags: item["indexerFlags"].as_i64().unwrap_or_default(),
         rejections,
+        version_id: 0,
+        versions: Vec::new(),
     }
 }
 
@@ -146,7 +157,7 @@ async fn render(
     ui: &UiState,
     viewer: &Viewer,
     query: &ImportQuery,
-    rows: Vec<ImportRow>,
+    mut rows: Vec<ImportRow>,
     error: Option<String>,
     mode: &str,
 ) -> Response {
@@ -154,6 +165,39 @@ async fn render(
         Ok(series) => series,
         Err(error) => return page_frame::server_error(&error),
     };
+    let mut series_ids: Vec<i32> = rows
+        .iter()
+        .filter_map(|row| i32::try_from(row.series_id).ok())
+        .filter(|id| *id > 0)
+        .collect();
+    series_ids.sort_unstable();
+    series_ids.dedup();
+    let versions = if series_ids.is_empty() {
+        Vec::new()
+    } else {
+        match denkeeper_db::library::series_versions(&ui.pool, Some(series_ids.as_slice())).await {
+            Ok(versions) => versions,
+            Err(error) => return page_frame::server_error(&error),
+        }
+    };
+    for row in &mut rows {
+        row.versions = versions
+            .iter()
+            .filter(|version| i64::from(version.series_id) == row.series_id)
+            .map(|version| Choice {
+                value: i64::from(version.id),
+                label: version.name.clone(),
+            })
+            .collect();
+        if !row
+            .versions
+            .iter()
+            .any(|choice| choice.value == row.version_id)
+        {
+            row.version_id = 0;
+        }
+    }
+    let has_versions = rows.iter().any(|row| !row.versions.is_empty());
     let mut series: Vec<Choice> = series
         .into_iter()
         .map(|series| Choice {
@@ -189,6 +233,7 @@ async fn render(
             })
             .collect(),
         mode: mode.to_owned(),
+        has_versions,
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -221,12 +266,57 @@ pub async fn page(
         },
         None => Vec::new(),
     };
-    let rows = items
+    let mut rows: Vec<ImportRow> = items
         .iter()
         .enumerate()
         .map(|(index, item)| row_of(index, item))
         .collect();
+    // A download grabbed for a version imports into it unless the user
+    // picks another (D192).
+    match download_version(&ui, query.download_id.as_deref()).await {
+        Ok(Some(version)) => {
+            for row in rows
+                .iter_mut()
+                .filter(|row| row.series_id == i64::from(version.series_id))
+            {
+                row.version_id = i64::from(version.id);
+            }
+        }
+        Ok(None) => {}
+        Err(error) => return page_frame::server_error(&error),
+    }
     render(&ui, &viewer, &query, rows, None, "auto").await
+}
+
+/// The extra version the download `download_id` was grabbed for, if any.
+async fn download_version(
+    ui: &UiState,
+    download_id: Option<&str>,
+) -> Result<Option<denkeeper_db::library::SeriesVersionRow>, denkeeper_db::sqlx::Error> {
+    let Some(id) = download_id.filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(tracked) = denkeeper_db::downloads::tracked_download_by_download_id(
+        &ui.pool,
+        denkeeper_profiles::Library::Series,
+        id,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let Some(series_id) = tracked.series_id else {
+        return Ok(None);
+    };
+    match denkeeper_db::library::series_download_versions(&ui.pool, &[tracked.id])
+        .await?
+        .first()
+    {
+        Some((_, version_id)) => {
+            denkeeper_db::library::series_version(&ui.pool, series_id, *version_id).await
+        }
+        None => Ok(None),
+    }
 }
 
 /// A posted row, read back from its indexed fields.
@@ -245,6 +335,7 @@ struct PostedRow {
     language_id: i64,
     release_group: String,
     indexer_flags: i64,
+    version_id: i64,
 }
 
 fn posted_rows(fields: &[(String, String)]) -> Vec<PostedRow> {
@@ -272,6 +363,7 @@ fn posted_rows(fields: &[(String, String)]) -> Vec<PostedRow> {
             "language" => row.language_id = number(),
             "releaseGroup" => row.release_group = value.trim().to_owned(),
             "indexerFlags" => row.indexer_flags = number(),
+            "version" => row.version_id = number(),
             _ => {}
         }
     }
@@ -399,6 +491,8 @@ pub async fn submit(
                 release_group: row.release_group.clone(),
                 indexer_flags: row.indexer_flags,
                 rejections: Vec::new(),
+                version_id: row.version_id,
+                versions: Vec::new(),
             })
             .collect();
         (rows, error)
@@ -448,6 +542,8 @@ pub async fn submit(
                     "releaseGroup": row.release_group,
                     "indexerFlags": row.indexer_flags,
                     "downloadId": (!row.download_id.is_empty()).then_some(&row.download_id),
+                    // Denkeeper's own (D186): `0` is the main version.
+                    "versionId": row.version_id,
                 })
             })
             .collect();
@@ -516,6 +612,7 @@ pub async fn submit(
         {
             let mut fresh = row_of(index, &item);
             fresh.folder_name.clone_from(&row.folder_name);
+            fresh.version_id = row.version_id;
             out.push(fresh);
         } else {
             kept.checked = false;
@@ -551,6 +648,8 @@ mod tests {
             ("import_0".to_owned(), "on".to_owned()),
             ("series_0".to_owned(), "7".to_owned()),
             ("episodes_0".to_owned(), "1x01".to_owned()),
+            ("version_0".to_owned(), "3".to_owned()),
+            ("revisionVersion_0".to_owned(), "2".to_owned()),
             ("folder".to_owned(), "/downloads".to_owned()),
         ];
         let rows = posted_rows(&fields);
@@ -558,6 +657,12 @@ mod tests {
         assert_eq!(rows[0].path, "/a.mkv");
         assert!(rows[0].checked, "a row whose box was ticked is checked");
         assert_eq!(rows[0].series_id, 7);
+        assert_eq!(
+            (rows[0].version_id, rows[0].revision_version),
+            (3, 2),
+            "the version picked, apart from the quality's revision"
+        );
+        assert_eq!(rows[1].version_id, 0, "no version picked: the main one");
         assert_eq!(rows[1].path, "/b.mkv");
         assert!(!rows[1].checked, "a row whose box wasn't sent is unchecked");
     }
