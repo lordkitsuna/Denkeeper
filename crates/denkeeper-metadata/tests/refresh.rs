@@ -421,6 +421,72 @@ async fn an_episode_tmdb_recreates_at_the_same_number_is_rekeyed(pool: PgPool) {
     assert_eq!(history, 1, "the history stays");
 }
 
+/// The series' display ordering: its kind and TMDB episode group id.
+async fn display(pool: &PgPool, series: i32) -> (String, Option<String>) {
+    sqlx::query_as("SELECT kind, provider_ref FROM orderings WHERE series_id = $1 AND is_display")
+        .bind(series)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// TMDB withdraws the displayed episode group: another group of its kind is
+/// displayed when TMDB lists one, else the aired order, and the report says
+/// so.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_withdrawn_display_ordering_gives_way_to_one_of_its_kind(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let tmdb = client(&fake);
+    let report = refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(report.display_ordering_replaced, None, "nothing withdrawn");
+    let dvd = ordering_id(&pool, series, "dvd").await.unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    library::set_display_ordering(&mut connection, series, dvd)
+        .await
+        .unwrap();
+    drop(connection);
+
+    // TMDB replaces its DVD group with another DVD group.
+    fake.serve(
+        &format!("/tv/{SHOW}"),
+        details(&[
+            ("grp-dvd-2", "DVD Order (fixed)", 3),
+            ("grp-abs", "Absolute", 2),
+        ]),
+    );
+    fake.serve(
+        "/tv/episode_group/grp-dvd-2",
+        json!({"id": "grp-dvd-2", "name": "DVD Order (fixed)", "type": 3, "groups": [
+            {"id": "w1", "name": "Volume 1", "order": 1, "episodes": [
+                {"id": 1101, "order": 0}, {"id": 1102, "order": 1}, {"id": 1103, "order": 2}]},
+            {"id": "w2", "name": "Volume 2", "order": 2, "episodes": [
+                {"id": 1104, "order": 0}, {"id": 1201, "order": 1}, {"id": 1202, "order": 2}]}]}),
+    );
+    let report = refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(
+        display(&pool, series).await,
+        ("dvd".to_owned(), Some("grp-dvd-2".to_owned())),
+        "the other DVD group, not the aired order"
+    );
+    let change = report.display_ordering_replaced.unwrap();
+    assert_eq!(change.old_kind, "dvd");
+    assert_eq!(change.old_group.as_deref(), Some("grp-dvd"));
+    assert_eq!(change.new_group.as_deref(), Some("grp-dvd-2"));
+
+    // No DVD group left: the aired order, said so.
+    fake.serve(
+        &format!("/tv/{SHOW}"),
+        details(&[("grp-abs", "Absolute", 2)]),
+    );
+    let report = refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(display(&pool, series).await, ("official".to_owned(), None));
+    let change = report.display_ordering_replaced.unwrap();
+    assert_eq!(change.old_group.as_deref(), Some("grp-dvd-2"));
+    assert_eq!(change.new_group, None, "TMDB's aired order");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_external_id_owned_by_another_series_is_skipped_not_fatal(pool: PgPool) {
     let fake = FakeTmdb::start().await;

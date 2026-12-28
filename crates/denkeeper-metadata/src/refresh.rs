@@ -38,6 +38,21 @@ pub struct RefreshReport {
     pub external_ids_skipped: Vec<String>,
     /// The add choices this refresh applied, on a series' first refresh (D18).
     pub applied_add: Option<AppliedAdd>,
+    /// Set when TMDB withdrew the display ordering and another is shown.
+    pub display_ordering_replaced: Option<DisplayOrderingChange>,
+}
+
+/// A display ordering TMDB withdrew, and the one shown in its place: an
+/// episode group of the same kind when TMDB lists one, else TMDB's aired
+/// order. File names follow the new one (D14).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayOrderingChange {
+    /// The withdrawn ordering's kind (`dvd`, `absolute`, ...).
+    pub old_kind: String,
+    /// The withdrawn ordering's TMDB episode group id.
+    pub old_group: Option<String>,
+    /// The episode group now shown; `None` for TMDB's aired order.
+    pub new_group: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -244,6 +259,7 @@ async fn write(
     }
     library::sync_ordering_seasons(connection, official, &seasons, new_items).await?;
 
+    let mut written = Vec::with_capacity(fetched.groups.len());
     for group in &fetched.groups {
         let ordering_id = library::upsert_ordering(
             connection,
@@ -257,20 +273,48 @@ async fn write(
         )
         .await?;
         current.insert(ordering_id);
+        written.push((ordering_id, group));
         let (entries, seasons) = group_entries(ordering_id, group, &ours);
         library::replace_entries(connection, ordering_id, &entries).await?;
         library::sync_ordering_seasons(connection, ordering_id, &seasons, new_items).await?;
     }
 
     let mut has_display = false;
+    let mut withdrawn_display = None;
     for ordering in library::orderings_of(connection, series_id).await? {
         if ordering.provider == OrderingProvider::Tmdb && !current.contains(&ordering.id) {
             library::delete_ordering(connection, ordering.id).await?;
+            if ordering.is_display {
+                withdrawn_display = Some(ordering);
+            }
         } else if ordering.is_display {
             has_display = true;
         }
     }
-    if !has_display {
+    if let Some(old) = withdrawn_display {
+        // Another group of the same kind (TMDB's first) rather than a silent
+        // fall to aired order, which would renumber and rename everything.
+        let same_kind = written
+            .iter()
+            .find(|(_, group)| EpisodeGroup::kind(group.group_type) == old.kind);
+        let (display, new_group) = match same_kind {
+            Some((ordering_id, group)) => (*ordering_id, Some(group.id.clone())),
+            None => (official, None),
+        };
+        library::set_display_ordering(connection, series_id, display).await?;
+        tracing::warn!(
+            series_id,
+            old_kind = %old.kind,
+            old_group = old.provider_ref.as_deref().unwrap_or(""),
+            new_group = new_group.as_deref().unwrap_or("TMDB aired order"),
+            "the display ordering is gone from TMDB; another one is displayed"
+        );
+        report.display_ordering_replaced = Some(DisplayOrderingChange {
+            old_kind: old.kind,
+            old_group: old.provider_ref,
+            new_group,
+        });
+    } else if !has_display {
         library::set_display_ordering(connection, series_id, official).await?;
     }
     report.orderings = current.len();

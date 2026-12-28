@@ -317,6 +317,18 @@ A download that has waited more than 7 days shows on System > Status as
 a health warning that names it. The warning's Queue link opens
 Activity > Queue.
 
+## When TMDB changes a series
+
+A refresh takes what TMDB says now, but it doesn't lose what you have:
+
+- An episode TMDB re-creates under a new id at the same season and
+  episode number (anime restructures do this) stays the same episode,
+  with its history, monitoring and file.
+- When TMDB withdraws the episode group a series is displayed in
+  (Season Type), another group of the same kind is displayed if TMDB has
+  one, else TMDB's aired order; a later rename of the files uses its
+  numbers. The log warns which ordering replaced which.
+
 ## Deleting a series, movie or artist
 
 Deleting one also removes its downloads from the download client, with

@@ -31,4 +31,6 @@ pub use music_refresh::{
     AddedAlbum, AlbumRefreshOutcome, ArtistRefreshError, ArtistRefreshReport, RemovedAlbums,
     metadata_input, refresh_album, refresh_artist, should_monitor_new_album, write_album_details,
 };
-pub use refresh::{RefreshError, RefreshReport, metadata_from_details, refresh_series};
+pub use refresh::{
+    DisplayOrderingChange, RefreshError, RefreshReport, metadata_from_details, refresh_series,
+};
