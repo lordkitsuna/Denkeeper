@@ -289,10 +289,13 @@ looking for hardlinks, such as qbit_manage's `noHL` tag or cross-seed
 setups that do the same, see a reflinked file as not linked into the
 library, and may remove the torrent (and its data) or treat it as
 unused. Leave Use Reflinks off, and don't use the button, if you rely on
-such a tool. Denkeeper's own Activity > Cleanup tells a download still
-in the library by its hardlinks too, so it lists a download whose
-library file is a reflink like any other imported download; removing it
-leaves the library's file whole.
+such a tool. Denkeeper's own Activity > Cleanup knows the reflinks
+Denkeeper made, on import and by the button's task, and keeps those
+downloads off its list as it keeps hardlinked ones, through renames and
+moves within the same filesystem. Reflinks made
+outside Denkeeper aren't known to it: a download whose library copy is
+such a reflink is listed like any other, and removing it leaves the
+library's file whole.
 
 ## Recycle bin
 

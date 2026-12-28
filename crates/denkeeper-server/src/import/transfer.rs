@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use denkeeper_db::sqlx;
 
 use crate::import::reflink;
+use crate::import::reflink::CloneSource;
 
 /// How the file reaches the library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,13 +57,25 @@ pub fn temporary_path(destination: &Path) -> PathBuf {
 /// # Errors
 /// The folder can't be made or the file can't be linked or copied.
 pub fn place(source: &Path, destination: &Path, mode: Mode) -> io::Result<PathBuf> {
-    place_by(source, destination, mode, None)
+    place_by(source, destination, mode, None).map(|placed| placed.temporary)
+}
+
+/// A file [`place_with`] placed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct Placed {
+    /// Where it is: the destination's temporary name.
+    pub temporary: PathBuf,
+    /// The source as it was before it was cloned, when the file is a
+    /// reflink of it; `None` for a hard link or a copy (D216).
+    pub reflink_of: Option<CloneSource>,
 }
 
 /// [`place`], with Use Reflinks on (D216) a reflink tried first: before
 /// the hard link of a hardlink-or-copy and of Hardlinks Only (a reflink
 /// takes no space either), and in place of every copy, a move's between
 /// filesystems included, which is made only when no reflink can be.
+/// Says whether the file is a reflink, so that the caller records it.
 ///
 /// # Errors
 /// [`place`]'s.
@@ -71,18 +84,21 @@ pub fn place_with(
     destination: &Path,
     mode: Mode,
     reflinks: bool,
-) -> io::Result<PathBuf> {
+) -> io::Result<Placed> {
     let clone: reflink::Cloner = reflink::ficlone;
     place_by(source, destination, mode, reflinks.then_some(clone))
 }
 
-/// [`place`], reflinks made by `clone` when there is one.
+/// [`place`], reflinks made by `clone` when there is one. The source's
+/// identity is read before anything is placed; a clone made of a source
+/// that couldn't be read, or for a move (whose source goes), is reported
+/// as no reflink, so nothing is recorded for it.
 fn place_by(
     source: &Path,
     destination: &Path,
     mode: Mode,
     clone: Option<reflink::Cloner>,
-) -> io::Result<PathBuf> {
+) -> io::Result<Placed> {
     crate::dry_run::writes_allowed()?;
     if let Some(folder) = destination.parent() {
         fs::create_dir_all(folder)?;
@@ -91,11 +107,25 @@ fn place_by(
     if temporary.exists() {
         fs::remove_file(&temporary)?;
     }
+    let source_identity = match clone {
+        Some(_) if mode != Mode::Move => fs::metadata(source)
+            .ok()
+            .map(|metadata| CloneSource::from_metadata(&metadata)),
+        _ => None,
+    };
     let cloned = || clone.is_some_and(|cloner| reflink::try_clone(source, &temporary, cloner));
+    let reflinked = |temporary: PathBuf| Placed {
+        reflink_of: source_identity.map(|source| source.made_as(&temporary)),
+        temporary,
+    };
+    let not_reflinked = |temporary: PathBuf| Placed {
+        temporary,
+        reflink_of: None,
+    };
     // A move within a filesystem is a rename once the import is recorded
     // (the link stands in for it until then), so it never reflinks.
     if mode != Mode::Move && cloned() {
-        return Ok(temporary);
+        return Ok(reflinked(temporary));
     }
     if mode == Mode::Hardlink {
         fs::hard_link(source, &temporary).map_err(|error| {
@@ -104,21 +134,23 @@ fn place_by(
                 format!("not hardlinked, and Hardlinks Only forbids a copy: {error}"),
             )
         })?;
-        return Ok(temporary);
+        return Ok(not_reflinked(temporary));
     }
     let linked = mode == Mode::HardlinkOrCopy && fs::hard_link(source, &temporary).is_ok();
     if !linked {
         // A move between filesystems is a copy too; within one, a rename
         // waits until the import is recorded.
         if mode == Mode::Move && fs::hard_link(source, &temporary).is_ok() {
-            return Ok(temporary);
+            return Ok(not_reflinked(temporary));
         }
+        // A move's source goes once the import is recorded: nothing to
+        // keep, so its reflink isn't one to record.
         if mode == Mode::Move && cloned() {
-            return Ok(temporary);
+            return Ok(not_reflinked(temporary));
         }
         copy_checked(source, &temporary)?;
     }
-    Ok(temporary)
+    Ok(not_reflinked(temporary))
 }
 
 /// A copy flushed to disk and of the source's size, as upstream checks
@@ -429,6 +461,9 @@ pub fn abandon(temporary: &Path) {
 pub(crate) struct Staged {
     temporary: PathBuf,
     destination: PathBuf,
+    /// What the file is a reflink of, when it is one (D216): recorded
+    /// with the import.
+    reflink_of: Option<CloneSource>,
     /// The folders from the root down to the destination's that placing
     /// the file made; they get the permissions after (D93).
     pub made_folders: Vec<PathBuf>,
@@ -454,9 +489,10 @@ impl Staged {
         );
         tokio::task::spawn_blocking(move || {
             let made_folders = crate::import::file_attributes::missing_folders(&root, &destination);
-            place_with(&source, &destination, mode, reflinks).map(|temporary| Self {
-                temporary,
+            place_with(&source, &destination, mode, reflinks).map(|placed| Self {
+                temporary: placed.temporary,
                 destination,
+                reflink_of: placed.reflink_of,
                 made_folders,
             })
         })
@@ -484,17 +520,36 @@ impl Staged {
     /// with `set_aside_old`), then the record commits. `Ok(Err(..))` when
     /// the name couldn't be taken: the transaction is rolled back and
     /// nothing of the import is left. The set-aside file, if any, is the
-    /// caller's to recycle.
+    /// caller's to recycle. In the same transaction the destination is
+    /// recorded as a reflink of its source when it is one, and anything
+    /// recorded for it before is forgotten when it isn't (D216).
     ///
     /// # Errors
-    /// The commit's, logged with `not_recorded` after the set-aside file
-    /// is put back.
+    /// Recording the reflink failed (the placed file is abandoned), or the
+    /// commit's, logged with `not_recorded` after the set-aside file is
+    /// put back.
     pub(crate) async fn name_and_commit(
         &self,
         set_aside_old: bool,
-        transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+        mut transaction: sqlx::Transaction<'static, sqlx::Postgres>,
         not_recorded: &'static str,
     ) -> Result<io::Result<Option<SetAside>>, sqlx::Error> {
+        let noted = match self.reflink_of {
+            Some(source) => {
+                let row = source.recorded_at(&self.destination);
+                denkeeper_db::downloads::record_reflinked_source(&mut *transaction, &row).await
+            }
+            None => {
+                let path = self.destination.to_string_lossy().into_owned();
+                denkeeper_db::downloads::forget_reflinked_sources(&mut *transaction, &[path])
+                    .await
+                    .map(|_forgotten| ())
+            }
+        };
+        if let Err(error) = noted {
+            abandon(&self.temporary);
+            return Err(error);
+        }
         let named = {
             let (temporary, destination) = (self.temporary.clone(), self.destination.clone());
             tokio::task::spawn_blocking(move || take_name(&temporary, &destination, set_aside_old))
@@ -566,8 +621,9 @@ mod tests {
         let ino = fs::metadata(&source).expect("source").ino();
         let failing: Option<reflink::Cloner> = Some(reflink::tests::no_reflinks);
         let placed = |name: &str, mode: Mode| {
-            let temporary =
-                place_by(&source, &root.path().join(name), mode, failing).expect("placed");
+            let placed = place_by(&source, &root.path().join(name), mode, failing).expect("placed");
+            assert_eq!(placed.reflink_of, None, "{name}: no reflink");
+            let temporary = placed.temporary;
             let metadata = fs::metadata(&temporary).expect("placed");
             assert_eq!(fs::read(&temporary).expect("read"), b"video", "{name}");
             metadata.ino() == ino
@@ -600,10 +656,14 @@ mod tests {
         let ino = fs::metadata(&source).expect("source").ino();
         for (name, mode) in [("tv/a.mkv", Mode::HardlinkOrCopy), ("tv/b.mkv", Mode::Copy)] {
             let destination = root.path().join(name);
-            let temporary = place_with(&source, &destination, mode, true).expect("placed");
-            finish(&temporary, &destination, &source, mode).expect("named");
+            let made = place_with(&source, &destination, mode, true).expect("placed");
+            finish(&made.temporary, &destination, &source, mode).expect("named");
             let placed = fs::metadata(&destination).expect("placed");
             assert_eq!(fs::read(&destination).expect("read"), b"video", "{name}");
+            // Only a reflink is reported, with the source's identity.
+            let source_now = fs::metadata(&source).expect("source");
+            let expected = supported.then(|| CloneSource::from_metadata(&source_now));
+            assert_eq!(made.reflink_of, expected, "{name}: supported {supported}");
             let linked = mode == Mode::HardlinkOrCopy && !supported;
             assert_eq!(placed.ino() == ino, linked, "{name}: supported {supported}");
             if !linked {

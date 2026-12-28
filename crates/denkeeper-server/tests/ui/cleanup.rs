@@ -878,3 +878,128 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
     );
     assert!(root.is_dir(), "the root folder stays");
 }
+
+/// D216: a download whose library copy Denkeeper made by a reflink (a
+/// plain copy stands in: neither shares the download's inode) is kept off
+/// the list while its record's library file is there. A record whose
+/// library file is gone protects nothing; showing the page leaves it,
+/// and the removal forgets it.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn cleanup_keeps_downloads_denkeeper_reflinked(pool: PgPool) {
+    use std::os::unix::fs::MetadataExt;
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let folder = tempfile::tempdir().unwrap();
+    let downloads = folder.path().join("downloads");
+    let library = folder.path().join("library");
+    std::fs::create_dir(&downloads).unwrap();
+    std::fs::create_dir(&library).unwrap();
+    let dir = downloads.to_string_lossy().into_owned();
+    let fake = FakeTransmission::start().await;
+    let mut settings = fake.settings();
+    settings.insert("tvDirectory".to_owned(), json!(dir));
+    let client = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings,
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let torrent = |hash: &str, name: &str| {
+        json!({"hashString": hash, "name": name, "downloadDir": dir, "status": 6,
+               "isFinished": true, "totalSize": 5, "leftUntilDone": 0,
+               "labels": [], "eta": -1, "addedDate": 1_700_000_000,
+               "secondsSeeding": 7200, "downloadedEver": 5, "uploadedEver": 10})
+    };
+    let kept_hash = "c".repeat(40);
+    let gone_hash = "d".repeat(40);
+    fake.with(|state| {
+        state.torrents = vec![
+            torrent(&kept_hash, "Kept.Show.S01E01.mkv"),
+            torrent(&gone_hash, "Gone.Show.S01E01.mkv"),
+        ];
+    });
+    let record = |download: &str, library_file: &std::path::Path| {
+        let path = downloads.join(download);
+        std::fs::write(&path, b"video").unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        denkeeper_db::downloads::ReflinkedSource {
+            library_path: library_file.to_string_lossy().into_owned(),
+            source_dev: meta.dev(),
+            source_ino: meta.ino(),
+            source_size: meta.len(),
+            // No identity: each row protects by its recorded path, which
+            // this test keeps or removes.
+            library_dev: 0,
+            library_ino: 0,
+        }
+    };
+    let kept_copy = library.join("Kept.S01E01.mkv");
+    let kept = record("Kept.Show.S01E01.mkv", &kept_copy);
+    std::fs::copy(downloads.join("Kept.Show.S01E01.mkv"), &kept_copy).unwrap();
+    let gone = record("Gone.Show.S01E01.mkv", &library.join("Gone.S01E01.mkv"));
+    for row in [&kept, &gone] {
+        denkeeper_db::downloads::record_reflinked_source(&pool, row)
+            .await
+            .unwrap();
+    }
+
+    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        !page.body.contains("Kept.Show.S01E01"),
+        "the reflinked download is kept: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("Gone.Show.S01E01"),
+        "its library file gone, the download is listed: {}",
+        page.body
+    );
+    assert_eq!(
+        denkeeper_db::downloads::reflinked_sources(&pool)
+            .await
+            .unwrap()
+            .len(),
+        2,
+        "showing the page forgets nothing"
+    );
+
+    let encode = |key: &str| form_urlencoded::byte_serialize(key.as_bytes()).collect::<String>();
+    let gone_key = format!("d:{client}:{}", gone_hash.to_uppercase());
+    let form = format!("confirm=yes&item={}", encode(&gone_key));
+    let done = signed_in(
+        &app,
+        "POST",
+        "/activity/cleanup/remove",
+        &cookie,
+        Some(&form),
+    )
+    .await;
+    assert_eq!(
+        done.location.as_deref(),
+        Some("/activity/cleanup?removed=1&failed=0&skipped=0"),
+        "{}",
+        done.body
+    );
+    assert_eq!(
+        denkeeper_db::downloads::reflinked_sources(&pool)
+            .await
+            .unwrap(),
+        [kept],
+        "the removal forgets the record whose library file is gone"
+    );
+}

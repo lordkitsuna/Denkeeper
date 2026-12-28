@@ -128,6 +128,82 @@ async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
     assert_eq!(state, "imported");
 }
 
+/// D216: with Use Reflinks on, a torrent's file placed by a reflink is
+/// recorded with its source's device, inode and size, which the download
+/// keeps, so Activity > Cleanup keeps the download; placed by a hard link
+/// (a filesystem without reflinks), nothing is recorded. The folders are
+/// in the build's target folder, whose filesystem may make reflinks.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_reflinked_import_records_its_source(pool: PgPool) {
+    use std::os::unix::fs::MetadataExt;
+    let server_folders = TestFolders::new();
+    let (show, _app, transmission, fake) = automatic_setup(&pool).await;
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"useReflinks": true}),
+    )
+    .await
+    .unwrap();
+    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let supported = denkeeper_test_support::fixtures::reflinks_in(root.path());
+    let series_folder = root.path().join("tv/Possible Agents");
+    let downloads = root.path().join("downloads");
+    std::fs::create_dir_all(root.path().join("tv")).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    sqlx::query("UPDATE series SET path = $2, season_folder = true WHERE id = $1")
+        .bind(show.series)
+        .bind(series_folder.to_string_lossy().into_owned())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM episode_files WHERE series_id = $1")
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 5)]));
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let source = downloads.join(name).join(format!("{name}.mkv"));
+    write_file(&source, 2048);
+    let before = std::fs::metadata(&source).unwrap();
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(&format!("{:040x}", 5), name, &downloads)];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool, &server_folders)
+        .await
+        .unwrap();
+
+    let destination = series_folder.join("Season 1").join(format!("{name}.mkv"));
+    let placed = std::fs::metadata(&destination).unwrap();
+    let recorded = denkeeper_db::downloads::reflinked_sources(&pool)
+        .await
+        .unwrap();
+    if !supported {
+        assert_eq!(placed.ino(), before.ino(), "no reflinks here: hardlinked");
+        assert!(
+            recorded.is_empty(),
+            "hardlinked: nothing recorded: {recorded:?}"
+        );
+    } else {
+        assert_eq!(placed.nlink(), 1, "a reflink: a file of its own");
+        assert_eq!(
+            recorded,
+            [denkeeper_db::downloads::ReflinkedSource {
+                library_path: destination.to_string_lossy().into_owned(),
+                source_dev: before.dev(),
+                source_ino: before.ino(),
+                source_size: 2048,
+                library_dev: placed.dev(),
+                library_ino: placed.ino(),
+            }],
+            "the reflink's source, the download's file"
+        );
+    }
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_imported_download_moves_to_the_post_import_category_once(pool: PgPool) {
     let server_folders = TestFolders::new();

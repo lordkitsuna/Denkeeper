@@ -15,6 +15,8 @@ use denkeeper_db::sqlx::{self, PgPool};
 use crate::import::extra_files::{extension_of, stem_of, wanted_extensions};
 use crate::import::media_files::{LibraryListing, list_library_non_audio_files};
 use crate::import::recycle_bin;
+use crate::import::reflink;
+use crate::import::reflink::CloneSource;
 use crate::import::transfer::{self, Mode};
 
 /// Lidarr's `LyricFileExtensions`, case ignored.
@@ -160,11 +162,13 @@ pub(crate) async fn import_track_extras(
         Mode::Copy
     };
     let reflinks = crate::media_settings::use_reflinks(pool).await?;
-    let placed = {
+    let (placed, reflinked) = {
         let source = source.clone();
         tokio::task::spawn_blocking(move || {
             let folder = source.source.parent().unwrap_or(Path::new(""));
-            plan(
+            // The extras made by a reflink, to record (D216).
+            let mut reflinked: Vec<(PathBuf, CloneSource)> = Vec::new();
+            let placed = plan(
                 &folder_files(folder),
                 &source.source,
                 &source.track_file_path,
@@ -174,19 +178,28 @@ pub(crate) async fn import_track_extras(
             .filter(|planned| {
                 let destination = &planned.destination;
                 let moved = transfer::place_with(&planned.source, destination, mode, reflinks)
-                    .and_then(|temporary| {
-                        transfer::finish(&temporary, destination, &planned.source, mode)
+                    .and_then(|placed| {
+                        transfer::finish(&placed.temporary, destination, &planned.source, mode)
+                            .map(|()| placed.reflink_of)
                     });
-                if let Err(error) = &moved {
-                    tracing::warn!(file = %planned.source.display(), %error, "failed to import extra file");
+                match moved {
+                    Ok(reflink_of) => {
+                        reflinked.extend(reflink_of.map(|of| (destination.clone(), of)));
+                        true
+                    }
+                    Err(error) => {
+                        tracing::warn!(file = %planned.source.display(), %error, "failed to import extra file");
+                        false
+                    }
                 }
-                moved.is_ok()
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+            (placed, reflinked)
         })
         .await
         .unwrap_or_default()
     };
+    reflink::record_made(pool, &reflinked).await;
     let mut imported = 0;
     for planned in &placed {
         let Some(relative_path) = relative_to(&source.artist_path, &planned.destination) else {

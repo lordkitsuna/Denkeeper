@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM reflinked_sources WHERE library_path = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e8e9c2be11aede4e41ebcd86c5787b7dac02c1b0840c7e978d92e71c453f5f6f"
+}

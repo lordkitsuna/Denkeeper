@@ -1812,3 +1812,56 @@ async fn a_queue_action_during_an_import_stands(pool: PgPool) {
         "the import's outcome"
     );
 }
+
+/// D216: a reflinked library file's source, recorded again at the same
+/// path, replaced; numbers past `i64::MAX` read back as they were; the
+/// paths forgotten go, the others stay.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn reflinked_sources_are_recorded_replaced_and_forgotten(pool: PgPool) {
+    let source = |path: &str, ino: u64| downloads::ReflinkedSource {
+        library_path: path.to_owned(),
+        source_dev: u64::MAX - 1,
+        source_ino: ino,
+        source_size: 5,
+        library_dev: u64::MAX - 2,
+        library_ino: ino ^ 1,
+    };
+    let first = source("/tv/Show/Season 1/e01.mkv", 7);
+    downloads::record_reflinked_source(&pool, &first)
+        .await
+        .unwrap();
+    let replaced = source("/tv/Show/Season 1/e01.mkv", u64::MAX);
+    downloads::record_reflinked_source(&pool, &replaced)
+        .await
+        .unwrap();
+    let other = source("/tv/Show/Season 1/e02.mkv", 8);
+    let mut transaction = pool.begin().await.unwrap();
+    downloads::record_reflinked_source(&mut *transaction, &other)
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    assert_eq!(
+        downloads::reflinked_sources(&pool).await.unwrap(),
+        [replaced.clone(), other.clone()],
+        "one row per library path, the last recorded"
+    );
+    let forgotten = downloads::forget_reflinked_sources(
+        &pool,
+        &[replaced.library_path.clone(), "/tv/never.mkv".to_owned()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(forgotten, 1, "only the recorded path");
+    assert_eq!(
+        downloads::forget_reflinked_sources(&pool, &[])
+            .await
+            .unwrap(),
+        0,
+        "nothing to forget"
+    );
+    assert_eq!(
+        downloads::reflinked_sources(&pool).await.unwrap(),
+        [other],
+        "the other path stays"
+    );
+}

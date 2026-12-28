@@ -158,3 +158,19 @@ pub fn tagged_flac(path: &Path, length: Duration, tags: &FlacTags<'_>) {
     tag.save_to_path(path, WriteOptions::default())
         .expect("the test file is tagged");
 }
+
+/// Whether `folder`'s filesystem makes reflinks: a probe file cloned
+/// there and removed.
+///
+/// # Panics
+/// When the probe file can't be written or removed.
+#[must_use]
+pub fn reflinks_in(folder: &Path) -> bool {
+    let probe = folder.join("probe");
+    let clone = folder.join("probe-clone");
+    std::fs::write(&probe, b"probe").expect("the probe is written");
+    let made = denkeeper_server::import::reflink::clone_file(&probe, &clone).is_ok();
+    let _ = std::fs::remove_file(&clone);
+    std::fs::remove_file(&probe).expect("the probe is removed");
+    made
+}

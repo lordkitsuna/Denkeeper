@@ -7,6 +7,7 @@ mod deleted_downloads;
 mod download_client;
 mod download_file;
 mod pending_release;
+mod reflinked_source;
 mod remote_path_mapping;
 mod stalled;
 mod tracked_download;
@@ -31,6 +32,9 @@ pub use download_file::{DownloadFile, download_files, set_download_file};
 pub use pending_release::{
     NewPendingRelease, PendingRelease, delete_pending_releases, hold_release, pending_releases,
     series_pending_releases,
+};
+pub use reflinked_source::{
+    ReflinkedSource, forget_reflinked_sources, record_reflinked_source, reflinked_sources,
 };
 pub use remote_path_mapping::{
     RemotePathMappingRow, SaveMappingError, delete_remote_path_mapping, insert_remote_path_mapping,

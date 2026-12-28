@@ -4,11 +4,14 @@
 //! space and a later write to one never reaches the other. Btrfs, XFS
 //! made with `reflink=1`, bcachefs and ZFS 2.2 or later with block
 //! cloning make them; elsewhere the clone fails and the caller goes on
-//! to a hard link or a copy. Blocking.
+//! to a hard link or a copy. Blocking, but for [`record_made`].
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use denkeeper_db::downloads::ReflinkedSource;
+use denkeeper_db::sqlx::PgPool;
 
 /// How a clone is made: `FICLONE` from the second file into the first,
 /// or, in the tests, a failure chosen beforehand.
@@ -82,6 +85,75 @@ pub fn unsupported(error: &io::Error) -> bool {
         ]
         .contains(&errno)
     })
+}
+
+/// The file a reflink was cloned from, read before the clone: the
+/// download's file, which keeps this device and inode. Activity > Cleanup
+/// reads it back to keep that download, as it keeps one hardlinked into
+/// the library; the size guards against an inode number used again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CloneSource {
+    pub dev: u64,
+    pub ino: u64,
+    /// Bytes.
+    pub size: u64,
+    /// The clone's own device and inode ([`Self::made_as`]), which a
+    /// rename or a move within its filesystem keeps; zeros until read.
+    pub copy: (u64, u64),
+}
+
+impl CloneSource {
+    #[must_use]
+    pub fn from_metadata(metadata: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            size: metadata.len(),
+            copy: (0, 0),
+        }
+    }
+
+    /// This source with the clone made of it, read from the clone (under
+    /// any name: a rename keeps its identity). Left without it when the
+    /// clone can't be read: the row then protects by its path alone.
+    #[must_use]
+    pub fn made_as(mut self, clone: &Path) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(metadata) = fs::symlink_metadata(clone) {
+            self.copy = (metadata.dev(), metadata.ino());
+        }
+        self
+    }
+
+    /// The row recording `library_path` as a reflink of this file.
+    #[must_use]
+    pub fn recorded_at(self, library_path: &Path) -> ReflinkedSource {
+        ReflinkedSource {
+            library_path: library_path.to_string_lossy().into_owned(),
+            source_dev: self.dev,
+            source_ino: self.ino,
+            source_size: self.size,
+            library_dev: self.copy.0,
+            library_ino: self.copy.1,
+        }
+    }
+}
+
+/// Records each of `made` (a library file and what it was cloned from)
+/// after the files are in place; a failure is logged, and leaves only
+/// that download listed in Activity > Cleanup as before.
+pub(crate) async fn record_made(pool: &PgPool, made: &[(PathBuf, CloneSource)]) {
+    for (library_path, source) in made {
+        let row = source.recorded_at(library_path);
+        if let Err(error) = denkeeper_db::downloads::record_reflinked_source(pool, &row).await {
+            tracing::warn!(
+                path = %library_path.display(),
+                %error,
+                "reflink not recorded: Activity > Cleanup may list its download"
+            );
+        }
+    }
 }
 
 /// [`clone_file`] tried by an import before a hard link or a copy: `true`

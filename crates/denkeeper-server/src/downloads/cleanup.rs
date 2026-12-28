@@ -7,7 +7,8 @@
 //!
 //! A download is left off the list while it downloads, while Denkeeper is
 //! still handling it, and whenever one of its files is hardlinked to a file
-//! in the library, whatever its history says. A download nobody tracked
+//! in the library, or is the source of a library file Denkeeper made by a
+//! reflink (D216), whatever its history says. A download nobody tracked
 //! is listed only from a client copy that keeps to its own category,
 //! label or directory: without one, the client lists everything it holds.
 //!
@@ -21,7 +22,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use denkeeper_db::downloads::{self, DownloadOutcome, TrackedState};
+use denkeeper_db::downloads::{self, DownloadOutcome, ReflinkedSource, TrackedState};
 use denkeeper_db::music;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{ClientFolders, DownloadClientItem, RemoveData};
@@ -410,8 +411,9 @@ async fn download_list_for(
         library.extend(deleted.files.iter().cloned());
     }
     library.extend(downloads::library_file_paths(pool).await?);
+    let reflinked = downloads::reflinked_sources(pool).await?;
     let checked = tokio::task::spawn_blocking(move || {
-        check_on_disk(&found, &library, deleted_downloads.as_ref())
+        check_on_disk(&found, &library, &reflinked, deleted_downloads.as_ref())
     })
     .await
     .unwrap_or_else(|error| CleanupList {
@@ -437,16 +439,67 @@ pub struct RemoveReport {
 /// `keys`: downloads through their client with their data, leftovers as
 /// files. Anything else in `keys` is skipped. The list is read again
 /// here, and only here (the page's POST): the rows of Library Import
-/// leftovers whose file is gone, or that may no longer go, are dropped;
+/// leftovers whose file is gone, or that may no longer go, are dropped,
+/// and so are the recorded reflinks whose library file is gone (D216);
 /// showing the list drops nothing.
 pub async fn remove_items(
     pool: &PgPool,
     keys: &[String],
 ) -> Result<RemoveReport, denkeeper_db::sqlx::Error> {
+    forget_gone_reflinks(pool).await?;
     let mut list = download_list_for(pool, None).await?;
     list.items
         .extend(music_leftover_items(pool, Leftovers::Prune).await?);
     remove_listed(pool, &list, keys).await
+}
+
+/// Forgets the recorded reflinks (D216) whose library file is gone, under
+/// its recorded path and any other ([`reflink_kept`]): they protect
+/// nothing any more. A library file out of reach (a mount offline) keeps
+/// its row.
+async fn forget_gone_reflinks(pool: &PgPool) -> Result<(), denkeeper_db::sqlx::Error> {
+    let recorded = downloads::reflinked_sources(pool).await?;
+    if recorded.is_empty() {
+        return Ok(());
+    }
+    let library = downloads::library_file_paths(pool).await?;
+    let gone: Vec<String> = tokio::task::spawn_blocking(move || {
+        let inodes: HashSet<Inode> = library
+            .iter()
+            .filter_map(|path| inode_and_size(Path::new(path)).map(|(inode, _)| inode))
+            .collect();
+        recorded
+            .into_iter()
+            .filter(|row| !reflink_kept(row, &inodes))
+            .map(|row| row.library_path)
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+    let forgotten = downloads::forget_reflinked_sources(pool, &gone).await?;
+    if forgotten > 0 {
+        tracing::info!(
+            forgotten,
+            "recorded reflinks of library files that are gone forgotten"
+        );
+    }
+    Ok(())
+}
+
+/// Whether nothing is at `path` any more. Blocking.
+/// Whether a recorded reflink still protects its download: a library file
+/// has the reflink's identity (under any name: a rename keeps it), or its
+/// recorded path is still there or out of reach (a mount offline).
+/// Blocking.
+fn reflink_kept(row: &ReflinkedSource, library: &HashSet<Inode>) -> bool {
+    library.contains(&(row.library_dev, row.library_ino)) || !library_file_gone(&row.library_path)
+}
+
+fn library_file_gone(path: &str) -> bool {
+    matches!(
+        std::fs::symlink_metadata(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    )
 }
 
 /// `RemoveDeletedDownloads` (D188), queued when a series, movie or artist
@@ -807,15 +860,17 @@ fn any_listed(found: &[ClientFindings], deleted: Option<&DeletedDownloads>) -> b
     })
 }
 
-/// The blocking part: drops items hardlinked into the library and lists
-/// the leftovers in each client's folders. With `deleted`, only those
-/// downloads, and no leftovers.
+/// The blocking part: drops items hardlinked into the library, or that a
+/// library file of `reflinked` was cloned from, and lists the leftovers
+/// in each client's folders. With `deleted`, only those downloads, and no
+/// leftovers.
 fn check_on_disk(
     found: &[ClientFindings],
     library: &[String],
+    reflinked: &[ReflinkedSource],
     deleted: Option<&DeletedDownloads>,
 ) -> CleanupList {
-    let linked = library_inodes(library);
+    let linked = Linked::read(library, reflinked);
     let mut list = CleanupList::default();
     // A download as every library's copy of its client tracked it:
     // listed once, and never as a stranger to one copy because another
@@ -920,29 +975,64 @@ fn check_on_disk(
 /// A file's identity on disk: hardlinks share it.
 type Inode = (u64, u64);
 
+/// A file's identity and its size in bytes, links followed.
 #[cfg(unix)]
-fn inode(path: &Path) -> Option<Inode> {
+fn inode_and_size(path: &Path) -> Option<(Inode, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path)
         .ok()
-        .map(|meta| (meta.dev(), meta.ino()))
+        .map(|meta| ((meta.dev(), meta.ino()), meta.len()))
 }
 
 /// Without inodes nothing counts as linked; the history alone decides.
 #[cfg(not(unix))]
-fn inode(_path: &Path) -> Option<Inode> {
+fn inode_and_size(_path: &Path) -> Option<(Inode, u64)> {
     None
 }
 
-fn library_inodes(paths: &[String]) -> HashSet<Inode> {
-    paths
-        .iter()
-        .filter_map(|path| inode(Path::new(path)))
-        .collect()
+/// The download files the library still needs.
+#[derive(Debug, Default)]
+struct Linked {
+    /// The library files' own: a download file with one is hardlinked
+    /// into the library.
+    inodes: HashSet<Inode>,
+    /// The sources recorded for the library files Denkeeper made by a
+    /// reflink (D216), those whose library file is still there, with the
+    /// size each had: a download file is one only at that size, as its
+    /// inode number may since have gone to another file.
+    reflinked: HashSet<(Inode, u64)>,
+}
+
+impl Linked {
+    /// Reads `library`'s files, and which library paths of `reflinked`
+    /// are still there. Blocking.
+    fn read(library: &[String], reflinked: &[ReflinkedSource]) -> Self {
+        let inodes: HashSet<Inode> = library
+            .iter()
+            .filter_map(|path| inode_and_size(Path::new(path)).map(|(inode, _)| inode))
+            .collect();
+        let reflinked: HashSet<(Inode, u64)> = reflinked
+            .iter()
+            .filter(|row| reflink_kept(row, &inodes))
+            .map(|row| ((row.source_dev, row.source_ino), row.source_size))
+            .collect();
+        Self { inodes, reflinked }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.inodes.is_empty() && self.reflinked.is_empty()
+    }
+
+    /// Whether the file at `path` is one the library needs.
+    fn holds(&self, path: &Path) -> bool {
+        inode_and_size(path).is_some_and(|(inode, size)| {
+            self.inodes.contains(&inode) || self.reflinked.contains(&(inode, size))
+        })
+    }
 }
 
 /// Whether `path`, or any file under it, is one of `linked`.
-fn any_in(path: &Path, linked: &HashSet<Inode>) -> bool {
+fn any_in(path: &Path, linked: &Linked) -> bool {
     if linked.is_empty() {
         return false;
     }
@@ -955,7 +1045,7 @@ fn any_in(path: &Path, linked: &HashSet<Inode>) -> bool {
             if let Ok(entries) = std::fs::read_dir(&next) {
                 pending.extend(entries.flatten().map(|entry| entry.path()));
             }
-        } else if meta.is_file() && inode(&next).is_some_and(|id| linked.contains(&id)) {
+        } else if meta.is_file() && linked.holds(&next) {
             return true;
         }
     }
@@ -1116,7 +1206,7 @@ mod tests {
             ],
         }];
         let library = [library.join("e01.mkv").to_string_lossy().into_owned()];
-        let list = check_on_disk(&found, &library, None);
+        let list = check_on_disk(&found, &library, &[], None);
         assert!(list.problems.is_empty(), "{:?}", list.problems);
         let mut shown: Vec<_> = list
             .items
@@ -1197,7 +1287,7 @@ mod tests {
             copy(1, Vec::new()),
             copy(2, vec![outcome("M", TrackedState::Imported, true, 1, 1)]),
         ];
-        let list = check_on_disk(&found, &[], None);
+        let list = check_on_disk(&found, &[], &[], None);
         let listed: Vec<(&str, CleanupReason)> = list
             .items
             .iter()
@@ -1234,7 +1324,7 @@ mod tests {
             item("X", "/d/X", 0),
         ];
         let listed = |found: &[ClientFindings]| {
-            check_on_disk(found, &[], None)
+            check_on_disk(found, &[], &[], None)
                 .items
                 .iter()
                 .map(|item| (item.client_id, item.title.clone(), item.reason))
@@ -1273,7 +1363,7 @@ mod tests {
             },
             outcomes: Vec::new(),
         }];
-        let list = check_on_disk(&found, &[], None);
+        let list = check_on_disk(&found, &[], &[], None);
         assert!(
             list.items.is_empty(),
             "a folder that can't be read lists nothing to clean up"
@@ -1323,7 +1413,7 @@ mod tests {
             any_listed(&found, Some(&deleted)),
             "a deleted item's download that no copy still wants is listed"
         );
-        let list = check_on_disk(&found, &[], Some(&deleted));
+        let list = check_on_disk(&found, &[], &[], Some(&deleted));
         let listed: Vec<(i32, &str, CleanupReason)> = list
             .items
             .iter()
@@ -1369,7 +1459,7 @@ mod tests {
             }];
             let deleted: DeletedDownloads =
                 [(1, "STRANGER".to_owned()), (1, "OWN".to_owned())].into();
-            let list = check_on_disk(&found, &[], Some(&deleted));
+            let list = check_on_disk(&found, &[], &[], Some(&deleted));
             let listed: Vec<&str> = list.items.iter().map(|item| item.title.as_str()).collect();
             assert_eq!(listed, ["OWN"], "the stranger stays when {state:?}");
         }
@@ -1403,11 +1493,100 @@ mod tests {
         }];
         let deleted: DeletedDownloads = [(1, "L".to_owned())].into();
         let files = [kept.join("e01.mkv").to_string_lossy().into_owned()];
-        let list = check_on_disk(&found, &files, Some(&deleted));
+        let list = check_on_disk(&found, &files, &[], Some(&deleted));
         assert!(list.items.is_empty(), "{:?}", list.items);
-        let list = check_on_disk(&found, &[], Some(&deleted));
+        let list = check_on_disk(&found, &[], &[], Some(&deleted));
         let listed: Vec<&str> = list.items.iter().map(|item| item.title.as_str()).collect();
         assert_eq!(listed, ["L"], "no leftovers, only the item's download");
+    }
+
+    /// D216: a download whose library copy Denkeeper made by a reflink
+    /// stays off the list while the reflink's source is recorded at the
+    /// download file's size and the library file is there. A plain copy
+    /// stands in for the reflink: neither shares the download's inode.
+    #[cfg(unix)]
+    #[test]
+    fn a_recorded_reflinks_download_stays_off_the_list() {
+        use std::os::unix::fs::MetadataExt;
+        let root = tempfile::tempdir().unwrap();
+        let downloads = root.path().join("downloads");
+        let library = root.path().join("library");
+        std::fs::create_dir(&downloads).unwrap();
+        std::fs::create_dir(&library).unwrap();
+        let download = downloads.join("Cloned.mkv");
+        let copy = library.join("e01.mkv");
+        std::fs::write(&download, b"video").unwrap();
+        std::fs::copy(&download, &copy).unwrap();
+        let meta = std::fs::metadata(&download).unwrap();
+        let found = [ClientFindings {
+            client_id: 1,
+            link_id: 1,
+            client_name: "qBittorrent".to_owned(),
+            own_category: true,
+            items: vec![item("C", &download.to_string_lossy(), 0)],
+            folders: ClientFolders::default(),
+            // Its series deleted, its file kept in the library.
+            outcomes: vec![outcome("C", TrackedState::Imported, false, 1, 0)],
+        }];
+        let copy_meta = std::fs::metadata(&copy).unwrap();
+        let recorded_as = |path: &Path, size: u64, library: (u64, u64)| ReflinkedSource {
+            library_path: path.to_string_lossy().into_owned(),
+            source_dev: meta.dev(),
+            source_ino: meta.ino(),
+            source_size: size,
+            library_dev: library.0,
+            library_ino: library.1,
+        };
+        let recorded =
+            |path: &Path, size: u64| recorded_as(path, size, (copy_meta.dev(), copy_meta.ino()));
+        let listed_with = |files: &[String], reflinked: &[ReflinkedSource]| -> Vec<String> {
+            check_on_disk(&found, files, reflinked, None)
+                .items
+                .into_iter()
+                .map(|item| item.title)
+                .collect()
+        };
+        let files = [copy.to_string_lossy().into_owned()];
+        let listed = |reflinked: &[ReflinkedSource]| -> Vec<String> {
+            check_on_disk(&found, &files, reflinked, None)
+                .items
+                .into_iter()
+                .map(|item| item.title)
+                .collect()
+        };
+        assert!(
+            listed(&[recorded(&copy, meta.len())]).is_empty(),
+            "the recorded reflink keeps its download"
+        );
+        assert_eq!(
+            listed(&[]),
+            ["C"],
+            "unrecorded, a separate file protects nothing"
+        );
+        assert_eq!(
+            listed(&[recorded(&copy, meta.len() + 1)]),
+            ["C"],
+            "another size: the inode number went to another file"
+        );
+        assert_eq!(
+            listed(&[recorded_as(&library.join("gone.mkv"), meta.len(), (0, 0))]),
+            ["C"],
+            "a reflink whose library file is gone protects nothing"
+        );
+        // Renamed in the library: the recorded path is gone, the reflink's
+        // own identity goes with it.
+        let renamed = library.join("Show - S01E01.mkv");
+        std::fs::rename(&copy, &renamed).unwrap();
+        let now = [renamed.to_string_lossy().into_owned()];
+        assert!(
+            listed_with(&now, &[recorded(&copy, meta.len())]).is_empty(),
+            "a renamed reflink still keeps its download"
+        );
+        assert_eq!(
+            listed_with(&now, &[recorded_as(&copy, meta.len(), (0, 0))]),
+            ["C"],
+            "without its identity, a reflink renamed away protects nothing"
+        );
     }
 
     #[test]

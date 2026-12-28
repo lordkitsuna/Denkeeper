@@ -15,7 +15,7 @@ use denkeeper_db::commands::{CommandError, HandlerResult};
 use denkeeper_db::sqlx::{self, PgPool};
 
 use crate::dry_run::{self, Planned, PlannedKind};
-use crate::import::reflink::{self, Cloner};
+use crate::import::reflink::{self, CloneSource, Cloner};
 use crate::import::transfer;
 
 /// What a conversion did.
@@ -31,6 +31,10 @@ pub struct Conversion {
     pub failed: usize,
     /// In dry run mode, the files that would have been converted.
     pub planned: Vec<PathBuf>,
+    /// Each converted file and its original as it was before the clone:
+    /// the download's file, which keeps that inode. Recorded after the
+    /// conversion for Activity > Cleanup (D216).
+    pub reflinked: Vec<(PathBuf, CloneSource)>,
 }
 
 impl Conversion {
@@ -84,6 +88,7 @@ pub async fn convert_hardlinks_to_reflinks(pool: &PgPool) -> HandlerResult {
             dry_run::NOT_DONE
         )));
     }
+    reflink::record_made(pool, &done.reflinked).await;
     tracing::info!(
         converted = done.converted,
         skipped = done.skipped,
@@ -126,7 +131,13 @@ pub(crate) fn convert_files(paths: &[String], planning: bool, clone: Cloner) -> 
             continue;
         }
         match convert(path, &metadata, clone) {
-            Ok(()) => done.converted += 1,
+            Ok(()) => {
+                done.converted += 1;
+                done.reflinked.push((
+                    path.to_path_buf(),
+                    CloneSource::from_metadata(&metadata).made_as(path),
+                ));
+            }
             Err(error) if reflink::unsupported(&error) => {
                 tracing::info!(
                     path = %path.display(),
@@ -289,6 +300,15 @@ mod tests {
         assert_eq!(done.converted, usize::from(supported), "{done:?}");
         assert_eq!(done.skipped, usize::from(!supported), "{done:?}");
         assert_eq!(ino(&download), before, "the download's file is untouched");
+        // The conversion reports the original's identity, the download's,
+        // for the record Activity > Cleanup reads (D216).
+        let expected = if supported {
+            let download = CloneSource::from_metadata(&fs::metadata(&download).expect("read"));
+            vec![(library.clone(), download)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(done.reflinked, expected, "supported {supported}");
         assert_eq!(fs::read(&library).expect("read"), b"video", "same bytes");
         let links = fs::metadata(&library).expect("read").nlink();
         assert_eq!(

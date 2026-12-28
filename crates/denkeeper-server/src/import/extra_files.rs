@@ -16,6 +16,8 @@ use denkeeper_parser::title_parser::parse_path;
 
 use crate::import::media_files::{is_sample, is_video};
 use crate::import::recycle_bin;
+use crate::import::reflink;
+use crate::import::reflink::CloneSource;
 use crate::import::transfer::{self, Mode};
 
 /// Upstream's `SubtitleFileExtensions`.
@@ -319,22 +321,32 @@ pub async fn import_extras(pool: &PgPool, source: &ExtrasSource<'_>) -> Result<u
     };
     let reflinks = crate::media_settings::use_reflinks(pool).await?;
     let series_path = PathBuf::from(source.series_path);
-    let placed = tokio::task::spawn_blocking(move || {
+    let (placed, reflinked) = tokio::task::spawn_blocking(move || {
         let source = owned.borrow();
-        plan(&source, &wanted)
+        // The extras made by a reflink, to record (D216).
+        let mut reflinked: Vec<(PathBuf, CloneSource)> = Vec::new();
+        let placed = plan(&source, &wanted)
             .into_iter()
             .filter(|planned| {
                 let destination = series_path.join(&planned.row.relative_path);
                 let moved = transfer::place_with(&planned.source, &destination, mode, reflinks)
-                    .and_then(|temporary| {
-                        transfer::finish(&temporary, &destination, &planned.source, mode)
+                    .and_then(|placed| {
+                        transfer::finish(&placed.temporary, &destination, &planned.source, mode)
+                            .map(|()| placed.reflink_of)
                     });
-                if let Err(error) = &moved {
-                    tracing::warn!(file = %planned.source.display(), %error, "extra file not imported");
+                match moved {
+                    Ok(reflink_of) => {
+                        reflinked.extend(reflink_of.map(|of| (destination, of)));
+                        true
+                    }
+                    Err(error) => {
+                        tracing::warn!(file = %planned.source.display(), %error, "extra file not imported");
+                        false
+                    }
                 }
-                moved.is_ok()
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (placed, reflinked)
     })
     .await
     .unwrap_or_default();
@@ -342,6 +354,7 @@ pub async fn import_extras(pool: &PgPool, source: &ExtrasSource<'_>) -> Result<u
         library::upsert_extra_file(pool, &planned.row).await?;
         tracing::info!(file = %planned.row.relative_path, kind = %planned.row.kind, "extra file imported");
     }
+    reflink::record_made(pool, &reflinked).await;
     Ok(placed.len())
 }
 

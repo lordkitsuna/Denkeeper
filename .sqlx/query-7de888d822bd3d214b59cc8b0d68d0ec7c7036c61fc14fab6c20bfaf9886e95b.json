@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO reflinked_sources\n             (library_path, source_dev, source_ino, source_size, library_dev, library_ino)\n         VALUES ($1, $2, $3, $4, $5, $6)\n         ON CONFLICT (library_path) DO UPDATE\n         SET source_dev = EXCLUDED.source_dev, source_ino = EXCLUDED.source_ino,\n             source_size = EXCLUDED.source_size, library_dev = EXCLUDED.library_dev,\n             library_ino = EXCLUDED.library_ino, recorded_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7de888d822bd3d214b59cc8b0d68d0ec7c7036c61fc14fab6c20bfaf9886e95b"
+}

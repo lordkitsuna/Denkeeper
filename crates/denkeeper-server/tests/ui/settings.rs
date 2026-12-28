@@ -1174,18 +1174,6 @@ async fn use_reflinks_is_a_setting_kept_beside_sonarrs_resource(pool: PgPool) {
     );
 }
 
-/// Whether `folder`'s filesystem makes reflinks: a probe file cloned
-/// there and removed.
-fn reflinks_in(folder: &std::path::Path) -> bool {
-    let probe = folder.join("probe");
-    let clone = folder.join("probe-clone");
-    std::fs::write(&probe, b"probe").unwrap();
-    let made = denkeeper_server::import::reflink::clone_file(&probe, &clone).is_ok();
-    let _ = std::fs::remove_file(&clone);
-    std::fs::remove_file(&probe).unwrap();
-    made
-}
-
 /// D216: while Use Reflinks is on, the options page's button queues the
 /// conversion, which replaces a library file hardlinked to a download by
 /// a reflink where the filesystem (the build's own target folder,
@@ -1243,7 +1231,7 @@ async fn the_reflink_button_converts_hardlinked_library_files(pool: PgPool) {
 
     // The command itself, on a library file hardlinked to a download.
     let disk = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let supported = reflinks_in(disk.path());
+    let supported = denkeeper_test_support::fixtures::reflinks_in(disk.path());
     let series_folder = disk.path().join("Possible Agents");
     std::fs::create_dir_all(series_folder.join("Season 1")).unwrap();
     std::fs::create_dir_all(disk.path().join("downloads")).unwrap();
@@ -1293,6 +1281,27 @@ async fn the_reflink_button_converts_hardlinked_library_files(pool: PgPool) {
     let after = std::fs::metadata(&download).unwrap();
     let converted = std::fs::metadata(&library).unwrap();
     assert_eq!(after.ino(), before.ino(), "the download keeps its inode");
+    // A reflink made is recorded with the original's identity, which the
+    // download keeps, so Activity > Cleanup keeps the download.
+    let expected = if supported {
+        vec![denkeeper_db::downloads::ReflinkedSource {
+            library_path: library.to_string_lossy().into_owned(),
+            source_dev: before.dev(),
+            source_ino: before.ino(),
+            source_size: before.len(),
+            library_dev: converted.dev(),
+            library_ino: converted.ino(),
+        }]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(
+        denkeeper_db::downloads::reflinked_sources(&pool)
+            .await
+            .unwrap(),
+        expected,
+        "supported {supported}"
+    );
     assert_eq!(std::fs::read(&library).unwrap(), b"video", "same bytes");
     if supported {
         assert_eq!(

@@ -253,7 +253,7 @@ file updates its line here. Decision numbers (`D186`) point into
     (upstream's checks deciding a tracked download's state; D8, D22),
     `cleanup.rs` (the download folder cleanup list, D15; each copy by its
     own category, Library Import leftovers checked again and recycled,
-    D204; a deleted
+    D204; downloads Denkeeper reflinked into the library kept, D216; a deleted
     item's downloads removed by `RemoveDeletedDownloads`, D188), `stalled.rs`
     (stalled downloads failed after each poll; D187), `awaiting_removal.rs`
     (downloads nothing of which was imported as no file was an upgrade:
@@ -991,6 +991,9 @@ file updates its line here. Decision numbers (`D186`) point into
     D130), stalled downloads and their setting (`stalled.rs`, D187), a deleted
     item's downloads (`deleted_downloads.rs`, D188), downloads waiting for
     removal, their later removal and its setting (`awaiting_removal.rs`),
+    the library files Denkeeper made by a reflink with their sources'
+    device, inode and size, for the cleanup (`reflinked_source.rs`,
+    migration 141, D216),
     and tracked downloads (one poll per
     transaction, the queue read, state changes, grabs), remote path
     mappings (D41); by file: `tracked_download.rs`, `tracked_state.rs`

@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT library_path, source_dev, source_ino, source_size, library_dev, library_ino\n         FROM reflinked_sources ORDER BY library_path",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "library_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reflinked_sources",
+            "name": "library_path"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "source_dev",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "reflinked_sources",
+            "name": "source_dev"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "source_ino",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "reflinked_sources",
+            "name": "source_ino"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "source_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "reflinked_sources",
+            "name": "source_size"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "library_dev",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "reflinked_sources",
+            "name": "library_dev"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "library_ino",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "reflinked_sources",
+            "name": "library_ino"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e029ffcccaf626734f31ff327db0eedc2cc7e5e9697feee7f8840d471af05dd4"
+}
