@@ -3,7 +3,7 @@
 //! album edits `/api/v1/album` makes.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// A release of an album.
 #[derive(Debug, Clone, PartialEq)]
@@ -237,6 +237,24 @@ pub async fn delete_album(
     delete_files: bool,
 ) -> Result<Option<Vec<String>>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
+    let paths = delete_album_in(&mut transaction, album_id, delete_files).await?;
+    if paths.is_some() {
+        transaction.commit().await?;
+    }
+    Ok(paths)
+}
+
+/// [`delete_album`] in the caller's transaction, so what goes with the
+/// delete (an import list exclusion, the delete's notice) commits with
+/// it; the caller commits, and rolls back on `None`.
+///
+/// # Errors
+/// The database's.
+pub async fn delete_album_in(
+    transaction: &mut PgConnection,
+    album_id: i32,
+    delete_files: bool,
+) -> Result<Option<Vec<String>>, sqlx::Error> {
     let paths = if delete_files {
         sqlx::query_scalar!(
             "DELETE FROM track_files WHERE album_id = $1 RETURNING path",
@@ -254,7 +272,6 @@ pub async fn delete_album(
     if deleted == 0 {
         return Ok(None);
     }
-    transaction.commit().await?;
     Ok(Some(paths))
 }
 

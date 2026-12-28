@@ -14,7 +14,7 @@ use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::{SPEC, app, app_with_folders, messages, serve_artist};
+use crate::{SPEC, app, app_with_folders, messages, music_hook, serve_artist};
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn music_lists_sync_as_lidarrs(pool: PgPool) {
@@ -659,5 +659,192 @@ async fn music_exclusions_are_lidarrs(pool: PgPool) {
             ("a3".to_owned(), "Made Up Band - Second".to_owned()),
             (ARTIST.to_owned(), "Made Up Band".to_owned()),
         ]
+    );
+}
+
+/// One count.
+async fn count(pool: &PgPool, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+}
+
+/// Refuses the album and artist delete notices until [`allow`].
+async fn refuse_delete_notices(pool: &PgPool) {
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN IF NEW.event IN ('AlbumDelete', 'ArtistDelete') THEN \
+         RAISE EXCEPTION 'refused for the test'; END IF; RETURN NEW; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON notification_events \
+         FOR EACH ROW EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+}
+
+async fn allow(pool: &PgPool) {
+    for statement in [
+        "DROP TRIGGER refuse ON notification_events",
+        "DROP FUNCTION refuse()",
+    ] {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+}
+
+/// Audit X9: a delete with `addImportListExclusion` writes the
+/// exclusion, the delete and its notice in one transaction. With the
+/// notice refused, the delete fails and leaves no exclusion (and the
+/// album or artist in place); once it can be queued, the same delete
+/// records exactly one exclusion and one notice.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_failed_delete_leaves_no_exclusion(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+        server_folders.cloned(),
+    );
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    music_hook(&app).await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let artist = added.body["id"].as_i64().unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command("RefreshArtist", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+    let second: i32 = sqlx::query_scalar("SELECT id FROM albums WHERE foreign_album_id = 'a3'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let exclusions = "SELECT count(*) FROM music_import_list_exclusions";
+
+    // The album: its notice refused, nothing of the delete stays.
+    refuse_delete_notices(&pool).await;
+    let album_path = format!("/api/v1/album/{second}?addImportListExclusion=true");
+    let failed = send(&app, "DELETE", &album_path, None).await;
+    assert!(
+        failed.status.is_server_error(),
+        "the album's delete fails: {} {}",
+        failed.status,
+        failed.body
+    );
+    assert_eq!(
+        count(&pool, exclusions).await,
+        0,
+        "no exclusion without the delete"
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM albums WHERE foreign_album_id = 'a3'"
+        )
+        .await,
+        1,
+        "the album stays"
+    );
+    allow(&pool).await;
+    let deleted = send(&app, "DELETE", &album_path, None).await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM music_import_list_exclusions WHERE foreign_id = 'a3'"
+        )
+        .await,
+        1,
+        "one exclusion of the album"
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM notification_events WHERE event = 'AlbumDelete'"
+        )
+        .await,
+        1,
+        "one AlbumDelete notice"
+    );
+
+    // The artist: the same.
+    refuse_delete_notices(&pool).await;
+    let artist_path = format!("/api/v1/artist/{artist}?addImportListExclusion=true");
+    let failed = send(&app, "DELETE", &artist_path, None).await;
+    assert!(
+        failed.status.is_server_error(),
+        "the artist's delete fails: {} {}",
+        failed.status,
+        failed.body
+    );
+    assert_eq!(
+        count(&pool, exclusions).await,
+        1,
+        "only the album's exclusion, none for the artist"
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM artists").await,
+        1,
+        "the artist stays"
+    );
+    allow(&pool).await;
+    let removed = send(&app, "DELETE", &artist_path, None).await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM music_import_list_exclusions WHERE foreign_id = $1"
+        )
+        .bind(ARTIST)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        1,
+        "one exclusion of the artist"
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM notification_events WHERE event = 'ArtistDelete'"
+        )
+        .await,
+        1,
+        "one ArtistDelete notice"
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM artists").await,
+        0,
+        "the artist is gone"
     );
 }

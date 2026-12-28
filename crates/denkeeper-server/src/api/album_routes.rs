@@ -571,9 +571,10 @@ pub async fn monitor(
 /// `DELETE /api/v1/album/{id}`: 200; 404 for an unknown album, as
 /// upstream's `GetAlbum`. With `deleteFiles` its track files go to the
 /// recycle bin (Lidarr's `AlbumDeletedEvent` handlers), else they stay as
-/// unmapped files. With `addImportListExclusion` it is excluded first, as
+/// unmapped files. With `addImportListExclusion` it is excluded, as
 /// `Artist - Album` (Lidarr's `AlbumDeletedEvent` handler), so the
-/// artist's refreshes leave it out.
+/// artist's refreshes leave it out. The exclusion, the delete and its
+/// notice commit together; the files go after.
 pub async fn delete(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
@@ -586,9 +587,8 @@ pub async fn delete(
         Some(artist_id) => music::artist_views(&api.pool, Some(artist_id)).await?.pop(),
         None => None,
     };
-    if exclude
-        && let Some(artist) = &artist
-        && let Some(album) = music::album_views(
+    let album = match &artist {
+        Some(_) if exclude => music::album_views(
             &api.pool,
             &AlbumSelection {
                 album_ids: Some(vec![id]),
@@ -596,28 +596,10 @@ pub async fn delete(
             },
         )
         .await?
-        .pop()
-    {
-        let name = format!("{} - {}", artist.name, album.title);
-        music::exclude_music(&api.pool, &album.foreign_album_id, &name).await?;
-    }
-    // Lidarr's `AlbumDeletedEvent` notice, read before the album goes.
-    let notice = match &artist {
-        Some(artist) => {
-            let mut connection = api.pool.acquire().await?;
-            let mut notice = crate::notifications::notice_builder::artist_notice(
-                &mut connection,
-                denkeeper_notifications::Event::AlbumDelete,
-                artist.id,
-                &[id],
-            )
-            .await?;
-            notice.deleted_files = delete_files;
-            Some(notice).filter(|notice| !notice.albums.is_empty())
-        }
-        None => None,
+        .pop(),
+        _ => None,
     };
-    let artist_path = artist.map(|artist| artist.path);
+    let artist_path = artist.as_ref().map(|artist| artist.path.clone());
     // With the files, their extras go to the recycle bin too (Lidarr's
     // `TrackFileDeletedEvent` per file).
     let extras = if delete_files {
@@ -631,15 +613,37 @@ pub async fn delete(
     } else {
         Vec::new()
     };
-    let Some(paths) = music::delete_album(&api.pool, id, delete_files).await? else {
+    // The exclusion, the delete and its notice in one transaction: no
+    // exclusion without the delete, and no delete without either.
+    let mut transaction = api.pool.begin().await?;
+    if let (Some(artist), Some(album)) = (&artist, &album) {
+        let name = format!("{} - {}", artist.name, album.title);
+        music::exclude_music(&mut transaction, &album.foreign_album_id, &name).await?;
+    }
+    // Lidarr's `AlbumDeletedEvent` notice, read before the album goes.
+    let notice = match &artist {
+        Some(artist) => {
+            let mut notice = crate::notifications::notice_builder::artist_notice(
+                &mut transaction,
+                denkeeper_notifications::Event::AlbumDelete,
+                artist.id,
+                &[id],
+            )
+            .await?;
+            notice.deleted_files = delete_files;
+            Some(notice).filter(|notice| !notice.albums.is_empty())
+        }
+        None => None,
+    };
+    // Nothing deleted: the transaction rolls back, the exclusion with it.
+    let Some(paths) = music::delete_album_in(&mut transaction, id, delete_files).await? else {
         return Err(ApiError::NotFound);
     };
-    tracing::info!(album_id = id, delete_files, "album deleted");
     if let Some(notice) = &notice {
-        let mut transaction = api.pool.begin().await?;
         crate::notifications::notice_builder::queue(&mut transaction, notice).await?;
-        transaction.commit().await?;
     }
+    transaction.commit().await?;
+    tracing::info!(album_id = id, delete_files, exclude, "album deleted");
     if let Some(artist_path) = artist_path.filter(|_| !paths.is_empty()) {
         let media = crate::media_settings::media_management(&api.pool).await?;
         if crate::dry_run::active() {

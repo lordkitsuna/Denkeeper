@@ -70,15 +70,20 @@ pub async fn insert_music_exclusion(
 }
 
 /// Excludes `foreign_id` unless it is already (Lidarr's handlers of
-/// deleted artists and albums).
-pub async fn exclude_music(pool: &PgPool, foreign_id: &str, name: &str) -> Result<(), sqlx::Error> {
+/// deleted artists and albums), in the caller's transaction: the delete's,
+/// so the exclusion stands or falls with it.
+pub async fn exclude_music(
+    connection: &mut PgConnection,
+    foreign_id: &str,
+    name: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "INSERT INTO music_import_list_exclusions (foreign_id, name) VALUES ($1, $2)
          ON CONFLICT (foreign_id) DO NOTHING",
         foreign_id,
         name
     )
-    .execute(pool)
+    .execute(connection)
     .await?;
     Ok(())
 }

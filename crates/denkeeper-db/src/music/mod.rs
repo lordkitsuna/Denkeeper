@@ -29,8 +29,9 @@ mod track_file;
 
 pub use music_album::{
     AlbumEdit, AlbumSelection, AlbumView, NextLastAlbums, ReleaseView, TrackSelection, TrackView,
-    album_ids, album_views, delete_album, next_and_last_albums, set_album_any_release_ok,
-    set_album_last_search, set_album_monitoring, track_views, update_album,
+    album_ids, album_views, delete_album, delete_album_in, next_and_last_albums,
+    set_album_any_release_ok, set_album_last_search, set_album_monitoring, track_views,
+    update_album,
 };
 pub use music_album_card::{AlbumCard, AlbumCardQuery, AlbumCards, AlbumOrigin, album_cards};
 pub use music_artist::{

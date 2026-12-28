@@ -830,17 +830,21 @@ pub async fn delete(
 
 /// Deletes the artist (nothing when there is none); with `delete_files`
 /// its folder goes too, after the delete, in the background; with
-/// `exclude` it is excluded from import lists first (Lidarr's
-/// `ArtistsDeletedEvent` handler: by MusicBrainz id, under its name).
+/// `exclude` it is excluded from import lists (Lidarr's
+/// `ArtistsDeletedEvent` handler: by MusicBrainz id, under its name). The
+/// exclusion, the delete and its notice commit together, as a series'
+/// and a movie's do.
 pub(crate) async fn remove_artist(
     api: &ApiState,
     id: i32,
     delete_files: bool,
     exclude: bool,
 ) -> Result<(), ApiError> {
-    if exclude && let Some(artist) = music::artist_views(&api.pool, Some(id)).await?.pop() {
-        music::exclude_music(&api.pool, &artist.foreign_artist_id, &artist.name).await?;
-    }
+    let excluded = if exclude {
+        music::artist_views(&api.pool, Some(id)).await?.pop()
+    } else {
+        None
+    };
     // Lidarr's `ArtistsDeletedEvent` notice, taken while the artist (and
     // the tags connections match) is still there, and queued with the
     // delete in one transaction, as the series' and movies' are.
@@ -858,6 +862,11 @@ pub(crate) async fn remove_artist(
     // (D192).
     crate::downloads::cleanup::queue_deleted_downloads(&mut transaction, "music", id).await?;
     let deleted = music::delete_artist(&mut transaction, id).await?;
+    if deleted.is_some()
+        && let Some(artist) = &excluded
+    {
+        music::exclude_music(&mut transaction, &artist.foreign_artist_id, &artist.name).await?;
+    }
     if deleted.is_some() && notice.artist.is_some() {
         notice.deleted_files = delete_files;
         crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
