@@ -3823,3 +3823,10 @@ An audit checked that settings and functions do what they say and are called whe
 - Music: albums MusicBrainz merged keep their rows, moved releases take their history, RefreshAlbum deletes nothing that gained a file, Library Import refuses an empty root.
 - TV Manual Import leaves versions' files alone (migration 139, `episode_file_path_once`) and can import into a chosen version.
 - Each fix's tests fail with it switched off; 101 binaries, 1,874 tests.
+
+## 2026-12-27: Data integrity, third round (D214)
+
+- Sonarr, Radarr and Lidarr imports: items record their step (migration 140) and resume from it; a run's items and stage are one transaction; values that can't come over are reported as warnings.
+- One transaction each for an album's add, an album's or artist's delete with its exclusion, a provider bulk PUT, the UI movie edit and a library import's adds.
+- Downloads: a poll leaves a grab made while it ran alone; a queue action during an import stands; a failed TMDB lookup on a movie list cleans nothing.
+- Each fix's tests fail with it switched off; 101 binaries, 1,892 tests.

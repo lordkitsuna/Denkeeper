@@ -40,7 +40,7 @@ Decisions:
 - D12. API v5 conventions (2026-12-06)
 - D13. Metadata: TMDB by default, TVDB optional, both on the user's own key (2026-12-06)
 - D14. Episodes are content; orderings are labels; the release picks the ordering (2026-12-06)
-- D15. Download folder cleanup from tracked downloads (2026-12-06)
+- D15. Download folder cleanup from tracked downloads (2026-12-06), amended by D214
 - D16. Library reads in API v5 (2026-12-06)
 - D17. Root folders (2026-12-06)
 - D18. Adding and deleting series (2026-12-06), amended by D153, D213
@@ -90,7 +90,7 @@ Decisions:
 - D62. Manual import: listing and reprocessing (2026-12-15)
 - D63. Manual import: the `ManualImport` command (2026-12-15)
 - D64. Manual import in the UI (2026-12-15)
-- D65. Importing series already on disk: the API (2026-12-15)
+- D65. Importing series already on disk: the API (2026-12-15), amended by D214
 - D66. Add > Library Import in the UI (2026-12-15)
 - D67. Series images kept on disk (2026-12-15)
 - D68. The downloads-folder scan: `DownloadedEpisodesScan` (2026-12-15)
@@ -154,7 +154,7 @@ Decisions:
 - D126. Radarr's languages and language parser (2026-12-19)
 - D127. Movie translations and Radarr's clean titles (2026-12-19)
 - D128. Matching a release to a movie (2026-12-19)
-- D129. Indexers per library, linked (2026-12-19)
+- D129. Indexers per library, linked (2026-12-19), amended by D214
 - D130. Download clients per library, linked (2026-12-19), amended by D131
 - D131. Connections per library, linked (2026-12-19)
 - D132. One settings entry per linked provider (2026-12-19), amended by D212
@@ -186,7 +186,7 @@ Decisions:
 - D158. Monitored collections add their movies (2026-12-21)
 - D159. Movie import list exclusions (2026-12-21)
 - D160. Movie import lists (2026-12-21)
-- D161. The movie list sync (2026-12-21)
+- D161. The movie list sync (2026-12-21), amended by D214
 - D162. Discover (2026-12-21)
 - D163. The movie list pages (2026-12-21)
 - D164. Movies > Discover (2026-12-21)
@@ -216,10 +216,10 @@ Decisions:
 - D188. A deleted item's downloads removed as Cleanup removes them (2026-12-23), amended by D212
 - D189. OR in custom filters: groups of rows (2026-12-23)
 - D190. Health issues dismissed or snoozed (2026-12-23)
-- D191. The small wins (2026-12-23), amended by D192
+- D191. The small wins (2026-12-23), amended by D192, D214
 - D192. The fourth audit's fixes (2026-12-23), amended by D208
 - D193. Contributor documents for a public repository (2026-12-24)
-- D194. Findings from installing on a real server (2026-12-25)
+- D194. Findings from installing on a real server (2026-12-25), amended by D214
 - D195. A season search grabs the season before its episodes (2026-12-25)
 - D196. Music > Library Import reviews folders before adding (2026-12-25), amended by D198
 - D197. Cleanup's long lists: pages, a reason filter, Clean All (2026-12-25)
@@ -239,6 +239,7 @@ Decisions:
 - D211. Maintainability, fourth round: tests (2026-12-27)
 - D212. Data integrity, first round: files and downloads (2026-12-27)
 - D213. Data integrity, second round: records and identity (2026-12-27)
+- D214. Data integrity, third round: atomic writes and importers (2026-12-27)
 
 ## Gotchas
 
@@ -544,6 +545,7 @@ Owner's request: list what in the download folder no longer serves the library.
   Torrents are removed through the client's API with their data; only plain
   leftovers are deleted as files, after confirmation.
 - Served under the UI's own routes, not `/api/v5` (v5 has no such endpoint).
+- Amended by D214: a poll marks gone only downloads tracked before it listed its client, and never replaces a grab's links.
 
 ## D16. Library reads in API v5 (2026-12-06)
 How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
@@ -1931,6 +1933,7 @@ series resources, each with its existing folder as `path`.
   and its add options applied like a single add. A disk scan of its
   folder follows the refresh, as for any series.
 - The UI (Add > Import) is D66.
+- Amended by D214: an import resolves every item first and adds all or none.
 
 ## D66. Add > Library Import in the UI (2026-12-15)
 Upstream's `AddSeries/ImportSeries` as a page over the API (D30, D65).
@@ -3277,6 +3280,7 @@ Radarr's `/api/v3/indexer` the movies', each exactly upstream's resource
   movies' indexer back-off and searching come with 17g.
 - Until 17f2, a movie indexer's `downloadClientId` names one of the
   shows' clients, the only ones there are.
+- Amended by D214: a bulk PUT saves all its edits, with their linked copies, or none.
 
 ## D130. Download clients per library, linked (2026-12-19)
 Step 17f2, as D129 for the indexers: migration 59 gives each client a
@@ -4229,6 +4233,7 @@ Collections page:
   `removeAndKeep` removes it, `removeAndDelete` removes it with its
   folder, as Radarr does (an empty list removes every movie; that is the
   level's meaning).
+- Amended by D214: a failed TMDB lookup on a list's item fails that list's sync, so nothing is cleaned.
 
 ## D162. Discover (2026-12-21)
 17i5b3a, ported from Radarr's `ImportListMoviesController` and
@@ -6880,6 +6885,7 @@ one commit each, recorded here as they land.
 
 - Amended by D192: cue sheets are split in a fresh
   `.denkeeper-split-<random>` folder.
+- Amended by D214: the movie edit page's title choice is saved in the PUT's transaction.
 
 ## D192. The fourth audit's fixes (2026-12-23)
 
@@ -7126,6 +7132,7 @@ turned up, collected first and then worked through.
   throttles instead of debouncing, so a steady stream of events still
   shows. Runs are kept 30 days, and a command's run is replaced when
   the same command runs again.
+- Amended by D214: an import item records its step and resumes from it.
 
 ## D195. A season search grabs the season before its episodes (2026-12-25)
 
@@ -7968,3 +7975,62 @@ double records.
   only main files. This is how a download waiting for removal (D212)
   goes in as another version. The page's Recheck still judges against
   the main version.
+
+## D214. Data integrity, third round: atomic writes and importers (2026-12-27)
+
+From the data-integrity audit (2026-12-27), its findings that leave writes
+half done.
+- **An import item resumes from its step** (amends D194). Migration 140
+  adds `import_items.step` (`staged`, `added`, `finished`) and
+  `created_id`, the row the item made, written in the transaction that
+  inserts the series, movie or artist and in the one that queues its
+  first refresh. The writes between can run again (files already stored
+  are skipped, a movie's file replaces its record, recorded track files
+  are kept). An item at `added` goes on with its row, by id, not by a
+  lookup. A TMDB or MusicBrainz failure after the row fails the item and
+  keeps its payload; the next import of the same program carries such
+  items into its run and finishes them. Before, a restart counted the
+  item done as "already in Denkeeper" without its files or refresh, and
+  Lidarr counted a failed refresh as done. The command line records no
+  steps.
+- **A run's items, report, stage and `ImportLibrary` push are one
+  transaction** (`imports::stage_library`); a failure marks the run
+  failed instead of leaving it at `settings` with its items.
+- **What an import can't bring over as it is becomes a `WARNING` line**
+  in its report (unknown languages and qualities, priorities outside 1
+  to 50, custom format and auto tagging conditions without a type or
+  body); a Sonarr file that can't be stored is a failure, not "left".
+- **An album's add is one transaction**: the exclusions' removal, the
+  album, its add flags and its refresh (`store_added_album` too, for the
+  import lists and Library Import). A new artist's own add commits first,
+  as in Lidarr.
+- **An album's or artist's delete** writes its import list exclusion,
+  the delete and the notice in one transaction, as series and movies
+  already did; the exclusion only when something was deleted.
+- **A poll leaves a grab made while it ran alone** (amends D15): it
+  reads the database's clock before listing its client, and marks gone
+  only rows tracked before then; its title match is written only on rows
+  without a grab time, so it never replaces what a grab recorded.
+- **A queue action during an import stands**: an import's outcome,
+  waiting for removal (D212) included, is written only while the
+  download is in the state and gone-ness the import read; otherwise the
+  user's removal, blocklist, mark-failed or ignore stands and the outcome
+  is logged. The import notice still goes (the files are in); music
+  writes no import history for an outcome not written.
+- **A failed TMDB lookup on a movie list's item fails that list's sync**
+  (amends D161): recorded as a list failure with its back-off, its
+  earlier items kept, and nothing cleaned. Radarr drops the item and its
+  clean removes the movie. TMDB's "no such movie" is still a miss.
+- **A provider bulk PUT is all or nothing** (amends D129): every edit is
+  worked out first, an unknown id answers 404 (upstream's `Get(ids)`
+  throws), then all are saved with their linked copies in one
+  transaction.
+- **The UI movie edit is whole or nothing** (amends D191): the title
+  choice travels with the settings to the PUT as an in-process request
+  extension (`MovieTitleChoice`, which no outside request can carry) and
+  is saved in its transaction; a refused title refuses the whole edit.
+- **A library import adds all its items or none** (amends D65), as
+  Sonarr's `AddSeries` and Radarr's `AddMovies` do: every item is looked
+  up and its path checked against the library and the other items, then
+  all are stored in one transaction. An item already in the library is
+  still refused (D65), where Sonarr skips it.
