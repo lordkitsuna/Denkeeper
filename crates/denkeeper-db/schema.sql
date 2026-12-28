@@ -210,6 +210,34 @@ $$;
 
 
 --
+-- Name: episode_file_path_once(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.episode_file_path_once() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'episode_files' THEN
+        IF EXISTS (
+            SELECT 1 FROM episode_version_files
+            WHERE series_id = NEW.series_id AND relative_path = NEW.relative_path
+        ) THEN
+            RAISE EXCEPTION 'series %''s file % is an extra version''s', NEW.series_id, NEW.relative_path
+                USING ERRCODE = 'unique_violation', CONSTRAINT = 'episode_file_path_once';
+        END IF;
+    ELSIF EXISTS (
+        SELECT 1 FROM episode_files
+        WHERE series_id = NEW.series_id AND relative_path = NEW.relative_path
+    ) THEN
+        RAISE EXCEPTION 'series %''s file % is the main version''s', NEW.series_id, NEW.relative_path
+            USING ERRCODE = 'unique_violation', CONSTRAINT = 'episode_file_path_once';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: episode_version_coverage_whole_or_parts(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7191,10 +7219,24 @@ CREATE TRIGGER episode_file_coverage_whole_or_parts BEFORE INSERT OR UPDATE ON p
 
 
 --
+-- Name: episode_files episode_files_path_once; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER episode_files_path_once BEFORE INSERT OR UPDATE OF series_id, relative_path ON public.episode_files FOR EACH ROW EXECUTE FUNCTION public.episode_file_path_once();
+
+
+--
 -- Name: episode_version_file_coverage episode_version_coverage_whole_or_parts; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER episode_version_coverage_whole_or_parts BEFORE INSERT OR UPDATE ON public.episode_version_file_coverage FOR EACH ROW EXECUTE FUNCTION public.episode_version_coverage_whole_or_parts();
+
+
+--
+-- Name: episode_version_files episode_version_files_path_once; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER episode_version_files_path_once BEFORE INSERT OR UPDATE OF series_id, relative_path ON public.episode_version_files FOR EACH ROW EXECUTE FUNCTION public.episode_file_path_once();
 
 
 --

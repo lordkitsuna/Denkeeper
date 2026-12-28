@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT (al.add_type = 'automatic' AND NOT al.local\n                AND NOT EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id))\n                   AS \"deletable!\"\n        FROM albums al WHERE al.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deletable!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7753c5e825c7b4cffcc134496ffda255976df732786a134257664aa11e46685e"
+}

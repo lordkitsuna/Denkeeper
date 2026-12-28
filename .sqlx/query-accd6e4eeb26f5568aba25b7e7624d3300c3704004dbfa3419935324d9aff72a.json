@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT DISTINCT ON (al.id) al.foreign_album_id AS \"old_foreign_album_id!\",\n               moved.foreign_album AS \"foreign_album_id!\"\n        FROM albums al\n        JOIN album_releases r ON r.album_id = al.id\n        JOIN unnest($3::text[], $4::text[]) WITH ORDINALITY\n             AS moved (foreign_release, foreign_album, ord)\n          ON moved.foreign_release = r.foreign_release_id\n        WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))\n          AND NOT al.local\n        ORDER BY al.id, moved.ord\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "old_foreign_album_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "foreign_album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "foreign_album_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "accd6e4eeb26f5568aba25b7e7624d3300c3704004dbfa3419935324d9aff72a"
+}

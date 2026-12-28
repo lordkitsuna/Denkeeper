@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE artists SET add_options = NULL WHERE id = $1 AND add_options IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ab762967e2b45543183d15c77231a26f7d7d0da5321d9202b59ed145604ce2fb"
+}

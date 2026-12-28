@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH releases AS (UPDATE album_releases SET album_id = $1 WHERE album_id = $2),\n             files AS (UPDATE track_files SET album_id = $1 WHERE album_id = $2),\n             extras AS (UPDATE music_extra_files SET album_id = $1 WHERE album_id = $2),\n             history AS (UPDATE music_history SET album_id = $1 WHERE album_id = $2),\n             leftovers AS (\n                 UPDATE music_library_leftovers SET album_id = $1 WHERE album_id = $2),\n             folders AS (UPDATE music_folder_albums SET album_id = $1 WHERE album_id = $2),\n             downloads AS (\n                 INSERT INTO tracked_download_albums (tracked_download_id, album_id, position)\n                 SELECT tracked_download_id, $1, position FROM tracked_download_albums\n                 WHERE album_id = $2\n                 ON CONFLICT DO NOTHING),\n             blocked AS (\n                 UPDATE music_blocklist SET album_ids = array_replace(album_ids, $2, $1)\n                 WHERE $2 = ANY(album_ids))\n        UPDATE music_pending_releases SET album_ids = array_replace(album_ids, $2, $1)\n        WHERE $2 = ANY(album_ids)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a77c89ce6afdb3addb3ad7cb8bd4fc5a1495445d32266aeec2ff43419f902019"
+}

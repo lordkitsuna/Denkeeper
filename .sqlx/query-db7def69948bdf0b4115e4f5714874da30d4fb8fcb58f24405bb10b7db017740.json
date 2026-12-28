@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT e.id AS \"id!\", x.external_id AS \"tmdb_id!\",\n               aired.season_number AS \"season_number?\", aired.episode_number AS \"episode_number?\"\n        FROM episodes e\n        JOIN episode_external_ids x ON x.episode_id = e.id AND x.provider = 'tmdb'\n        LEFT JOIN (\n            SELECT n.episode_id, n.season_number, n.episode_number\n            FROM ordering_entries n JOIN orderings o ON o.id = n.ordering_id\n            WHERE o.series_id = $1 AND o.provider = 'tmdb' AND o.kind = 'official'\n              AND o.provider_ref IS NULL AND n.part = 0\n        ) aired ON aired.episode_id = e.id\n        WHERE e.series_id = $1\n        ORDER BY e.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tmdb_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_external_ids",
+            "name": "external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "season_number?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "episode_number?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "episode_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "db7def69948bdf0b4115e4f5714874da30d4fb8fcb58f24405bb10b7db017740"
+}

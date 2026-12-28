@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH moved AS (\n            SELECT h.id, h.album_id AS from_album, h.download_id\n            FROM music_history h\n            JOIN tracks t ON t.id = h.track_id\n            JOIN album_releases r ON r.id = t.album_release_id\n            WHERE r.album_id = $1 AND h.album_id IS DISTINCT FROM $1\n        ), grabs AS (\n            SELECT h.id FROM music_history h\n            JOIN moved m ON h.album_id = m.from_album AND h.download_id = m.download_id\n            WHERE h.track_id IS NULL\n        ), downloads AS (\n            UPDATE tracked_download_albums tda SET album_id = $1\n            FROM tracked_downloads td,\n                 (SELECT download_id, min(from_album) AS from_album FROM moved\n                  GROUP BY download_id) m\n            WHERE td.id = tda.tracked_download_id AND td.download_id = m.download_id\n              AND tda.album_id = m.from_album\n              AND NOT EXISTS (SELECT 1 FROM tracked_download_albums kept\n                              WHERE kept.tracked_download_id = tda.tracked_download_id\n                                AND kept.album_id = $1)\n        )\n        UPDATE music_history SET album_id = $1\n        WHERE id IN (SELECT id FROM moved UNION SELECT id FROM grabs)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2523534e013b971e0679cf1e295ba3472dad401e398b44a67c4ed5f58cb8a375"
+}

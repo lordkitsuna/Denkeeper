@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_library_leftovers l SET album_id = $1\n         FROM tracks t JOIN album_releases r ON r.id = t.album_release_id\n         WHERE r.album_id = $1 AND l.track_id = t.id AND l.album_id IS DISTINCT FROM $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "525e295c205c7c97303b24e8ec5f9190791a87f965b41151aae6d1095dd97177"
+}

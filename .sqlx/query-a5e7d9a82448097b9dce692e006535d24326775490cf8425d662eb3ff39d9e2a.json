@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE albums kept SET add_type = 'manual' FROM albums gone\n         WHERE kept.id = $1 AND gone.id = $2 AND gone.add_type = 'manual'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a5e7d9a82448097b9dce692e006535d24326775490cf8425d662eb3ff39d9e2a"
+}
