@@ -92,7 +92,13 @@ async fn import_lists_are_providers_with_series_options(pool: PgPool) {
     assert_eq!(listed.body.as_array().unwrap().len(), 1);
 
     // Upstream's `ImportListBulkResourceMapper` applies the language and
-    // `tagExisting` too, keeping what isn't sent.
+    // `tagExisting` too, keeping what isn't sent; each list edited syncs
+    // now, as after a single `PUT` (upstream's `ProviderUpdatedEvent` per
+    // provider). The add's sync is cleared first: a queued one is reused.
+    sqlx::query("DELETE FROM commands WHERE name = 'ImportListSync'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let bulk = send(
         &app,
         "PUT",
@@ -112,6 +118,16 @@ async fn import_lists_are_providers_with_series_options(pool: PgPool) {
     assert_eq!(
         bulk.body[0]["seriesType"], "anime",
         "unsent fields are kept"
+    );
+    let synced: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'ImportListSync'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        synced,
+        [json!({"definitionId": id})],
+        "the edited list syncs now"
     );
     let stored = send(&app, "GET", &format!("/api/v5/importlist/{id}"), None).await;
     assert_eq!(stored.body["tagExisting"], "add", "stored: {}", stored.body);

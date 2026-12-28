@@ -495,6 +495,11 @@ pub async fn bulk_update<K: ProviderKind>(
         }
     }
     transaction.commit().await?;
+    // Upstream's `ProviderFactory.Update(definitions)` publishes a
+    // `ProviderUpdatedEvent` per provider, as the single `PUT` does.
+    for (id, _) in &edited {
+        K::saved(&api, *id).await?;
+    }
     let resources: Vec<ProviderResource> = edited
         .iter()
         .map(|(id, definition)| resource::<K>(*id, definition))
