@@ -383,6 +383,11 @@ pub async fn apply_movie_settings(
         }
         match shared_apply::save_format(pool, Library::Movies, format, existing).await {
             Ok(id) => {
+                shared_apply::warn_dropped_conditions(
+                    log,
+                    &format!("Movie custom format {}", format.name),
+                    &format.dropped_conditions,
+                );
                 ids.custom_formats.insert(format.id, id);
                 log.done(format!(
                     "Movie custom format {} {}",

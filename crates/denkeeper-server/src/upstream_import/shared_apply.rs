@@ -47,6 +47,35 @@ pub(crate) fn mapped_ids(upstream: &[i32], ids: &HashMap<i32, i32>) -> Vec<i32> 
     ours
 }
 
+/// A download client's or indexer's priority as Denkeeper allows it, 1
+/// to 50 (upstream's own range); one outside is set to the nearest end,
+/// with a warning for `item`.
+pub(crate) fn priority(log: &mut ImportLog, item: &str, priority: i32) -> i32 {
+    let allowed = priority.clamp(1, 50);
+    if allowed != priority {
+        log.warned(
+            item,
+            "priority",
+            priority,
+            &format!("outside 1 to 50; set to {allowed}"),
+        );
+    }
+    allowed
+}
+
+/// Warns, for `item`, of each condition upstream stored without a type
+/// or body: it couldn't be read, so it was left out.
+pub(crate) fn warn_dropped_conditions(log: &mut ImportLog, item: &str, dropped: &[String]) {
+    for condition in dropped {
+        log.warned(
+            item,
+            "condition",
+            condition,
+            "has no type or body; left out",
+        );
+    }
+}
+
 /// Upstream's delay profile as Denkeeper stores it, its tags mapped
 /// through `tag_ids`. Upstream's id 1 is its default: it becomes the
 /// library's default, which has no tags.
@@ -149,7 +178,11 @@ pub(crate) async fn apply_download_clients(
             settings,
             enable: client.enable,
             protocol: implementation.protocol.as_str().to_owned(),
-            priority: client.priority.clamp(1, 50),
+            priority: priority(
+                log,
+                &format!("Download client {}", client.name),
+                client.priority,
+            ),
             remove_completed_downloads: client.remove_completed_downloads,
             remove_failed_downloads: client.remove_failed_downloads,
             tags: mapped_ids(&client.tags, tag_ids),
@@ -237,7 +270,7 @@ pub(crate) async fn apply_indexers(
             enable_automatic_search: indexer.enable_automatic_search,
             enable_interactive_search: indexer.enable_interactive_search,
             protocol: implementation.protocol.as_str().to_owned(),
-            priority: indexer.priority.clamp(1, 50),
+            priority: priority(log, &format!("Indexer {}", indexer.name), indexer.priority),
             season_search_maximum_single_episode_age: 0,
             download_client_id,
             tags: mapped_ids(&indexer.tags, tag_ids),
@@ -498,6 +531,11 @@ pub(crate) async fn apply_auto_tags(
         if item.action != Action::Create {
             continue;
         }
+        warn_dropped_conditions(
+            log,
+            &format!("Auto tagging rule {}", item.name),
+            &rule.dropped_conditions,
+        );
         match auto_tag_conditions(rule, library, condition_ids) {
             Err(reason) => log.failed(format!("auto tagging rule {}: {reason}", item.name)),
             Ok(conditions) => {
@@ -564,4 +602,27 @@ fn auto_tag_conditions(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_priority_outside_one_to_fifty_is_set_to_the_nearest_end_and_warned_of() {
+        let mut log = ImportLog::default();
+        assert_eq!(priority(&mut log, "Indexer A", 25), 25, "inside: as it is");
+        assert!(log.lines.is_empty(), "and no warning: {:?}", log.lines);
+        assert_eq!(priority(&mut log, "Indexer A", 70), 50, "above: the top");
+        assert_eq!(priority(&mut log, "Indexer B", 0), 1, "below: the bottom");
+        assert_eq!(
+            log.lines,
+            [
+                "WARNING Indexer A: priority 70: outside 1 to 50; set to 50",
+                "WARNING Indexer B: priority 0: outside 1 to 50; set to 1"
+            ],
+            "each named"
+        );
+        assert_eq!(log.failures, 0, "warnings, not failures");
+    }
 }

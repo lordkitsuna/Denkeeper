@@ -65,6 +65,12 @@ movie or artist already added. Another import of the same program waits
 until the library is in. Recent imports stay listed on the page for 30
 days.
 
+The report names, as `WARNING` lines, values that couldn't come as the
+old program had them and what was done instead: a language or quality
+Denkeeper doesn't know, a priority outside 1 to 50, a custom format or
+auto tagging condition with no type. A file that couldn't be stored is a
+failure; the rescan after the item's refresh finds it on disk.
+
 The same from a shell (this adds the library before it returns, one item
 after another):
 

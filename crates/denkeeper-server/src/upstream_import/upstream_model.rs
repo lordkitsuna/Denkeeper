@@ -55,6 +55,9 @@ pub struct UpstreamCustomFormat {
     pub include_when_renaming: bool,
     /// In Denkeeper's stored shape (`implementation`, `fields` by name).
     pub specifications: Vec<StoredSpecification>,
+    /// Conditions upstream stored without a type or body, as stored:
+    /// left out, and warned of.
+    pub dropped_conditions: Vec<String>,
 }
 
 /// An indexer or download client: upstream's provider definition.
@@ -93,6 +96,9 @@ pub struct UpstreamAutoTag {
     pub remove_tags_automatically: bool,
     pub tags: Vec<i32>,
     pub conditions: Vec<StoredSpecification>,
+    /// Conditions upstream stored without a type or body, as stored:
+    /// left out, and warned of.
+    pub dropped_conditions: Vec<String>,
 }
 
 /// Radarr's and Lidarr's provider columns: their indexers have no season

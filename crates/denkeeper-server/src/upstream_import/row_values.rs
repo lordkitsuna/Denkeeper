@@ -45,6 +45,22 @@ pub(crate) fn specifications(stored: &Value) -> Vec<StoredSpecification> {
         .collect()
 }
 
+/// The conditions [`specifications`] leaves out, having no `type` or no
+/// `body` object, each as upstream stored it (compact JSON), for the
+/// import's warnings.
+pub(crate) fn dropped_specifications(stored: &Value) -> Vec<String> {
+    stored
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|wrapper| {
+            wrapper.get("type").and_then(Value::as_str).is_none()
+                || wrapper.get("body").and_then(Value::as_object).is_none()
+        })
+        .map(Value::to_string)
+        .collect()
+}
+
 pub(crate) fn format_items(stored: &Value) -> Vec<(i32, i32)> {
     stored
         .as_array()
@@ -208,6 +224,26 @@ mod tests {
         );
         assert_eq!(stored[0].to_specification().map(|_| ()), Ok(()));
         assert_eq!(stored[1].fields["value"], 7);
+    }
+
+    #[test]
+    fn conditions_without_a_type_or_body_are_named_for_the_warnings() {
+        let stored = js!([
+            {"type": "ReleaseTitleSpecification", "body": {"name": "x265"}},
+            {"body": {"name": "Typeless"}},
+            {"type": "SourceSpecification"},
+            {"type": "SourceSpecification", "body": "not an object"}
+        ]);
+        assert_eq!(specifications(&stored).len(), 1, "one condition reads");
+        assert_eq!(
+            dropped_specifications(&stored),
+            [
+                r#"{"body":{"name":"Typeless"}}"#,
+                r#"{"type":"SourceSpecification"}"#,
+                r#"{"body":"not an object","type":"SourceSpecification"}"#
+            ],
+            "the other three, as stored"
+        );
     }
 
     #[test]

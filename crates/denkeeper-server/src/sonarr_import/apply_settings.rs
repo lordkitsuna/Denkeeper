@@ -92,6 +92,11 @@ pub async fn apply_settings(
             .map(|ours| ours.id);
         match save_format(pool, format, existing).await {
             Ok(id) => {
+                shared_apply::warn_dropped_conditions(
+                    log,
+                    &format!("Custom format {}", format.name),
+                    &format.dropped_conditions,
+                );
                 ids.custom_formats.insert(format.id, id);
                 log.done(format!(
                     "Custom format {} {}",

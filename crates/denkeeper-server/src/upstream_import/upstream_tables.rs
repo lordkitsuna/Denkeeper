@@ -5,7 +5,9 @@
 use denkeeper_notifications::Event;
 use serde_json::Value;
 
-use super::row_values::{flag, float, ids, int, json, optional_int, specifications, text};
+use super::row_values::{
+    dropped_specifications, flag, float, ids, int, json, optional_int, specifications, text,
+};
 use super::sqlite_reader::{ReadError, Row, UpstreamDatabase};
 use super::upstream_model::{
     UpstreamAutoTag, UpstreamCustomFormat, UpstreamDelayProfile, UpstreamProvider,
@@ -109,6 +111,7 @@ pub(crate) async fn read_custom_formats(
             name: text(&row, "Name").unwrap_or_default(),
             include_when_renaming: flag(&row, "IncludeCustomFormatWhenRenaming"),
             specifications: specifications(&json(&row, "Specifications")),
+            dropped_conditions: dropped_specifications(&json(&row, "Specifications")),
         });
     }
     Ok(formats)
@@ -278,6 +281,7 @@ pub(crate) async fn read_auto_tags(
             remove_tags_automatically: flag(&row, "RemoveTagsAutomatically"),
             tags: ids(&json(&row, "Tags")),
             conditions: specifications(&json(&row, "Specifications")),
+            dropped_conditions: dropped_specifications(&json(&row, "Specifications")),
         });
     }
     Ok(rules)

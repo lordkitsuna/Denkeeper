@@ -62,7 +62,11 @@ pub async fn apply_providers(
             settings,
             enable: client.enable,
             protocol: implementation.protocol.as_str().to_owned(),
-            priority: client.priority.clamp(1, 50),
+            priority: shared_apply::priority(
+                log,
+                &format!("Download client {}", client.name),
+                client.priority,
+            ),
             remove_completed_downloads: client.remove_completed_downloads,
             remove_failed_downloads: client.remove_failed_downloads,
             tags: tags(client, ids),
@@ -135,7 +139,11 @@ pub async fn apply_providers(
             enable_automatic_search: indexer.enable_automatic_search,
             enable_interactive_search: indexer.enable_interactive_search,
             protocol: implementation.protocol.as_str().to_owned(),
-            priority: indexer.priority.clamp(1, 50),
+            priority: shared_apply::priority(
+                log,
+                &format!("Indexer {}", indexer.name),
+                indexer.priority,
+            ),
             season_search_maximum_single_episode_age: indexer
                 .season_search_maximum_single_episode_age
                 .max(0),

@@ -398,6 +398,11 @@ pub async fn apply_music_settings(
         }
         match shared_apply::save_format(pool, Library::Music, format, existing).await {
             Ok(id) => {
+                shared_apply::warn_dropped_conditions(
+                    log,
+                    &format!("Music custom format {}", format.name),
+                    &format.dropped_conditions,
+                );
                 ids.custom_formats.insert(format.id, id);
                 log.done(format!(
                     "Music custom format {} {}",

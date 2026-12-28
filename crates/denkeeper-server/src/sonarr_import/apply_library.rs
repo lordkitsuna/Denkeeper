@@ -464,6 +464,7 @@ async fn fill_series(
         .collect();
     let mut linked = 0;
     let mut left = 0;
+    let mut failed = 0;
     let files: Vec<&SonarrEpisodeFile> = data
         .episode_files
         .iter()
@@ -495,6 +496,7 @@ async fn fill_series(
                 part: 0,
             })
             .collect();
+        let item = format!("{title}: file {relative_path}");
         let imported = ImportedFile {
             series_id,
             relative_path: relative_path.clone(),
@@ -506,13 +508,18 @@ async fn fill_series(
             indexer_flags: file.indexer_flags,
             // Sonarr doesn't keep a file's indexer.
             indexer: None,
-            quality: file_quality(file),
-            languages: file_languages(file),
+            quality: file_quality(file, &item, log),
+            languages: file_languages(file, &item, log),
             coverage,
         };
         match store_file(pool, &imported, file.date_added).await {
             Ok(()) => linked += 1,
-            Err(_) => left += 1,
+            Err(error) => {
+                failed += 1;
+                log.failed(format!(
+                    "{item}: storing it failed ({error}); the rescan after its refresh finds it without Sonarr's quality and dates"
+                ));
+            }
         }
     }
 
@@ -539,6 +546,9 @@ async fn fill_series(
         line.push_str(&format!(
             "; rescan it to pick up the other {left} from disk"
         ));
+    }
+    if failed > 0 {
+        line.push_str(&format!("; {failed} failed to store"));
     }
     // The rest of an added series' first refresh (covers, scene
     // numbering, auto tags, metadata files and the rescan), as Sonarr's
@@ -580,19 +590,33 @@ async fn store_file(
 }
 
 /// Sonarr's file languages as Denkeeper stores them: `{id, name}` each,
-/// as the API shows them. An id Denkeeper doesn't know is dropped.
-fn file_languages(file: &SonarrEpisodeFile) -> serde_json::Value {
-    let languages: Vec<Language> = file
-        .languages
-        .iter()
-        .filter_map(|id| Language::by_id(*id))
-        .collect();
+/// as the API shows them. An id Denkeeper doesn't know is left out, with
+/// a warning for `item`.
+fn file_languages(file: &SonarrEpisodeFile, item: &str, log: &mut ImportLog) -> serde_json::Value {
+    let mut languages = Vec::new();
+    for id in &file.languages {
+        match Language::by_id(*id) {
+            Some(language) => languages.push(language),
+            None => log.warned(item, "language", id, "not one Denkeeper knows; left out"),
+        }
+    }
     serde_json::to_value(languages).unwrap_or_default()
 }
 
-/// Sonarr's file quality as Denkeeper stores it: the quality model's JSON.
-fn file_quality(file: &SonarrEpisodeFile) -> serde_json::Value {
-    let mut model = QualityModel::new(Quality::by_id(file.quality_id).unwrap_or(Quality::UNKNOWN));
+/// Sonarr's file quality as Denkeeper stores it: the quality model's
+/// JSON; one Denkeeper doesn't know becomes Unknown, with a warning for
+/// `item`.
+fn file_quality(file: &SonarrEpisodeFile, item: &str, log: &mut ImportLog) -> serde_json::Value {
+    let quality = Quality::by_id(file.quality_id).unwrap_or_else(|| {
+        log.warned(
+            item,
+            "quality",
+            file.quality_id,
+            "not one Denkeeper knows; stored as Unknown",
+        );
+        Quality::UNKNOWN
+    });
+    let mut model = QualityModel::new(quality);
     model.revision = Revision {
         version: file.revision_version,
         real: file.revision_real,

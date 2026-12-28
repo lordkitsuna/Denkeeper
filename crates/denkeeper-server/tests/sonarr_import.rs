@@ -1239,6 +1239,99 @@ async fn a_series_a_stop_left_half_added_goes_on_from_its_step(pool: PgPool) {
     assert_eq!(kims, 1, "no second series");
 }
 
+/// Values that can't come as Sonarr has them (A6) are written as
+/// before, each named in the report as a warning: the item, the field,
+/// the value and what was done. None is a failure.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn values_that_cant_come_as_they_are_are_warned_of(pool: PgPool) {
+    use denkeeper_server::sonarr_import::import_run::run_import;
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(
+        folder.path(),
+        r#"UPDATE EpisodeFiles SET Languages = '[1, 9999]',
+             Quality = '{"quality":9999,"revision":{"version":1,"real":0,"isRepack":false}}'
+           WHERE Id = 1;
+           UPDATE DownloadClients SET Priority = 70 WHERE Id = 1;
+           UPDATE CustomFormats SET Specifications = '[{"type":"ReleaseTitleSpecification","body":{"name":"x265","negate":false,"required":true,"value":"x265|HEVC"}},{"body":{"name":"Typeless"}}]'
+           WHERE Id = 1;"#,
+    ) else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    let tmdb = tmdb_client(&fake);
+    let report = run_import(&pool, Some(&tmdb), &path, "sqlite3", false)
+        .await
+        .unwrap();
+    let log = report.log.as_ref().unwrap();
+    assert_eq!(log.failures, 0, "warnings only: {:#?}", log.lines);
+    let file = "Kim Possible: file Season 01/Kim Possible - S01E01-E02.mkv";
+    for line in [
+        format!("WARNING {file}: language 9999: not one Denkeeper knows; left out"),
+        format!("WARNING {file}: quality 9999: not one Denkeeper knows; stored as Unknown"),
+        "WARNING Download client Transmission: priority 70: outside 1 to 50; set to 50".to_owned(),
+        r#"WARNING Custom format x265: condition {"body":{"name":"Typeless"}}: has no type or body; left out"#.to_owned(),
+    ] {
+        assert!(log.lines.contains(&line), "{line}\n{:#?}", log.lines);
+    }
+    let (languages, quality): (serde_json::Value, serde_json::Value) =
+        sqlx::query_as("SELECT languages, quality FROM episode_files")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (languages, quality["quality"]["id"].clone()),
+        (json!([{"id": 1, "name": "English"}]), json!(0)),
+        "stored as before: the known language, the quality Unknown"
+    );
+}
+
+/// A file Sonarr has that can't be stored (A6) fails the series in the
+/// report, naming the file and why, where it counted as one to rescan.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_file_that_cant_be_stored_is_a_failure(pool: PgPool) {
+    use denkeeper_server::sonarr_import::import_run::run_import;
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_kims_file() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             RAISE EXCEPTION 'refused for the test';
+         END $$;
+         CREATE TRIGGER refuse_kims_file BEFORE INSERT ON episode_files
+             FOR EACH ROW WHEN (NEW.relative_path = 'Season 01/Kim Possible - S01E01-E02.mkv')
+             EXECUTE FUNCTION refuse_kims_file();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    let tmdb = tmdb_client(&fake);
+    let report = run_import(&pool, Some(&tmdb), &path, "sqlite3", false)
+        .await
+        .unwrap();
+    let log = report.log.as_ref().unwrap();
+    assert_eq!(log.failures, 1, "{:#?}", log.lines);
+    assert!(
+        log.lines.iter().any(|line| line.starts_with(
+            "FAILED Kim Possible: file Season 01/Kim Possible - S01E01-E02.mkv: storing it failed ("
+        ) && line.contains("refused for the test")),
+        "{:#?}",
+        log.lines
+    );
+    assert!(
+        log.lines.contains(
+            &"Kim Possible added: 3 of 3 episodes matched, 0 of 1 files linked; 1 failed to store"
+                .to_owned()
+        ),
+        "{:#?}",
+        log.lines
+    );
+}
+
 /// A database from another program is refused before anything is read,
 /// naming the program it is from (D194).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
