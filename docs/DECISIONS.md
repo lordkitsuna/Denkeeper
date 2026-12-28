@@ -243,6 +243,7 @@ Decisions:
 - D215. Data integrity, fourth round: the low findings (2026-12-27)
 - D216. Reflinks before hardlinks, and hardlinks made reflinks (2026-12-27)
 - D217. Music library reset (2026-12-27)
+- D218. WMA tags read, and a busy MusicBrainz waited out (2026-12-28)
 
 ## Gotchas
 
@@ -8188,3 +8189,23 @@ Library Import.
   (unlike D188) and `reflinked_sources` (D216: the files stay, and a
   re-import's move keeps their inodes) stay.
 - No ArtistDelete notices; one info event records the counts.
+
+## D218. WMA tags read, and a busy MusicBrainz waited out (2026-12-28)
+
+Found on the owner's Library Import: a clean WMA album matched at 33%,
+and identifying stopped again and again.
+- `lofty` doesn't read WMA, so its files had no tags or durations and
+  matched on file names alone. `music_import/asf_tag.rs` reads the ASF
+  header's objects (Content Description, Extended Content Description,
+  Metadata and Metadata Library, File and Stream Properties; at most 64
+  MiB of header), mapped as TagLib maps them for Lidarr (`WM/AlbumTitle`,
+  `WM/AlbumArtist`, `WM/TrackNumber` or the zero-based `WM/Track`,
+  `WM/PartOfSet`, `WM/Year`, `MusicBrainz/...`). Every reader of tags
+  gets them (imports and Library Import). Tags are still never written
+  into WMA; retagging one logs that it failed, as before. Fingerprints
+  still can't be made of WMA (no pure-Rust decoder).
+- MusicBrainz answers 503 in busy spells. With the client's three quick
+  retries spent, identifying stopped and the user had to press Go on.
+  A transient error (5xx, 429, a network failure) now pauses 30 s, 1, 2,
+  5 and 10 minutes, trying the same album again after each, before
+  stopping as before with the album marked.

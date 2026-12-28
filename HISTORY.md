@@ -3849,3 +3849,8 @@ An audit checked that settings and functions do what they say and are called whe
 - System > Library Reset clears every music record after a backup, keeping files, root folders, profiles, settings and client downloads, so Library Import can start over.
 - Typed confirmation, exclusive command, refused in dry run and while Library Import adds.
 - 101 binaries, 1,939 tests.
+
+## 2026-12-28: WMA tags, and a busy MusicBrainz waited out (D218)
+
+- WMA files' tags, durations and streams are read from their ASF headers (lofty reads none).
+- Library Import pauses up to about 18 minutes through MusicBrainz's busy spells instead of stopping.
