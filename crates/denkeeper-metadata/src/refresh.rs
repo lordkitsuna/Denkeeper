@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 use denkeeper_db::constraint;
 use denkeeper_db::library::{
     self, AppliedAdd, ExternalProvider, NewEpisode, NewOrdering, NewOrderingEntry,
-    OrderingProvider, OrderingSeason, SeriesMetadata, SeriesStatus,
+    OrderingProvider, OrderingSeason, SeriesMetadata, SeriesStatus, TmdbEpisode,
 };
 use denkeeper_db::sqlx::{self, PgConnection, PgPool};
 use serde_json::{Value, json};
@@ -30,6 +30,9 @@ pub struct RefreshReport {
     /// Gone from TMDB but kept because a file holds them; they show without
     /// numbers until a user or the re-link decides (D13).
     pub episodes_kept_with_files: Vec<i32>,
+    /// Episodes TMDB re-created under a new id at the same aired number:
+    /// kept, with their history and choices, under the new id.
+    pub episodes_rekeyed: Vec<i32>,
     pub orderings: usize,
     /// External ids another series already has, left off this one.
     pub external_ids_skipped: Vec<String>,
@@ -129,29 +132,45 @@ async fn write(
     let new_items = library::new_items_monitored(connection, series_id).await?;
     let mut added = Vec::new();
 
-    // Episodes, matched on TMDB's episode id.
-    let known = library::episodes_by_external_id(connection, series_id, "tmdb").await?;
+    // Episodes, matched on TMDB's episode id; one TMDB re-created under a new
+    // id takes over the stored episode at its aired number.
+    let stored = library::tmdb_episodes(connection, series_id).await?;
+    let mut known: HashMap<&str, i32> = HashMap::with_capacity(stored.len());
+    for episode in &stored {
+        known.insert(episode.tmdb_id.as_str(), episode.id);
+    }
+    let rekeyed = rekeys(&stored, &fetched.seasons);
     let is_ended = metadata.status == Some(SeriesStatus::Ended);
     let last_regular = last_regular_episode(&fetched.seasons);
     let mut ours: HashMap<i64, i32> = HashMap::new();
     for season in &fetched.seasons {
         for episode in &season.episodes {
             let new = new_episode(episode, is_ended && last_regular == Some(episode.id));
-            let id = match known.get(&episode.id.to_string()) {
-                Some(&id) => {
+            let tmdb_episode = episode.id.to_string();
+            let id = match (known.get(tmdb_episode.as_str()), rekeyed.get(&episode.id)) {
+                (Some(&id), _) => {
                     library::update_episode(connection, id, &new).await?;
                     report.episodes_updated += 1;
                     id
                 }
-                None => {
+                (None, Some(old)) => {
+                    tracing::info!(
+                        series_id,
+                        episode_id = old.id,
+                        old_tmdb_id = %old.tmdb_id,
+                        new_tmdb_id = episode.id,
+                        "TMDB re-created the episode under a new id; re-keyed"
+                    );
+                    library::set_episode_external_id(connection, old.id, "tmdb", &tmdb_episode)
+                        .await?;
+                    library::update_episode(connection, old.id, &new).await?;
+                    report.episodes_updated += 1;
+                    report.episodes_rekeyed.push(old.id);
+                    old.id
+                }
+                (None, None) => {
                     let id = library::insert_episode(connection, series_id, &new).await?;
-                    library::set_episode_external_id(
-                        connection,
-                        id,
-                        "tmdb",
-                        &episode.id.to_string(),
-                    )
-                    .await?;
+                    library::set_episode_external_id(connection, id, "tmdb", &tmdb_episode).await?;
                     report.episodes_added += 1;
                     added.push(id);
                     id
@@ -160,13 +179,12 @@ async fn write(
             ours.insert(episode.id, id);
         }
     }
+    // What TMDB no longer lists: neither matched nor re-keyed.
+    let taken: HashSet<i32> = ours.values().copied().collect();
     let mut gone = Vec::new();
-    for (tmdb_episode, id) in &known {
-        let still_there = tmdb_episode
-            .parse::<i64>()
-            .is_ok_and(|tmdb_id| ours.contains_key(&tmdb_id));
-        if !still_there {
-            gone.push(*id);
+    for episode in &stored {
+        if !taken.contains(&episode.id) {
+            gone.push(episode.id);
         }
     }
     let removed = library::delete_episodes_without_files(connection, &gone).await?;
@@ -272,6 +290,50 @@ async fn write(
         );
     }
     Ok(report)
+}
+
+/// Pairs each fetched episode whose TMDB id is unknown with the stored
+/// episode TMDB no longer lists at the same aired season and episode number,
+/// keyed by the new TMDB id. TMDB re-creates episodes under new ids (anime
+/// restructures do); upstream's `RefreshEpisodeService` matches episodes on
+/// those numbers alone. Without this the stored episode would be deleted,
+/// its history with it, or kept for its file beside a new missing copy.
+/// Each stored episode pairs once, the lowest id first.
+fn rekeys<'a>(
+    stored: &'a [TmdbEpisode],
+    seasons: &[SeasonDetails],
+) -> HashMap<i64, &'a TmdbEpisode> {
+    let mut fetched = HashSet::new();
+    for season in seasons {
+        for episode in &season.episodes {
+            fetched.insert(episode.id.to_string());
+        }
+    }
+    let mut gone: HashMap<(i32, i32), &TmdbEpisode> = HashMap::new();
+    for episode in stored {
+        if fetched.contains(&episode.tmdb_id) {
+            continue;
+        }
+        if let (Some(season), Some(number)) = (episode.season_number, episode.episode_number) {
+            gone.entry((season, number)).or_insert(episode);
+        }
+    }
+    let known: HashSet<&str> = stored
+        .iter()
+        .map(|episode| episode.tmdb_id.as_str())
+        .collect();
+    let mut paired = HashMap::new();
+    for season in seasons {
+        for episode in &season.episodes {
+            if known.contains(episode.id.to_string().as_str()) {
+                continue;
+            }
+            if let Some(old) = gone.remove(&(episode.season_number, episode.episode_number)) {
+                paired.insert(episode.id, old);
+            }
+        }
+    }
+    paired
 }
 
 /// Sets TVDB, IMDb and TVRage ids from TMDB (D13). An id another series
@@ -569,6 +631,49 @@ mod tests {
             clean_title("Kim Possible: The Movie!"),
             "kimpossiblethemovie"
         );
+    }
+
+    fn stored(id: i32, tmdb_id: &str, numbers: Option<(i32, i32)>) -> TmdbEpisode {
+        TmdbEpisode {
+            id,
+            tmdb_id: tmdb_id.to_owned(),
+            season_number: numbers.map(|(season, _)| season),
+            episode_number: numbers.map(|(_, episode)| episode),
+        }
+    }
+
+    fn season(number: i32, episodes: &[(i64, i32)]) -> SeasonDetails {
+        let episodes: Vec<_> = episodes
+            .iter()
+            .map(|(id, episode)| json!({"id": id, "season_number": number, "episode_number": episode}))
+            .collect();
+        serde_json::from_value(json!({"season_number": number, "episodes": episodes}))
+            .expect("a season")
+    }
+
+    #[test]
+    fn a_new_tmdb_id_takes_over_the_gone_episode_at_its_number() {
+        let stored = [
+            stored(1, "101", Some((1, 1))),
+            stored(2, "102", Some((1, 2))),
+            // Kept for its file earlier: no aired number, never paired.
+            stored(3, "103", None),
+            stored(4, "104", Some((1, 4))),
+        ];
+        // 102 re-created as 202 at 1x02; 104 gone with nothing at 1x04; 205
+        // is new at 1x05; 101 is still there.
+        let seasons = [season(1, &[(101, 1), (202, 2), (205, 5)])];
+        let paired = rekeys(&stored, &seasons);
+        let shape: Vec<_> = paired.iter().map(|(new, old)| (*new, old.id)).collect();
+        assert_eq!(shape, vec![(202, 2)]);
+    }
+
+    #[test]
+    fn a_still_listed_episode_is_never_taken_over() {
+        // TMDB renumbered 101 to 1x02 and put a new 201 at its old 1x01.
+        let stored = [stored(1, "101", Some((1, 1)))];
+        let seasons = [season(1, &[(201, 1), (101, 2)])];
+        assert!(rekeys(&stored, &seasons).is_empty(), "101 is matched by id");
     }
 
     #[test]

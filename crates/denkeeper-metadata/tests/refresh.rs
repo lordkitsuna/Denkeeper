@@ -327,6 +327,100 @@ async fn second_refresh_updates_removes_and_keeps_what_has_files(pool: PgPool) {
     assert!(kept.episode_file_id.is_some(), "and still holding its file");
 }
 
+/// Gives an episode a file of its own.
+async fn give_a_file(pool: &PgPool, series: i32, episode: i32) {
+    let mut connection = pool.acquire().await.unwrap();
+    library::insert_episode_file(
+        &mut connection,
+        &NewEpisodeFile {
+            series_id: series,
+            relative_path: format!("Season 1/{episode}.mkv"),
+            size: 1,
+            scene_name: None,
+            release_group: None,
+            quality: json!({}),
+        },
+        &[Coverage {
+            episode_id: episode,
+            part: 0,
+        }],
+    )
+    .await
+    .unwrap();
+}
+
+/// TMDB re-creates an episode under a new id at the same number (anime
+/// restructures do): the stored episode takes the new id and keeps its
+/// row, history, monitoring and file, as upstream's `RefreshEpisodeService`
+/// matching on numbers.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_episode_tmdb_recreates_at_the_same_number_is_rekeyed(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let tmdb = client(&fake);
+    refresh_series(&pool, &tmdb, series).await.unwrap();
+
+    // 1x02 has a grab in its history and is unmonitored; 1x04 has a file.
+    let two = ours(&pool, series, 1102).await;
+    let four = ours(&pool, series, 1104).await;
+    sqlx::query(
+        "INSERT INTO history (series_id, episode_id, source_title, quality_id, event_type)
+         VALUES ($1, $2, 'Possible.Agents.S01E02', 0, 'grabbed')",
+    )
+    .bind(series)
+    .bind(two)
+    .execute(&pool)
+    .await
+    .unwrap();
+    library::set_episodes_monitored(&pool, &[two], false)
+        .await
+        .unwrap();
+    give_a_file(&pool, series, four).await;
+
+    // TMDB re-creates both under new ids, at the same numbers.
+    fake.serve(
+        &format!("/tv/{SHOW}/season/1"),
+        json!({"season_number": 1, "episodes": [episode(1101, 1, 1, "One"), episode(1152, 1, 2, "Two again"),
+                                                 episode(1103, 1, 3, "Three"), episode(1154, 1, 4, "Four again")]}),
+    );
+    let report = refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(report.episodes_added, 0, "no duplicate episode");
+    assert_eq!(report.episodes_removed, 0, "nothing deleted");
+    assert!(
+        report.episodes_kept_with_files.is_empty(),
+        "1x04 is still numbered: {:?}",
+        report.episodes_kept_with_files
+    );
+    let mut rekeyed = report.episodes_rekeyed.clone();
+    rekeyed.sort_unstable();
+    let mut wanted = vec![two, four];
+    wanted.sort_unstable();
+    assert_eq!(rekeyed, wanted);
+    assert_eq!(ours(&pool, series, 1152).await, two, "same row, new id");
+    assert_eq!(ours(&pool, series, 1154).await, four, "same row, new id");
+
+    let shown = library::displayed_episodes(&pool, series).await.unwrap();
+    assert_eq!(shown.len(), 7, "as many episodes as before");
+    let at = |number: i32| {
+        shown
+            .iter()
+            .find(|e| e.season_number == Some(1) && e.episode_number == Some(number))
+            .unwrap()
+    };
+    assert_eq!(at(2).id, two);
+    assert_eq!(at(2).title.as_deref(), Some("Two again"), "updated");
+    assert!(!at(2).monitored, "the user's choice stays");
+    assert_eq!(at(4).id, four);
+    assert!(at(4).episode_file_id.is_some(), "still holding its file");
+    let history: i64 = sqlx::query_scalar("SELECT count(*) FROM history WHERE episode_id = $1")
+        .bind(two)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(history, 1, "the history stays");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_external_id_owned_by_another_series_is_skipped_not_fatal(pool: PgPool) {
     let fake = FakeTmdb::start().await;

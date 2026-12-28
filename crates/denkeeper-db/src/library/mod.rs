@@ -23,9 +23,9 @@ pub use auto_tag::{
 };
 pub use calendar::{CalendarEntry, calendar_entries};
 pub use episode::{
-    DisplayedEpisode, NewEpisode, delete_episodes_without_files, displayed_episodes,
+    DisplayedEpisode, NewEpisode, TmdbEpisode, delete_episodes_without_files, displayed_episodes,
     episodes_by_external_id, episodes_numbered, insert_episode, set_episode_external_id,
-    update_episode,
+    tmdb_episodes, update_episode,
 };
 pub use episode_file::{
     Coverage, EpisodeFileEdit, EpisodeFileRow, FileQuality, ImportedFile, NewEpisodeFile,

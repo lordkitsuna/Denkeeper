@@ -161,6 +161,47 @@ pub async fn episodes_by_external_id(
     Ok(found)
 }
 
+/// A series' episode that TMDB knows, with its numbers in TMDB's aired
+/// order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TmdbEpisode {
+    pub id: i32,
+    pub tmdb_id: String,
+    /// `None` when TMDB's aired order doesn't number the episode (it was
+    /// kept for its file after TMDB dropped it).
+    pub season_number: Option<i32>,
+    pub episode_number: Option<i32>,
+}
+
+/// The series' episodes with a TMDB id, by our id, each with its whole
+/// (part 0) entry in the TMDB aired ordering if it has one. A refresh pairs
+/// on those numbers an episode TMDB re-created under a new id.
+pub async fn tmdb_episodes(
+    connection: &mut PgConnection,
+    series_id: i32,
+) -> Result<Vec<TmdbEpisode>, sqlx::Error> {
+    sqlx::query_as!(
+        TmdbEpisode,
+        r#"
+        SELECT e.id AS "id!", x.external_id AS "tmdb_id!",
+               aired.season_number AS "season_number?", aired.episode_number AS "episode_number?"
+        FROM episodes e
+        JOIN episode_external_ids x ON x.episode_id = e.id AND x.provider = 'tmdb'
+        LEFT JOIN (
+            SELECT n.episode_id, n.season_number, n.episode_number
+            FROM ordering_entries n JOIN orderings o ON o.id = n.ordering_id
+            WHERE o.series_id = $1 AND o.provider = 'tmdb' AND o.kind = 'official'
+              AND o.provider_ref IS NULL AND n.part = 0
+        ) aired ON aired.episode_id = e.id
+        WHERE e.series_id = $1
+        ORDER BY e.id
+        "#,
+        series_id,
+    )
+    .fetch_all(connection)
+    .await
+}
+
 /// Overwrites the provider's fields of an episode; monitoring and search state
 /// are the user's and stay.
 pub async fn update_episode(
