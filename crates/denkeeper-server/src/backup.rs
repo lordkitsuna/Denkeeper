@@ -905,14 +905,11 @@ mod tests {
     }
 
     fn fake_pg_dump(folder: &Path) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let program = folder.join("fake_pg_dump");
-        fs::write(
+        crate::test_program::stand_in_program(
             &program,
             "#!/bin/sh\nwhile [ \"$1\" != --file ]; do shift; done\necho dump > \"$2\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        );
         program.display().to_string()
     }
 
@@ -1097,12 +1094,10 @@ mod tests {
         // A stand-in for pg_dump: writes its --file argument, and fails
         // when PGPASSWORD isn't what the URL held.
         let program = folder.path().join("fake_pg_dump");
-        fs::write(
+        crate::test_program::stand_in_program(
             &program,
             "#!/bin/sh\n[ \"$PGPASSWORD\" = \"secret\" ] || exit 3\nwhile [ \"$1\" != --file ]; do shift; done\necho dump > \"$2\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let root = folder.path().join("Backups");
         let now = Local::now();
         let sources = Sources {

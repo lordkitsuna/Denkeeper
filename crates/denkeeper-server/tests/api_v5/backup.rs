@@ -6,6 +6,7 @@ use axum::http::StatusCode;
 use denkeeper_db::{Secret, commands};
 use denkeeper_server::folders::Folders;
 use denkeeper_test_support::app::KEY;
+use denkeeper_test_support::program::stand_in_program;
 use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -213,8 +214,6 @@ async fn restoring_a_backup_reloads_the_database(pool: PgPool) {
 /// ran in a transaction that is never committed (D61).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_failing_pg_restore_leaves_the_database_as_it_was(pool: PgPool) {
-    use std::os::unix::fs::PermissionsExt;
-
     use denkeeper_server::backup::DUMP_NAME;
     use denkeeper_server::backup_restore::{self, RestoreSetup};
     let bin = std::env::var("PG_BIN").unwrap_or_else(|_| "/usr/lib/postgresql/19/bin".to_owned());
@@ -239,7 +238,7 @@ async fn a_failing_pg_restore_leaves_the_database_as_it_was(pool: PgPool) {
     // Writes complete statements, which psql would run, then fails as a
     // dump cut short does.
     let pg_restore = folder.path().join("pg_restore");
-    std::fs::write(
+    stand_in_program(
         &pg_restore,
         "#!/bin/sh\n\
          [ \"$1\" = --version ] && { echo 'pg_restore (PostgreSQL) 19.0'; exit 0; }\n\
@@ -247,9 +246,7 @@ async fn a_failing_pg_restore_leaves_the_database_as_it_was(pool: PgPool) {
          echo 'INSERT INTO half_restored VALUES (1);'\n\
          echo 'pg_restore: error: could not read from input file: end of file' >&2\n\
          exit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&pg_restore, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let staging = folder.path().join("staging");
     std::fs::create_dir_all(&staging).unwrap();
     std::fs::write(staging.join(DUMP_NAME), b"PGDMP").unwrap();
@@ -300,8 +297,6 @@ async fn a_failing_pg_restore_leaves_the_database_as_it_was(pool: PgPool) {
 /// and the database stays as it was (D61).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_restore_blocked_by_a_lock_gives_up_and_changes_nothing(pool: PgPool) {
-    use std::os::unix::fs::PermissionsExt;
-
     use denkeeper_server::backup::DUMP_NAME;
     use denkeeper_server::backup_restore::{self, RestoreSetup};
     let bin = std::env::var("PG_BIN").unwrap_or_else(|_| "/usr/lib/postgresql/19/bin".to_owned());
@@ -316,14 +311,12 @@ async fn a_restore_blocked_by_a_lock_gives_up_and_changes_nothing(pool: PgPool) 
     }
     let folder = tempfile::tempdir().unwrap();
     let pg_restore = folder.path().join("pg_restore");
-    std::fs::write(
+    stand_in_program(
         &pg_restore,
         "#!/bin/sh\n\
          [ \"$1\" = --version ] && { echo 'pg_restore (PostgreSQL) 19.0'; exit 0; }\n\
          echo 'CREATE TABLE never_restored (id integer);'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&pg_restore, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let staging = folder.path().join("staging");
     std::fs::create_dir_all(&staging).unwrap();
     std::fs::write(staging.join(DUMP_NAME), b"PGDMP").unwrap();

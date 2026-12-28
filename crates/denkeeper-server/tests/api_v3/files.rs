@@ -6,6 +6,7 @@ use denkeeper_fakes::tmdb::FakeTmdb;
 use denkeeper_test_support::app::TestFolders;
 use denkeeper_test_support::fixtures::{MOVIE, tmdb_client};
 use denkeeper_test_support::http::send;
+use denkeeper_test_support::program::stand_in_program;
 use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -513,7 +514,6 @@ async fn a_movie_file_not_deleted_keeps_its_extras(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_import_script_places_the_file_and_can_refuse(pool: PgPool) {
     let server_folders = TestFolders::new();
-    use std::os::unix::fs::PermissionsExt;
 
     use denkeeper_server::import::movie_import_download::process_movie_imports;
 
@@ -585,9 +585,9 @@ async fn a_movie_import_script_places_the_file_and_can_refuse(pool: PgPool) {
     let scripts = tempfile::tempdir().unwrap();
     let script = scripts.path().join("import.sh");
     let seen = scripts.path().join("seen.txt");
-    std::fs::write(
+    stand_in_program(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\ncase \"$1\" in *WEB-DL*) echo refused; exit 3;; esac\n\
              env | grep ^Radarr_ | sort > '{seen}'\n\
              folder=\"$(dirname \"$2\")\"\n\
@@ -599,9 +599,7 @@ async fn a_movie_import_script_places_the_file_and_can_refuse(pool: PgPool) {
              echo '[PreventExtraImport]'\necho '[MoveStatus] RenameRequested'\n",
             seen = seen.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     // Saved through Radarr's resource, which has the shared fields.
     let spec: &Spec = &SPEC;
     let mut media = send(&app, "GET", "/api/v3/config/mediamanagement", None)

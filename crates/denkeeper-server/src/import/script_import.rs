@@ -369,21 +369,17 @@ mod tests {
     /// Radarr's protocol reads its output, Lidarr's its exit code.
     #[test]
     fn a_script_runs_with_its_arguments_and_environment() {
-        use std::os::unix::fs::PermissionsExt;
-
         let folder = tempfile::tempdir().unwrap();
         let script = folder.path().join("import.sh");
         let seen = folder.path().join("seen.txt");
-        std::fs::write(
+        crate::test_program::stand_in_program(
             &script,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$1\" \"$2\" \"$Radarr_Movie_Title\" > '{seen}'\n\
                  echo '[MoveStatus] DeferMove'\nexit \"$CODE\"\n",
                 seen = seen.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let title = ("Radarr_Movie_Title".to_owned(), "Possible Heist".to_owned());
         let environment = |code: &str| vec![title.clone(), ("CODE".to_owned(), code.to_owned())];
         let (source, destination) = (Path::new("/in/a.mkv"), Path::new("/out/b.mkv"));

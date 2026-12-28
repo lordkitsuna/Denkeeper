@@ -10,6 +10,7 @@ use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_test_support::app::TestFolders;
 use denkeeper_test_support::fixtures::{ARTIST, command};
 use denkeeper_test_support::http::send;
+use denkeeper_test_support::program::stand_in_program;
 use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -491,7 +492,6 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
     let server_folders = TestFolders::new();
-    use std::os::unix::fs::PermissionsExt;
 
     use denkeeper_profiles::upgradable::ProperDownloadTypes;
     use denkeeper_server::import::transfer::Mode;
@@ -562,9 +562,9 @@ async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
     let scripts = tempfile::tempdir().unwrap();
     let script = scripts.path().join("import.sh");
     let fail = scripts.path().join("fail");
-    std::fs::write(
+    stand_in_program(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\n[ -e '{fail}' ] && exit 1\n\
              env | grep ^Lidarr_ | sort > \"{seen}/$(basename \"$1\").env\"\n\
              case \"$1\" in *One*) exit 3;; esac\n\
@@ -573,9 +573,7 @@ async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
             fail = fail.display(),
             seen = scripts.path().display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     // Saved through Lidarr's resource, which has the shared fields.
     let spec: &Spec = &SPEC;
     let mut media = send(&app, "GET", "/api/v1/config/mediamanagement", None)

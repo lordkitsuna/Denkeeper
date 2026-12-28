@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 use denkeeper_fakes::transmission::FakeTransmission;
 use denkeeper_test_support::app::TestFolders;
+use denkeeper_test_support::program::stand_in_program;
 use denkeeper_test_support::spec::Spec;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -447,7 +448,6 @@ async fn an_upgrade_of_the_same_name_recycles_the_old_file(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_scripts_rename_onto_the_upgraded_file_recycles_it(pool: PgPool) {
     let server_folders = TestFolders::new();
-    use std::os::unix::fs::PermissionsExt;
 
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;
@@ -465,14 +465,12 @@ async fn a_scripts_rename_onto_the_upgraded_file_recycles_it(pool: PgPool) {
     assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
     let scripts = tempfile::tempdir().unwrap();
     let script = scripts.path().join("import.sh");
-    std::fs::write(
+    stand_in_program(
         &script,
         "#!/bin/sh\nplaced=\"$(dirname \"$2\")/scripted.mkv\"\n\
          mkdir -p \"$(dirname \"$2\")\" && cp \"$1\" \"$placed\"\n\
          echo \"[MediaFile] $placed\"\necho '[MoveStatus] RenameRequested'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let bin = folders.downloads.parent().unwrap().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let mut media = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
@@ -844,16 +842,15 @@ async fn rejected_files_fail_or_block_a_download_with_nothing_to_import(pool: Pg
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
     let server_folders = TestFolders::new();
-    use std::os::unix::fs::PermissionsExt;
 
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;
     let scripts = tempfile::tempdir().unwrap();
     let script = scripts.path().join("import.sh");
     let seen = scripts.path().join("seen.txt");
-    std::fs::write(
+    stand_in_program(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\ncase \"$1\" in *S02E01*) echo refused; exit 3;; \
              *S02E02*) exit 0;; esac\n\
              env | grep ^Sonarr_ | sort > '{seen}'\n\
@@ -862,9 +859,7 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
              echo \"[MediaFile] $placed\"\necho '[MoveStatus] RenameRequested'\n",
             seen = seen.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None).await;
     let mut settings = settings.body;
     settings["useScriptImport"] = json!(true);

@@ -46,6 +46,9 @@ file updates its line here. Decision numbers (`D186`) point into
     `music_writer.rs` writes and tracks them in `music_extra_files`;
     D177).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
+  - `src/test_program.rs` (unit tests only): `stand_in_program`, a
+    stand-in script written by a child process (no ETXTBSY), as
+    `denkeeper-test-support`'s `src/program.rs`.
   - `src/auto_tagging/`: auto tagging (D122): `rules.rs` (upstream's
     conditions, validators, `GetTagChanges`; Radarr's for the movies'
     rules, D173; Lidarr's for the music's, D177), `apply.rs` (the rules
@@ -893,7 +896,10 @@ file updates its line here. Decision numbers (`D186`) point into
   `select_options`, `has_option_value`, `has_cell`, `has_text`,
   `has_link`, `has_link_text`, `input_value(s)`, `checkbox_checked`,
   `choice_checked`, `textarea_value`, `form_method`, `description`;
-  plain string scanning, no parser dependency).
+  plain string scanning, no parser dependency); `src/program.rs`
+  (`stand_in_program`: a stand-in script for PostgreSQL's tools or an
+  import script, written by a child process so running it never fails
+  as busy, ETXTBSY).
 - `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
     `connect_then` runs a step before the migrations).

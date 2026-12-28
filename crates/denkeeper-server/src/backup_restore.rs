@@ -795,30 +795,10 @@ mod tests {
 
     use super::*;
 
-    /// A stand-in program. A child process writes it: a file this
-    /// process held open for writing could be inherited by another test's
-    /// fork and make running it fail as busy (ETXTBSY).
+    /// A stand-in program, `body` under a `#!/bin/sh` line.
     fn script(folder: &Path, name: &str, body: &str) -> String {
         let path = folder.join(name);
-        let mut writer = Process::new("sh")
-            .arg("-c")
-            .arg("cat > \"$1\"")
-            .arg("sh")
-            .arg(&path)
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        writer
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
-            .unwrap();
-        assert!(
-            writer.wait().unwrap().success(),
-            "the stand-in {name} is written"
-        );
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_program::stand_in_program(&path, &format!("#!/bin/sh\n{body}\n"));
         path.display().to_string()
     }
 

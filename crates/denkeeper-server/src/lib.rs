@@ -56,6 +56,8 @@ pub(crate) mod series_adding;
 pub mod series_commands;
 pub mod server;
 pub mod sonarr_import;
+#[cfg(test)]
+pub(crate) mod test_program;
 pub mod ui;
 pub mod upstream_hash;
 pub mod upstream_import;

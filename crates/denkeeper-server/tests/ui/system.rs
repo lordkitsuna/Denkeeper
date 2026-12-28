@@ -15,6 +15,7 @@ use denkeeper_server::ui::ui_state::UiState;
 use denkeeper_test_support::fixtures::{SHOW, tmdb_client};
 use denkeeper_test_support::html;
 use denkeeper_test_support::page::{REMOTE, sign_in};
+use denkeeper_test_support::program::stand_in_program;
 use serde_json::json;
 use tower::ServiceExt;
 
@@ -771,7 +772,6 @@ async fn backups_are_listed_downloaded_and_deleted(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn backups_are_restored_after_asking(pool: PgPool) {
     use std::io::Write as _;
-    use std::os::unix::fs::PermissionsExt as _;
     setup(&pool).await;
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap().to_owned();
@@ -878,15 +878,13 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
     let programs = kept.join("programs");
     std::fs::create_dir_all(&programs).unwrap();
     let ok = programs.join("ok");
-    std::fs::write(
+    stand_in_program(
         &ok,
         "#!/bin/sh\n\
          [ \"$1\" = --version ] && echo 'pg_restore (PostgreSQL) 19.0'\n\
          [ \"$1\" = --list ] && echo '; Archive created at 2026-12-14 11:00:00 UTC'\n\
          exit 0\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&ok, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let ok = ok.display().to_string();
     denkeeper_server::backup_restore::record(
         &denkeeper_server::config::BackupConfig {
