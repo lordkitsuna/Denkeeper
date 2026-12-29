@@ -247,6 +247,7 @@ Decisions:
 - D219. Running tasks in the sidebar (2026-12-28)
 - D220. Interactive search opens before its results (2026-12-28)
 - D221. Cleanup knows reflinks made outside Denkeeper, through FIEMAP (2026-12-28)
+- D222. An absolute-numbered title in a standard series' episode search (2026-12-28)
 
 ## Gotchas
 
@@ -8290,3 +8291,25 @@ whole download folder: those reflinks have no record and share no inode.
 - Tests: a download reflinked outside Denkeeper is kept and a plain copy
   listed, in the build's target folder where its filesystem makes
   reflinks; the overlap lookup; the layout.
+
+## D222. An absolute-numbered title in a standard series' episode search (2026-12-28)
+
+The owner's interactive search for episode 12 of a standard series (one
+season, no absolute numbers from TMDB) turned down
+`[SubsPlease] Show - 12 (1080p) [hash]` as "Wrong season".
+- The parser, as upstream's, gives such a title season 0 as a
+  placeholder, absolute number 12 and no episode number. Denkeeper
+  matches it by aired position (`at_absolute`, D14) to 1x12, the episode
+  searched, but upstream's `SingleEpisodeSearchMatchSpecification` then
+  compares the title's seasons, `[0]`, with the searched season 1.
+  Upstream doesn't get that far for a standard series without absolute
+  numbers: it matches no episode.
+- **Denkeeper judges such a title by the season it was matched to**, as
+  upstream does for a title without seasons (`MappedSeasonNumber`), and
+  doesn't take it for a season pack for its missing episode number. That
+  the matched episode is the one searched is checked as before ("Episode
+  wasn't requested"). Titles with a season and episode number, and anime
+  searches, are judged as upstream.
+- Setting the series to Anime is upstream's answer and still works.
+- Test: the title accepted when matched to the searched season, turned
+  down when matched to another or to none.

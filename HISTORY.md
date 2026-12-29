@@ -3866,3 +3866,8 @@ An audit checked that settings and functions do what they say and are called whe
 - Activity > Cleanup keeps a download whose blocks are shared with a library file's, read through FIEMAP from the middle of each file; a plain copy is still listed.
 - The workspace's one `unsafe` code (two expressions, `import/shared_extents.rs`); the lint is `deny` with an `expect` there.
 - 101 binaries, 1,951 tests.
+
+## 2026-12-28: Absolute-numbered titles in a standard series' episode search (D222)
+
+- `[Grp] Show - 12` matched to the searched episode of a standard series is no longer turned down as "Wrong season" for the parser's placeholder season 0.
+- 101 binaries, 1,952 tests.

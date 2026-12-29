@@ -919,7 +919,8 @@ fn disk_checks_run(rejections: &[Rejection]) -> bool {
 /// anime, and D195's season searches for the rest. `mapped_season` stands
 /// for upstream's `MappedSeasonNumber`, read only when the title names no
 /// season: the scene season of the first episode the release was matched
-/// to.
+/// to. A title with an absolute number alone is judged by it too, where
+/// upstream turns it down for its season 0 (D222).
 fn single_episode_match(
     kind: &SearchKind,
     season_search: Option<i32>,
@@ -931,6 +932,13 @@ fn single_episode_match(
     }
     match kind {
         SearchKind::SingleEpisode { season, episode } => {
+            // A title with an absolute number alone (`Show - 12`): its
+            // season 0 is the parser's placeholder and it has no episode
+            // number, and the matched episodes say which it is (D222).
+            if parsed.episode_numbers.is_empty() && !parsed.absolute_episode_numbers.is_empty() {
+                return (mapped_season != Some(*season))
+                    .then(|| Rejection::permanent("wrongSeason", "Wrong season".to_owned()));
+            }
             let season_matches = if parsed.season_numbers.is_empty() {
                 mapped_season == Some(*season)
             } else {
@@ -1632,6 +1640,31 @@ mod tests {
             standard(5, 1, &absolute, None),
             rejected("wrongSeason", "Wrong season"),
             "no season at all"
+        );
+    }
+
+    /// D222: `[Grp] Show - 12` in a standard series, matched by its
+    /// absolute number, is judged by the season it was matched to, not
+    /// the parser's season 0, and isn't taken for a season pack.
+    #[test]
+    fn an_absolute_title_is_judged_by_its_matched_season() {
+        let mut absolute = ParsedEpisodeInfo::new("[Grp] Show - 12 (1080p) [ABCD1234]");
+        absolute.season_numbers = vec![0];
+        absolute.absolute_episode_numbers = vec![12];
+        assert_eq!(
+            standard(1, 12, &absolute, Some(1)),
+            None,
+            "matched to season 1, the searched one"
+        );
+        assert_eq!(
+            standard(2, 12, &absolute, Some(1)),
+            rejected("wrongSeason", "Wrong season"),
+            "matched to another season"
+        );
+        assert_eq!(
+            standard(1, 12, &absolute, None),
+            rejected("wrongSeason", "Wrong season"),
+            "matched to nothing"
         );
     }
 
