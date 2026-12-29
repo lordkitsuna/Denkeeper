@@ -72,7 +72,9 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
   number and then rejects the pack.
 - **Absolute numbers** come from TMDB's absolute order where it has one,
   and otherwise count episodes in aired order across seasons, as most
-  anime is numbered.
+  anime is numbered. A `[Group] Show - 12` release matches episode 12
+  even when the series isn't set to Anime; Sonarr matches it only in an
+  Anime series.
 - **What you choose in interactive search is kept.** When you grab a
   release and say which episodes it holds, that choice stays with the
   download and is used when it imports. Sonarr uses it only for the grab.
@@ -98,10 +100,25 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
 - **Deleting a series, movie or artist removes its downloads from the
   client.** If you keep the files, downloads hardlinked to them are left
   seeding ([Radarr#3918](https://github.com/Radarr/Radarr/issues/3918)).
+- **Downloads that weren't an upgrade wait for you.** When none of a
+  finished download's files beats what the library has, Sonarr and
+  Radarr call it imported and the client deletes it with its data, even
+  a torrent a private tracker wants seeded. Denkeeper keeps it in the
+  client, waiting for removal: import it anyway, remove it now, or remove
+  it later, once the client's seed goal is met or after some days.
 - **Download Cleanup** (Activity > Cleanup) lists what in your download
   folders no longer serves the library: upgraded, removed, never imported
-  or not grabbed by Denkeeper. It checks hardlinks into the library before
-  listing anything, and you pick what goes.
+  or not grabbed by Denkeeper. Before listing anything it checks for
+  hardlinks into the library and for reflinks, including ones another
+  tool made (on Btrfs, XFS and bcachefs). The list is paged and
+  filtered by reason, and you pick what goes, a page at a time or all
+  at once.
+- **Reflinks before hardlinks** (Btrfs, XFS, bcachefs, ZFS). A reflink
+  takes no extra space, as a hardlink doesn't, but the library's copy is
+  a file of its own, so retagging or rewriting it never touches the copy
+  your client seeds. It's off by default, and one task turns the
+  library's existing hardlinks into reflinks. Upstream has nothing like
+  it.
 - **Hardlinks Only:** an import fails rather than copying when a hardlink
   isn't possible ([Sonarr#6260](https://github.com/Sonarr/Sonarr/issues/6260)).
 
@@ -118,6 +135,9 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
   when something is going wrong
   ([Sonarr#1194](https://github.com/Sonarr/Sonarr/issues/1194)).
 - **Rename previews** before a mass rename from select mode.
+- **A music library reset** (System > Library Reset) clears every music
+  record after taking a backup, leaving the files where they are, so
+  Library Import can start over.
 
 ### Searching and the library
 - **Season packs before episodes.** A season search grabs the release
@@ -126,7 +146,10 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
   A pack isn't refused because a few of its episodes are already
   downloading.
 - **Your own words in interactive search**, plus previous and next
-  episode links on the search page.
+  episode links on the search page. The page opens at once and fills in
+  as the indexers answer.
+- **Running tasks in the sidebar**, live: searches, RSS sync, imports
+  and how many are queued.
 - **Blocklist a release straight from the search results**
   ([Radarr#5911](https://github.com/Radarr/Radarr/issues/5911)).
 - **A custom format condition on the indexer** a release came from
@@ -145,9 +168,20 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
 - **A warning before you leave a form you haven't saved.**
 
 ### Music
-- **Music that was never in Lidarr** is identified from its tags and
-  folder names on Music > Library Import; you review the matches before
-  any artist is added.
+- **Music that was never in Lidarr, however it's sorted.** Music >
+  Library Import walks a root folder for albums wherever they are: loose
+  folders, disc folders, folders of albums, or the same album twice in
+  two formats. It identifies each one as a MusicBrainz release from its
+  tags, track list, durations and titles, plus audio fingerprints with
+  an AcoustID key. You review the matches before anything is added. The
+  album's files are then moved into an Artist/Album folder, renamed,
+  tagged and given their cover. Where an album is there twice, the
+  better copy is imported and the other is listed on Cleanup.
+  MusicBrainz's busy spells are waited out, and WMA tags are read too.
+- **Local albums** for releases MusicBrainz doesn't know (bootlegs, rips,
+  your own recordings). They're added from their own tags and file names
+  with their folder's cover, and are never refreshed, searched for or
+  replaced. Lidarr can only leave them unmapped.
 - **Single-file albums with a cue sheet are cut into FLAC tracks**,
   losslessly, tagged from the sheet and imported like any album. This is
   Lidarr's most-asked-for import feature
@@ -177,6 +211,9 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
   lockout, or is left to your proxy ("External", trusted only from the
   proxy).
 - **Pure Rust**, with no .NET runtime and no C libraries: one binary.
+- **A limited API key** that can read the library and queue searches,
+  and nothing else, for a media server checking for gaps before it
+  plays the next episode.
 - **Small and fast.** On the same 528-series library, Sonarr 4 used
   166 MiB at idle and Denkeeper 16 MiB (68 MiB with its PostgreSQL
   processes). The whole-library API call took 139 ms on Sonarr and 14 ms on

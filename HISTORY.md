@@ -3876,3 +3876,7 @@ An audit checked that settings and functions do what they say and are called whe
 
 - Activity > Cleanup opens at once, saying it is reading the clients and folders, and its list loads into the page (`list=1`), with a no-script variant (`run=1`).
 - 101 binaries, 1,952 tests.
+
+## 2026-12-28: The README brought up to date
+
+- `README.md`: reflinks and Cleanup's reflink check, downloads waiting for removal, the album-first music Library Import and local albums, the music library reset, absolute-numbered releases in standard series, the sidebar's running tasks, interactive search opening at once, the limited API key.
