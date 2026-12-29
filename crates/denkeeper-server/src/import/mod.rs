@@ -25,5 +25,6 @@ pub mod rename_step;
 pub mod scene_name;
 pub mod script_import;
 pub mod series_folder;
+pub(crate) mod shared_extents;
 pub mod source_folder;
 pub mod transfer;

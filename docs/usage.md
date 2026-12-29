@@ -322,10 +322,14 @@ unused. Leave Use Reflinks off, and don't use the button, if you rely on
 such a tool. Denkeeper's own Activity > Cleanup knows the reflinks
 Denkeeper made, on import and by the button's task, and keeps those
 downloads off its list as it keeps hardlinked ones, through renames and
-moves within the same filesystem. Reflinks made
-outside Denkeeper aren't known to it: a download whose library copy is
-such a reflink is listed like any other, and removing it leaves the
-library's file whole.
+moves within the same filesystem. It also keeps a download whose file
+shares blocks on the disk with a library file, as a reflink another tool
+made does: it asks the filesystem where the middle of each file sits,
+which Btrfs, XFS and bcachefs answer (ZFS doesn't, so there such a
+download is listed like any other; removing it leaves the library's file
+whole). A plain copy shares no blocks and is listed. The first time the
+list finds a download that shares blocks, it reads every library file's,
+so that page load takes longer.
 
 ## Recycle bin
 

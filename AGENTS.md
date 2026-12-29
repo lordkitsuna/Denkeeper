@@ -28,8 +28,8 @@ discuss one. Their reasons are in `docs/DECISIONS.md`.
 - **Deployment is behind a reverse proxy** on a Unix socket, with TCP
   HTTP/1.1 as the fallback.
 - **Pure Rust.** Use rustls, not OpenSSL. No C libraries unless a decision
-  records why. `unsafe` is forbidden workspace-wide; needing it is a
-  decision first.
+  records why. `unsafe` is denied workspace-wide; its one use (FIEMAP,
+  D221) is recorded, and any other needs a decision first.
 - **Metadata** comes from TMDB on the user's own key, and from
   MusicBrainz (D13). Never use Sonarr's Skyhook.
 - **Latest stable Rust only.** Never nightly or unstable features (D31).

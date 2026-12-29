@@ -3860,3 +3860,9 @@ An audit checked that settings and functions do what they say and are called whe
 - Every signed-in page's sidebar shows the running commands and the queued count, live over `/events`.
 - Interactive search pages open at once; their results load into the page (`results=1`), with a no-script variant (`run=1`).
 - 101 binaries, 1,947 tests.
+
+## 2026-12-28: Cleanup knows reflinks made outside Denkeeper (D221)
+
+- Activity > Cleanup keeps a download whose blocks are shared with a library file's, read through FIEMAP from the middle of each file; a plain copy is still listed.
+- The workspace's one `unsafe` code (two expressions, `import/shared_extents.rs`); the lint is `deny` with an `expect` there.
+- 101 binaries, 1,951 tests.

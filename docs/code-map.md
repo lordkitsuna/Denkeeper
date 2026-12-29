@@ -258,7 +258,8 @@ file updates its line here. Decision numbers (`D186`) point into
     (upstream's checks deciding a tracked download's state; D8, D22),
     `cleanup.rs` (the download folder cleanup list, D15; each copy by its
     own category, Library Import leftovers checked again and recycled,
-    D204; downloads Denkeeper reflinked into the library kept, D216; a deleted
+    D204; downloads Denkeeper reflinked into the library kept, D216, and
+    those sharing blocks with a library file, D221; a deleted
     item's downloads removed by `RemoveDeletedDownloads`, D188), `stalled.rs`
     (stalled downloads failed after each poll; D187), `awaiting_removal.rs`
     (downloads nothing of which was imported as no file was an upgrade:
@@ -288,7 +289,9 @@ file updates its line here. Decision numbers (`D186`) point into
     `reflink.rs` (a file cloned with `FICLONE`, the reflink every placing
     tries first with Use Reflinks on; D216), `reflink_conversion.rs`
     (`ConvertHardlinksToReflinks`: hardlinked library files replaced by
-    reflinks; D216), `rename.rs` (rename
+    reflinks; D216), `shared_extents.rs` (a file's shared blocks through
+    FIEMAP, sampled from its middle, the workspace's one `unsafe` code;
+    D221), `rename.rs` (rename
     previews and the rename commands; D44), `rename_step.rs` (one file's
     rename in every library: plan, move, record or put back, permissions;
     D200), `import_decision.rs` (upstream's import

@@ -7,8 +7,9 @@
 //!
 //! A download is left off the list while it downloads, while Denkeeper is
 //! still handling it, and whenever one of its files is hardlinked to a file
-//! in the library, or is the source of a library file Denkeeper made by a
-//! reflink (D216), whatever its history says. A download nobody tracked
+//! in the library, is the source of a library file Denkeeper made by a
+//! reflink (D216), or shares blocks on the disk with a library file, as a
+//! reflink made by another tool does (D221), whatever its history says. A download nobody tracked
 //! is listed only from a client copy that keeps to its own category,
 //! label or directory: without one, the client lists everything it holds.
 //!
@@ -18,6 +19,7 @@
 //! only while its track has a library file other than it; a removed one
 //! goes to the recycle bin when one is set.
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -31,6 +33,7 @@ use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 
 use crate::import::recycle_bin;
+use crate::import::shared_extents::{self, SharedIndex};
 use crate::music_library_import::add_job;
 use crate::music_library_import::folder_files::{self, KeptFolders};
 use crate::search::grab::connect;
@@ -860,8 +863,9 @@ fn any_listed(found: &[ClientFindings], deleted: Option<&DeletedDownloads>) -> b
     })
 }
 
-/// The blocking part: drops items hardlinked into the library, or that a
-/// library file of `reflinked` was cloned from, and lists the leftovers
+/// The blocking part: drops items hardlinked into the library, that a
+/// library file of `reflinked` was cloned from, or that share blocks with
+/// a library file, and lists the leftovers
 /// in each client's folders. With `deleted`, only those downloads, and no
 /// leftovers.
 fn check_on_disk(
@@ -992,7 +996,7 @@ fn inode_and_size(_path: &Path) -> Option<(Inode, u64)> {
 
 /// The download files the library still needs.
 #[derive(Debug, Default)]
-struct Linked {
+struct Linked<'a> {
     /// The library files' own: a download file with one is hardlinked
     /// into the library.
     inodes: HashSet<Inode>,
@@ -1001,12 +1005,18 @@ struct Linked {
     /// size each had: a download file is one only at that size, as its
     /// inode number may since have gone to another file.
     reflinked: HashSet<(Inode, u64)>,
+    /// The library's files, for [`Self::shared`].
+    library: &'a [String],
+    /// The blocks the library's files share with other files (D221), read
+    /// the first time a download file shares some: a reflink made outside
+    /// Denkeeper has no record.
+    shared: OnceCell<SharedIndex>,
 }
 
-impl Linked {
+impl<'a> Linked<'a> {
     /// Reads `library`'s files, and which library paths of `reflinked`
     /// are still there. Blocking.
-    fn read(library: &[String], reflinked: &[ReflinkedSource]) -> Self {
+    fn read(library: &'a [String], reflinked: &[ReflinkedSource]) -> Self {
         let inodes: HashSet<Inode> = library
             .iter()
             .filter_map(|path| inode_and_size(Path::new(path)).map(|(inode, _)| inode))
@@ -1016,17 +1026,48 @@ impl Linked {
             .filter(|row| reflink_kept(row, &inodes))
             .map(|row| ((row.source_dev, row.source_ino), row.source_size))
             .collect();
-        Self { inodes, reflinked }
+        Self {
+            inodes,
+            reflinked,
+            library,
+            shared: OnceCell::new(),
+        }
     }
 
     fn is_empty(&self) -> bool {
         self.inodes.is_empty() && self.reflinked.is_empty()
     }
 
-    /// Whether the file at `path` is one the library needs.
+    /// Whether the file at `path` is one the library needs: hardlinked,
+    /// reflinked by Denkeeper, or sharing blocks with a library file.
     fn holds(&self, path: &Path) -> bool {
-        inode_and_size(path).is_some_and(|(inode, size)| {
-            self.inodes.contains(&inode) || self.reflinked.contains(&(inode, size))
+        let Some((inode, size)) = inode_and_size(path) else {
+            return false;
+        };
+        if self.inodes.contains(&inode) || self.reflinked.contains(&(inode, size)) {
+            return true;
+        }
+        match shared_extents::sampled_spans(path, size) {
+            Some(spans) if !spans.is_empty() => self.shared().overlaps(inode.0, &spans),
+            _ => false,
+        }
+    }
+
+    /// The library files' shared blocks, sampled from each file's middle
+    /// as [`shared_extents::sampled_spans`] samples a download's.
+    fn shared(&self) -> &SharedIndex {
+        self.shared.get_or_init(|| {
+            let mut index = SharedIndex::default();
+            for path in self.library {
+                let path = Path::new(path);
+                if let Some(((dev, _), size)) = inode_and_size(path)
+                    && let Some(spans) = shared_extents::sampled_spans(path, size)
+                {
+                    index.add(dev, &spans);
+                }
+            }
+            index.finish();
+            index
         })
     }
 }

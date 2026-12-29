@@ -241,11 +241,12 @@ Decisions:
 - D213. Data integrity, second round: records and identity (2026-12-27), amended by D215
 - D214. Data integrity, third round: atomic writes and importers (2026-12-27), amended by D215
 - D215. Data integrity, fourth round: the low findings (2026-12-27)
-- D216. Reflinks before hardlinks, and hardlinks made reflinks (2026-12-27)
+- D216. Reflinks before hardlinks, and hardlinks made reflinks (2026-12-27), amended by D221
 - D217. Music library reset (2026-12-27)
 - D218. WMA tags read, and a busy MusicBrainz waited out (2026-12-28)
 - D219. Running tasks in the sidebar (2026-12-28)
 - D220. Interactive search opens before its results (2026-12-28)
+- D221. Cleanup knows reflinks made outside Denkeeper, through FIEMAP (2026-12-28)
 
 ## Gotchas
 
@@ -8158,6 +8159,8 @@ seeds. Upstream has none.
   forgets rows that protect nothing (D215: GETs delete nothing). A move's
   reflink isn't recorded: its source goes. Reflinks made outside
   Denkeeper aren't known.
+- Amended by D221: Cleanup also keeps a download sharing blocks with a
+  library file, so reflinks made outside Denkeeper are known.
 - **The cost**: tools that judge torrents by their hardlinks (qbit_manage's
   noHL tag, cross-seed setups) see reflinked downloads as unlinked. The
   user guide warns, and the option stays off by default.
@@ -8251,3 +8254,39 @@ the indexers had answered.
   passes. A failed fetch says "The search failed; reload to try again".
 - No results cache: each variant searches when asked, and a grab or
   blocklist still returns to the item's page.
+
+## D221. Cleanup knows reflinks made outside Denkeeper, through FIEMAP (2026-12-28)
+
+The owner reflinked their library's hardlinks with a command-line tool
+before Denkeeper did it (D216), so Activity > Cleanup listed almost the
+whole download folder: those reflinks have no record and share no inode.
+- **A download file whose blocks on the disk are shared with a library
+  file's is the library's.** Linux's FIEMAP says where a file's extents
+  sit and flags the shared ones. Cleanup asks it, for a download file no
+  inode or record keeps, about up to 8 extents from the file's middle (a
+  large file can have hundreds of thousands; a tag rewritten at a file's
+  start or end leaves its middle shared). Only if one of them is shared
+  does it read every library file's sample the same way, once per list,
+  and keep the download when a shared span overlaps one on the same
+  device. The flag alone proves nothing: bcachefs keeps it after the
+  other file goes (its `vfs/fiemap.c`, 1.39.7), so the addresses decide.
+  Extents without a real address (inline, delayed, unknown) are skipped.
+- **Where FIEMAP isn't answered** (tmpfs, ZFS, network shares) or the
+  sample misses, the download is listed as before. A wrong overlap, such
+  as bcachefs's per-device offsets matching across its devices, only
+  keeps a download. A plain copy shares nothing and is listed, which
+  comparing contents (the other way weighed) couldn't tell.
+- **Unsafe code, once** (amends the Fixed decision "unsafe is forbidden
+  workspace-wide"): rustix wraps FICLONE safely but has no FIEMAP, whose
+  result has a variable length. `import/shared_extents.rs` holds the
+  workspace's only `unsafe`: building rustix's `Updater` for
+  `FS_IOC_FIEMAP` and the `ioctl` call, each with its SAFETY comment,
+  over a `#[repr(C)]` header plus a fixed array whose length the header
+  gives the kernel. Its tests pin the layout (32 and 56 bytes) and the
+  opcode (`0xC020660B`). The workspace lint is `deny`, not `forbid`
+  (which can't be lifted for one module), and the module states
+  `#![expect(unsafe_code)]` with this decision as its reason: any other
+  `unsafe` still fails the build.
+- Tests: a download reflinked outside Denkeeper is kept and a plain copy
+  listed, in the build's target folder where its filesystem makes
+  reflinks; the overlap lookup; the layout.

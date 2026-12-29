@@ -1003,3 +1003,90 @@ async fn cleanup_keeps_downloads_denkeeper_reflinked(pool: PgPool) {
         "the removal forgets the record whose library file is gone"
     );
 }
+
+/// D221: a download a tool outside Denkeeper reflinked into the library
+/// has no record and no shared inode, but shares the library file's
+/// blocks: Cleanup keeps it, where the filesystem makes reflinks. A plain
+/// copy of the same file shares none and is listed.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn cleanup_keeps_downloads_reflinked_outside_denkeeper(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let supported = denkeeper_test_support::fixtures::reflinks_in(folder.path());
+    let downloads = folder.path().join("downloads");
+    let movie_folder = folder.path().join("movies/Possible Heist (2021)");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::create_dir_all(&movie_folder).unwrap();
+    let dir = downloads.to_string_lossy().into_owned();
+    let fake = FakeTransmission::start().await;
+    let mut settings = fake.settings();
+    settings.insert("tvDirectory".to_owned(), json!(dir));
+    denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings,
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let movie: i32 = sqlx::query_scalar(
+        "INSERT INTO movies (tmdb_id, title, sort_title, clean_title, title_slug, path,
+                             quality_profile_id)
+         VALUES (603, 'Possible Heist', 'possible heist', 'possibleheist', 'possible-heist-603',
+                 $1, (SELECT min(id) FROM movie_quality_profiles))
+         RETURNING id",
+    )
+    .bind(movie_folder.to_string_lossy().into_owned())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // Large enough for blocks of its own (a small file's data can sit
+    // inline in its metadata), and not all one byte.
+    let bytes: Vec<u8> = (0..1024 * 1024_u32).map(|n| (n % 251) as u8).collect();
+    let relative = "Possible Heist (2021).mkv";
+    let library_file = movie_folder.join(relative);
+    std::fs::write(&library_file, &bytes).unwrap();
+    sqlx::query(
+        "INSERT INTO movie_files (movie_id, relative_path, size, quality_id)
+         VALUES ($1, $2, $3, 19)",
+    )
+    .bind(movie)
+    .bind(relative)
+    .bind(i64::try_from(bytes.len()).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let reflinked = "Possible.Heist.2021.1080p.WEB-DL-GRP.mkv";
+    let copied = "Possible.Heist.2021.720p.WEB-DL-GRP.mkv";
+    std::fs::write(downloads.join(copied), &bytes).unwrap();
+    if supported {
+        denkeeper_server::import::reflink::clone_file(&library_file, &downloads.join(reflinked))
+            .unwrap();
+    }
+
+    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains(copied),
+        "a plain copy shares no blocks and is listed: {}",
+        page.body
+    );
+    assert!(
+        !page.body.contains(reflinked),
+        "the reflinked download is kept: {}",
+        page.body
+    );
+}
