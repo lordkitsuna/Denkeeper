@@ -72,7 +72,47 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
     .await
     .unwrap();
 
-    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    // D223: the page opens at once, asking the client nothing; its
+    // script fetches the list, and without script it links to the page
+    // with the list.
+    let waiting = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    assert_eq!(waiting.status, StatusCode::OK, "{}", waiting.body);
+    assert!(
+        fake.calls("torrent-get").is_empty(),
+        "opening the page reads no client: {:?}",
+        fake.calls("torrent-get")
+    );
+    let area = html::elements(&waiting.body, "div")
+        .into_iter()
+        .find(|div| div.has_attribute("data-search-results"))
+        .unwrap_or_else(|| panic!("a list area: {}", waiting.body));
+    assert_eq!(
+        area.attribute("data-search-results"),
+        Some("/activity/cleanup?list=1"),
+        "the script fetches the list from the page's own address"
+    );
+    assert!(
+        area.text().contains("Reading the download clients")
+            && html::has_link_text(
+                area.inner_html(),
+                "/activity/cleanup?run=1",
+                "Show the list"
+            )
+            && !waiting.body.contains("Failed.Show.S01E01"),
+        "the area waits, and without script links to the list: {}",
+        waiting.body
+    );
+    let fragment = signed_in(&app, "GET", "/activity/cleanup?list=1", &cookie, None).await;
+    assert_eq!(fragment.status, StatusCode::OK, "{}", fragment.body);
+    assert!(
+        fragment.body.contains("Failed.Show.S01E01")
+            && fragment.body.contains(r#"data-count="3""#)
+            && !fragment.body.contains("<html"),
+        "the list alone, with its count: {}",
+        fragment.body
+    );
+
+    let page = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     for text in [
         "Failed.Show.S01E01",
@@ -218,7 +258,7 @@ async fn cleanup_lists_a_movie_copy_by_its_own_category(pool: PgPool) {
         ];
     });
 
-    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    let page = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
         page.body.contains("Some.Movie.2020.1080p")
@@ -375,7 +415,7 @@ async fn cleanup_keeps_downloads_imported_as_a_version(pool: PgPool) {
         .unwrap();
     }
 
-    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    let page = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     for name in [copied, linked] {
         assert!(
@@ -392,7 +432,7 @@ async fn cleanup_keeps_downloads_imported_as_a_version(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    let page = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     for name in [copied, linked, "Superseded by an upgrade"] {
         assert!(page.body.contains(name), "{name}: {}", page.body);
     }
@@ -450,7 +490,7 @@ async fn cleanup_offers_no_stranger_from_a_client_without_a_category(pool: PgPoo
     .await
     .unwrap();
 
-    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    let page = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
         page.body.contains("Failed.Show.S01E01") && page.body.contains("Never imported"),
@@ -513,7 +553,7 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
         std::fs::write(downloads.join(format!("stray-{number:02}.part")), b"1234").unwrap();
     }
 
-    let first = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    let first = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     assert_eq!(first.status, StatusCode::OK, "{}", first.body);
     let boxes = |body: &str| body.matches(r#"type="checkbox" name="item""#).count();
     assert_eq!(boxes(&first.body), 50, "a page holds 50");
@@ -552,14 +592,14 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
     // Leftovers rank after downloads not grabbed: page 1 opens with the
     // unknown download, page 2 holds the last eleven strays.
     assert!(first.body.contains("Unknown.Show.S01E01"), "{}", first.body);
-    let second = signed_in(&app, "GET", "/activity/cleanup?page=2", &cookie, None).await;
+    let second = signed_in(&app, "GET", "/activity/cleanup?page=2&run=1", &cookie, None).await;
     assert_eq!(boxes(&second.body), 11, "{}", second.body);
     assert!(
         second.body.contains("stray-59.part") && !second.body.contains("stray-48.part"),
         "page 2 holds the last eleven strays, from stray-59 down: {}",
         second.body
     );
-    let beyond = signed_in(&app, "GET", "/activity/cleanup?page=9", &cookie, None).await;
+    let beyond = signed_in(&app, "GET", "/activity/cleanup?page=9&run=1", &cookie, None).await;
     assert!(
         beyond.body.contains("Page 2 of 2"),
         "a page past the end shows the last"
@@ -568,7 +608,7 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
     let picked = signed_in(
         &app,
         "GET",
-        "/activity/cleanup?page=2&pick=page",
+        "/activity/cleanup?page=2&pick=page&run=1",
         &cookie,
         None,
     )
@@ -588,7 +628,7 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
     let leftovers = signed_in(
         &app,
         "GET",
-        "/activity/cleanup?reason=leftover",
+        "/activity/cleanup?reason=leftover&run=1",
         &cookie,
         None,
     )
@@ -799,7 +839,7 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
         .await
         .unwrap();
 
-    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    let page = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     // One reason only: the filter isn't shown (D197).
     assert!(
@@ -957,7 +997,7 @@ async fn cleanup_keeps_downloads_denkeeper_reflinked(pool: PgPool) {
             .unwrap();
     }
 
-    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    let page = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
         !page.body.contains("Kept.Show.S01E01"),
@@ -1077,7 +1117,7 @@ async fn cleanup_keeps_downloads_reflinked_outside_denkeeper(pool: PgPool) {
             .unwrap();
     }
 
-    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    let page = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
         page.body.contains(copied),

@@ -1,0 +1,49 @@
+{# The cleanup list (D223): the page's list area, and on its own what
+    the page's script fetches with `?list=1`. #}
+<div data-count="{{ list.count }}">
+  {% for problem in list.problems %}
+  <div class="alert warning" role="alert">{{ problem }}</div>
+  {% endfor %}
+  {% if list.reasons.len() > 2 %}
+  <nav aria-label="Reason"><p>
+    {% for link in list.reasons %}{% if link.chosen %}<strong>{{ link.label }} ({{ link.count }})</strong>{% else %}<a href="{{ link.href }}">{{ link.label }} ({{ link.count }})</a>{% endif %}{% if !loop.last %} &middot; {% endif %}{% endfor %}
+  </p></nav>
+  {% endif %}
+  {% if list.rows.is_empty() %}
+  <div class="empty"><h2>Nothing to clean up</h2></div>
+  {% else %}
+  <form action="{{ list.action }}/confirm" method="post"><p>
+    <input type="hidden" name="all" value="yes">
+    <input type="hidden" name="reason" value="{{ list.reason }}">
+    <button class="button danger" type="submit">Clean All {{ list.count }} ({{ list.total }})</button>
+    <span class="muted">Every item {% if list.reason.is_empty() %}on the list{% else %}listed for this reason{% endif %}, on every page; you'll see them before anything goes.</span>
+  </p></form>
+  <form action="{{ list.action }}/confirm" method="post">
+  <p><a class="button" href="{{ list.pick_href }}">{% if list.picked %}Unpick This Page{% else %}Pick All on This Page{% endif %}</a></p>
+  <div class="table-scroll">
+  <table class="list">
+    <thead>
+      <tr><th class="narrow"></th><th>Title</th><th>Reason</th><th>Size</th><th class="hide-small">Added</th><th class="hide-small">Ratio</th><th class="hide-small">Seeding</th><th class="hide-small">Client</th></tr>
+    </thead>
+    <tbody>
+      {% for row in list.rows %}
+      <tr>
+        <td class="narrow"><input type="checkbox" name="item" value="{{ row.key }}" aria-label="Pick {{ row.title }}"{% if list.picked %} checked{% endif %}></td>
+        <td class="release-title">{{ row.title }}<div class="row-message">{{ row.path }}</div></td>
+        <td>{{ row.reason }}</td>
+        <td class="nowrap">{{ row.size }}</td>
+        <td class="nowrap hide-small">{{ row.added }}</td>
+        <td class="hide-small">{{ row.ratio }}</td>
+        <td class="nowrap hide-small">{{ row.seeding }}</td>
+        <td class="hide-small">{{ row.client }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% let pager = list.pager %}{% include "pager.html" %}
+  <p class="muted">{{ list.count }} item(s), {{ list.total }} in all.</p>
+  <button class="button primary" type="submit">Review the picked items</button>
+  </form>
+  {% endif %}
+</div>

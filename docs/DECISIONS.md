@@ -248,6 +248,7 @@ Decisions:
 - D220. Interactive search opens before its results (2026-12-28)
 - D221. Cleanup knows reflinks made outside Denkeeper, through FIEMAP (2026-12-28)
 - D222. An absolute-numbered title in a standard series' episode search (2026-12-28)
+- D223. Cleanup opens before its list (2026-12-28)
 
 ## Gotchas
 
@@ -8313,3 +8314,24 @@ season, no absolute numbers from TMDB) turned down
 - Setting the series to Anime is upstream's answer and still works.
 - Test: the title accepted when matched to the searched season, turned
   down when matched to another or to none.
+
+## D223. Cleanup opens before its list (2026-12-28)
+
+The owner: clicking Activity > Cleanup showed nothing but the browser's
+loading sign until the list was read, as interactive search did before
+D220. Reading every client's downloads and walking their folders (and,
+since D221, the library's shared blocks) takes a while.
+- **As D220**: `GET /activity/cleanup` answers at once with the toolbar,
+  the notice of a removal and the page's text, and a list area that
+  says it is reading the download clients and folders. The page's
+  script fetches the same address with `list=1`, which answers the list
+  alone (`activity_cleanup_list.html`), and puts it in; `run=1` answers
+  the whole page with its list, which the area links to for a browser
+  without script. The filter, paging and pick links keep their
+  addresses and open the same way.
+- The script's loader is D220's, made to serve both: the area's
+  `data-failed` gives its failure text, and the fragment's `data-count`
+  the toolbar's count (the items on every page, not the rows shown).
+- Tests: the plain page reads no client and points at `list=1`, with
+  the link for no script; the fragment is the list alone with its count;
+  the list's tests read `run=1`.

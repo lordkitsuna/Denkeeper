@@ -3871,3 +3871,8 @@ An audit checked that settings and functions do what they say and are called whe
 
 - `[Grp] Show - 12` matched to the searched episode of a standard series is no longer turned down as "Wrong season" for the parser's placeholder season 0.
 - 101 binaries, 1,952 tests.
+
+## 2026-12-28: Cleanup opens before its list (D223)
+
+- Activity > Cleanup opens at once, saying it is reading the clients and folders, and its list loads into the page (`list=1`), with a no-script variant (`run=1`).
+- 101 binaries, 1,952 tests.

@@ -405,7 +405,9 @@ file updates its line here. Decision numbers (`D186`) point into
     `/settings/music/import` lead there; D194),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15;
     pages, the reason filter, a page picked at once, Clean All; D197;
-    Library Import's leftover copies, D198),
+    Library Import's leftover copies, D198; the page opens at once and
+    its script fetches the list, `?list=1`, which
+    `templates/activity_cleanup_list.html` renders, D223),
     `dry_run_page.rs` (System > Dry Run and Settings > General's switch;
     D178),
     `field_form.rs` (controls from API field lists and reading them back,

@@ -139,17 +139,19 @@
       });
     }
 
-    // Interactive search (D220): the page opens at once and its results
-    // area fetches the search's results (`?results=1`), which can take
-    // the indexers many seconds; without script the area links to the
-    // page with its results instead.
+    // Interactive search (D220) and Cleanup (D223): the page opens at
+    // once and its results area fetches what takes many seconds
+    // (`?results=1`, `?list=1`); without script the area links to the
+    // page with its results instead. The toolbar's count is the
+    // fragment's `data-count`, else its rows.
     const searchResults = document.querySelector("[data-search-results]");
     if (searchResults) {
       const failed = function () {
         const alert = document.createElement("div");
         alert.className = "alert danger";
         alert.setAttribute("role", "alert");
-        alert.textContent = "The search failed; reload to try again";
+        alert.textContent =
+          searchResults.dataset.failed || "The search failed; reload to try again";
         searchResults.replaceChildren(alert);
         searchResults.removeAttribute("aria-busy");
       };
@@ -167,7 +169,10 @@
           searchResults.removeAttribute("aria-busy");
           const count = document.querySelector("[data-search-count]");
           if (count) {
-            count.textContent = String(searchResults.querySelectorAll("tbody tr").length);
+            const counted = searchResults.querySelector("[data-count]");
+            count.textContent = counted
+              ? counted.dataset.count
+              : String(searchResults.querySelectorAll("tbody tr").length);
             count.hidden = false;
           }
         })

@@ -7,7 +7,7 @@
 use askama::Template;
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Query, State};
+use axum::extract::{Query, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Local, Utc};
@@ -133,6 +133,25 @@ fn duration_text(duration: std::time::Duration) -> String {
 #[template(path = "activity_cleanup.html")]
 struct CleanupPage {
     frame: PageFrame,
+    /// The list, when this answer read it (`?run=1`); `None` for the page
+    /// that opens at once and fetches it (D223).
+    list: Option<ListView>,
+    /// Where the page's script fetches the list from (`?list=1`).
+    list_url: String,
+    /// The page with its list, for a browser without script (`?run=1`).
+    run_url: String,
+    notice: Option<String>,
+}
+
+/// The list area alone, for the page's script.
+#[derive(Template)]
+#[template(source = r#"{% include "activity_cleanup_list.html" %}"#, ext = "html")]
+struct ListFragment {
+    list: ListView,
+}
+
+/// The list area: what reading the clients and folders gave.
+struct ListView {
     action: String,
     rows: Vec<CleanupRow>,
     /// Items the filter shows, on every page.
@@ -148,7 +167,6 @@ struct CleanupPage {
     /// The page with its boxes checked, or unchecked when they are.
     pick_href: String,
     problems: Vec<String>,
-    notice: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -161,6 +179,11 @@ pub struct CleanupQuery {
     reason: Option<String>,
     /// `page`: this page's items come picked.
     pick: Option<String>,
+    /// `?list=1`: only the list area, for the page's script (D223).
+    list: Option<String>,
+    /// `?run=1`: the whole page with its list, for a browser without
+    /// script.
+    run: Option<String>,
 }
 
 /// The list's link with the filter and `extra` parameters.
@@ -203,17 +226,49 @@ fn total_size(items: &[&CleanupItem]) -> String {
     format_bytes(bytes)
 }
 
-/// `GET /activity/cleanup`.
+/// `GET /activity/cleanup`: the page at once, its list fetched by its
+/// script (`?list=1`), as reading every client and folder can take a while
+/// (D223); `?run=1` reads it first, for a browser without script.
 pub async fn show(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<CleanupQuery>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
-    let list = match cleanup::cleanup_list(&ui.pool).await {
-        Ok(list) => list,
-        Err(error) => return page_frame::server_error(&error),
-    };
     let base = format!("{}{PATH}", ui.url_base);
+    let flag = |flag: &str| match raw.as_deref().filter(|raw| !raw.is_empty()) {
+        Some(raw) => format!("{base}?{raw}&{flag}=1"),
+        None => format!("{base}?{flag}=1"),
+    };
+    let (list_url, run_url) = (flag("list"), flag("run"));
+    let wants = |flag: &Option<String>| flag.as_deref() == Some("1");
+    let list = if wants(&query.list) || wants(&query.run) {
+        match cleanup::cleanup_list(&ui.pool).await {
+            Ok(list) => Some(list_view(&base, &query, list)),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    } else {
+        None
+    };
+    match list {
+        Some(list) if wants(&query.list) => {
+            page_frame::render(&ListFragment { list }, StatusCode::OK)
+        }
+        list => {
+            let view = CleanupPage {
+                frame: PageFrame::new(&ui, &viewer, "Cleanup", PATH),
+                list,
+                list_url,
+                run_url,
+                notice: notice(&query),
+            };
+            page_frame::render(&view, StatusCode::OK)
+        }
+    }
+}
+
+/// The list area for `query`'s filter, page and picking.
+fn list_view(base: &str, query: &CleanupQuery, list: cleanup::CleanupList) -> ListView {
     let reason = reason_named(query.reason.as_deref());
     let items = filtered(&list.items, reason);
     let pages = items.len().div_ceil(PAGE_SIZE).max(1);
@@ -232,12 +287,12 @@ pub async fn show(
             (page, false) => format!("page={page}"),
             (page, true) => format!("page={page}&pick=page"),
         };
-        list_href(&base, reason, &extra)
+        list_href(base, reason, &extra)
     };
     let mut reasons = vec![ReasonLink {
         label: "All",
         count: list.items.len(),
-        href: base.clone(),
+        href: base.to_owned(),
         chosen: reason.is_none(),
     }];
     reasons.extend(REASONS.into_iter().filter_map(|each| {
@@ -245,14 +300,13 @@ pub async fn show(
         (count > 0 || reason == Some(each)).then(|| ReasonLink {
             label: each.label(),
             count,
-            href: list_href(&base, Some(each), ""),
+            href: list_href(base, Some(each), ""),
             chosen: reason == Some(each),
         })
     }));
     let to_i32 = |value: usize| i32::try_from(value).unwrap_or(i32::MAX);
-    let view = CleanupPage {
-        frame: PageFrame::new(&ui, &viewer, "Cleanup", PATH),
-        action: base.clone(),
+    ListView {
+        action: base.to_owned(),
         rows: shown.iter().map(|item| row(item)).collect(),
         count: items.len(),
         total: total_size(&items),
@@ -262,14 +316,12 @@ pub async fn show(
             page: to_i32(page),
             pages: to_i32(pages),
             total: to_i32(items.len()),
-            link: page_link(&base, reason),
+            link: page_link(base, reason),
         },
         picked,
         pick_href: here(!picked),
         problems: list.problems,
-        notice: notice(&query),
-    };
-    page_frame::render(&view, StatusCode::OK)
+    }
 }
 
 /// What a posted form asks for.
