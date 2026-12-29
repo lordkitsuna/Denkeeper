@@ -3880,3 +3880,7 @@ An audit checked that settings and functions do what they say and are called whe
 ## 2026-12-28: The README brought up to date
 
 - `README.md`: reflinks and Cleanup's reflink check, downloads waiting for removal, the album-first music Library Import and local albums, the music library reset, absolute-numbered releases in standard series, the sidebar's running tasks, interactive search opening at once, the limited API key.
+
+## 2026-12-28: Hardlinks Only's help names reflinks
+
+- Settings > Media Management: Hardlinks Only says an import fails only when neither a hardlink nor (with Use Reflinks on) a reflink can be made, as D216 decided.

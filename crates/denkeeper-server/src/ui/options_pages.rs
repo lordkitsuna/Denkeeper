@@ -354,7 +354,7 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
                 setting(
                     HARDLINKS_ONLY,
                     "Hardlinks Only",
-                    "Never copy a torrent's files: when a hardlink can't be made (the library is on another filesystem), the import fails and says why, instead of filling the disk with a copy. Needs Use Hardlinks instead of Copy.",
+                    "Never copy a torrent's files: when neither a hardlink nor, with Use Reflinks on, a reflink can be made (the library is on another filesystem), the import fails and says why, instead of filling the disk with a copy. Needs Use Hardlinks instead of Copy.",
                     Kind::Toggle,
                 ),
                 setting(
