@@ -3884,3 +3884,8 @@ An audit checked that settings and functions do what they say and are called whe
 ## 2026-12-28: Hardlinks Only's help names reflinks
 
 - Settings > Media Management: Hardlinks Only says an import fails only when neither a hardlink nor (with Use Reflinks on) a reflink can be made, as D216 decided.
+
+## 2026-12-28: Library Import lists the files a disk scan left unmapped (D224)
+
+- Music > Library Import no longer takes the daily disk scan's files of no track for library files, which had emptied its list; adding such a file forgets its old record.
+- 101 binaries, 1,954 tests.

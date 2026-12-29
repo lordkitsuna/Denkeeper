@@ -111,6 +111,42 @@ async fn rows(pool: &PgPool, root_id: i32) -> Vec<MusicFolderAlbum> {
         .expect("the albums")
 }
 
+/// A track file at `path`: one of an album the library has, or (not
+/// `mapped`) one a disk scan kept as of no track.
+async fn track_file(pool: &PgPool, path: &Path, mapped: bool) {
+    let album_id: Option<i32> = if mapped {
+        let quality = music::music_quality_profiles(pool).await.unwrap()[0].id;
+        let metadata = music::music_metadata_profiles(pool).await.unwrap()[0].id;
+        let album: i32 = sqlx::query_scalar(
+            "WITH m AS (INSERT INTO artist_metadata (foreign_artist_id, name, sort_name)
+                        VALUES ('owned-artist', 'Owner', 'Owner') RETURNING id),
+                  a AS (INSERT INTO artists (artist_metadata_id, clean_name, sort_name, path,
+                                             quality_profile_id, metadata_profile_id)
+                        SELECT m.id, 'owner', 'Owner', '/elsewhere/Owner', $1, $2 FROM m)
+             INSERT INTO albums (artist_metadata_id, foreign_album_id, title, clean_title, album_type)
+             SELECT m.id, 'owned-album', 'Owned', 'owned', 'Album' FROM m
+             RETURNING id",
+        )
+        .bind(quality)
+        .bind(metadata)
+        .fetch_one(pool)
+        .await
+        .expect("the library's album");
+        Some(album)
+    } else {
+        None
+    };
+    sqlx::query(
+        "INSERT INTO track_files (album_id, path, size, modified, quality_id)
+         VALUES ($1, $2, 0, now(), (SELECT quality FROM music_quality_definitions ORDER BY quality LIMIT 1))",
+    )
+    .bind(album_id)
+    .bind(path.to_str().unwrap())
+    .execute(pool)
+    .await
+    .expect("the track file");
+}
+
 fn by_name<'a>(rows: &'a [MusicFolderAlbum], name: &str) -> &'a MusicFolderAlbum {
     rows.iter()
         .find(|row| row.name == name)
@@ -139,14 +175,7 @@ async fn album_folders_are_identified_as_releases(pool: PgPool) {
     album(base, "Mystery", "Unknown Thing", &["Something"], None);
     album(base, "Owned Album", "Owned", &["Mine"], None);
     let owned: PathBuf = base.join("Owned Album/01 - Mine.flac");
-    sqlx::query(
-        "INSERT INTO track_files (path, size, modified, quality_id)
-         VALUES ($1, 0, now(), (SELECT quality FROM music_quality_definitions ORDER BY quality LIMIT 1))",
-    )
-    .bind(owned.to_str().unwrap())
-    .execute(&pool)
-    .await
-    .expect("the library's file");
+    track_file(&pool, &owned, true).await;
 
     let fake = FakeMusicBrainz::start().await;
     let mut tagged = release_json(TAGGED_RELEASE, "First", &["One", "Two"]);
@@ -427,6 +456,43 @@ async fn a_busy_musicbrainz_pauses_identifying_instead_of_stopping_it(pool: PgPo
 /// A root folder that is empty (a share not mounted yet at start-up,
 /// when the identification resumes) or missing is not walked: the
 /// albums listed for it and the user's choices stay.
+/// The daily disk scan keeps every file of the root folder it can't
+/// match as a track file of no track (D224): those are what Library
+/// Import is for, so they are listed; a file of an album the library has
+/// is not.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn files_a_disk_scan_left_unmapped_are_listed(pool: PgPool) {
+    let disk = tempfile::tempdir().expect("a temporary folder");
+    let base = disk.path();
+    let root = base.to_str().expect("a UTF-8 path").to_owned();
+    album(base, "Mystery", "Unknown Thing", &["Something"], None);
+    album(base, "Owned Album", "Owned", &["Mine"], None);
+    track_file(&pool, &base.join("Mystery/01 - Something.flac"), false).await;
+    track_file(&pool, &base.join("Owned Album/01 - Mine.flac"), true).await;
+    let fake = FakeMusicBrainz::start().await;
+    fake.serve_release_group_search(
+        "releasegroup:(unknown thing) AND artist:(made up band)",
+        Vec::new(),
+    );
+    fake.serve_release_group_search("unknown thing", Vec::new());
+    let client = client(&fake);
+    let root_id = music_root(&pool, &root).await;
+
+    identify_job::identify_root(&pool, Some(&client), root_id)
+        .await
+        .expect("the album is identified");
+    let names: Vec<String> = rows(&pool, root_id)
+        .await
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(
+        names,
+        ["Mystery"],
+        "the unmapped file's album listed, the library's left out"
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn an_empty_or_missing_root_folder_changes_nothing(pool: PgPool) {
     let disk = tempfile::tempdir().expect("a temporary folder");

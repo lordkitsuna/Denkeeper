@@ -329,6 +329,79 @@ async fn a_musicbrainz_album_comes_with_its_artist_files_and_cover(pool: PgPool)
     assert!(root.is_dir(), "the root folder stays");
 }
 
+/// Files the daily disk scan kept as track files of no track (D224) are
+/// added like any others: their records become the album's, none left at
+/// the old paths.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn files_a_disk_scan_left_unmapped_are_added(pool: PgPool) {
+    let folders = TestFolders::new();
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path();
+    let old = root.join("rips").join("First");
+    let files = first_album(&old, "flac");
+    for file in &files {
+        sqlx::query(
+            "INSERT INTO track_files (path, size, modified, quality_id)
+             VALUES ($1, 0, now(), (SELECT quality FROM music_quality_definitions ORDER BY quality LIMIT 1))",
+        )
+        .bind(file.to_string_lossy().into_owned())
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let fake = FakeMusicBrainz::start().await;
+    serve_first(&fake);
+    let (musicbrainz, covers) = clients(&fake);
+    let root_id = music_root(&pool, root).await;
+    let id = insert_group(
+        &pool,
+        root_id,
+        root,
+        Group {
+            folder: &old,
+            group_key: "",
+            files: &files,
+            album: Some("First"),
+            artist: Some("Made Up Band"),
+            year: Some(2001),
+            status: "queued",
+            candidates: first_candidates(),
+            chosen: "b1",
+        },
+    )
+    .await;
+
+    add_job::add_queued_with(&pool, &folders, Some(&musicbrainz), Some(&covers))
+        .await
+        .unwrap();
+
+    let (status, message, album_id) = outcome(&pool, id).await;
+    assert_eq!(status, "added", "{message:?}");
+    let album_id = album_id.expect("the group names its album");
+    let album_folder = root.join("Made Up Band").join("First (2001)");
+    let expected: Vec<String> = ["01 - One", "02 - Two"]
+        .iter()
+        .map(|track| {
+            album_folder
+                .join(format!("Made Up Band - First - {track}.flac"))
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(
+        track_file_paths(&pool).await,
+        expected,
+        "the files' records are the album's, none left behind"
+    );
+    let unmapped: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM track_files WHERE album_id IS DISTINCT FROM $1")
+            .bind(album_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(unmapped, 0, "no file of no track is left");
+}
+
 /// A local album from tags and names: its artist a new local one in a
 /// folder by the naming settings, its titles and numbers from the file
 /// names where the tags have none, its length from the files.

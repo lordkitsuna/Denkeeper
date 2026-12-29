@@ -630,7 +630,8 @@ file updates its line here. Decision numbers (`D186`) point into
     the fake TMDB (`db-tests`; needs `sqlite3`); `tests/radarr_import.rs`
     the same for the Radarr import (D176), `tests/lidarr_import.rs` for
     the Lidarr import (D177). `tests/music_library_import.rs`: Music >
-    Library Import's walk and identification on the fake MusicBrainz;
+    Library Import's walk and identification on the fake MusicBrainz
+    (unmapped track files listed, D224);
     `tests/music_library_add.rs`: its adds (albums from MusicBrainz and
     local ones, files moved and tagged, copies left over per track, D204);
     `tests/music_albums_view.rs`: the Albums view, the artist page's

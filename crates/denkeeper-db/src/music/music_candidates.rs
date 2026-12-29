@@ -463,6 +463,24 @@ pub async fn set_monitored_release(
     Ok(true)
 }
 
+/// Forgets the track file of no track recorded at `path`, if any: an
+/// import moving the file away records it again at its new path (D224).
+///
+/// # Errors
+/// The database's.
+pub async fn delete_unmapped_track_file_at(
+    connection: &mut PgConnection,
+    path: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "DELETE FROM track_files WHERE path = $1 AND album_id IS NULL",
+        path
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 /// The track file recorded at `path`, if any.
 ///
 /// # Errors

@@ -223,7 +223,7 @@ Decisions:
 - D195. A season search grabs the season before its episodes (2026-12-25)
 - D196. Music > Library Import reviews folders before adding (2026-12-25), amended by D198
 - D197. Cleanup's long lists: pages, a reason filter, Clean All (2026-12-25)
-- D198. Album-first music, as the files are (2026-12-25), amended by D204
+- D198. Album-first music, as the files are (2026-12-25), amended by D204, amended by D224
 - D199. A limited API key, for a media server (2026-12-25)
 - D200. Shared code across the libraries (2026-12-25), amended by D210
 - D201. Behaviour audit fixes (2026-12-26)
@@ -249,6 +249,7 @@ Decisions:
 - D221. Cleanup knows reflinks made outside Denkeeper, through FIEMAP (2026-12-28)
 - D222. An absolute-numbered title in a standard series' episode search (2026-12-28)
 - D223. Cleanup opens before its list (2026-12-28)
+- D224. Library Import lists the files a disk scan left unmapped (2026-12-28)
 
 ## Gotchas
 
@@ -7323,6 +7324,7 @@ copies with the other listed on Cleanup.
   50 a page. The artist page can show only the albums with files.
 
 - Amended by D204: another copy's files are listed per track.
+- Amended by D224: files of no track are not the library's.
 
 ## D199. A limited API key, for a media server (2026-12-25)
 
@@ -8335,3 +8337,24 @@ since D221, the library's shared blocks) takes a while.
 - Tests: the plain page reads no client and points at `list=1`, with
   the link for no script; the fragment is the list alone with its count;
   the list's tests read `run=1`.
+
+## D224. Library Import lists the files a disk scan left unmapped (2026-12-28)
+
+The owner: Library Import had listed 204 albums of a root folder,
+identifying stopped on MusicBrainz's busy spells, and after Go on the
+list was empty and Look at the folders found nothing. Their log: the
+daily `RescanFolders` had read the root in between. Like Lidarr's, it
+keeps every file it can't match as a track file of no track; the walk
+left out every file `track_files` holds, so it found no album, and the
+listing's sync forgot the albums and their identifications.
+- **The walk leaves out only files of an album** (`album_id` set): a
+  file of no track is exactly what Library Import is for.
+- **An import that moves such a file forgets its old record**, in the
+  same transaction that records it at its new path; it used to stay at
+  the old path until the next disk scan forgot it. Imports from
+  downloads and manual imports get the same.
+- The files themselves were never touched: identifying again lists
+  them, and asks MusicBrainz again for the identifications lost.
+- Tests: a root whose files are unmapped track files is listed, one
+  whose file is an album's is not; an add of such files leaves no record
+  behind. Both failed before the change.

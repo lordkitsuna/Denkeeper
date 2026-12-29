@@ -562,7 +562,8 @@ pub async fn music_folder_job_active(
 }
 
 /// The library's track files under `folder` (a clean path), full paths:
-/// what the walk leaves out.
+/// what the walk leaves out. Only files of an album: the ones a disk
+/// scan keeps as of no track are what Library Import is for (D224).
 ///
 /// # Errors
 /// The database's.
@@ -572,7 +573,7 @@ pub async fn track_file_paths_under(
 ) -> Result<Vec<String>, sqlx::Error> {
     let prefix = format!("{}/", folder.trim_end_matches('/'));
     sqlx::query_scalar!(
-        "SELECT path FROM track_files WHERE starts_with(path, $1)",
+        "SELECT path FROM track_files WHERE starts_with(path, $1) AND album_id IS NOT NULL",
         prefix,
     )
     .fetch_all(pool)

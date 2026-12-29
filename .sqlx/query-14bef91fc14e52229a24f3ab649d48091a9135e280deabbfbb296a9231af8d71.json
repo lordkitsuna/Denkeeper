@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT path FROM track_files WHERE starts_with(path, $1)",
+  "query": "SELECT path FROM track_files WHERE starts_with(path, $1) AND album_id IS NOT NULL",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "8ac8b81fe6e9137f8a97a6b2a8b5266d4ea2cf8cad7fcfe05546860baeab2ac4"
+  "hash": "14bef91fc14e52229a24f3ab649d48091a9135e280deabbfbb296a9231af8d71"
 }

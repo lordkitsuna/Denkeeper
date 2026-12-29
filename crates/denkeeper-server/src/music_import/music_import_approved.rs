@@ -1204,6 +1204,10 @@ async fn record_import(
     for old in old_files {
         old_extras.extend(record_deleted(&mut transaction, old, "Upgrade").await?);
     }
+    // A file a disk scan kept as of no track is recorded again here.
+    if record.path != decision.file.path {
+        music::delete_unmapped_track_file_at(&mut transaction, &decision.file.path).await?;
+    }
     let file_id = record.insert(&mut transaction).await?;
     if let Some(artist_id) = decision.artist_id {
         let file = &decision.file;
