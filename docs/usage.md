@@ -155,7 +155,8 @@ Unavailable and the log says why.
 
 While a search or another task runs, the foot of the sidebar names it
 (with its message, if it has one) and counts the tasks waiting, on every
-page, and links to System > Tasks; it updates as tasks start and end.
+page, and links to System > Tasks; it updates as tasks start and end
+(in a background tab it waits, and catches up when you come back).
 Frequent housekeeping (download checks, health checks, scheduled import
 list syncs and the like) is left out, and an idle queue shows nothing.
 
@@ -176,7 +177,12 @@ minutes, before it stops; "Go on" then picks it up. WMA files' tags and
 durations are read like any other's, though tags are never written into
 WMA files. A root folder that is empty or
 missing (a share not mounted yet) is not looked at: the albums listed
-for it and your choices stay as they were.
+for it and your choices stay as they were. A folder inside it that can't
+be read (its permissions, a failing disk) is passed over and named at
+the top of the page; the albums listed under it, and your choices for
+them, are kept until it can be read again. A link pointing nowhere is
+simply passed over. A search you start while the work waits for a busy
+MusicBrainz is the one the album is identified by.
 
 Each album shows the release Denkeeper takes it for and how well its
 tracks fit. "Match" means it is sure; "Check" means look before
@@ -192,7 +198,8 @@ background:
   compilations, EPs and singles show), and nothing is searched for.
 - Its files are moved into the artist's folder and renamed by Settings
   > Music > Naming (even when renaming is off there), then tagged, with
-  the cover embedded.
+  the cover embedded. Files already at those names (an album organized
+  before a reset) are recorded where they are, and tagged.
 - The folder's scans, artwork, logs, cue sheets and notes go with them;
   old playlists, checksum files and Windows' `desktop.ini` and
   thumbnails don't. A `cover.jpg` is left in the album's folder, and the
@@ -219,7 +226,10 @@ over, use System > Library Reset, then Music > Library Import:
    recycled), music root folders, profiles, naming, import lists and
    their exclusions, tags, settings, indexers and download clients.
    Downloads stay in their clients; tracked music downloads only lose
-   their link to an artist or album. Music only, for now.
+   their link to an artist or album, and Activity > Cleanup keeps
+   counting their files as in the library. Every music import list with
+   automatic add on is paused, so a list sync doesn't add the artists
+   back and search for their albums meanwhile. Music only, for now.
 2. Type `RESET MUSIC` and click Reset Music Library. The reset waits for
    running tasks, takes a manual backup first (with the database when
    `[backup] database_dump` is on; without it the backup holds only the
@@ -228,7 +238,10 @@ over, use System > Library Reset, then Music > Library Import:
    It is refused in dry run mode (the backup can't be written) and
    while Library Import is adding albums.
 3. On Music > Library Import, look at each music root folder again and
-   add the albums as above.
+   add the albums as above. Once they are added, click "Turn them back
+   on" on the notice there: it turns on exactly the import lists the
+   reset paused (nothing turns them on by itself; a list you turn on in
+   Settings > Music > Import Lists is no longer counted).
 
 ## Season packs before episodes
 
@@ -307,12 +320,18 @@ files with reflinks** button. It queues a task (System > Tasks) that
 goes through every recorded episode, movie and track file, extra
 versions' files included, and replaces each one that has another hard
 link (the download's) by a reflink of itself, with the same contents,
-permissions and dates; the download's file isn't touched. A file on a
-filesystem without reflinks is left as it is, and the rest of that
-filesystem is skipped. The task's message says how many files were
-converted, skipped (and on how many filesystems) and failed; System >
-Events names each one that failed and why. In dry run mode each
-conversion is only planned.
+permissions, dates and extended attributes (an ACL among them; a file
+whose ACL can't be kept is left as it is); the download's file isn't
+touched. A file on a filesystem without reflinks is left as it is, and
+the rest of that filesystem is skipped. A file Btrfs won't clone on its
+own (one with copy-on-write turned off, `chattr +C`, beside files with
+it on) counts as failed and the others are still tried. The reflinks
+are recorded a few files at a time as the task goes, so a task stopped
+part way (a restart) leaves at most its last few unrecorded, and running
+it again skips the files already converted.
+The task's message says how many files were converted, skipped (and on
+how many filesystems) and failed; System > Events names each one that
+failed and why. In dry run mode each conversion is only planned.
 
 **Warning:** tools that decide what a torrent client may delete by
 looking for hardlinks, such as qbit_manage's `noHL` tag or cross-seed

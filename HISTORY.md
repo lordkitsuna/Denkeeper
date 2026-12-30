@@ -3889,3 +3889,17 @@ An audit checked that settings and functions do what they say and are called whe
 
 - Music > Library Import no longer takes the daily disk scan's files of no track for library files, which had emptied its list; adding such a file forgets its old record.
 - 101 binaries, 1,954 tests.
+
+## 2026-12-29: Music audit fixes (D225)
+
+- Library Import adds a file already at its name in place; a folder the walk can't read keeps its albums and choices; a search during a busy pause stands; records of no track no longer fail an import or vanish under a copy.
+- The music library reset pauses the music import lists (Library Import turns them back on) and leaves its downloads counted as in the library.
+
+## 2026-12-29: Search and UI audit fixes (D226)
+
+- D222's reading only for a series of one regular season; the event stream closed in hidden tabs; the sidebar fetching at most once a second; Cleanup's no-script links; interactive search's flags.
+
+## 2026-12-29: Reflink audit fixes (D227)
+
+- Conversions recorded batch by batch; a file that is its own destination not cloned; EINVAL one file's failure; btrfs subvolumes' spans shared; extended attributes kept; an offline library keeping its reflink records.
+- 101 binaries, 1,971 tests.

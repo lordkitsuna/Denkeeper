@@ -241,15 +241,18 @@ Decisions:
 - D213. Data integrity, second round: records and identity (2026-12-27), amended by D215
 - D214. Data integrity, third round: atomic writes and importers (2026-12-27), amended by D215
 - D215. Data integrity, fourth round: the low findings (2026-12-27)
-- D216. Reflinks before hardlinks, and hardlinks made reflinks (2026-12-27), amended by D221
-- D217. Music library reset (2026-12-27)
-- D218. WMA tags read, and a busy MusicBrainz waited out (2026-12-28)
-- D219. Running tasks in the sidebar (2026-12-28)
-- D220. Interactive search opens before its results (2026-12-28)
-- D221. Cleanup knows reflinks made outside Denkeeper, through FIEMAP (2026-12-28)
-- D222. An absolute-numbered title in a standard series' episode search (2026-12-28)
-- D223. Cleanup opens before its list (2026-12-28)
-- D224. Library Import lists the files a disk scan left unmapped (2026-12-28)
+- D216. Reflinks before hardlinks, and hardlinks made reflinks (2026-12-27), amended by D221, amended by D227
+- D217. Music library reset (2026-12-27), amended by D225
+- D218. WMA tags read, and a busy MusicBrainz waited out (2026-12-28), amended by D225
+- D219. Running tasks in the sidebar (2026-12-28), amended by D226
+- D220. Interactive search opens before its results (2026-12-28), amended by D226
+- D221. Cleanup knows reflinks made outside Denkeeper, through FIEMAP (2026-12-28), amended by D227
+- D222. An absolute-numbered title in a standard series' episode search (2026-12-28), amended by D226
+- D223. Cleanup opens before its list (2026-12-28), amended by D226
+- D224. Library Import lists the files a disk scan left unmapped (2026-12-28), amended by D225
+- D225. Music audit fixes: in-place adds, unreadable folders, the reset's pauses (2026-12-29)
+- D226. Search and UI audit fixes (2026-12-29)
+- D227. Reflink audit fixes (2026-12-29)
 
 ## Gotchas
 
@@ -8170,6 +8173,7 @@ seeds. Upstream has none.
   user guide warns, and the option stays off by default.
 - Tests probe whether the build's target folder makes reflinks and
   assert the clone where it does, the fallback where it doesn't.
+- Amended by D227: conversions recorded batch by batch, a file that is its own destination never cloned, EINVAL one file's failure, extended attributes kept.
 
 ## D217. Music library reset (2026-12-27)
 
@@ -8198,6 +8202,7 @@ Library Import.
   (unlike D188) and `reflinked_sources` (D216: the files stay, and a
   re-import's move keeps their inodes) stay.
 - No ArtistDelete notices; one info event records the counts.
+- Amended by D225: the reset pauses music import lists and marks its downloads' files as still in the library.
 
 ## D218. WMA tags read, and a busy MusicBrainz waited out (2026-12-28)
 
@@ -8218,6 +8223,7 @@ and identifying stopped again and again.
   A transient error (5xx, 429, a network failure) now pauses 30 s, 1, 2,
   5 and 10 minutes, trying the same album again after each, before
   stopping as before with the album marked.
+- Amended by D225: the retry after a pause reads its album again, and a write never overwrites a newer row.
 
 ## D219. Running tasks in the sidebar (2026-12-28)
 
@@ -8243,6 +8249,7 @@ running.
   the block is as of page load.
 - Denkeeper's commands post no progress while running (the message is
   written when they finish), so the block mostly shows names.
+- Amended by D226: the sidebar's stream is closed in a hidden tab, and it fetches at most once a second.
 
 ## D220. Interactive search opens before its results (2026-12-28)
 
@@ -8258,6 +8265,7 @@ the indexers had answered.
   passes. A failed fetch says "The search failed; reload to try again".
 - No results cache: each variant searches when asked, and a grab or
   blocklist still returns to the item's page.
+- Amended by D226: the page's flags need the value 1.
 
 ## D221. Cleanup knows reflinks made outside Denkeeper, through FIEMAP (2026-12-28)
 
@@ -8294,6 +8302,7 @@ whole download folder: those reflinks have no record and share no inode.
 - Tests: a download reflinked outside Denkeeper is kept and a plain copy
   listed, in the build's target folder where its filesystem makes
   reflinks; the overlap lookup; the layout.
+- Amended by D227: spans keyed by the mount's superblock, so btrfs subvolumes share them.
 
 ## D222. An absolute-numbered title in a standard series' episode search (2026-12-28)
 
@@ -8316,6 +8325,7 @@ season, no absolute numbers from TMDB) turned down
 - Setting the series to Anime is upstream's answer and still works.
 - Test: the title accepted when matched to the searched season, turned
   down when matched to another or to none.
+- Amended by D226: only a series with one regular season, and never another season the title names.
 
 ## D223. Cleanup opens before its list (2026-12-28)
 
@@ -8337,6 +8347,7 @@ since D221, the library's shared blocks) takes a while.
 - Tests: the plain page reads no client and points at `list=1`, with
   the link for no script; the fragment is the list alone with its count;
   the list's tests read `run=1`.
+- Amended by D226: links of the page without script carry run=1.
 
 ## D224. Library Import lists the files a disk scan left unmapped (2026-12-28)
 
@@ -8358,3 +8369,123 @@ listing's sync forgot the albums and their identifications.
 - Tests: a root whose files are unmapped track files is listed, one
   whose file is an album's is not; an add of such files leaves no record
   behind. Both failed before the change.
+- Amended by D225: only a move forgets the source's record; a stale one at the destination goes.
+
+## D225. Music audit fixes: in-place adds, unreadable folders, the reset's pauses (2026-12-29)
+
+A behaviour audit of D216 to D224 (the owner: "Another behavior and
+correctness audit"). The owner had reset their music library (D217) and
+not yet added anything, so these came first.
+- **A file already at its name is added in place.** A Library Import add
+  (or any music import) of a file whose naming destination is its own
+  path, or the same file under a spelling differing only in case, used
+  to fail with "Failed to import track": every album already organized
+  failed to come back after a reset. It is now recorded where it is: a
+  record at that path is replaced keeping its extras, history and tags
+  written, the album's other files holding those tracks replaced as in
+  any import, never the file itself.
+- **A folder the walk can't read keeps its albums.** The walk reports
+  the folders it couldn't read whole (a failed stat or listing, an entry
+  whose metadata fails; a link pointing nowhere is still passed over),
+  and the listing's sync keeps the rows at or under them, the user's
+  choices included, instead of forgetting them as gone. They are stored
+  on the root folder (`unreadable_folders`), named on the page and in
+  the summary. D224's wipe could happen this way too.
+- **A search during a busy pause stands.** The retry after a pause
+  (D218) reads its album again and goes on only if it is still pending;
+  identification writes are guarded by the row's `updated_at`, so an
+  older read never overwrites a newer row.
+- **Records of no track (D224):** one at the destination whose file is
+  gone is removed before the import records its file there (it used to
+  fail the whole command on the path's unique key); the source's is
+  removed only when the file was moved (a move, or a script that moved
+  it), not by a copy or a link that leaves it.
+- **The reset pauses music import lists.** A list sync every 5 minutes
+  would add the artists again and search for albums on disk long before
+  Library Import is done, so a warning can't help: the reset switches
+  off automatic add on every music import list and marks it
+  (`paused_by_reset`) in its own transaction; a CHECK keeps a marked
+  list off. Music > Library Import says how many and turns exactly those
+  back on with one button; nothing turns them on by itself, as there is
+  no clean moment a Library Import is finished. Turning one on by hand
+  clears its mark. TV and movie lists are untouched. The owner chose
+  this over a warning.
+- **The reset's downloads aren't offered as removed.** The reset marks
+  the downloaded files whose track file it forgets
+  (`download_files.unlinked_by_reset`); Cleanup counts them as in the
+  library, and recording the download anew clears the mark. Re-linking
+  them to the files Library Import adds was rejected: the history that
+  named the imported paths is reset with the library, and Cleanup's
+  inode, reflink and shared-block checks already keep a hardlinked
+  download. A copied download stays off Cleanup until it is gone.
+- Tests: an album at its names is added in place; a skipped album under
+  an unreadable folder stays listed and skipped; a search during a pause
+  is kept; a copy keeps its source's record and a stale one at the
+  destination goes; the reset pauses exactly the music lists that were
+  on, the button turns them on, a hand edit clears the mark; after it,
+  the download counts as in the library.
+
+## D226. Search and UI audit fixes (2026-12-29)
+
+- **D222 only for a series of one regular season.** A title like
+  `[SubsPlease] Show S2 - 03` parses as series `Show S2`, season 0,
+  absolute 3; matched by id to a standard series of two seasons, its
+  aired position is 1x03, and D222's reading accepted it for 1x03. In a
+  series of several regular seasons (counted in scene seasons) an aired
+  position can't tell a second season numbered from 1 apart from the
+  first, so upstream's rule applies again ("Wrong season"); a title that
+  names a season (`S2`, `Season 2`, `2nd Season`) is never taken for
+  another. Continuous numbering in such a series needs the Anime type,
+  as upstream. Open: RSS sync and import still place such titles by
+  aired position (`denkeeper-matching`, D14).
+- **The page's event stream closes in a hidden tab.** Since D219 every
+  page held `/events` open, and over HTTP/1.1 a browser keeps about six
+  connections to a host: with several tabs, a page's fetches waited
+  behind the streams. It is closed while the page is hidden or left, and
+  reopened when shown, each listener running once to catch up.
+- **The sidebar fetches at most once a second.** The commands event
+  doesn't say which command changed, so housekeeping can't be told
+  apart; throttling is the change that needs no migration.
+- **Cleanup without script:** on the page answered with `run=1`, the
+  filter, pager and pick links carry `run=1`; the fragment's stay plain.
+- **Interactive search's flags** turn on only with the value `1`, as
+  Cleanup's.
+- Tests: the two-season and season-named rejections, the scene-season
+  count, the title's season marker; Cleanup's links with and without
+  `run=1`; the flags' values.
+
+## D227. Reflink audit fixes (2026-12-29)
+
+- **Conversions are recorded batch by batch.** Converting hardlinks
+  (D216) ran on one blocking task and recorded its reflinks only at the
+  end: a restart, abort or lost lease left every converted file
+  unrecorded (on ZFS, with no FIEMAP answer, their downloads were then
+  offered for removal), and the blocking task outlived the command and
+  its disk lock. It now converts at most 4 files (or reads 512 paths) per
+  blocking task and records each batch before the next; a stopped run
+  leaves at most one batch unrecorded and nothing runs past it.
+- **A file that is its own destination isn't cloned.** With Use Reflinks
+  on, an import whose source is its destination under another spelling
+  cloned it, set the original aside and recycled it; it now hard-links
+  as before D216, leaving the file untouched.
+- **EINVAL is one file's failure.** Btrfs answers EINVAL for a single
+  file (a nodatacow one against a datacow one); it no longer marks the
+  whole filesystem as making no reflinks, unless 3 come in a row with
+  nothing cloned on it in the run.
+- **Btrfs subvolumes share their spans.** D221's index was keyed by
+  `st_dev`, which differs per subvolume although they share one address
+  space; it is keyed by the mount's superblock device
+  (`/proc/self/mountinfo`, found through statx's mount id), falling back
+  to `st_dev`. `f_fsid` was rejected: btrfs mixes the subvolume into it,
+  and rustix doesn't expose it.
+- **Extended attributes and ACLs are kept** by a conversion; one that
+  can't be copied is skipped and logged, except the access ACL, whose
+  failure leaves the file unconverted.
+- **An offline library keeps its reflink records.** Cleanup forgets a
+  record only when its library file is missing and the nearest folder
+  above it that exists isn't empty (an empty mount point is an offline
+  share, as D93's rule).
+- Tests: batches recorded before the next and a stop ending the work; a
+  destination that is the source not cloned; EINVAL counted per file;
+  the subvolume keying; attributes kept; an empty mount point keeping
+  its records.

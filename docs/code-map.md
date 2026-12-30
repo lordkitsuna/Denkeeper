@@ -120,7 +120,7 @@ file updates its line here. Decision numbers (`D186`) point into
     `ImportListSync` beside the others.
   - `src/music_library_reset.rs`: `ResetMusicLibrary` (D217): a manual
     backup, then the music library's records cleared in one
-    transaction, files kept.
+    transaction, files kept, music import lists paused (D225).
   - `src/music_artists.rs`: adding an artist from MusicBrainz, adding
     an album (with its artist when new), `RefreshArtist` with Lidarr's
     should-refresh rule, `RefreshAlbum`, the add options after the
@@ -173,7 +173,7 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/music_library_import/`: Music > Library Import, album-first
     (D198; D196 before it): `folder_walk.rs` (a root folder walked for
     album folders, disc folders and containers; groups split by format;
-    blocking), `folder_names.rs` (disc markers, what a folder name says
+    the folders it couldn't read, D225; blocking), `folder_names.rs` (disc markers, what a folder name says
     of album, artist and year; pure), `album_identity.rs` (MusicBrainz's
     releases as candidates, ranked by Lidarr's distance; verdicts; pure),
     `identify_job.rs` (`IdentifyMusicFolders`: the groups listed and
@@ -289,9 +289,10 @@ file updates its line here. Decision numbers (`D186`) point into
     `reflink.rs` (a file cloned with `FICLONE`, the reflink every placing
     tries first with Use Reflinks on; D216), `reflink_conversion.rs`
     (`ConvertHardlinksToReflinks`: hardlinked library files replaced by
-    reflinks; D216), `shared_extents.rs` (a file's shared blocks through
-    FIEMAP, sampled from its middle, the workspace's one `unsafe` code;
-    D221), `rename.rs` (rename
+    reflinks in recorded batches; D216, D227), `shared_extents.rs` (a
+    file's shared blocks through FIEMAP, sampled from its middle, keyed
+    by the mount's superblock; the workspace's one `unsafe` code; D221,
+    D227), `rename.rs` (rename
     previews and the rename commands; D44), `rename_step.rs` (one file's
     rename in every library: plan, move, record or put back, permissions;
     D200), `import_decision.rs` (upstream's import
