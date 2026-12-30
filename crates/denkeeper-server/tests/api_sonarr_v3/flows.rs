@@ -222,6 +222,46 @@ async fn ombi_adds_a_series_and_searches_it(pool: PgPool) {
     .await;
     assert_eq!(changed["monitored"], false, "{changed}");
 
+    // Ombi's update: its model has no `monitorNewItems`, and v3 never
+    // changes the season type (upstream's `UpdateSeries`); a stored
+    // choice survives both (D233).
+    let mut series = checked(
+        &app,
+        "GET",
+        &format!("/api/v3/series/{id}"),
+        "/api/v3/series/{id}",
+        None,
+        ok,
+    )
+    .await;
+    let v5 = Caller::DEFAULT
+        .send(&app, "GET", &format!("/api/v5/series/{id}"), None)
+        .await
+        .body;
+    let mut choice = v5.clone();
+    choice["monitorNewItems"] = json!("none");
+    let chosen = Caller::DEFAULT
+        .send(&app, "PUT", &format!("/api/v5/series/{id}"), Some(choice))
+        .await;
+    assert_eq!(chosen.status, StatusCode::ACCEPTED, "{}", chosen.body);
+    let object = series.as_object_mut().unwrap();
+    object.remove("monitorNewItems");
+    object.insert("seasonType".to_owned(), json!("dvd"));
+    let updated = send(&app, "PUT", "/api/v3/series/", Some(series)).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    let after = Caller::DEFAULT
+        .send(&app, "GET", &format!("/api/v5/series/{id}"), None)
+        .await
+        .body;
+    assert_eq!(
+        (
+            after["monitorNewItems"].as_str(),
+            after["seasonType"].as_str()
+        ),
+        (Some("none"), v5["seasonType"].as_str()),
+        "Ombi's update keeps both"
+    );
+
     let search = send(
         &app,
         "POST",

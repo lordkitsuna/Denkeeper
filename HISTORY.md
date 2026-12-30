@@ -3929,3 +3929,9 @@ An audit checked that settings and functions do what they say and are called whe
 ## 2026-12-30: The README and guides say Sonarr's v3 is served
 
 - `README.md` and `docs/install.md` list Sonarr's v3 at `/sonarr/api/v3` with the other APIs and drop the old "no Sonarr v3" limit; D2 and D98 note D232.
+
+## 2026-12-30: Audit round 1, urgent fixes (D233)
+
+- A v3 series update no longer switches the series to aired order; a series update keeps the type, new-item monitoring and season type it leaves out (owner's choice).
+- Cleanup no longer offers download folders it doesn't own (a category without its own folder, the temp folder, jobs past a usenet client's history) and recycles leftovers instead of deleting them.
+- The database password stays off pg_dump's command line, and backups over a socket URL work again; the first generated password is printed to the journal, not logged.

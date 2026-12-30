@@ -518,6 +518,21 @@ async fn removing_and_marking_imported() {
     );
 }
 
+/// A category without a save path of its own falls back to the default
+/// save path, which holds every category: none is Denkeeper's alone.
+#[tokio::test]
+async fn a_category_without_its_own_save_path_has_no_completed_folder() {
+    let setup = Setup::new().await;
+    setup.with(|fake| {
+        fake.categories.insert(
+            "tv-sonarr".to_owned(),
+            json!({"name": "tv-sonarr", "savePath": ""}),
+        );
+    });
+    let folders = setup.client().folders().await.unwrap();
+    assert_eq!(folders.completed, None, "the default save path isn't one");
+}
+
 #[tokio::test]
 async fn folders_follow_the_category_save_path() {
     let setup = Setup::new().await;

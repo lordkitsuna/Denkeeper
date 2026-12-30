@@ -18,7 +18,7 @@ pub use awaiting_removal::{
     remove_awaiting_on_seed_goal, save_remove_awaiting_on_seed_goal, set_awaiting_removal,
     set_remove_later,
 };
-pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
+pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths, tracked_output_paths};
 pub use deleted_downloads::{
     ItemDownload, item_download_ids, item_downloads, item_file_paths, remove_deleted_downloads,
     save_remove_deleted_downloads,

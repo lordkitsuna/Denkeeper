@@ -40,7 +40,7 @@ Decisions:
 - D12. API v5 conventions (2026-12-06)
 - D13. Metadata: TMDB by default, TVDB optional, both on the user's own key (2026-12-06)
 - D14. Episodes are content; orderings are labels; the release picks the ordering (2026-12-06)
-- D15. Download folder cleanup from tracked downloads (2026-12-06), amended by D214
+- D15. Download folder cleanup from tracked downloads (2026-12-06), amended by D214, amended by D233
 - D16. Library reads in API v5 (2026-12-06)
 - D17. Root folders (2026-12-06)
 - D18. Adding and deleting series (2026-12-06), amended by D153, D213
@@ -257,7 +257,8 @@ Decisions:
 - D229. Settings > Metadata: one row per kind, a box per library (2026-12-29)
 - D230. Sonarr's API v3 after all (2026-12-29), amended by D232
 - D231. Root folders imported from Sonarr are stored clean (2026-12-30)
-- D232. Sonarr's v3 served by the v5 handlers (2026-12-30)
+- D232. Sonarr's v3 served by the v5 handlers (2026-12-30), amended by D233
+- D233. Audit 2026-12-30, first round: urgent fixes (2026-12-30)
 
 ## Gotchas
 
@@ -571,6 +572,9 @@ Owner's request: list what in the download folder no longer serves the library.
   leftovers are deleted as files, after confirmation.
 - Served under the UI's own routes, not `/api/v5` (v5 has no such endpoint).
 - Amended by D214: a poll marks gone only downloads tracked before it listed its client, and never replaces a grab's links.
+- Amended by D233: a client's completed folder is only one the category
+  owns, leftovers known to Denkeeper or holding a client's folder are
+  never offered, and leftovers go to the recycle bin.
 
 ## D16. Library reads in API v5 (2026-12-06)
 How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
@@ -8624,3 +8628,58 @@ paths. Bare `/api/v3` stays Radarr's.
   spec both ways and every answer against it, and follows Ombi's calls
   (read from its public source): status, profiles, root folders,
   lookup by TVDB id, add, episodes, a search and the season pass.
+- Amended by D233: a v3 series update never changes the season type,
+  as upstream's `UpdateSeries`; the `official` default is for adds only.
+
+## D233. Audit 2026-12-30, first round: urgent fixes (2026-12-30)
+
+The owner asked for audits of performance, the UI on desktop and mobile,
+data integrity and security (findings P, V, I, J, S), and approved five
+rounds in order. This is the first.
+- **A v3 series update keeps the season type (I1).** D232 filled in
+  `seasonType: official` for v3 updates too, so Ombi updating a series
+  it already had (another season requested) switched its display
+  ordering to aired order, renumbering episodes and renaming files.
+  Upstream's v3 `UpdateSeries` never changes it; the v3 update now drops
+  whatever season type it is sent.
+- **A series update keeps what it leaves out (I6, the owner's choice).**
+  A v5 or v3 body without `seriesType`, `monitorNewItems` or
+  `seasonType` keeps the stored value, where upstream resets the first
+  two to their defaults: a client with an older model (Ombi) must not
+  change what it doesn't know.
+- **Cleanup offers no folder it doesn't own (J1, J2).** A qBittorrent
+  category without a save path of its own, a SABnzbd category without a
+  folder and an NZBGet category without its folder appended reported the
+  shared folder they fall back to as their completed folder, so Cleanup
+  listed every other category's folder, other programs' downloads and
+  the temp folder as leftovers, and Clean All deleted them. Those
+  clients now report no completed folder, as `ClientFolders` always
+  said. A leftover is also never an entry that is or holds a client's
+  configured folder, nor the output folder of any download Denkeeper
+  ever tracked for that client (a usenet client lists only its last 60
+  jobs), and qBittorrent's `.!qB` names are read as their torrent's.
+  Removed leftovers go to the recycle bin (deleted only without one), as
+  a deleted series' folder does.
+- **The database password stays off the command line (S1).** A
+  `password=` parameter in the database URL (the form docs/install.md
+  shows) went to pg_dump, pg_restore and psql in `--dbname`, readable in
+  the process list; it now goes through `PGPASSWORD` as the user part's
+  did. Found with it: a socket URL (`postgres:///db?host=...`) has no
+  host, which the URL crate's password setter refuses, so database dumps
+  and restores failed with "the database URL can't be read" on every
+  socket install; the password is cleared only when there is one.
+- **The generated first password is printed, not logged (S2).** It went
+  through tracing into the log files and the database log, which the API,
+  the log pages and every backup carry. It is printed on standard error
+  (the journal) now, with a log line saying where. The example unit sets
+  `UMask=0027`, so logs and backups are no longer world-readable.
+- `url_base` and the program prefixes: the prefixes come after the base
+  (`/sonarr/sonarr/api/v3` with `url_base = "/sonarr"`); docs/usage.md
+  says so. Not changed: the base is the whole site's, so the prefix can't
+  be both.
+- Tests: Ombi's v3 update without `monitorNewItems` and with a season
+  type the series lacks keeps both; a v5 update without the three fields
+  keeps them; the three clients without a folder of their own report
+  none; leftovers holding the temp folder, known to Denkeeper or
+  unfinished qBittorrent files aren't offered, and removed ones reach
+  the bin; a `password=` parameter and a socket URL.

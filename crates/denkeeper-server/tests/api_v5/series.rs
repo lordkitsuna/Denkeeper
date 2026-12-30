@@ -822,6 +822,24 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
     );
     assert_eq!(first.body["hasFile"], true, "the file follows the episode");
 
+    // A body without the series type, new-item monitoring and season type
+    // keeps the stored ones (D233), where upstream resets them.
+    let mut older = updated.body.clone();
+    for key in ["seriesType", "monitorNewItems", "seasonType"] {
+        older.as_object_mut().unwrap().remove(key);
+    }
+    let kept = send(&app, "PUT", &uri, Some(older)).await;
+    assert_eq!(kept.status, StatusCode::ACCEPTED, "{}", kept.body);
+    assert_eq!(
+        (
+            kept.body["seriesType"].as_str(),
+            kept.body["monitorNewItems"].as_str(),
+            kept.body["seasonType"].as_str()
+        ),
+        (Some("anime"), Some("none"), Some("dvd")),
+        "left out, kept"
+    );
+
     // Path: unchanged with moveFiles is fine; a new path with moveFiles is
     // refused until files can be moved; without it the path just changes.
     let same = send(

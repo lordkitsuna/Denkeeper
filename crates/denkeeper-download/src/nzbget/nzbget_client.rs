@@ -101,6 +101,25 @@ fn history_status(item: &NzbgetHistoryItem) -> Option<DownloadItemStatus> {
 }
 
 /// Upstream's `GetCategories`: each category's folder.
+/// Whether the category `name` has a folder of its own (see [`categories`]).
+fn own_category_dir(config: &HashMap<String, String>, name: &str) -> bool {
+    (1..100)
+        .map_while(|index| {
+            config
+                .get(&format!("Category{index}.Name"))
+                .map(|found| (index, found))
+        })
+        .find(|(_, found)| *found == name)
+        .is_some_and(|(index, _)| {
+            config
+                .get(&format!("Category{index}.DestDir"))
+                .is_some_and(|dest| !dest.trim().is_empty())
+                || config
+                    .get("AppendCategoryDir")
+                    .is_none_or(|append| append == "yes")
+        })
+}
+
 fn categories(config: &HashMap<String, String>) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for index in 1..100 {
@@ -241,9 +260,12 @@ impl Nzbget {
     pub(crate) async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
         let config = self.rpc.config().await?;
         let category = self.settings.category();
+        // Only a folder of the category's own: its DestDir, or the shared
+        // DestDir with the category's folder appended.
         let completed = categories(&config)
             .into_iter()
             .find(|(name, _)| name == category && !category.is_empty())
+            .filter(|_| own_category_dir(&config, category))
             .map(|(_, dir)| dir);
         let incomplete = config
             .get("InterDir")

@@ -271,13 +271,17 @@ impl Sabnzbd {
     pub(crate) async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
         let config = self.api.config().await?;
         let categories = self.categories(&config).await?;
-        let wanted = self.settings.category().unwrap_or("*");
-        let completed = categories
-            .iter()
-            .find(|(category, _)| category.name == wanted)
-            .or_else(|| categories.iter().find(|(category, _)| category.name == "*"))
-            .map(|(_, path)| path.clone())
-            .filter(|_| self.settings.category().is_some());
+        // Only a category with a folder of its own: one without (or the
+        // `*` default) puts its jobs in the complete folder, beside every
+        // other category's.
+        let completed = self.settings.category().and_then(|wanted| {
+            categories
+                .iter()
+                .find(|(category, _)| {
+                    category.name == wanted && !category.dir.trim_end_matches('*').is_empty()
+                })
+                .map(|(_, path)| path.clone())
+        });
         let incomplete =
             Some(config.misc.download_dir.clone()).filter(|dir| !dir.trim().is_empty());
         let queue = self.api.queue(0, None).await?;

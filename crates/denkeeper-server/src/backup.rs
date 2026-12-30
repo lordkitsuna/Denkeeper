@@ -481,22 +481,35 @@ fn write_zip(path: &Path, config: Option<&Path>, dump: Option<&Path>) -> io::Res
     zip.finish().map_err(io::Error::other)?.sync_all()
 }
 
-/// A `postgres://` URL as `pg_dump` takes it: without the password (it
-/// goes through `PGPASSWORD`, kept out of the process list) and with
-/// sqlx's spellings of libpq's parameters. Parameters only sqlx knows are
-/// left out.
+/// A `postgres://` URL as `pg_dump` takes it: without the password, in
+/// the user part or a `password=` parameter (it goes through
+/// `PGPASSWORD`, kept out of the process list), and with sqlx's
+/// spellings of libpq's parameters. Parameters only sqlx knows are left
+/// out.
 pub(crate) fn libpq_url(url: &str) -> Option<(String, Option<String>)> {
     let mut parsed = url::Url::parse(url).ok()?;
-    let password = parsed.password().map(|password| {
+    let mut password = parsed.password().map(|password| {
         percent_encoding::percent_decode_str(password)
             .decode_utf8_lossy()
             .into_owned()
     });
-    parsed.set_password(None).ok()?;
-    let pairs: Vec<(String, String)> = parsed
-        .query_pairs()
+    // A socket URL (`postgres:///db?host=...`) has no host, and the
+    // setter refuses one without: only clear a password that's there.
+    if password.is_some() {
+        parsed.set_password(None).ok()?;
+    }
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for (key, value) in parsed.query_pairs() {
+        if key == "password" {
+            password.get_or_insert_with(|| value.into_owned());
+            continue;
+        }
+        pairs.push((key.into_owned(), value.into_owned()));
+    }
+    let pairs: Vec<(String, String)> = pairs
+        .into_iter()
         .filter_map(|(key, value)| {
-            let key = match key.as_ref() {
+            let key = match key.as_str() {
                 "ssl-mode" => "sslmode",
                 "ssl-root-cert" => "sslrootcert",
                 "ssl-cert" => "sslcert",
@@ -505,7 +518,7 @@ pub(crate) fn libpq_url(url: &str) -> Option<(String, Option<String>)> {
                 "statement-cache-capacity" | "extra-float-digits" => return None,
                 other => other,
             };
-            Some((key.to_owned(), value.into_owned()))
+            Some((key.to_owned(), value))
         })
         .collect();
     parsed.set_query(None);
@@ -770,6 +783,11 @@ mod tests {
             "postgres://postgres@localhost:5439/sonarr?host=%2Ftmp%2Fpg"
         );
         assert_eq!(password, None);
+        // The form docs/install.md shows: the password as a parameter.
+        let (url, password) =
+            libpq_url("postgres:///denkeeper?host=/run/postgresql&password=s%26cret").unwrap();
+        assert_eq!(url, "postgres:///denkeeper?host=%2Frun%2Fpostgresql");
+        assert_eq!(password.as_deref(), Some("s&cret"), "kept out of the URL");
     }
 
     #[test]

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT output_path FROM tracked_downloads\n         WHERE download_client_id = $1 AND output_path <> ''",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "output_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "output_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c22e2bb8e964313a0d9c96234d8cb9329eb46e2a5f5fd7d2fb6c7b062db1d523"
+}

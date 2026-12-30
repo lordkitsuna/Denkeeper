@@ -258,4 +258,12 @@ async fn the_test_checks_version_category_and_history() {
     let folders = setup.client().folders().await.unwrap();
     assert_eq!(folders.completed.as_deref(), Some("/data/completed/tv"));
     assert_eq!(folders.incomplete.as_deref(), Some("/data/intermediate"));
+    // Without the category's folder appended, its jobs sit in the shared
+    // destination: none is Denkeeper's alone.
+    setup.with(|fake| {
+        fake.config
+            .push(json!({"Name": "AppendCategoryDir", "Value": "no"}))
+    });
+    let shared = setup.client().folders().await.unwrap();
+    assert_eq!(shared.completed, None, "the shared destination isn't one");
 }

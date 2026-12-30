@@ -392,6 +392,7 @@ async fn download_list_for(
             }
         };
         let outcomes = downloads::download_outcomes(pool, client.id).await?;
+        let tracked_paths = downloads::tracked_output_paths(pool, client.id).await?;
         found.push(ClientFindings {
             client_id: client.id,
             link_id: client.link_id,
@@ -400,6 +401,7 @@ async fn download_list_for(
             items,
             folders,
             outcomes,
+            tracked_paths,
         });
     }
     if found.is_empty() {
@@ -660,8 +662,14 @@ async fn remove_listed(
                     .unwrap_or_else(|error| Err(error.to_string()))
             }
             (None, None) => {
+                let target = match bin.take() {
+                    Some(target) => target,
+                    None => LeftoverBin::of_settings(pool).await?,
+                };
+                let folder = target.folder.clone();
+                bin = Some(target);
                 let path = PathBuf::from(&item.path);
-                tokio::task::spawn_blocking(move || remove_path(&path))
+                tokio::task::spawn_blocking(move || remove_path(&folder, &path))
                     .await
                     .unwrap_or_else(|error| Err(error.to_string()))
             }
@@ -782,13 +790,15 @@ fn recycle_leftover(bin: &str, path: &Path, subfolder: &str) -> Result<(), Strin
     recycle_bin::recycle_file(bin, path, subfolder).map_err(|error| error.to_string())
 }
 
-/// Deletes a leftover file or folder; symlinks are removed, not followed.
-fn remove_path(path: &Path) -> Result<(), String> {
+/// Sends a leftover file or folder of a download folder to the recycle
+/// bin `bin`, or deletes it when `bin` is empty, as a deleted series'
+/// folder goes; symlinks are moved or removed, not followed. Blocking.
+fn remove_path(bin: &str, path: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     let removed = if meta.is_dir() {
-        std::fs::remove_dir_all(path)
+        recycle_bin::recycle_folder(bin, path)
     } else {
-        std::fs::remove_file(path)
+        recycle_bin::recycle_file(bin, path, "")
     };
     removed.map_err(|error| error.to_string())
 }
@@ -807,6 +817,9 @@ struct ClientFindings {
     items: Vec<DownloadClientItem>,
     folders: ClientFolders,
     outcomes: Vec<DownloadOutcome>,
+    /// Every download's output path Denkeeper ever tracked for this copy
+    /// ([`downloads::tracked_output_paths`]).
+    tracked_paths: Vec<String>,
 }
 
 /// Every library copy's outcome of each download, by its client's link
@@ -905,6 +918,14 @@ fn check_on_disk(
     let outcomes = outcomes_by_download(found);
     let mut listed: HashSet<(i32, &str)> = HashSet::new();
     let mut leftovers: HashSet<PathBuf> = HashSet::new();
+    // Every client copy's folders: an entry that is one, or holds one, is
+    // never a leftover (a temp folder inside the completed one).
+    let configured: Vec<PathBuf> = found
+        .iter()
+        .flat_map(|client| [&client.folders.completed, &client.folders.incomplete])
+        .flatten()
+        .map(PathBuf::from)
+        .collect();
     for client in found {
         for item in &client.items {
             let tracked = outcomes
@@ -943,6 +964,7 @@ fn check_on_disk(
             .items
             .iter()
             .map(|item| PathBuf::from(&item.output_path))
+            .chain(client.tracked_paths.iter().map(PathBuf::from))
             .collect();
         let names: HashSet<&str> = client
             .folders
@@ -968,12 +990,17 @@ fn check_on_disk(
             for entry in entries.flatten() {
                 let path = entry.path();
                 let name = entry.file_name().to_string_lossy().into_owned();
-                // Hidden files, and Transmission's `.part` names.
-                let base = name.strip_suffix(".part").unwrap_or(&name);
+                // Hidden files, and Transmission's `.part` and qBittorrent's
+                // `.!qB` names.
+                let base = name
+                    .strip_suffix(".part")
+                    .or_else(|| name.strip_suffix(".!qB"))
+                    .unwrap_or(&name);
                 if name.starts_with('.')
                     || leftovers.contains(&path)
                     || owned.contains(&path)
                     || names.contains(base)
+                    || configured.iter().any(|folder| folder.starts_with(&path))
                     || any_in(&path, &linked)
                 {
                     continue;
@@ -1281,6 +1308,7 @@ mod tests {
                 outcome("L", TrackedState::Imported, true, 1, 0),
                 outcome("O", TrackedState::Imported, true, 1, 0),
             ],
+            tracked_paths: Vec::new(),
         }];
         let library = [library.join("e01.mkv").to_string_lossy().into_owned()];
         let list = check_on_disk(&found, &library, &[], None);
@@ -1336,14 +1364,66 @@ mod tests {
         std::os::unix::fs::symlink(&keep, folder.join("link")).unwrap();
         let file = root.path().join("c.mkv.part");
         std::fs::write(&file, b"x").unwrap();
-        remove_path(&folder).unwrap();
-        remove_path(&file).unwrap();
+        remove_path("", &folder).unwrap();
+        remove_path("", &file).unwrap();
         assert!(
             !folder.exists() && !file.exists(),
             "a folder and a file both go, the link with the folder"
         );
         assert!(keep.join("a.mkv").exists(), "the link's target stays");
-        assert!(remove_path(&file).is_err(), "already gone");
+        assert!(remove_path("", &file).is_err(), "already gone");
+
+        // With a recycle bin, both go there instead.
+        let bin = root.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("b.mkv"), b"x").unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        let bin_text = bin.to_string_lossy().into_owned();
+        remove_path(&bin_text, &folder).unwrap();
+        remove_path(&bin_text, &file).unwrap();
+        assert!(
+            bin.join("folder/b.mkv").exists() && bin.join("c.mkv.part").exists(),
+            "recycled, not deleted"
+        );
+    }
+
+    /// A known job folder the client no longer lists, a folder holding
+    /// the temp folder and an unfinished qBittorrent file are never
+    /// leftovers (the audit's J1, J2).
+    #[test]
+    fn known_and_configured_folders_are_no_leftovers() {
+        let root = tempfile::tempdir().unwrap();
+        let downloads = root.path().join("tv");
+        std::fs::create_dir(&downloads).unwrap();
+        // A job folder past a usenet client's capped history.
+        std::fs::create_dir(downloads.join("Old.Job")).unwrap();
+        std::fs::write(downloads.join("Old.Job/a.mkv"), b"1").unwrap();
+        // The client's temp folder inside the completed one.
+        std::fs::create_dir_all(downloads.join("temp/In.Progress")).unwrap();
+        // An unfinished file of a listed torrent.
+        std::fs::write(downloads.join("Listed.mkv.!qB"), b"12").unwrap();
+        // A stranger, still offered.
+        std::fs::write(downloads.join("Stray.mkv"), b"123").unwrap();
+        let path = |name: &str| downloads.join(name).to_string_lossy().into_owned();
+        let found = [ClientFindings {
+            client_id: 1,
+            link_id: 1,
+            client_name: "qBittorrent".to_owned(),
+            own_category: true,
+            items: Vec::new(),
+            folders: ClientFolders {
+                completed: Some(path("")),
+                incomplete: Some(path("temp")),
+                all_names: vec!["Listed.mkv".to_owned(), "In.Progress".to_owned()],
+                foreign_in_completed: Vec::new(),
+            },
+            outcomes: Vec::new(),
+            tracked_paths: vec![path("Old.Job")],
+        }];
+        let list = check_on_disk(&found, &[], &[], None);
+        let shown: Vec<&str> = list.items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(shown, ["Stray.mkv"], "only the stranger is offered");
     }
 
     #[test]
@@ -1359,6 +1439,7 @@ mod tests {
             items: vec![item("M", "/d/M", 0), item("S", "/d/S", 0)],
             folders: ClientFolders::default(),
             outcomes,
+            tracked_paths: Vec::new(),
         };
         let found = [
             copy(1, Vec::new()),
@@ -1394,6 +1475,7 @@ mod tests {
             } else {
                 vec![outcome("T", TrackedState::Failed, true, 0, 0)]
             },
+            tracked_paths: Vec::new(),
         };
         let everything = [
             item("T", "/d/T", 0),
@@ -1439,6 +1521,7 @@ mod tests {
                 ..ClientFolders::default()
             },
             outcomes: Vec::new(),
+            tracked_paths: Vec::new(),
         }];
         let list = check_on_disk(&found, &[], &[], None);
         assert!(
@@ -1467,6 +1550,7 @@ mod tests {
             items: vec![item("SHARED", "/d/SHARED", 0), item("OWN", "/d/OWN", 5)],
             folders: ClientFolders::default(),
             outcomes,
+            tracked_paths: Vec::new(),
         };
         let found = [
             copy(
@@ -1533,6 +1617,7 @@ mod tests {
                     stranger(state, imported),
                     outcome("OWN", TrackedState::ImportPending, false, 0, 0),
                 ],
+                tracked_paths: Vec::new(),
             }];
             let deleted: DeletedDownloads =
                 [(1, "STRANGER".to_owned()), (1, "OWN".to_owned())].into();
@@ -1567,6 +1652,7 @@ mod tests {
                 ..ClientFolders::default()
             },
             outcomes: vec![outcome("L", TrackedState::Imported, false, 1, 0)],
+            tracked_paths: Vec::new(),
         }];
         let deleted: DeletedDownloads = [(1, "L".to_owned())].into();
         let files = [kept.join("e01.mkv").to_string_lossy().into_owned()];
@@ -1604,6 +1690,7 @@ mod tests {
             folders: ClientFolders::default(),
             // Its series deleted, its file kept in the library.
             outcomes: vec![outcome("C", TrackedState::Imported, false, 1, 0)],
+            tracked_paths: Vec::new(),
         }];
         let copy_meta = std::fs::metadata(&copy).unwrap();
         let recorded_as = |path: &Path, size: u64, library: (u64, u64)| ReflinkedSource {

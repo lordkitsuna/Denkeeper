@@ -18,6 +18,8 @@ RuntimeDirectoryMode=2750
 # (the default log folder "log") are inside it.
 StateDirectory=denkeeper
 WorkingDirectory=/var/lib/denkeeper
+# Files it makes (logs, backups) readable by the denkeeper group at most.
+UMask=0027
 Environment=DENKEEPER_SOCKET_PATH=/run/denkeeper/denkeeper.sock
 # glibc's allocator keeps one heap per thread and hands little of it back
 # after a burst of large responses. Two arenas and earlier trimming cut what

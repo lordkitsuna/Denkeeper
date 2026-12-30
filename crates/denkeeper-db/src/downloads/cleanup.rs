@@ -55,6 +55,23 @@ pub async fn download_outcomes(
     .await
 }
 
+/// The output path of every download of `client_id` Denkeeper ever
+/// tracked, gone ones included: a usenet client's history is capped
+/// (60 jobs), so a job folder it no longer lists is still one Denkeeper
+/// knows, never a stranger's leftover.
+pub async fn tracked_output_paths(
+    pool: &PgPool,
+    client_id: i32,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT DISTINCT output_path FROM tracked_downloads
+         WHERE download_client_id = $1 AND output_path <> ''",
+        client_id,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// Every episode, movie and track file's full path, extra versions'
 /// files (D186) included, for telling which downloaded files are
 /// hardlinked into the library.

@@ -198,13 +198,13 @@ impl QBittorrent {
         Ok(seconds >= limit)
     }
 
-    /// The category's folder (or the default one) and the temp folder.
+    /// The category's own folder and the temp folder. A category without
+    /// a save path of its own has none: the default save path it falls
+    /// back to holds every category and other programs' downloads too, so
+    /// it isn't one Denkeeper may treat as its own (Cleanup's leftovers).
     pub(crate) async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
         let config = self.api.preferences().await?;
-        let completed = match self.settings.category() {
-            Some(_) => Some(self.output_root(&config).await?),
-            None => None,
-        };
+        let completed = self.category_save_path(&config).await?;
         let incomplete = config
             .temp_path
             .clone()
@@ -231,15 +231,16 @@ impl QBittorrent {
         })
     }
 
-    /// Upstream's `GetStatus` output folder: the category's save path
-    /// (rooted, or under the default) else the default save path.
-    async fn output_root(
+    /// The category's own save path (rooted, or under the default), if it
+    /// has one: upstream's `GetStatus` output folder without its fallback
+    /// to the default save path.
+    async fn category_save_path(
         &self,
         config: &QBittorrentPreferences,
-    ) -> Result<String, DownloadClientError> {
+    ) -> Result<Option<String>, DownloadClientError> {
         let default = config.save_path.clone();
         let Some(category) = self.settings.category() else {
-            return Ok(default);
+            return Ok(None);
         };
         let categories = self.api.categories().await?;
         let Some(path) = categories
@@ -247,7 +248,7 @@ impl QBittorrent {
             .and_then(|found| found.save_path.clone())
             .filter(|path| !path.trim().is_empty())
         else {
-            return Ok(default);
+            return Ok(None);
         };
         let path = if path.starts_with("//") {
             path.replace('/', "\\")
@@ -255,9 +256,9 @@ impl QBittorrent {
             path
         };
         if os_path::is_rooted(&path) {
-            Ok(path)
+            Ok(Some(path))
         } else {
-            Ok(os_path::join(&default, &path))
+            Ok(Some(os_path::join(&default, &path)))
         }
     }
 

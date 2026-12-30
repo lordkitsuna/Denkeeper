@@ -1006,9 +1006,15 @@ async fn initial_user(pool: &denkeeper_db::sqlx::PgPool, config: &Config) -> any
             tracing::info!(%username, "web UI: created the account with the configured password");
         }
         InitialUser::Generated { username, password } => {
-            tracing::warn!(
-                "web UI: created the account '{username}' with the password: {}",
+            // On standard error only (the journal), never through tracing:
+            // its log files and the database log reach the API, the log
+            // pages and every backup.
+            eprintln!(
+                "Denkeeper: web UI account '{username}' created with the password: {}",
                 password.expose()
+            );
+            tracing::warn!(
+                "web UI: created the account '{username}' with a generated password, printed on standard error (the service's journal)"
             );
             tracing::warn!(
                 "web UI: change it in Settings > General once signed in; `denkeeper --reset-password` makes a new one"

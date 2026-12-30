@@ -47,16 +47,22 @@ pub async fn update(
         .ok_or(ApiError::NotFound)?;
     let current_path = current.path.clone().unwrap_or_default();
 
-    let series_type = match request.series_type.as_deref() {
-        None => library::SeriesType::Standard,
-        Some(text) => parse_series_type(text)
-            .ok_or_else(|| ApiError::BadRequest(format!("Invalid seriesType: {text}")))?,
-    };
-    let monitor_new_items = match request.monitor_new_items.as_deref() {
-        None => "all",
-        Some(text) => parse_new_item_monitor(text)
-            .ok_or_else(|| ApiError::BadRequest(format!("Invalid monitorNewItems: {text}")))?,
-    };
+    // A field the body leaves out keeps its stored value (the owner's
+    // choice over upstream's reset to the default, D233): a client with
+    // an older model (Ombi on v3) must not change what it doesn't know.
+    let series_type_text = request
+        .series_type
+        .as_deref()
+        .unwrap_or(current.series_type);
+    let series_type = parse_series_type(series_type_text)
+        .ok_or_else(|| ApiError::BadRequest(format!("Invalid seriesType: {series_type_text}")))?;
+    let monitor_new_items_text = request
+        .monitor_new_items
+        .as_deref()
+        .unwrap_or(&current.monitor_new_items);
+    let monitor_new_items = parse_new_item_monitor(monitor_new_items_text).ok_or_else(|| {
+        ApiError::BadRequest(format!("Invalid monitorNewItems: {monitor_new_items_text}"))
+    })?;
 
     let mut transaction = api.pool.begin().await?;
     let mut failures = Failures::default();
@@ -93,6 +99,7 @@ pub async fn update(
     let season_type = request
         .season_type
         .as_deref()
+        .or(current.season_type.as_deref())
         .map(str::trim)
         .unwrap_or_default();
     if season_type.is_empty() {

@@ -140,7 +140,10 @@ Unavailable and the log says why.
   Import left because the library has a better one, for you to pick and
   remove. Anything with a file hardlinked into the library stays off it,
   and downloads Denkeeper didn't grab are listed only from a client with
-  a category, label or directory set for that library. The
+  a category, label or directory set for that library. Leftovers are
+  looked for only in a folder the category has to itself (a category
+  without its own save path or folder has none), and removed leftovers
+  go to the recycle bin when one is set. The
   list comes 50 to a page and can be narrowed to one reason; Pick All on
   This Page checks a page's items, and Clean All takes every item the
   list (or the chosen reason) shows, on every page, to the same
@@ -538,7 +541,9 @@ so a program can be given `http://host:8989/sonarr`, `/radarr` or
 makes; other programs that speak it may work but haven't been checked.
 
 All three share one API key and one library database. With `url_base`
-set, the paths start with it.
+set, the paths start with it, and the program prefixes come after it:
+with `url_base = "/sonarr"`, Sonarr's v3 is `/sonarr/sonarr/api/v3` (give
+Ombi the base URL `/sonarr/sonarr`), while `/sonarr/api/v3` is Radarr's.
 
 A **limited API key** (Settings > General, Make Key) is for a program
 that only needs to look, such as the Foxden media server: it reads

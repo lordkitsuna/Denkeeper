@@ -299,6 +299,22 @@ async fn folders_are_the_category_under_the_complete_folder() {
     assert_eq!(folders.incomplete.as_deref(), Some("/data/incomplete"));
 }
 
+/// A category without a folder of its own puts its jobs in the complete
+/// folder beside every other category's: none is Denkeeper's alone.
+#[tokio::test]
+async fn a_category_without_its_own_folder_has_no_completed_folder() {
+    let setup = Setup::new().await;
+    setup.with(|fake| {
+        fake.config["categories"] = json!([{"name": "*", "dir": ""}, {"name": "tv", "dir": ""}]);
+    });
+    let folders = setup.client().folders().await.unwrap();
+    assert_eq!(
+        folders.completed, None,
+        "the shared complete folder isn't one"
+    );
+    assert_eq!(folders.incomplete.as_deref(), Some("/data/incomplete"));
+}
+
 #[tokio::test]
 async fn remote_path_mappings_turn_paths_into_local_ones() {
     let setup = Setup::new().await;

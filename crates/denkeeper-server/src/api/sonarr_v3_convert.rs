@@ -53,12 +53,19 @@ pub fn request(method: &Method, route: &str, body: &mut Value) {
                 });
             }
         }
-        ("POST", "/series") | ("PUT", "/series/{id}") => {
+        ("POST", "/series") => {
             // Upstream's v3 `ToModel`: `SeasonType ?? SeasonType.Official`.
             if let Value::Object(object) = body
                 && object.get("seasonType").is_none_or(Value::is_null)
             {
                 object.insert("seasonType".to_owned(), json!("official"));
+            }
+        }
+        ("PUT", "/series/{id}") => {
+            // Upstream's v3 `UpdateSeries`: "Don't change the season type
+            // for an existing series"; without it v5 keeps the stored one.
+            if let Value::Object(object) = body {
+                object.remove("seasonType");
             }
         }
         ("PUT", "/episodefile/editor") => {

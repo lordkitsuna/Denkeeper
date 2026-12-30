@@ -51,7 +51,8 @@ max_connections = 10
 # api_key = "0123456789abcdef0123456789abcdef"
 
 # The web UI account created at first start, when none exists. Without a
-# password one is generated and logged once; reset it any time with
+# password one is generated and printed once on standard error (the
+# journal), not into the log files; reset it any time with
 # `denkeeper --reset-password`. Change both later in Settings > General.
 # DENKEEPER_INITIAL_USERNAME, DENKEEPER_INITIAL_PASSWORD
 # initial_username = "denkeeper"
