@@ -33,8 +33,12 @@ pub enum Decision {
     Agreement,
     /// The release names an episode title only one reading holds.
     EpisodeTitle,
-    /// Readings differ; the display ordering's was taken.
+    /// Readings differ; the display ordering's was taken. It is TMDB's
+    /// aired order, the default, so this is only a default's choice.
     DisplayOrdering,
+    /// Readings differ; the display ordering's was taken, and it is one
+    /// the user chose (any but TMDB's aired order, D239).
+    ChosenOrdering,
     /// Readings differ; TMDB's aired order was taken.
     AiredOrder,
     /// Readings differ and neither default ordering reads it.
@@ -69,7 +73,8 @@ impl EpisodeMatch {
     }
 
     /// Chosen by a default while other readings exist: grabbing may go
-    /// ahead, importing a file must not (D14).
+    /// ahead, importing a file must not (D14). A display ordering the user
+    /// chose is not a default (D239).
     #[must_use]
     pub fn is_ambiguous(&self) -> bool {
         !self.alternatives.is_empty()
@@ -454,7 +459,17 @@ fn choose(
             .position(|(_, orderings)| orderings.iter().any(|id| ordering(*id).is_some_and(test)))
     };
     if let Some(index) = with(|o| o.is_display) {
-        return finish(index, Decision::DisplayOrdering);
+        // Only TMDB's aired order is displayed without being chosen.
+        let chosen = groups[index]
+            .1
+            .iter()
+            .any(|id| ordering(*id).is_some_and(|o| o.is_display && !o.is_aired_order()));
+        let decided_by = if chosen {
+            Decision::ChosenOrdering
+        } else {
+            Decision::DisplayOrdering
+        };
+        return finish(index, decided_by);
     }
     if let Some(index) = with(OrderingData::is_aired_order) {
         return finish(index, Decision::AiredOrder);

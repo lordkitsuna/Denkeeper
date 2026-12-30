@@ -1280,3 +1280,97 @@ async fn library_import_adds_series_from_their_folders(pool: PgPool) {
     assert_eq!(series[0]["path"], format!("{root}/Possible Agents (2002)"));
     assert_eq!(series[0]["tmdbId"], SHOW);
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_edit_page_picks_the_episode_numbering(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    // The show again, now with an episode group splitting its season.
+    fake.serve(
+        &format!("/tv/{SHOW}"),
+        json!({
+            "id": SHOW, "name": "Possible Agents", "original_name": "Possible Agents",
+            "status": "Ended", "first_air_date": "2002-06-07",
+            "original_language": "en", "seasons": [{"season_number": 1}],
+            "external_ids": {"tvdb_id": 70001},
+            "episode_groups": {"results": [
+                {"id": "grp-parts", "name": "Parts", "type": 6, "episode_count": 2, "group_count": 2}]}
+        }),
+    );
+    fake.serve(
+        "/tv/episode_group/grp-parts",
+        json!({"id": "grp-parts", "name": "Parts", "type": 6, "groups": [
+            {"id": "p1", "name": "Part 1", "order": 1, "episodes": [{"id": 1101, "order": 0}]},
+            {"id": "p2", "name": "Part 2", "order": 2, "episodes": [{"id": 1102, "order": 0}]}]}),
+    );
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    denkeeper_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    let added = signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let id = i32::try_from(
+        api_json(&app, "/api/v5/series").await[0]["id"]
+            .as_i64()
+            .unwrap(),
+    )
+    .unwrap();
+    denkeeper_metadata::refresh_series(&pool, &tmdb, id)
+        .await
+        .unwrap();
+
+    let page = signed_in(&app, "GET", "/series/possible-agents/edit", &cookie, None).await;
+    assert_eq!(
+        html::selected_option(&page.body, "seasonType").map(|(value, _)| value),
+        Some("official".to_owned()),
+        "the aired order is shown first: {}",
+        page.body
+    );
+    assert!(
+        html::option(&page.body, "seasonType", "production")
+            .is_some_and(|choice| choice.label.contains("Parts (2 seasons, 2 episodes)")),
+        "the group is offered with its shape: {}",
+        page.body
+    );
+
+    let path = format!("{root}/Possible Agents")
+        .replace('/', "%2F")
+        .replace(' ', "+");
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/edit",
+        &cookie,
+        Some(&format!(
+            "monitored=on&monitorNewItems=all&qualityProfileId=1&seriesType=standard&seasonType=production&path={path}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/series/possible-agents?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let series = api_json(&app, &format!("/api/v5/series/{id}")).await;
+    assert_eq!(series["seasonType"], "production", "{series}");
+    assert_eq!(
+        series["seasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|season| season["seasonNumber"].as_i64() > Some(0))
+            .count(),
+        2,
+        "the group's two seasons are shown: {series}"
+    );
+}

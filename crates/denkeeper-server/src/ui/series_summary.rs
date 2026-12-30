@@ -50,6 +50,25 @@ pub struct SeriesSummary {
     pub tmdb_id: i32,
     #[serde(default)]
     pub imdb_id: Option<String>,
+    /// The display ordering's kind (v5's `seasonType`).
+    #[serde(default)]
+    pub season_type: Option<String>,
+    /// Every ordering the series has, as v5's `seasonTypes`.
+    #[serde(default)]
+    pub season_types: Vec<SeasonTypeSummary>,
+}
+
+/// One of v5's `seasonTypes`: an ordering of the series' episodes.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeasonTypeSummary {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub season_numbers: Vec<i32>,
+    #[serde(default)]
+    pub episode_count: i32,
 }
 
 /// A series image; `url` is the local copy's address (D67).

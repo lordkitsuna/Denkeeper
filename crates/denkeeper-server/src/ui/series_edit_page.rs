@@ -14,7 +14,7 @@ use crate::client_info::ClientInfo;
 use crate::ui::api_client::{ApiCallError, FieldError};
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_summary::{self, NamedItem, SeriesSummary};
+use crate::ui::series_summary::{self, NamedItem, SeasonTypeSummary, SeriesSummary};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -55,6 +55,43 @@ pub const SERIES_TYPES: &[(&str, &str)] = &[
 
 const NEW_ITEMS: &[(&str, &str)] = &[("all", "All Seasons"), ("none", "None")];
 
+/// The orderings to pick the display ordering from, one per kind, as v5's
+/// `seasonType` picks by kind (D239). Orderings sharing a kind are named
+/// together; the counts are the first one's, which is the one displayed.
+fn numbering_choices(types: &[SeasonTypeSummary], selected: &str) -> Vec<Choice> {
+    let mut choices: Vec<Choice> = Vec::new();
+    for season_type in types {
+        if let Some(choice) = choices.iter_mut().find(|c| c.value == season_type.kind) {
+            choice.label = format!("{} / {}", choice.label, season_type.name);
+            continue;
+        }
+        let seasons = season_type
+            .season_numbers
+            .iter()
+            .filter(|number| **number > 0)
+            .count();
+        let plural = |count: usize, one: &str| {
+            if count == 1 {
+                format!("{count} {one}")
+            } else {
+                format!("{count} {one}s")
+            }
+        };
+        let episodes = usize::try_from(season_type.episode_count).unwrap_or_default();
+        choices.push(Choice {
+            value: season_type.kind.clone(),
+            label: format!(
+                "{} ({}, {})",
+                season_type.name,
+                plural(seasons, "season"),
+                plural(episodes, "episode")
+            ),
+            selected: season_type.kind == selected,
+        });
+    }
+    choices
+}
+
 #[derive(Template)]
 #[template(path = "series_edit.html")]
 struct SeriesEditPage {
@@ -67,6 +104,8 @@ struct SeriesEditPage {
     new_items: Vec<Choice>,
     profiles: Vec<Choice>,
     series_types: Vec<Choice>,
+    /// Empty unless the series has more than one ordering kind.
+    numberings: Vec<Choice>,
     errors: Vec<FieldError>,
 }
 
@@ -92,6 +131,10 @@ pub struct EditForm {
     quality_profile_id: i32,
     #[serde(rename = "seriesType")]
     series_type: String,
+    /// The display ordering's kind (v5's `seasonType`); absent when the
+    /// page offered no choice.
+    #[serde(default, rename = "seasonType")]
+    season_type: Option<String>,
     path: String,
     /// A checkbox: move the folder to a changed path (D49).
     #[serde(default, rename = "moveFiles")]
@@ -132,6 +175,18 @@ async fn edit_page(
             SERIES_TYPES,
             form.map_or(&series.series_type, |form| &form.series_type),
         ),
+        numberings: {
+            let selected = form
+                .and_then(|form| form.season_type.as_deref())
+                .or(series.season_type.as_deref())
+                .unwrap_or_default();
+            let choices = numbering_choices(&series.season_types, selected);
+            if choices.len() > 1 {
+                choices
+            } else {
+                Vec::new()
+            }
+        },
         errors,
     };
     let status = if page.errors.is_empty() {
@@ -176,6 +231,9 @@ pub async fn save_edit(
     raw["monitorNewItems"] = Value::String(form.monitor_new_items.clone());
     raw["qualityProfileId"] = Value::from(form.quality_profile_id);
     raw["seriesType"] = Value::String(form.series_type.clone());
+    if let Some(season_type) = &form.season_type {
+        raw["seasonType"] = Value::String(season_type.clone());
+    }
     raw["path"] = Value::String(form.path.trim().to_owned());
     let mut path = format!("/api/v5/series/{}", series.id);
     if form.move_files.is_some() {

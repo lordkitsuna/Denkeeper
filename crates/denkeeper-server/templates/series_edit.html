@@ -28,6 +28,15 @@
         {% for choice in series_types %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
       </select>
     </div>
+    {% if !numberings.is_empty() %}
+    <div class="field">
+      <label for="seasonType">Episode Numbering</label>
+      <select id="seasonType" name="seasonType">
+        {% for choice in numberings %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+      <span class="help">The TMDB numbering the seasons, episodes and file names follow. When numberings disagree about a file name, one picked here other than the aired order decides it in scans and imports. Existing files keep their names until Organize renames them.</span>
+    </div>
+    {% endif %}
     <div class="field">
       <label for="path">Path</label>
       <input id="path" type="text" name="path" value="{{ path }}">

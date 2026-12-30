@@ -264,6 +264,7 @@ Decisions:
 - D236. Audit 2026-12-30, fourth round: performance (2026-12-30)
 - D237. Audit 2026-12-30, fifth round: the UI on desktop and mobile (2026-12-30)
 - D238. Sonarr v3 reports `/sonarr` as its URL base (2026-12-30)
+- D239. A display ordering the user chose decides between readings (2026-12-30)
 
 ## Gotchas
 
@@ -8882,7 +8883,7 @@ pixels wide, in a sandboxed copy of a real library without network.
 - Tests: the A–Z bar's letters and anchors; the auto tag form's two
   exact markup checks now include the control id.
 
-## D238. Sonarr v3 reports `/sonarr` as its URL base
+## D238. Sonarr v3 reports `/sonarr` as its URL base (2026-12-30)
 
 - Found by the owner: Ombi, given the base URL `/sonarr`, said "We could
   not connect to Sonarr!". Ombi's test (TesterController, `Sonarr`)
@@ -8895,4 +8896,32 @@ pixels wide, in a sandboxed copy of a real library without network.
   URL usage.md already tells Ombi to use). API v5 still reports
   `url_base` alone.
 - Tests: Ombi's flow checks `urlBase` is `/sonarr`.
+
+## D239. A display ordering the user chose decides between readings (2026-12-30)
+
+- Found by the owner: a series TMDB airs as one 60-episode season, with
+  two episode groups ("Seasons" 24/24/12, "Cours" 4 x 12). A scan left
+  `Season 03/... S03E01 ...` unmatched: the aired order can't read it,
+  and the groups read it as episodes 49 and 25, so the choice fell to
+  the first ordering (D21), which is ambiguous, and scans never link an
+  ambiguous file (D14). Nothing in the UI could pick a group.
+- Owner's choice: the series Edit page gets **Episode Numbering**, the
+  display ordering, picked by kind as v5's `seasonType` (orderings of
+  one kind share an option, named together). It is shown when a series
+  has more than one kind.
+- In matching, a displayed ordering other than TMDB's aired order is a
+  choice, not a default: when readings differ and no episode title
+  settles it, its reading is taken as `ChosenOrdering`, which is not
+  ambiguous, so scans, imports and grabs act on it. Nothing displays
+  another ordering unless asked: the add and edit `seasonType`, or a
+  refresh standing in a group of the same kind for a withdrawn one
+  (D213). The aired order displayed stays only a
+  default (`DisplayOrdering`, ambiguous), as before.
+- Not done: the track record of the series' other files (D14's
+  evidence list) still doesn't decide; the owner chose the explicit
+  pick. Changing the numbering doesn't rename existing files; Organize
+  does.
+- Tests: matching's chosen group settling `S03E01` (and the aired order
+  leaving it ambiguous), the DVD order displayed now deciding; the Edit
+  page offering a group with its shape and saving it.
 

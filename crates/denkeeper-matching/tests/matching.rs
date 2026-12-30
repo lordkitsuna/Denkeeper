@@ -159,8 +159,74 @@ fn without_evidence_the_display_ordering_wins_and_says_so() {
         "Possible.Agents.S01E02.720p.HDTV.x264-GRP",
         &two_parter(true),
     );
-    assert_eq!(dvd.decided_by, Decision::DisplayOrdering);
+    assert_eq!(
+        dvd.decided_by,
+        Decision::ChosenOrdering,
+        "a displayed DVD order was chosen by the user"
+    );
     assert_eq!(ids(&dvd), vec![3]);
+    assert!(
+        !dvd.is_ambiguous(),
+        "the user's chosen ordering settles it (D239): {dvd:?}"
+    );
+}
+
+/// One aired season of 6, and two episode groups that split it: seasons
+/// of 2 ("production") and seasons of 1 ("tv"), so `S03E01` is episode 5
+/// in one and 3 in the other; the aired order can't read it.
+fn split_by_groups(display: &str) -> SeriesLibrary {
+    SeriesLibrary {
+        series_id: 1,
+        kind: SeriesKind::Standard,
+        episodes: (1..=6)
+            .map(|n| episode(n, &format!("Case {n}"), None))
+            .collect(),
+        orderings: vec![
+            ordering(
+                10,
+                "official",
+                display == "official",
+                (1..=6).map(|n| entry(n, 1, n)).collect(),
+            ),
+            ordering(
+                20,
+                "production",
+                display == "production",
+                (1..=6).map(|n| entry(n, (n + 1) / 2, 2 - n % 2)).collect(),
+            ),
+            ordering(
+                30,
+                "tv",
+                display == "tv",
+                (1..=6).map(|n| entry(n, n, 1)).collect(),
+            ),
+        ],
+    }
+}
+
+#[test]
+fn a_chosen_episode_group_settles_what_the_groups_disagree_on() {
+    let title = "Fictional.Show.S03E01.1080p.WEB-DL-GRP";
+    let by_default = matched(title, &split_by_groups("official"));
+    assert_eq!(by_default.decided_by, Decision::FirstOrdering);
+    assert!(
+        by_default.is_ambiguous(),
+        "with the aired order displayed nothing chose a group: {by_default:?}"
+    );
+
+    let chosen = matched(title, &split_by_groups("production"));
+    assert_eq!(chosen.decided_by, Decision::ChosenOrdering);
+    assert_eq!(chosen.ordering_id, Some(20));
+    assert_eq!(ids(&chosen), vec![5], "S03E01 in seasons of 2");
+    assert!(
+        !chosen.is_ambiguous(),
+        "the chosen group decides, so a scan may link the file: {chosen:?}"
+    );
+    assert_eq!(chosen.alternatives.len(), 1, "the other group's reading");
+
+    let other = matched(title, &split_by_groups("tv"));
+    assert_eq!(ids(&other), vec![3], "S03E01 in seasons of 1");
+    assert!(!other.is_ambiguous(), "{other:?}");
 }
 
 /// 2 seasons of 12, weekly, a three-month break between them; absolute

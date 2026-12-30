@@ -440,6 +440,21 @@ A download that has waited more than 7 days shows on System > Status as
 a health warning that names it. The warning's Queue link opens
 Activity > Queue.
 
+## Episode numbering
+
+TMDB numbers a show in its aired order, and many shows also have
+episode groups: other numberings people add to TMDB, such as an anime's
+seasons or cours where the aired order has one long season. A series'
+Edit page has **Episode Numbering** when it has more than one: pick the
+numbering your files follow, and the seasons, episodes and new file names
+follow it. Existing files keep their names until Organize renames them.
+
+When two numberings read a file name differently (`S03E01` is episode
+49 in one group and 25 in another), a numbering you picked here, other
+than the aired order, decides it, and scans and imports link the file.
+With the aired order shown, such a file is left alone instead of
+guessed: scans leave it unmatched.
+
 ## When TMDB changes a series
 
 A refresh takes what TMDB says now, but it doesn't lose what you have:

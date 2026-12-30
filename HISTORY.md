@@ -3964,3 +3964,11 @@ An audit checked that settings and functions do what they say and are called whe
 Sonarr v3's `system/status` reports `/sonarr` (after any `url_base`) as
 its URL base, which Ombi's connection test compares with the base URL it
 was given.
+
+## 2026-12-30: Episode Numbering on the series Edit page (D239)
+
+- The Edit page picks the display ordering (TMDB's aired order or an
+  episode group) when a series has more than one.
+- A displayed ordering other than the aired order is the user's choice:
+  when orderings read a file name differently, it decides, so scans and
+  imports link the file instead of leaving it ambiguous.
