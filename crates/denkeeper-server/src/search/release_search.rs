@@ -23,6 +23,7 @@ use denkeeper_indexers::{
 use denkeeper_matching::episode_match::match_episodes;
 use denkeeper_matching::find_series::{IndexerIds, SeriesMatch, find_series};
 use denkeeper_matching::library::SeriesIdentity;
+use denkeeper_matching::title_season::title_season;
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::title_parser::parse_title;
 use denkeeper_profiles::{ProperDownloadTypes, QualityProfile};
@@ -998,47 +999,6 @@ fn regular_seasons(episodes: &HashMap<i32, EpisodeView>) -> usize {
     seasons.len()
 }
 
-/// The season a series title ends by naming, as fansub groups name a
-/// later season numbered from 1: `Show S2`, `Show Season 2`, `Show 2nd
-/// Season`. `None` when it names none.
-fn title_season(series_title: &str) -> Option<i32> {
-    let words: Vec<String> = series_title
-        .split(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-'))
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect();
-    let last = words.last()?;
-    if let Some(number) = last
-        .strip_prefix("season")
-        .or_else(|| last.strip_prefix('s'))
-        .and_then(season_number)
-    {
-        return Some(number);
-    }
-    let before = words
-        .len()
-        .checked_sub(2)
-        .and_then(|index| words.get(index))?;
-    if last == "season" {
-        return ["st", "nd", "rd", "th"]
-            .iter()
-            .find_map(|suffix| before.strip_suffix(*suffix))
-            .and_then(season_number);
-    }
-    if before == "season" {
-        return season_number(last);
-    }
-    None
-}
-
-/// `text` as a season number: digits alone, one to four of them.
-fn season_number(text: &str) -> Option<i32> {
-    if text.is_empty() || text.len() > 4 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    text.parse::<i32>().ok()
-}
-
 /// Upstream's `DeDupeDecisions` for the shows ([`dedupe_by`]).
 pub fn dedupe(decisions: Vec<ReleaseDecision>) -> Vec<ReleaseDecision> {
     dedupe_by(
@@ -1839,23 +1799,6 @@ mod tests {
         assert_eq!(regular_seasons(&one), 1, "specials aren't a regular season");
         let split = by_id(vec![episode_in(1, 1, None), episode_in(2, 1, Some(2))]);
         assert_eq!(regular_seasons(&split), 2, "XEM splits season 1 in two");
-    }
-
-    #[test]
-    fn the_season_a_series_title_names() {
-        assert_eq!(title_season("Show S2"), Some(2));
-        assert_eq!(title_season("Show s02"), Some(2));
-        assert_eq!(title_season("Show Season 3"), Some(3));
-        assert_eq!(title_season("Show.Season.3"), Some(3));
-        assert_eq!(title_season("Show Season3"), Some(3));
-        assert_eq!(title_season("Show 2nd Season"), Some(2));
-        assert_eq!(title_season("Show 3rd season"), Some(3));
-        assert_eq!(title_season("Show"), None);
-        assert_eq!(title_season("Shows"), None);
-        assert_eq!(title_season("Show 2"), None);
-        assert_eq!(title_season("Show Season"), None);
-        assert_eq!(title_season("Show Seasons"), None);
-        assert_eq!(title_season(""), None);
     }
 
     /// Sonarr's `SingleEpisodeSearchMatchSpecificationTests.AnimeSearchFixture`.

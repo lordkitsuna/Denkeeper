@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 24 of `PLAN.md` are done (2026-12-25). Decisions D1 to D227,
+Steps 0 to 24 of `PLAN.md` are done (2026-12-25). Decisions D1 to D228,
 gotchas G1 to G8 (`docs/DECISIONS.md`); one `HISTORY.md` entry per finished
 step or fix.
 
@@ -52,9 +52,7 @@ proxy on a Unix socket or over TCP. What it does:
 
 Audits found and fixed: D179 to D182, D192; the duplication audit, D200;
 the behaviour audit, D201 to D203; the data safety audit, D204 to D207;
-the audit of D216 to D224, D225 to D227 (open: RSS and import still
-place an absolute-numbered title by aired position in a series of several
-seasons); a UX pass: D183, D185.
+the audit of D216 to D224, D225 to D228; a UX pass: D183, D185.
 
 ## Next
 - More findings from the owner's install on their own server, as they come

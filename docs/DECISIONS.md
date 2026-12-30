@@ -223,7 +223,7 @@ Decisions:
 - D195. A season search grabs the season before its episodes (2026-12-25)
 - D196. Music > Library Import reviews folders before adding (2026-12-25), amended by D198
 - D197. Cleanup's long lists: pages, a reason filter, Clean All (2026-12-25)
-- D198. Album-first music, as the files are (2026-12-25), amended by D204, amended by D224
+- D198. Album-first music, as the files are (2026-12-25), amended by D204, amended by D224, amended by D228
 - D199. A limited API key, for a media server (2026-12-25)
 - D200. Shared code across the libraries (2026-12-25), amended by D210
 - D201. Behaviour audit fixes (2026-12-26)
@@ -251,8 +251,9 @@ Decisions:
 - D223. Cleanup opens before its list (2026-12-28), amended by D226
 - D224. Library Import lists the files a disk scan left unmapped (2026-12-28), amended by D225
 - D225. Music audit fixes: in-place adds, unreadable folders, the reset's pauses (2026-12-29)
-- D226. Search and UI audit fixes (2026-12-29)
+- D226. Search and UI audit fixes (2026-12-29), amended by D228
 - D227. Reflink audit fixes (2026-12-29)
+- D228. The audit's last items: a title's season in the matcher, unmapped leftovers (2026-12-29)
 
 ## Gotchas
 
@@ -7328,6 +7329,7 @@ copies with the other listed on Cleanup.
 
 - Amended by D204: another copy's files are listed per track.
 - Amended by D224: files of no track are not the library's.
+- Amended by D228: Cleanup's leftovers too.
 
 ## D199. A limited API key, for a media server (2026-12-25)
 
@@ -8438,6 +8440,8 @@ not yet added anything, so these came first.
   another. Continuous numbering in such a series needs the Anime type,
   as upstream. Open: RSS sync and import still place such titles by
   aired position (`denkeeper-matching`, D14).
+  - Amended by D228: RSS sync and import read the season the title
+    names too; `title_season` moved to `denkeeper-matching`.
 - **The page's event stream closes in a hidden tab.** Since D219 every
   page held `/events` open, and over HTTP/1.1 a browser keeps about six
   connections to a host: with several tabs, a page's fetches waited
@@ -8489,3 +8493,34 @@ not yet added anything, so these came first.
   destination that is the source not cloned; EINVAL counted per file;
   the subvolume keying; attributes kept; an empty mount point keeping
   its records.
+
+## D228. The audit's last items: a title's season in the matcher, unmapped leftovers (2026-12-29)
+
+- **A season named in the title holds its absolute number.** D226 kept
+  search from taking `[Group] Show S2 - 03` for 1x03, but RSS sync and
+  import go through `match_episodes`, which read absolute 3 as the third
+  episode in aired order: such a release could be grabbed and imported
+  over 1x03. When the parsed series title ends by naming a season (`S2`,
+  `Season 2`, `2nd Season`; `title_season`, moved from search to
+  `denkeeper-matching`), the number is that season's episode, as
+  upstream's `GetAnimeEpisodes` reads a scene season's title; else the
+  absolute number when it lies in that season (a group counting on from
+  season 1); else nothing, never an episode of another season. An
+  ordering without such a season (an absolute one) gives no reading, so
+  the others decide. A series whose own title ends that way is read the
+  same way; none was seen.
+- **A leftover a disk scan recorded is still spare.** Cleanup offered a
+  Library Import leftover (D198) only when no track file had its path,
+  and the disk scan's record of a file of no track (D224) counted: such
+  leftovers were never offered. Only a library file counts now, and the
+  removal forgets the unmapped record with the file.
+- Left as they are, with reasons: a multi-episode absolute release
+  spanning two seasons is judged by its first (upstream does the same);
+  a reflink record of an extra the library no longer tracks keeps its
+  download while the file is there, and btrfs's compressed extents can
+  make spans look shared (both only keep downloads); the reset's old
+  cover folders go at the next artist refresh, since ids aren't reused.
+- Tests: `Show S2 - 03`, `S2 - 15` and `S2 - 05` read in season 2 of a
+  two-season series in every ordering kind and series type, and `S3 - 03`
+  matching nothing; a leftover with an unmapped record listed and its
+  record removed with it.

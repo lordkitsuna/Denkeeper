@@ -8,6 +8,7 @@ use denkeeper_parser::title_parser::{clean_series_title, normalize_episode_title
 
 use crate::library::{Entry, OrderingData, SeriesKind, SeriesLibrary};
 use crate::season_parts::{part_entries, season_entries};
+use crate::title_season::title_season;
 
 /// An episode a release holds; `part` > 0 when it holds a piece of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -148,11 +149,14 @@ fn read(
     } else if parsed.is_partial_season {
         part_entries(library, ordering, season, parsed.season_part)?
     } else if parsed.is_absolute_numbering() {
+        let named_season = title_season(&parsed.series_title).filter(|named| *named > 0);
         let mut entries = Vec::new();
         for number in &parsed.absolute_episode_numbers {
             let found = if parsed.special {
                 // Upstream: an absolute special is episode N of season 0.
                 at_number(ordering, 0, *number)
+            } else if let Some(named) = named_season {
+                in_named_season(ordering, named, *number)
             } else {
                 at_absolute(ordering, *number)
             };
@@ -200,6 +204,24 @@ fn at_number(ordering: &OrderingData, season: i32, number: i32) -> Vec<Entry> {
         .collect();
     found.sort_by_key(|entry| (entry.episode_id, entry.part));
     found
+}
+
+/// Number `number` of a title that names season `named` (`Show S2 - 03`),
+/// as upstream reads a scene season's title (`GetAnimeEpisodes`): episode
+/// `number` of that season, else the absolute `number` when it falls in
+/// that season (a group counting on from season 1), else nothing. Never an
+/// episode of another season (D228).
+fn in_named_season(ordering: &OrderingData, named: i32, number: i32) -> Vec<Entry> {
+    let in_season = at_number(ordering, named, number);
+    if !in_season.is_empty() {
+        return in_season;
+    }
+    let absolute = at_absolute(ordering, number);
+    if absolute.iter().all(|entry| entry.season == named) {
+        absolute
+    } else {
+        Vec::new()
+    }
 }
 
 /// Absolute `number`: the ordering's own absolute numbers when it has any,

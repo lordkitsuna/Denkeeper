@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT l.id, l.path, l.size, l.album_id, l.track_id, l.reason, l.added,\n               (l.album_id IS NOT NULL\n                AND NOT EXISTS (SELECT 1 FROM track_files own WHERE own.path = l.path)\n                AND EXISTS (\n                    SELECT 1\n                    FROM tracks t\n                    JOIN album_releases r ON r.id = t.album_release_id\n                    JOIN track_files f ON f.id = t.track_file_id\n                    WHERE t.id = l.track_id AND r.album_id = l.album_id AND f.path <> l.path\n                )) AS \"spare!\"\n        FROM music_library_leftovers l\n        WHERE $1::bigint IS NULL OR l.id = $1\n        ORDER BY l.path, l.id\n        ",
+  "query": "\n        SELECT l.id, l.path, l.size, l.album_id, l.track_id, l.reason, l.added,\n               (l.album_id IS NOT NULL\n                AND NOT EXISTS (\n                    SELECT 1 FROM track_files own\n                    WHERE own.path = l.path AND own.album_id IS NOT NULL\n                )\n                AND EXISTS (\n                    SELECT 1\n                    FROM tracks t\n                    JOIN album_releases r ON r.id = t.album_release_id\n                    JOIN track_files f ON f.id = t.track_file_id\n                    WHERE t.id = l.track_id AND r.album_id = l.album_id AND f.path <> l.path\n                )) AS \"spare!\"\n        FROM music_library_leftovers l\n        WHERE $1::bigint IS NULL OR l.id = $1\n        ORDER BY l.path, l.id\n        ",
   "describe": {
     "columns": [
       {
@@ -103,5 +103,5 @@
       null
     ]
   },
-  "hash": "ab82f998b5e987265d1fbacad374a0dcd81068a0be82509b8331d44e617fa9f4"
+  "hash": "8b1b5aa06c1896f7a0b5a253eacc1e97c571f7446974d8281c8f4d9cfe7df4a1"
 }

@@ -210,6 +210,31 @@ fn absolute_numbers_count_across_seasons() {
     }
 }
 
+/// D228: a title naming a later season (`Show S2 - 03`) is that season's
+/// episode, or the absolute number when it falls in that season, and never
+/// an episode of another season.
+#[test]
+fn a_season_named_in_the_title_holds_the_absolute_number() {
+    let standard = SeriesLibrary {
+        kind: SeriesKind::Standard,
+        ..anime(false)
+    };
+    for library in [anime(false), anime(true), standard] {
+        let relative = matched("[SubsPlease] Fictional Anime S2 - 03 (1080p)", &library);
+        assert_eq!(ids(&relative), vec![15], "S2 - 03 is S02E03, not S01E03");
+        let counted_on = matched("[SubsPlease] Fictional Anime S2 - 15 (1080p)", &library);
+        assert_eq!(ids(&counted_on), vec![15], "absolute 15 lies in season 2");
+        let elsewhere = matched("[SubsPlease] Fictional Anime S2 - 05 (1080p)", &library);
+        assert_eq!(ids(&elsewhere), vec![17], "S2 - 05 is S02E05");
+        let missing = matched("[SubsPlease] Fictional Anime S3 - 03 (1080p)", &library);
+        assert_eq!(
+            missing.decided_by,
+            Decision::NoMatch,
+            "no season 3: not absolute 3 of season 1"
+        );
+    }
+}
+
 #[test]
 fn a_part_two_pack_is_the_block_after_the_break() {
     // One TMDB season of 24 with a cour break after episode 12.

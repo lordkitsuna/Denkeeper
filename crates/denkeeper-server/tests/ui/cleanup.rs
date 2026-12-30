@@ -762,7 +762,8 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
 /// their own reason and the music library, a row whose file is gone
 /// left off (and dropped by the removal, never by showing the list),
 /// Clean All taking them to the confirmation, and the removal deleting
-/// the files, their rows and the folders they emptied.
+/// the files, their rows (a disk scan's unmapped record too, D228) and
+/// the folders they emptied.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
     setup(&pool).await;
@@ -875,6 +876,15 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
     denkeeper_db::music::add_music_leftovers(&pool, &rows)
         .await
         .unwrap();
+    // D228: a disk scan recorded the first as an unmapped file.
+    sqlx::query(
+        "INSERT INTO track_files (album_id, path, size, modified, quality_id)
+         VALUES (NULL, $1, 4, now(), (SELECT min(quality) FROM music_quality_definitions))",
+    )
+    .bind(leftovers[0].to_string_lossy().into_owned())
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let page = signed_in(&app, "GET", "/activity/cleanup?run=1", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
@@ -949,6 +959,12 @@ async fn library_import_leftovers_are_listed_and_removed(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(left, 0, "and their rows");
+    let unmapped: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM track_files WHERE album_id IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(unmapped, 0, "and the disk scan's record of the first");
     assert!(
         !root.join("First").exists(),
         "the folders they emptied go, a thumbnail cache with them"

@@ -94,7 +94,10 @@ async fn leftovers_of(pool: &PgPool, id: Option<i64>) -> Result<Vec<MusicLeftove
         r#"
         SELECT l.id, l.path, l.size, l.album_id, l.track_id, l.reason, l.added,
                (l.album_id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM track_files own WHERE own.path = l.path)
+                AND NOT EXISTS (
+                    SELECT 1 FROM track_files own
+                    WHERE own.path = l.path AND own.album_id IS NOT NULL
+                )
                 AND EXISTS (
                     SELECT 1
                     FROM tracks t

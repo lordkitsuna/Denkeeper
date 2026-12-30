@@ -766,7 +766,8 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/library.rs`: the data matching reads (identities, episodes,
     orderings with seasons and entries).
   - `src/find_series.rs`: upstream's series finding; `src/episode_match.rs`:
-    readings per ordering and the choice between them; `src/season_parts.rs`.
+    readings per ordering and the choice between them; `src/season_parts.rs`;
+    `src/title_season.rs`: the season a fansub title names (D226, D228).
   - `src/find_movie.rs`: Radarr's movie finding (`Map`, `GetMovie`,
     `FindByTitle`; D128).
   - `tests/matching.rs`: scenarios on small fictional libraries;

@@ -672,6 +672,9 @@ async fn remove_listed(
                 report.removed.push(item.title.clone());
                 if let Some(id) = item.leftover_id {
                     music::delete_music_leftovers(pool, &[id]).await?;
+                    // A disk scan may have recorded it as unmapped (D228).
+                    music::delete_unmapped_track_file_at(&mut *pool.acquire().await?, &item.path)
+                        .await?;
                     let kept = match kept_folders.take() {
                         Some(kept) => kept,
                         None => KeptFolders::of_library(pool).await?,
@@ -711,7 +714,8 @@ async fn remove_download(
 /// Whether the Library Import leftover `id` may still go, read again
 /// right before it is removed: its row is there for the same file, its
 /// album is there, its track has a library file other than it, and it
-/// isn't a library file itself. One that may not go has its row dropped
+/// isn't a library file itself (a disk scan's unmapped record of it
+/// doesn't count, D228). One that may not go has its row dropped
 /// and its file left.
 async fn still_spare(
     pool: &PgPool,

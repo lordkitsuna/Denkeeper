@@ -17,3 +17,4 @@ pub mod music_distance;
 pub mod music_filename;
 pub mod music_grouping;
 mod season_parts;
+pub mod title_season;
