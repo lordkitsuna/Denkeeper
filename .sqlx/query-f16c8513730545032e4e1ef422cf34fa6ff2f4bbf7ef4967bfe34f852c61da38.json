@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT al.id FROM albums al\n        WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))\n          AND al.add_type = 'automatic' AND NOT al.local\n        ORDER BY al.id\n        FOR UPDATE\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f16c8513730545032e4e1ef422cf34fa6ff2f4bbf7ef4967bfe34f852c61da38"
+}

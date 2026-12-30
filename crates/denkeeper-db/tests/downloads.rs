@@ -984,6 +984,28 @@ async fn cleanup_reads_what_became_of_each_download(pool: PgPool) {
         (nothing.state.as_str(), nothing.imported, nothing.has_item),
         ("downloading", 0, false)
     );
+    // A row rebuilt without its files' records (its client deleted and
+    // added again) whose import the history shows: imported, and its
+    // files taken for still in the library, never "never imported" (I2).
+    sqlx::query("UPDATE tracked_downloads SET state = 'imported' WHERE download_id = 'BBB'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO history (series_id, episode_id, event_type, quality_id, source_title, download_id)
+         VALUES ($1, $2, 'downloadFolderImported', 3, 'Something.Else', 'BBB')",
+    )
+    .bind(series_id)
+    .bind(episodes[0])
+    .execute(&pool)
+    .await
+    .unwrap();
+    let remembered = outcome("BBB").await.unwrap();
+    assert_eq!(
+        (remembered.imported, remembered.in_library),
+        (1, 1),
+        "the history's import counts"
+    );
 
     let mut paths = downloads::library_file_paths(&pool).await.unwrap();
     paths.sort();

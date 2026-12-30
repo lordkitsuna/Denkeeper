@@ -127,6 +127,19 @@ async fn recycle_bin_failure(
             format!("Path '{bin}' is an ancestor of an existing root folder"),
         ));
     }
+    // Not upstream's: a bin that is or holds a download client's folder
+    // would have the daily cleanup delete downloads and seeding files
+    // (the audit's J3).
+    let clients = crate::import::source_folder::client_folders(&api.pool).await?;
+    if let Some(folder) = clients.iter().find(|folder| {
+        let folder = disk::clean_path(folder);
+        folder == path || disk::is_parent_path(&path, &folder)
+    }) {
+        return Ok(fail(
+            "DownloadClientFolderValidator",
+            format!("Path '{bin}' is or holds the download client folder '{folder}'"),
+        ));
+    }
     if let Some((relation, folder)) = disk::system_folder(&path) {
         return Ok(fail(
             "SystemFolderValidator",

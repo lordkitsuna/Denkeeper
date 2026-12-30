@@ -317,9 +317,9 @@ pub fn delete(bin: &Path, relative: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// A library or item folder at or inside `bin`, if any: a bin saved
-/// before the validators knew every library (D181) may hold one, and
-/// nothing may empty it then.
+/// A library, item or download client folder at or inside `bin`, if
+/// any: a bin saved before the validators knew every library (D181) or
+/// the clients' folders may hold one, and nothing may empty it then.
 ///
 /// # Errors
 /// The database's.
@@ -330,6 +330,9 @@ pub async fn library_folder_in(
     let clean_bin = crate::disk::clean_path(bin);
     let mut library_folders = crate::import::series_folder::all_root_folders(pool).await?;
     library_folders.extend(crate::import::series_folder::folders_in_use(pool).await?);
+    // And the download clients': the cleanup would delete old downloads
+    // and seeding files (the audit's J3).
+    library_folders.extend(crate::import::source_folder::client_folders(pool).await?);
     Ok(library_folders.into_iter().find(|folder| {
         let folder = crate::disk::clean_path(folder);
         folder == clean_bin || crate::disk::is_parent_path(&clean_bin, &folder)

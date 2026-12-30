@@ -320,6 +320,22 @@ pub async fn delete_download_clients(
     Ok(deleted.rows_affected())
 }
 
+/// The names of the indexers that send their grabs to one of the
+/// download clients `ids` (any library's), sorted: a delete is refused
+/// while there are any, as the foreign key would otherwise unpin them
+/// silently and their grabs go to another client (the audit's I7).
+pub async fn indexers_naming_clients(
+    pool: &PgPool,
+    ids: &[i32],
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT name FROM indexers WHERE download_client_id = ANY($1) ORDER BY name, id",
+        ids
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// Records a poll: when it ran and the error, or `None` when it worked.
 pub async fn record_poll(pool: &PgPool, id: i32, error: Option<&str>) -> Result<(), sqlx::Error> {
     sqlx::query!(

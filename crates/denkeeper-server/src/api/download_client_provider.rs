@@ -117,6 +117,14 @@ struct ClientBulk {
     remove_failed_downloads: Option<bool>,
 }
 
+/// Why a download client can't be deleted: the indexers that name it.
+pub(crate) fn in_use(indexers: &[String]) -> String {
+    format!(
+        "Download client is used by indexer(s): {}. Choose another client for them first.",
+        indexers.join(", ")
+    )
+}
+
 fn invalid(error: &serde_json::Error) -> ApiError {
     ApiError::BadRequest(format!("Invalid download client: {error}"))
 }
@@ -320,8 +328,13 @@ impl<const KIND: u8> ProviderKind for ClientKind<KIND> {
         .await
     }
 
-    /// Their tracked downloads go with them.
+    /// Their tracked downloads go with them. Refused with 409 while an
+    /// indexer names one of them as its client (the audit's I7).
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {
+        let naming = downloads::indexers_naming_clients(pool, ids).await?;
+        if !naming.is_empty() {
+            return Err(ApiError::Conflict(in_use(&naming)));
+        }
         downloads::delete_download_clients(pool, Self::LIBRARY, ids).await?;
         Ok(())
     }

@@ -1102,7 +1102,14 @@ async fn a_series_whose_refresh_failed_is_finished_by_the_next_import(pool: PgPo
         "no files and no refresh queued yet"
     );
 
-    // TMDB answers again; the next import finishes it.
+    // TMDB answers again; the next import finishes it, though the run
+    // that left it finished over 30 days ago, when old runs are purged
+    // (the audit's I4).
+    sqlx::query("UPDATE import_runs SET finished_at = now() - interval '40 days' WHERE id = $1")
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
     serve_series(&fake);
     let (second, text) = stage_page_import(&pool, &tmdb, &path).await;
     assert!(

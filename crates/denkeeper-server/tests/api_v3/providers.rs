@@ -504,6 +504,7 @@ async fn download_clients_are_each_librarys_copy_linked(pool: PgPool) {
     let added = send(&app, "POST", "/api/v3/indexer", Some(indexer)).await;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
     let indexer_id = added.body["id"].as_i64().unwrap();
+    let pinned = added.body.clone();
 
     // Radarr's validator under Radarr's names.
     let mut bad = transmission("Other", ("movieCategory", "no spaces"));
@@ -512,8 +513,26 @@ async fn download_clients_are_each_librarys_copy_linked(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     assert_eq!(refused.body[0]["propertyName"], "MovieCategory");
 
-    // Deleting the movies' copy leaves the shows' and clears the indexer's
-    // choice.
+    // While the indexer names the movies' copy, it can't go (D234, I7);
+    // once the indexer names none, deleting it leaves the shows' copy.
+    let refused = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/downloadclient/{movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    let mut unpinned = pinned;
+    unpinned["downloadClientId"] = json!(0);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/indexer/{indexer_id}"),
+        Some(unpinned),
+    )
+    .await;
+    assert!(saved.status.is_success(), "{}", saved.body);
     let deleted = send(
         &app,
         "DELETE",

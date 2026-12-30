@@ -1096,6 +1096,25 @@ async fn xem_mappings_become_the_scene_ordering(pool: PgPool) {
         ],
         "XEM's names, a season's own, one without a season number skipped"
     );
+    // An empty name list (an XEM fault) changes nothing: upstream refuses
+    // it, and a fresh client has no older list to fall back on (I5).
+    xem_server.serve("/allNames", json!({"result": "success", "data": {}}));
+    let fresh = XemClient::with_base_url(xem_server.base_url.clone()).unwrap();
+    update_scene_numbering(&pool, &fresh, series).await.unwrap();
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM alternate_titles WHERE series_id = $1")
+            .bind(series)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, 2, "the titles stay");
+    xem_server.serve(
+        "/allNames",
+        json!({"result": "success", "data": {
+            "70001": [{"Possible Agents": -1}, {"Possible Agents Part Two": 2}, {"Odd": "x"}],
+            "5": [{"Someone Else": -1}]
+        }}),
+    );
     let seen = xem_server.seen();
     assert!(
         seen.iter().any(|seen| seen.path == "/all"

@@ -52,6 +52,9 @@ pub async fn delete_files_of(
     files: &[MovieFileRow],
     version: Option<i32>,
 ) -> Result<(), DeleteMovieFileError> {
+    // Waits for an import, rename or move in progress, which may be
+    // replacing this very file (D181; the audit's J4).
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let media = crate::media_settings::media_management(pool).await?;
     for file in files {
         let Some(movie) = movies::movie(pool, file.movie_id).await? else {

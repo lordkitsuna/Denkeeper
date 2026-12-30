@@ -49,6 +49,9 @@ pub async fn delete_track_files(
     pool: &PgPool,
     files: &[TrackFileRow],
 ) -> Result<(), DeleteTrackFileError> {
+    // Waits for an import, rename or move in progress, which may be
+    // replacing this very file (D181; the audit's J4).
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let media = crate::media_settings::media_management(pool).await?;
     // Only the files' artists (D182), not the library's with statistics.
     let mut ids: Vec<i32> = files.iter().filter_map(|file| file.artist_id).collect();

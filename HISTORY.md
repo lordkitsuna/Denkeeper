@@ -3935,3 +3935,9 @@ An audit checked that settings and functions do what they say and are called whe
 - A v3 series update no longer switches the series to aired order; a series update keeps the type, new-item monitoring and season type it leaves out (owner's choice).
 - Cleanup no longer offers download folders it doesn't own (a category without its own folder, the temp folder, jobs past a usenet client's history) and recycles leftovers instead of deleting them.
 - The database password stays off pg_dump's command line, and backups over a socket URL work again; the first generated password is printed to the journal, not logged.
+
+## 2026-12-30: Audit round 2, data integrity (D234)
+
+- Cleanup no longer lists a download as never imported when its import records were lost but the history has it.
+- A music refresh no longer deletes an album an import is giving a file; old import runs no longer take half-added series with them; an empty XEM answer no longer clears scene titles.
+- The recycle bin and folder deletes and moves keep clear of the download clients' folders; manual file deletes wait for imports; a download client an indexer uses can't be deleted.

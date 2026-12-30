@@ -97,7 +97,7 @@ async fn library_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
 /// directory's, or a blackhole's watch folder) and its incomplete one,
 /// local paths. A client with no category, label or directory set has no
 /// completed folder.
-async fn client_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+pub(crate) async fn client_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     let mut folders = Vec::new();
     for (_, stored) in denkeeper_db::downloads::client_folders(pool).await? {
         let Some(stored) = stored else {

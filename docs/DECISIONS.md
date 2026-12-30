@@ -259,6 +259,7 @@ Decisions:
 - D231. Root folders imported from Sonarr are stored clean (2026-12-30)
 - D232. Sonarr's v3 served by the v5 handlers (2026-12-30), amended by D233
 - D233. Audit 2026-12-30, first round: urgent fixes (2026-12-30)
+- D234. Audit 2026-12-30, second round: data integrity (2026-12-30)
 
 ## Gotchas
 
@@ -8683,3 +8684,57 @@ rounds in order. This is the first.
   none; leftovers holding the temp folder, known to Denkeeper or
   unfinished qBittorrent files aren't offered, and removed ones reach
   the bin; a `password=` parameter and a socket URL.
+
+## D234. Audit 2026-12-30, second round: data integrity (2026-12-30)
+
+The second of the five rounds D233 opened: data deleted too early or
+by the wrong part.
+- **A rebuilt download remembers its import (I2).** A tracked download's
+  files records go with its row when the client is deleted, or when the
+  row is forgotten 30 days after the client stopped listing it. If the
+  client lists it again (a client added back, a torrent re-added), the
+  new row knows no import, and Cleanup offered a seeding download whose
+  files are in the library as "Never imported". A download with no
+  files records whose import the history shows (`downloadFolderImported`
+  for shows and movies, `trackFileImported` for music, by download id)
+  now counts as imported and in the library, as a reset's unlinked files
+  do: off the list.
+- **RefreshArtist locks the albums it deletes (I3).** It read which
+  albums to remove, then deleted them, without a lock, so a file an
+  import linked to one meanwhile could be lost with it (the delete's
+  `NOT EXISTS` sees only committed files). The candidates' rows are now
+  locked first, in their own statement, as RefreshAlbum's
+  `lock_deletable_album` does: the import's link waits, or the refresh
+  waits for the import and keeps the album.
+- **The run purge keeps half-added items (I4).** Starting an import run
+  deleted runs finished over 30 days ago with their items, before the
+  new run carried on the items an earlier run left half added (D214):
+  a series made but not refreshed or given its files stayed that way. A
+  run holding one is no longer purged.
+- **An empty XEM name list changes nothing (I5).** XEM answering
+  `/allNames` with no series cleared every series' scene titles at its
+  next refresh and was cached three hours. It is refused as upstream
+  refuses an empty mapping list, keeping the cached names (or none, as
+  when XEM is unreachable). Replacing a series' titles is one
+  transaction now.
+- **Download client folders are kept like library folders (J3).** The
+  recycle bin is refused when it is or holds a client's completed or
+  incomplete folder (as its last poll stored it; `DownloadClientFolderValidator`,
+  not upstream's), and the bin's cleanup refuses to run when one is
+  inside it; a deleted series', movie's or artist's folder that is or
+  holds one stays, and a move never goes into or over one.
+- **Manual file deletes wait for disk work (J4).** Deleting episode,
+  movie or track files through the API or the pages takes the disk lock
+  (D181), so it never runs beside an import replacing the same file.
+- **A download client an indexer names can't be deleted (I7, the owner's
+  choice).** The foreign key unpinned the indexer silently (`SET NULL`),
+  so its grabs went to whichever client came first; upstream fails the
+  grab instead. The delete is now refused with 409 naming the indexers,
+  through the API and the page, which checks every linked copy first so
+  none goes while another is refused.
+- Tests: a rebuilt download with a history import isn't "Never
+  imported"; an album given a file while its artist refreshes keeps it;
+  a half-added item of a run finished 40 days ago is still finished; an
+  empty XEM list keeps the titles; a bin at or above a client's folder is
+  refused; deleting a client an indexer names gets 409 from the page and
+  the API.

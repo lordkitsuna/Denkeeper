@@ -288,9 +288,10 @@ impl XemClient {
     }
 
     /// The names, from the cache when under three hours old (upstream
-    /// refreshes its scene mappings every three hours). A failed fetch
-    /// keeps the old names, and is logged; `None` when there never were
-    /// any.
+    /// refreshes its scene mappings every three hours). A failed fetch,
+    /// or an empty answer (upstream's "Received empty list of mapping.
+    /// will not update"), keeps the old names, and is logged; `None` when
+    /// there never were any.
     pub async fn names(&self) -> Option<XemNames> {
         let mut names = self.names.lock().await;
         if let Some((fetched, all)) = names.as_ref()
@@ -299,13 +300,17 @@ impl XemClient {
             return Some(Arc::clone(all));
         }
         match self.all_names().await {
-            Ok(all) => {
+            Ok(all) if !all.is_empty() => {
                 let all = Arc::new(all);
                 *names = Some((Instant::now(), Arc::clone(&all)));
                 Some(all)
             }
-            Err(error) => {
-                tracing::warn!(%error, "failed to update the XEM scene names");
+            outcome => {
+                if let Err(error) = outcome {
+                    tracing::warn!(%error, "failed to update the XEM scene names");
+                } else {
+                    tracing::warn!("failed to update the XEM scene names: the list was empty");
+                }
                 let kept = names.as_ref().map(|(_, all)| Arc::clone(all));
                 if let Some(kept) = &kept {
                     *names = Some((Instant::now(), Arc::clone(kept)));

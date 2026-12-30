@@ -184,6 +184,34 @@ async fn provider_settings_pages_add_test_edit_and_remove(pool: PgPool) {
     assert_eq!(stored["enableInteractiveSearch"], false);
     assert_eq!(stored["downloadClientId"].as_i64().unwrap().to_string(), id);
     let indexer_id = stored["id"].as_i64().unwrap();
+    // The client the indexer names can't go, from the page or the API
+    // (the audit's I7): the indexer's grabs would silently go elsewhere.
+    let (status, page) = ui_page(
+        &app,
+        "POST",
+        &format!("/settings/downloadclients/{id}/delete"),
+        Some(""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("Jackett tracker"), "{page}");
+    let refused = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/downloadclient/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/downloadclient", None)
+            .await
+            .body
+            .as_array()
+            .map(Vec::len),
+        Some(1),
+        "the client stays"
+    );
     let (_, page) = ui_page(
         &app,
         "GET",
@@ -557,6 +585,54 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
         )
         .await;
         assert_eq!(refused.body[0]["errorCode"], code, "{candidate}");
+    }
+
+    // Not upstream's: a bin that is or holds a download client's folder
+    // (as its last poll stored it) is refused, or the daily cleanup would
+    // delete downloads (the audit's J3).
+    let downloads_disk = tempfile::tempdir().unwrap();
+    let downloads_parent = downloads_disk.path().to_str().unwrap().to_owned();
+    let downloads_folder = format!("{downloads_parent}/torrents/tv");
+    std::fs::create_dir_all(&downloads_folder).unwrap();
+    let client = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings: json!({"host": "localhost"}).as_object().unwrap().clone(),
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE download_clients SET folders = $2 WHERE id = $1")
+        .bind(client)
+        .bind(json!({"completed": downloads_folder}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    for candidate in [&downloads_folder, &downloads_parent] {
+        let mut downloads_bin = defaults.body.clone();
+        downloads_bin["recycleBin"] = json!(candidate);
+        let refused = send(
+            &app,
+            "PUT",
+            "/api/v5/settings/mediamanagement/1",
+            Some(downloads_bin),
+        )
+        .await;
+        assert_eq!(
+            refused.body[0]["errorCode"], "DownloadClientFolderValidator",
+            "{candidate}"
+        );
     }
 
     let mut chosen = defaults.body.clone();

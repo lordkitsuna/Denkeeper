@@ -491,12 +491,30 @@ pub async fn take_albums_to_search(
 
 /// The albums [`delete_albums_except`] removes, by id: read first, in
 /// the same transaction, so what is said about them (Lidarr's
-/// `AlbumDeletedEvent`) is read while they are there.
+/// `AlbumDeletedEvent`) is read while they are there. The candidates'
+/// rows are locked first, in their own statement, as
+/// [`lock_deletable_album`] does: an import linking a track file to one
+/// meanwhile either committed before (and the check sees its file) or
+/// waits and then fails its link, never losing the file to the delete
+/// (the audit's I3).
 pub async fn removable_albums(
     connection: &mut PgConnection,
     artist_metadata_id: i32,
     keep: &[String],
 ) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT al.id FROM albums al
+        WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))
+          AND al.add_type = 'automatic' AND NOT al.local
+        ORDER BY al.id
+        FOR UPDATE
+        "#,
+        artist_metadata_id,
+        keep
+    )
+    .fetch_all(&mut *connection)
+    .await?;
     sqlx::query_scalar!(
         r#"
         SELECT al.id FROM albums al

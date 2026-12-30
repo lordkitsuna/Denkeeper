@@ -1683,6 +1683,22 @@ async fn delete(ui: &UiState, client: &ClientInfo, kind: ProviderKind, id: i32) 
             .map(|other| (other.library, other.id))
             .collect();
     }
+    // A client an indexer names stays, every copy of it: checked for all
+    // first, so one copy refused doesn't leave the others deleted (I7).
+    if kind == ProviderKind::DownloadClients {
+        let ids: Vec<i32> = doomed.iter().map(|(_, id)| *id).collect();
+        match denkeeper_db::downloads::indexers_naming_clients(&ui.pool, &ids).await {
+            Ok(naming) if !naming.is_empty() => {
+                return (
+                    StatusCode::CONFLICT,
+                    crate::api::download_client_provider::in_use(&naming),
+                )
+                    .into_response();
+            }
+            Ok(_) => {}
+            Err(error) => return page_frame::server_error(&error),
+        }
+    }
     for (library, id) in doomed {
         let path = format!("{}/{id}", kind.api(library));
         if let Err(error) = ui

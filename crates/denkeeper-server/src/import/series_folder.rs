@@ -479,7 +479,14 @@ async fn move_library_folder(pool: &PgPool, kind: Kind, request: MoveRequest) ->
         .into_iter()
         .filter(|other| disk::clean_path(other) != disk::clean_path(&source))
         .collect();
-    let roots = all_root_folders(pool).await.map_err(database)?;
+    // The download clients' folders count as root folders here: a move
+    // must never merge into one (the audit's J3).
+    let mut roots = all_root_folders(pool).await.map_err(database)?;
+    roots.extend(
+        crate::import::source_folder::client_folders(pool)
+            .await
+            .map_err(database)?,
+    );
     if let Some(reason) = move_refused(&destination, &others, &roots) {
         tracing::error!(id, kind = what, %source, %destination, reason, "move refused");
         kind.finish(pool, id, &source, &source).await?;
@@ -561,7 +568,7 @@ pub fn move_refused(
         let root = disk::clean_path(root);
         root == destination || disk::is_parent_path(&destination, &root)
     }) {
-        return Some("it is or holds a root folder");
+        return Some("it is or holds a root folder or a download client's folder");
     }
     None
 }
@@ -586,7 +593,7 @@ pub fn kept_because(
         let root = disk::clean_path(root);
         root == path || disk::is_parent_path(&path, &root)
     }) {
-        return Some("it is or holds a root folder");
+        return Some("it is or holds a root folder or a download client's folder");
     }
     if disk::system_folder(&path).is_some() {
         return Some("it is a system folder");
@@ -640,8 +647,19 @@ pub async fn delete_series_folder(
             return;
         }
     };
+    // The download clients' folders count as root folders: a series
+    // folder that is or holds one stays (the audit's J3).
     let roots: Vec<String> = match all_root_folders(pool).await {
-        Ok(roots) => roots,
+        Ok(mut roots) => match crate::import::source_folder::client_folders(pool).await {
+            Ok(clients) => {
+                roots.extend(clients);
+                roots
+            }
+            Err(error) => {
+                tracing::error!(%path, %error, "series folder not deleted: can't read the download clients' folders");
+                return;
+            }
+        },
         Err(error) => {
             tracing::error!(%path, %error, "series folder not deleted: can't read the root folders");
             return;

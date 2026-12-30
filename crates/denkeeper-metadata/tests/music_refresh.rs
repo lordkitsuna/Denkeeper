@@ -1131,3 +1131,76 @@ async fn an_album_given_a_file_during_its_refresh_is_not_deleted(pool: PgPool) {
         .unwrap();
     assert_eq!(files, 0, "the removal's transaction was rolled back");
 }
+
+/// `RefreshArtist` removing an album MusicBrainz stopped listing while an
+/// import links a track file to it: the import's transaction holds the
+/// album's row, the refresh waits for it, and once the import commits
+/// the album has a file and is kept, the file still on it (the audit's
+/// I3; `RefreshAlbum`'s own lock is the test above).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_album_given_a_file_while_its_artist_refreshes_keeps_it(pool: PgPool) {
+    let fake = FakeMusicBrainz::start().await;
+    let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
+    let artist = add(&pool).await;
+    let one = |id: &str| {
+        (
+            id.to_owned(),
+            json!({"release-count": 1, "releases": [release(&format!("{id}-r"), vec![track(&format!("{id}-t"), 1, ARTIST)])]}),
+        )
+    };
+    let (a1, a1_releases) = one("a1");
+    let (a2, a2_releases) = one("a2");
+    serve(
+        &fake,
+        "Made Up Band",
+        &[(&a1, "2001"), (&a2, "2002")],
+        &[(&a1, a1_releases), (&a2, a2_releases.clone())],
+    );
+    refresh_artist(&pool, &client, artist, &Removals::default())
+        .await
+        .unwrap();
+    let album = album_id(&pool, "a1").await;
+
+    // The import, mid-transaction: its file linked to a1, not committed.
+    let mut import = pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO track_files (album_id, path, size, modified, quality_id)
+         VALUES ($1, '/music/Made Up Band/Album a1/01.flac', 1, now(),
+                 (SELECT min(quality) FROM music_quality_definitions))",
+    )
+    .bind(album)
+    .execute(&mut *import)
+    .await
+    .unwrap();
+
+    // MusicBrainz no longer lists a1; the refresh starts meanwhile.
+    serve(
+        &fake,
+        "Made Up Band",
+        &[(&a2, "2002")],
+        &[(&a2, a2_releases)],
+    );
+    let refreshing = {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            refresh_artist(&pool, &client, artist, &Removals::default())
+                .await
+                .unwrap();
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    import.commit().await.unwrap();
+    refreshing.await.unwrap();
+
+    assert_eq!(
+        album_id(&pool, "a1").await,
+        album,
+        "a1, with its file, is kept"
+    );
+    let unmapped: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM track_files WHERE album_id IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(unmapped, 0, "the file is still on its album");
+}

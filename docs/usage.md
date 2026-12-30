@@ -13,7 +13,7 @@ checkbox per library. Installing it: [install.md](install.md).
    Denkeeper's user must be able to write them. Each library's folders
    are its own: a series, movie or artist can't be moved into another
    library's folders, and the recycle bin (Settings > Media Management)
-   can't be a library folder or hold one.
+   can't be a library folder or a download client's folder, or hold one.
 2. **Quality.** Settings > Profiles (and the Movies and Music pages'
    Profiles) hold the quality profiles; the defaults are upstream's.
    Custom formats and scores, delay profiles and release profiles are next
@@ -29,7 +29,9 @@ checkbox per library. Installing it: [install.md](install.md).
    usenet blackholes. Tick the libraries each serves; give each library its
    own category so finished downloads are imported into the right one. If
    the client sees the files under another path than Denkeeper (a
-   container, another machine), add a remote path mapping.
+   container, another machine), add a remote path mapping. A client an
+   indexer sends its grabs to can't be deleted until the indexer names
+   another client or none.
 5. **Add something.** Series > Add New, Movies > Add New, Music > Add New
    search TMDB (series, movies) and MusicBrainz (artists, albums). Existing
    folders: Series > Library Import, Music > Library Import (below), or

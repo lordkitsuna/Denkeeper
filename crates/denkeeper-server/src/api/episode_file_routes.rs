@@ -361,6 +361,9 @@ pub async fn delete_bulk(
 /// from the database either way, with history and the connection event
 /// (reason `Manual`).
 async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiError> {
+    // Waits for an import, rename or move in progress, which may be
+    // replacing this very file (D181; the audit's J4).
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let media = crate::media_settings::media_management(pool).await?;
     let mut series: HashMap<i32, SeriesView> = HashMap::new();
     for row in rows {

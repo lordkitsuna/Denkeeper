@@ -129,16 +129,19 @@ pub struct SceneTitle {
 
 /// Makes the series' alternate titles exactly `titles` (XEM is their only
 /// source; D79). Clean titles are the parser's, as matching compares.
+/// The delete and the insert are one transaction (a savepoint inside
+/// the caller's).
 pub async fn replace_scene_titles(
     connection: &mut PgConnection,
     series_id: i32,
     titles: &[SceneTitle],
 ) -> Result<(), sqlx::Error> {
+    let mut transaction = sqlx::Connection::begin(&mut *connection).await?;
     sqlx::query!(
         "DELETE FROM alternate_titles WHERE series_id = $1",
         series_id
     )
-    .execute(&mut *connection)
+    .execute(&mut *transaction)
     .await?;
     let kept: Vec<&SceneTitle> = titles
         .iter()
@@ -161,7 +164,7 @@ pub async fn replace_scene_titles(
         &clean,
         &seasons as &[Option<i32>],
     )
-    .execute(connection)
+    .execute(&mut *transaction)
     .await?;
-    Ok(())
+    transaction.commit().await
 }

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM import_runs r\n         WHERE ($1::integer IS NOT NULL AND r.command_id = $1)\n            OR (r.finished_at < now() - interval '30 days'\n                AND NOT EXISTS (SELECT 1 FROM import_items i\n                                WHERE i.run_id = r.id AND i.status = 'failed'\n                                  AND i.step = 'added'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ad0cb51208716c8d748d75e5f8884f7077f9dc5c0cd5f12a191cda0dfdaad259"
+}

@@ -97,7 +97,9 @@ pub struct ItemOutcome {
 
 /// Starts a run. An earlier run of the same command (a retry after a
 /// restart) goes first, with what it staged; so do runs that finished
-/// over 30 days ago.
+/// over 30 days ago, but for one holding a half-added item (failed at
+/// `added`, D214), which the next run of its program carries on (the
+/// audit's I4).
 pub async fn start_run(
     pool: &PgPool,
     program: &str,
@@ -107,9 +109,12 @@ pub async fn start_run(
 ) -> Result<i32, sqlx::Error> {
     let mut transaction = pool.begin().await?;
     sqlx::query!(
-        "DELETE FROM import_runs
-         WHERE ($1::integer IS NOT NULL AND command_id = $1)
-            OR finished_at < now() - interval '30 days'",
+        "DELETE FROM import_runs r
+         WHERE ($1::integer IS NOT NULL AND r.command_id = $1)
+            OR (r.finished_at < now() - interval '30 days'
+                AND NOT EXISTS (SELECT 1 FROM import_items i
+                                WHERE i.run_id = r.id AND i.status = 'failed'
+                                  AND i.step = 'added'))",
         command_id,
     )
     .execute(&mut *transaction)
