@@ -747,3 +747,44 @@ async fn a_disk_access_command_holds_the_disk_lock(pool: PgPool) {
     stop.send(()).unwrap();
     worker.await.unwrap().unwrap();
 }
+
+/// The audit's P5 (D236): the UI's `commands` notification comes when a
+/// command is added or changes, not on the lease recovery's empty update
+/// every few seconds or a heartbeat that only moves the lease.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_ui_hears_of_changes_not_of_leases(pool: PgPool) {
+    let mut listener = sqlx::postgres::PgListener::connect_with(&pool)
+        .await
+        .unwrap();
+    listener.listen("sonarr_ui").await.unwrap();
+    let mut heard = async || {
+        tokio::time::timeout(Duration::from_millis(500), listener.recv())
+            .await
+            .ok()
+            .map(|note| note.unwrap().payload().to_owned())
+    };
+    let id = push(&pool, &new("Leased", json!({}))).await;
+    assert_eq!(
+        heard().await.as_deref(),
+        Some("commands"),
+        "an added command"
+    );
+    let owner = Uuid::new_v4();
+    commands::claim(&pool, owner, LEASE).await.unwrap().unwrap();
+    assert_eq!(heard().await.as_deref(), Some("commands"), "a started one");
+
+    commands::recover_expired(&pool).await.unwrap();
+    assert_eq!(heard().await, None, "nothing expired, nothing said");
+    assert!(
+        commands::heartbeat(&pool, id, owner, 1, LEASE)
+            .await
+            .unwrap(),
+        "the heartbeat renews the lease"
+    );
+    assert_eq!(heard().await, None, "a lease renewed, nothing said");
+
+    commands::finish(&pool, id, owner, 1, &Outcome::Completed { message: None })
+        .await
+        .unwrap();
+    assert_eq!(heard().await.as_deref(), Some("commands"), "a finished one");
+}

@@ -365,7 +365,6 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let context = ArtistContext::load(&api).await?;
     let only = match query.text("mbId").map(str::trim) {
         Some(mbid) if !mbid.is_empty() => {
             match music::artist_id_by_foreign(&api.pool, &mbid.to_lowercase()).await? {
@@ -374,6 +373,11 @@ pub async fn list(
             }
         }
         _ => None,
+    };
+    // One artist's context only, for `mbId` (the audit's P2).
+    let context = match only {
+        Some(id) => ArtistContext::load_for(&api, &[id]).await?,
+        None => ArtistContext::load(&api).await?,
     };
     let artists = music::artist_views(&api.pool, only).await?;
     // Each artist's images are looked for on disk: off the runtime (D181).
@@ -407,8 +411,15 @@ pub async fn lookup(
     let found = search_artists(musicbrainz(&api)?, term)
         .await
         .map_err(|error| ApiError::Unavailable(format!("MusicBrainz search failed: {error}")))?;
-    let context = ArtistContext::load(&api).await?;
-    let library = music::artist_views(&api.pool, None).await?;
+    // Only the hits already in the library (the audit's P3).
+    let mut ids = Vec::new();
+    for artist in &found {
+        if let Some(id) = music::artist_id_by_foreign(&api.pool, &artist.foreign_artist_id).await? {
+            ids.push(id);
+        }
+    }
+    let context = ArtistContext::load_for(&api, &ids).await?;
+    let library = music::artist_views_of(&api.pool, &ids).await?;
     Ok(Json(
         found
             .iter()

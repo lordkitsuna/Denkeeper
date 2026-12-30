@@ -127,19 +127,17 @@ async fn render(
     error: Option<String>,
     mode: &str,
 ) -> Response {
-    let movies: Vec<Value> = match ui.api().get("/api/v3/movie").await {
+    // The rows, not the API's resources: only names are shown, and a
+    // resource reads every file with its scoring (the audit's P1).
+    let movies = match denkeeper_db::movies::movies(&ui.pool).await {
         Ok(movies) => movies,
         Err(error) => return page_frame::server_error(&error),
     };
     let mut movies: Vec<Choice> = movies
         .iter()
         .map(|movie| Choice {
-            value: movie["id"].as_i64().unwrap_or_default(),
-            label: format!(
-                "{} ({})",
-                movie["title"].as_str().unwrap_or_default(),
-                movie["year"].as_i64().unwrap_or_default()
-            ),
+            value: i64::from(movie.id),
+            label: format!("{} ({})", movie.title, movie.year),
         })
         .collect();
     movies.sort_by_key(|choice| choice.label.to_lowercase());

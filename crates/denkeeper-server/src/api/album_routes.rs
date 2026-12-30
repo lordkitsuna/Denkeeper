@@ -204,11 +204,40 @@ struct Library {
 }
 
 impl Library {
-    async fn load(api: &ApiState) -> Result<Self, ApiError> {
+    /// Only what the hits name: the stored albums among `albums` and the
+    /// library artists among `artists` and those albums' artists, not the
+    /// whole library per search (the audit's P3).
+    async fn load_for(api: &ApiState, artists: &[&str], albums: &[&str]) -> Result<Self, ApiError> {
+        let mut album_ids = Vec::new();
+        for foreign in albums {
+            if let Some(id) = music::album_id_by_foreign(&api.pool, foreign).await? {
+                album_ids.push(id);
+            }
+        }
+        let albums = if album_ids.is_empty() {
+            Vec::new()
+        } else {
+            music::album_views(
+                &api.pool,
+                &AlbumSelection {
+                    album_ids: Some(album_ids),
+                    ..AlbumSelection::default()
+                },
+            )
+            .await?
+        };
+        let mut artist_ids: Vec<i32> = albums.iter().map(|album| album.artist_id).collect();
+        for foreign in artists {
+            if let Some(id) = music::artist_id_by_foreign(&api.pool, foreign).await? {
+                artist_ids.push(id);
+            }
+        }
+        artist_ids.sort_unstable();
+        artist_ids.dedup();
         Ok(Self {
-            context: ArtistContext::load(api).await?,
-            artists: music::artist_views(&api.pool, None).await?,
-            albums: music::album_views(&api.pool, &AlbumSelection::default()).await?,
+            context: ArtistContext::load_for(api, &artist_ids).await?,
+            artists: music::artist_views_of(&api.pool, &artist_ids).await?,
+            albums,
         })
     }
 
@@ -686,7 +715,16 @@ pub async fn lookup(
     let found = search_albums(musicbrainz(&api)?, term)
         .await
         .map_err(search_failed)?;
-    let library = Library::load(&api).await?;
+    let artists: Vec<&str> = found
+        .iter()
+        .filter_map(|hit| hit.artist.as_ref())
+        .map(|artist| artist.foreign_artist_id.as_str())
+        .collect();
+    let albums: Vec<&str> = found
+        .iter()
+        .map(|hit| hit.album.foreign_album_id.as_str())
+        .collect();
+    let library = Library::load_for(&api, &artists, &albums).await?;
     Ok(Json(found.iter().map(|hit| library.album(hit)).collect()))
 }
 
@@ -701,7 +739,20 @@ pub async fn search(
     let found = search_all(musicbrainz(&api)?, term)
         .await
         .map_err(search_failed)?;
-    let library = Library::load(&api).await?;
+    let mut artists: Vec<&str> = Vec::new();
+    let mut albums: Vec<&str> = Vec::new();
+    for hit in &found {
+        match hit {
+            SearchHit::Artist(artist) => artists.push(&artist.foreign_artist_id),
+            SearchHit::Album(hit) => {
+                albums.push(&hit.album.foreign_album_id);
+                if let Some(artist) = &hit.artist {
+                    artists.push(&artist.foreign_artist_id);
+                }
+            }
+        }
+    }
+    let library = Library::load_for(&api, &artists, &albums).await?;
     Ok(Json(
         found
             .iter()

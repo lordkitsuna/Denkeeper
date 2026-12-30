@@ -3947,3 +3947,8 @@ An audit checked that settings and functions do what they say and are called whe
 - Responses are no longer cacheable or sniffable unless they say so; an unreadable forwarded address no longer counts as local.
 - Headphones' API key, Discord webhook URLs and webhook headers are masked; a masked secret is dropped when the provider's address changes; the calendar's feed links use the limited key.
 - The add, import and Cleanup pages refuse other sites; the queue's back link stays on the site; Sonarr v3 buffers smaller requests.
+
+## 2026-12-30: Audit round 4, performance (D236)
+
+- Open pages no longer refetch their activity every few seconds when no command changed.
+- The movie index and manual import read less; music lookups and `artist?mbId` read only the artists and albums they show; track file folder queries use an index.

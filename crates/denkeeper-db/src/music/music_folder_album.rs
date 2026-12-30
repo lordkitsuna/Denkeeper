@@ -611,7 +611,7 @@ pub async fn track_file_paths_under(
 ) -> Result<Vec<String>, sqlx::Error> {
     let prefix = format!("{}/", folder.trim_end_matches('/'));
     sqlx::query_scalar!(
-        "SELECT path FROM track_files WHERE starts_with(path, $1) AND album_id IS NOT NULL",
+        "SELECT path FROM track_files WHERE path ^@ $1 AND album_id IS NOT NULL",
         prefix,
     )
     .fetch_all(pool)

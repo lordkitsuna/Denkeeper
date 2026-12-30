@@ -337,7 +337,9 @@ pub async fn index(
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<IndexQuery>,
 ) -> Response {
-    let raw: Vec<Value> = match ui.api().get("/api/v3/movie").await {
+    // Without the covers on disk, which the index doesn't show: one file
+    // check less per movie (the audit's P1).
+    let raw: Vec<Value> = match ui.api().get("/api/v3/movie?excludeLocalCovers=true").await {
         Ok(movies) => movies,
         Err(error) => return page_frame::server_error(&error),
     };

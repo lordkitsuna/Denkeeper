@@ -261,6 +261,7 @@ Decisions:
 - D233. Audit 2026-12-30, first round: urgent fixes (2026-12-30)
 - D234. Audit 2026-12-30, second round: data integrity (2026-12-30)
 - D235. Audit 2026-12-30, third round: security (2026-12-30)
+- D236. Audit 2026-12-30, fourth round: performance (2026-12-30)
 
 ## Gotchas
 
@@ -8792,3 +8793,42 @@ the headers.
   new host keeps no masked secret; the feed links carry the limited key;
   the newly guarded pages refuse a cross-site GET; a `//host` referrer
   isn't gone back to.
+
+## D236. Audit 2026-12-30, fourth round: performance (2026-12-30)
+
+The fourth of D233's rounds.
+- **The UI hears of command changes only (P5).** `commands_ui_notify`
+  fired per statement, rows or none: the lease recovery's empty update
+  every five seconds and each heartbeat (which moves only
+  `lease_expires_at`) made every open page refetch its activity. Two
+  transition-table triggers replace it (migration 144): an insert
+  notifies when it added a row, an update when a row changed more than
+  its lease time.
+- **The movie pages read less (P1).** The index asks the API without
+  covers on disk (`excludeLocalCovers`; it shows only the remote
+  poster), one file check less per movie. Manual import's movie list
+  reads the rows for their names instead of every resource with its
+  files and scoring. The index still builds full resources: custom
+  filters read their fields, and `isAvailable` is the API's rule.
+- **One artist's lookup reads one artist (P2).** `artist?mbId=` loaded
+  every artist's next and last albums for the one it answers.
+- **Music searches read only what they found (P3).** The artist and
+  album lookups and `search` loaded every artist and album to mark the
+  hits already in the library; they now read the stored hits and their
+  artists.
+- **Track file folders use an index (P4).** The prefix tests on
+  `track_files.path` (an artist's rescan, a move, folder albums) scanned
+  every track file: the `UNIQUE` b-tree can't serve a prefix under the
+  database's collation. An SP-GiST index (migration 145) serves `^@`,
+  which the queries use now (`starts_with`'s operator; the function
+  itself isn't indexable in a generic plan, which a check confirmed).
+- **Not changed:** the two listeners' pool connections (P6; the pool's
+  size is set in the config), the per-request sign-in reads for covers
+  (P7; covers are cached a day), the remaining small linear scans (P8,
+  P9, P12) and per-series RSS judging (P10), low findings not measured
+  and left for now, the v3 re-parse (P13, accepted in D232), and
+  compression in the nginx example (P11): JSON answers carry API keys,
+  and compressing secrets beside request-chosen text over TLS invites
+  BREACH-style guessing.
+- Tests: an empty lease recovery and a heartbeat notify nothing, an
+  added, started or finished command does.

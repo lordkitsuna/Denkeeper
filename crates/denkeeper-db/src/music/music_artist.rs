@@ -1619,7 +1619,7 @@ pub async fn repath_track_files(
 ) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query!(
         "UPDATE track_files f SET path = $2 || substr(f.path, length($1) + 1)
-         WHERE starts_with(f.path, $1 || '/')
+         WHERE f.path ^@ ($1 || '/')
            AND NOT EXISTS (SELECT 1 FROM artists other
                            WHERE starts_with(other.path, $1 || '/')
                              AND starts_with(f.path, other.path || '/'))",

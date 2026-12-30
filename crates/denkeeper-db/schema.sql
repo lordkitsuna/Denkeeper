@@ -93,6 +93,43 @@ $$;
 
 
 --
+-- Name: commands_ui_notify_added(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commands_ui_notify_added() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM added) THEN
+        PERFORM pg_notify('sonarr_ui', 'commands');
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: commands_ui_notify_changed(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commands_ui_notify_changed() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM changed_after a
+        JOIN changed_before b ON b.id = a.id
+        WHERE to_jsonb(a) - 'lease_expires_at' IS DISTINCT FROM to_jsonb(b) - 'lease_expires_at'
+    ) THEN
+        PERFORM pg_notify('sonarr_ui', 'commands');
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: episode_display_by_episode(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7041,6 +7078,13 @@ CREATE INDEX track_files_album ON public.track_files USING btree (album_id);
 
 
 --
+-- Name: track_files_path_prefix; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX track_files_path_prefix ON public.track_files USING spgist (path);
+
+
+--
 -- Name: tracked_download_albums_album; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7174,10 +7218,17 @@ CREATE TRIGGER commands_touch_state BEFORE UPDATE ON public.commands FOR EACH RO
 
 
 --
--- Name: commands commands_ui_notify; Type: TRIGGER; Schema: public; Owner: -
+-- Name: commands commands_ui_notify_insert; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER commands_ui_notify AFTER INSERT OR UPDATE ON public.commands FOR EACH STATEMENT EXECUTE FUNCTION public.ui_notify('commands');
+CREATE TRIGGER commands_ui_notify_insert AFTER INSERT ON public.commands REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION public.commands_ui_notify_added();
+
+
+--
+-- Name: commands commands_ui_notify_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commands_ui_notify_update AFTER UPDATE ON public.commands REFERENCING OLD TABLE AS changed_before NEW TABLE AS changed_after FOR EACH STATEMENT EXECUTE FUNCTION public.commands_ui_notify_changed();
 
 
 --

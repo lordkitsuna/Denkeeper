@@ -135,7 +135,7 @@ pub async fn track_files(
           AND ($2::int4[] IS NULL OR f.album_id = ANY($2))
           AND ($3::int4[] IS NULL OR f.id = ANY($3))
           AND (NOT $4 OR f.album_id IS NULL)
-          AND ($5::text IS NULL OR starts_with(f.path, $5))
+          AND ($5::text IS NULL OR f.path ^@ $5)
         ORDER BY f.id
         "#,
         artist,

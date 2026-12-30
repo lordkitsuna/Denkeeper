@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE track_files f SET path = $2 || substr(f.path, length($1) + 1)\n         WHERE f.path ^@ ($1 || '/')\n           AND NOT EXISTS (SELECT 1 FROM artists other\n                           WHERE starts_with(other.path, $1 || '/')\n                             AND starts_with(f.path, other.path || '/'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "13b0a3daf87cae88d68a63379b24f2aec1d1a1d9797b11fa9b1b5c9b21308c50"
+}
