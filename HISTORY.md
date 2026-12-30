@@ -3972,3 +3972,8 @@ was given.
 - A displayed ordering other than the aired order is the user's choice:
   when orderings read a file name differently, it decides, so scans and
   imports link the file instead of leaving it ambiguous.
+
+## 2026-12-30: Recheck keeps the listed size (D240)
+
+Manual Import's Recheck showed 0 B for every row: the reprocess answer
+has no size. The listed size now goes back with the row.

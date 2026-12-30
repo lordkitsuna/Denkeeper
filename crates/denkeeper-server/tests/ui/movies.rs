@@ -1634,6 +1634,12 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
         listed.body
     );
     assert!(listed.body.contains("Unknown Movie"), "{}", listed.body);
+    assert_eq!(
+        html::input_value(&listed.body, "size_1").as_deref(),
+        Some("4 KiB"),
+        "the size goes back with the row: {}",
+        listed.body
+    );
 
     // Recheck keeps the unknown file unknown.
     let file = format!("{}/{release}.mkv", folder.to_str().unwrap());
@@ -1641,7 +1647,7 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     let encode =
         |text: &str| -> String { url::form_urlencoded::byte_serialize(text.as_bytes()).collect() };
     let rows = format!(
-        "folder={}&downloadId=&movieId=0&import_0=on&path_0={}&relativePath_0={}&folderName_0={release}&downloadId_0=&revisionVersion_0=1&revisionReal_0=0&movie_0={movie_id}&quality_0=7&language_0=1&releaseGroup_0=GROUP&indexerFlags_0=9&path_1={}&relativePath_1=Unrelated.Film.1999.720p.mkv&folderName_1=&downloadId_1=&revisionVersion_1=1&revisionReal_1=0&movie_1=0&quality_1=4&language_1=1&releaseGroup_1=&importMode=copy",
+        "folder={}&downloadId=&movieId=0&import_0=on&path_0={}&relativePath_0={}&size_0=4+KiB&folderName_0={release}&downloadId_0=&revisionVersion_0=1&revisionReal_0=0&movie_0={movie_id}&quality_0=7&language_0=1&releaseGroup_0=GROUP&indexerFlags_0=9&path_1={}&relativePath_1=Unrelated.Film.1999.720p.mkv&folderName_1=&downloadId_1=&revisionVersion_1=1&revisionReal_1=0&movie_1=0&quality_1=4&language_1=1&releaseGroup_1=&importMode=copy",
         encode(&path),
         encode(&file),
         encode(&format!("{release}/{release}.mkv")),
@@ -1670,6 +1676,11 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
         html::input_value(&rechecked.body, "indexerFlags_0").as_deref(),
         Some("9"),
         "the rechecked row keeps its indexer flags: {}",
+        rechecked.body
+    );
+    assert!(
+        rechecked.body.contains("4 KiB"),
+        "the rechecked row shows the file's size: {}",
         rechecked.body
     );
     let imported = signed_in(

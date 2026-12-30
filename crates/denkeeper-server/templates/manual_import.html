@@ -28,6 +28,7 @@
             <input type="checkbox" name="import_{{ row.index }}" aria-label="Import {{ row.relative_path }}"{% if row.checked %} checked{% endif %}>
             <input type="hidden" name="path_{{ row.index }}" value="{{ row.path }}">
             <input type="hidden" name="relativePath_{{ row.index }}" value="{{ row.relative_path }}">
+            <input type="hidden" name="size_{{ row.index }}" value="{{ row.size }}">
             <input type="hidden" name="folderName_{{ row.index }}" value="{{ row.folder_name }}">
             <input type="hidden" name="downloadId_{{ row.index }}" value="{{ row.download_id }}">
             <input type="hidden" name="revisionVersion_{{ row.index }}" value="{{ row.revision_version }}">

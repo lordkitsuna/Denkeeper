@@ -265,6 +265,7 @@ Decisions:
 - D237. Audit 2026-12-30, fifth round: the UI on desktop and mobile (2026-12-30)
 - D238. Sonarr v3 reports `/sonarr` as its URL base (2026-12-30)
 - D239. A display ordering the user chose decides between readings (2026-12-30)
+- D240. Manual Import's Recheck keeps the listed size (2026-12-30)
 
 ## Gotchas
 
@@ -8924,4 +8925,14 @@ pixels wide, in a sandboxed copy of a real library without network.
 - Tests: matching's chosen group settling `S03E01` (and the aired order
   leaving it ambiguous), the DVD order displayed now deciding; the Edit
   page offering a group with its shape and saving it.
+
+## D240. Manual Import's Recheck keeps the listed size (2026-12-30)
+
+- Found by a user: after Recheck every row's size read 0 B. The pages
+  took the size from the reprocess answer, and Radarr's and Sonarr's
+  `ManualImportReprocessResource` has none (the vendored specs agree).
+- The size the listing showed now goes back with each row as a hidden
+  field and is shown again after Recheck, on the series and the movie
+  pages. Nothing stored the wrong size: imports read it from the disk.
+- Tests: the movie page's listing carries the size and Recheck keeps it.
 

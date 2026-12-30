@@ -324,6 +324,8 @@ async fn download_version(
 struct PostedRow {
     path: String,
     relative_path: String,
+    /// The size as the listing showed it: Recheck's answer has none.
+    size: String,
     folder_name: String,
     download_id: String,
     checked: bool,
@@ -352,6 +354,7 @@ fn posted_rows(fields: &[(String, String)]) -> Vec<PostedRow> {
         match field {
             "path" => row.path = value.clone(),
             "relativePath" => row.relative_path = value.clone(),
+            "size" => row.size = value.clone(),
             "folderName" => row.folder_name = value.clone(),
             "downloadId" => row.download_id = value.clone(),
             "import" => row.checked = true,
@@ -480,7 +483,7 @@ pub async fn submit(
                 relative_path: row.relative_path.clone(),
                 folder_name: row.folder_name.clone(),
                 download_id: row.download_id.clone(),
-                size: String::new(),
+                size: row.size.clone(),
                 checked: row.checked,
                 series_id: row.series_id,
                 episodes: row.episodes.clone(),
@@ -614,6 +617,8 @@ pub async fn submit(
         {
             let mut fresh = row_of(index, &item);
             fresh.folder_name.clone_from(&row.folder_name);
+            // Radarr's and Sonarr's reprocess answers carry no size.
+            fresh.size.clone_from(&row.size);
             fresh.version_id = row.version_id;
             out.push(fresh);
         } else {
