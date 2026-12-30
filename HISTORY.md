@@ -3915,3 +3915,7 @@ An audit checked that settings and functions do what they say and are called whe
 ## 2026-12-30: Root folders imported from Sonarr stored clean (D231)
 
 - Sonarr's trailing slash is dropped from imported root folders, and migration 143 cleans those already stored, so adding a series to one no longer fails with "does not exist".
+
+## 2026-12-30: A new migration rebuilds the database crate (G5)
+
+- `denkeeper-db` has a build script watching its migrations, so a build after `git pull` includes a new migration; the owner's server had built without migration 143.

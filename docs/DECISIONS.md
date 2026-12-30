@@ -19,7 +19,7 @@ Gotchas:
 - G2. Cascades are checked step by step, not per statement (2026-12-06)
 - G3. rustls deprecates ring's provider (2026-12-06), amended by D208
 - G4. Generic plans can't use an index for optional filters (2026-12-07)
-- G5. A new migration file doesn't rebuild the migrator (2026-12-16)
+- G5. A new migration file doesn't rebuild the migrator (2026-12-16), amended 2026-12-30
 - G6. `psql --single-transaction` commits whatever came before EOF (2026-12-26)
 - G7. A `pg_restore` script resets the session's timeouts (2026-12-27)
 - G8. Constraint names are matched in code (2026-12-27)
@@ -308,6 +308,11 @@ compile time, and cargo doesn't watch the folder: after adding a migration,
 the `#[sqlx::test]` databases kept the old set until
 `crates/denkeeper-db/src/database.rs` was touched (D91's seed rows were
 missing). Touch it, or anything in the crate, after adding a migration.
+- Amended 2026-12-30: `crates/denkeeper-db/build.rs` prints sqlx's
+  `cargo:rerun-if-changed=migrations`, so cargo rebuilds the crate when
+  a migration is added or removed. Before it, a build after `git pull`
+  on the owner's server kept the old migrations: 143 never ran, so its
+  root folders kept their slash (D231).
 
 ### G6. `psql --single-transaction` commits whatever came before EOF (2026-12-26)
 psql wraps its input in `BEGIN`/`COMMIT` and sends the `COMMIT` when the

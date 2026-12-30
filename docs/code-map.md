@@ -928,6 +928,7 @@ file updates its line here. Decision numbers (`D186`) point into
   import script, written by a child process so running it never fails
   as busy, ETXTBSY).
 - `crates/denkeeper-db/`: PostgreSQL access.
+  - `build.rs`: rebuilds the crate when a migration is added (G5).
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
     `connect_then` runs a step before the migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
