@@ -267,8 +267,21 @@ pub async fn show(
     }
 }
 
-/// The list area for `query`'s filter, page and picking.
+/// The list area for `query`'s filter, page and picking. On the page a
+/// browser without script asked for with its list (`?run=1`), the filter,
+/// pager and pick links carry `run=1` too, so each opens with its list;
+/// the fragment's (`?list=1`) keep the plain address, whose script fetches
+/// the list.
 fn list_view(base: &str, query: &CleanupQuery, list: cleanup::CleanupList) -> ListView {
+    let without_script = query.run.as_deref() == Some("1") && query.list.as_deref() != Some("1");
+    let list_link = |reason: Option<CleanupReason>, extra: &str| {
+        let extra = match (without_script, extra.is_empty()) {
+            (false, _) => extra.to_owned(),
+            (true, true) => "run=1".to_owned(),
+            (true, false) => format!("run=1&{extra}"),
+        };
+        list_href(base, reason, &extra)
+    };
     let reason = reason_named(query.reason.as_deref());
     let items = filtered(&list.items, reason);
     let pages = items.len().div_ceil(PAGE_SIZE).max(1);
@@ -287,12 +300,12 @@ fn list_view(base: &str, query: &CleanupQuery, list: cleanup::CleanupList) -> Li
             (page, false) => format!("page={page}"),
             (page, true) => format!("page={page}&pick=page"),
         };
-        list_href(base, reason, &extra)
+        list_link(reason, &extra)
     };
     let mut reasons = vec![ReasonLink {
         label: "All",
         count: list.items.len(),
-        href: base.to_owned(),
+        href: list_link(None, ""),
         chosen: reason.is_none(),
     }];
     reasons.extend(REASONS.into_iter().filter_map(|each| {
@@ -300,7 +313,7 @@ fn list_view(base: &str, query: &CleanupQuery, list: cleanup::CleanupList) -> Li
         (count > 0 || reason == Some(each)).then(|| ReasonLink {
             label: each.label(),
             count,
-            href: list_href(base, Some(each), ""),
+            href: list_link(Some(each), ""),
             chosen: reason == Some(each),
         })
     }));
@@ -316,7 +329,11 @@ fn list_view(base: &str, query: &CleanupQuery, list: cleanup::CleanupList) -> Li
             page: to_i32(page),
             pages: to_i32(pages),
             total: to_i32(items.len()),
-            link: page_link(base, reason),
+            link: if without_script {
+                list_link(reason, "page=")
+            } else {
+                page_link(base, reason)
+            },
         },
         picked,
         pick_href: here(!picked),

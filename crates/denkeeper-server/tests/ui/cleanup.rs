@@ -559,20 +559,20 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
     assert_eq!(boxes(&first.body), 50, "a page holds 50");
     assert!(first.body.contains("Page 1 of 2"), "{}", first.body);
     assert!(
-        html::has_link(&first.body, "/activity/cleanup?page=2"),
-        "{}",
+        html::has_link(&first.body, "/activity/cleanup?run=1&page=2"),
+        "without script the pager opens with the list: {}",
         first.body
     );
     for (href, text) in [
         (
-            "/activity/cleanup?reason=leftover",
+            "/activity/cleanup?reason=leftover&run=1",
             "Leftover in the download folder (60)",
         ),
         (
-            "/activity/cleanup?reason=unknown",
+            "/activity/cleanup?reason=unknown&run=1",
             "Not grabbed by Denkeeper (1)",
         ),
-        ("/activity/cleanup?pick=page", "Pick All on This Page"),
+        ("/activity/cleanup?run=1&pick=page", "Pick All on This Page"),
     ] {
         assert!(
             html::has_link_text(&first.body, href, text),
@@ -599,6 +599,39 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
         "page 2 holds the last eleven strays, from stray-59 down: {}",
         second.body
     );
+    // The fragment the script fetches keeps the plain addresses, which
+    // open the page and fetch the list again.
+    let fragment = signed_in(
+        &app,
+        "GET",
+        "/activity/cleanup?page=2&list=1",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(fragment.status, StatusCode::OK, "{}", fragment.body);
+    for (href, text) in [
+        ("/activity/cleanup?page=1", "Previous"),
+        (
+            "/activity/cleanup?reason=leftover",
+            "Leftover in the download folder (60)",
+        ),
+        (
+            "/activity/cleanup?page=2&pick=page",
+            "Pick All on This Page",
+        ),
+    ] {
+        assert!(
+            html::has_link_text(&fragment.body, href, text),
+            "{href} {text}\n{}",
+            fragment.body
+        );
+    }
+    assert!(
+        !fragment.body.contains("run=1"),
+        "no link of the fragment carries run=1: {}",
+        fragment.body
+    );
     let beyond = signed_in(&app, "GET", "/activity/cleanup?page=9&run=1", &cookie, None).await;
     assert!(
         beyond.body.contains("Page 2 of 2"),
@@ -620,7 +653,11 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
         picked.body
     );
     assert!(
-        html::has_link_text(&picked.body, "/activity/cleanup?page=2", "Unpick This Page"),
+        html::has_link_text(
+            &picked.body,
+            "/activity/cleanup?run=1&page=2",
+            "Unpick This Page"
+        ),
         "{}",
         picked.body
     );
@@ -638,7 +675,7 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
             && html::input_value(&leftovers.body, "reason").as_deref() == Some("leftover")
             && leftovers
                 .body
-                .contains(r#"href="/activity/cleanup?reason=leftover&#38;page=2""#)
+                .contains(r#"href="/activity/cleanup?reason=leftover&#38;run=1&#38;page=2""#)
             && !leftovers.body.contains("Unknown.Show.S01E01"),
         "{}",
         leftovers.body

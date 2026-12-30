@@ -42,8 +42,8 @@ use crate::ui::series_summary;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
-/// Which answer a search page's GET gives (D220): any value turns a
-/// flag on.
+/// Which answer a search page's GET gives (D220): a flag is on only as
+/// `1`, as Cleanup's (D223).
 #[derive(Debug, Deserialize)]
 pub struct Stage {
     /// `?results=1`: only the results area, run now, for the page's
@@ -67,9 +67,10 @@ enum Answer {
 
 impl Stage {
     fn answer(&self) -> Answer {
-        if self.results.is_some() {
+        let on = |flag: &Option<String>| flag.as_deref() == Some("1");
+        if on(&self.results) {
             Answer::Results
-        } else if self.run.is_some() {
+        } else if on(&self.run) {
             Answer::Full
         } else {
             Answer::Waiting
@@ -1322,6 +1323,21 @@ mod tests {
             stage(Some("1"), Some("1")).answer(),
             Answer::Results,
             "the fragment wins"
+        );
+        assert_eq!(
+            stage(Some("0"), None).answer(),
+            Answer::Waiting,
+            "results=0 is off"
+        );
+        assert_eq!(
+            stage(None, Some("")).answer(),
+            Answer::Waiting,
+            "an empty run is off"
+        );
+        assert_eq!(
+            stage(Some("yes"), Some("1")).answer(),
+            Answer::Full,
+            "only 1 turns results on"
         );
     }
 

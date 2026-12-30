@@ -859,11 +859,13 @@ pub fn decide(
                     .first()
                     .and_then(|id| judge?.episodes.get(id))
                     .map(search_season);
+                let seasons = judge.map_or(0, |judge| regular_seasons(&judge.episodes));
                 decision.rejections.extend(single_episode_match(
                     &search.criteria.kind,
                     search.season,
                     &parsed,
                     mapped_season,
+                    seasons,
                 ));
             }
         }
@@ -920,12 +922,17 @@ fn disk_checks_run(rejections: &[Rejection]) -> bool {
 /// for upstream's `MappedSeasonNumber`, read only when the title names no
 /// season: the scene season of the first episode the release was matched
 /// to. A title with an absolute number alone is judged by it too, where
-/// upstream turns it down for its season 0 (D222).
+/// upstream turns it down for its season 0, but only in a series of one
+/// regular season (`regular_seasons`, counted in scene seasons) and when
+/// the series title names no other season (`Show S2 - 03`): in a series
+/// of more, the number's position in aired order can't tell a second
+/// season numbered from 1 from the first (D222).
 fn single_episode_match(
     kind: &SearchKind,
     season_search: Option<i32>,
     parsed: &ParsedEpisodeInfo,
     mapped_season: Option<i32>,
+    regular_seasons: usize,
 ) -> Option<Rejection> {
     if season_search.is_some() {
         return None;
@@ -934,9 +941,16 @@ fn single_episode_match(
         SearchKind::SingleEpisode { season, episode } => {
             // A title with an absolute number alone (`Show - 12`): its
             // season 0 is the parser's placeholder and it has no episode
-            // number, and the matched episodes say which it is (D222).
-            if parsed.episode_numbers.is_empty() && !parsed.absolute_episode_numbers.is_empty() {
-                return (mapped_season != Some(*season))
+            // number, and in a series of one season the matched episodes
+            // say which it is (D222). Otherwise upstream's rule below.
+            if parsed.episode_numbers.is_empty()
+                && !parsed.absolute_episode_numbers.is_empty()
+                && regular_seasons == 1
+            {
+                let titled = title_season(&parsed.series_title);
+                let accepted =
+                    mapped_season == Some(*season) && titled.is_none_or(|named| named == *season);
+                return (!accepted)
                     .then(|| Rejection::permanent("wrongSeason", "Wrong season".to_owned()));
             }
             let season_matches = if parsed.season_numbers.is_empty() {
@@ -971,6 +985,58 @@ fn single_episode_match(
         )),
         _ => None,
     }
+}
+
+/// The number of the series' regular seasons (not specials), in the
+/// scene numbers searches use.
+fn regular_seasons(episodes: &HashMap<i32, EpisodeView>) -> usize {
+    let seasons: HashSet<i32> = episodes
+        .values()
+        .filter(|episode| episode.season_number > 0)
+        .map(search_season)
+        .collect();
+    seasons.len()
+}
+
+/// The season a series title ends by naming, as fansub groups name a
+/// later season numbered from 1: `Show S2`, `Show Season 2`, `Show 2nd
+/// Season`. `None` when it names none.
+fn title_season(series_title: &str) -> Option<i32> {
+    let words: Vec<String> = series_title
+        .split(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let last = words.last()?;
+    if let Some(number) = last
+        .strip_prefix("season")
+        .or_else(|| last.strip_prefix('s'))
+        .and_then(season_number)
+    {
+        return Some(number);
+    }
+    let before = words
+        .len()
+        .checked_sub(2)
+        .and_then(|index| words.get(index))?;
+    if last == "season" {
+        return ["st", "nd", "rd", "th"]
+            .iter()
+            .find_map(|suffix| before.strip_suffix(*suffix))
+            .and_then(season_number);
+    }
+    if before == "season" {
+        return season_number(last);
+    }
+    None
+}
+
+/// `text` as a season number: digits alone, one to four of them.
+fn season_number(text: &str) -> Option<i32> {
+    if text.is_empty() || text.len() > 4 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<i32>().ok()
 }
 
 /// Upstream's `DeDupeDecisions` for the shows ([`dedupe_by`]).
@@ -1550,8 +1616,20 @@ mod tests {
         SearchKind::SingleEpisode { season, episode }
     }
 
-    /// [`single_episode_match`] in a search for one standard episode.
+    /// [`single_episode_match`] in a search for one standard episode of
+    /// a series of one regular season.
     fn standard(
+        season: i32,
+        episode: i32,
+        parsed: &ParsedEpisodeInfo,
+        mapped_season: Option<i32>,
+    ) -> Option<Rejection> {
+        standard_in(1, season, episode, parsed, mapped_season)
+    }
+
+    /// [`standard`] in a series of `regular_seasons`.
+    fn standard_in(
+        regular_seasons: usize,
         season: i32,
         episode: i32,
         parsed: &ParsedEpisodeInfo,
@@ -1562,6 +1640,7 @@ mod tests {
             None,
             parsed,
             mapped_season,
+            regular_seasons,
         )
     }
 
@@ -1668,6 +1747,117 @@ mod tests {
         );
     }
 
+    /// `[Grp] Show S2 - 03` parses as series `Show S2`, season 0 and
+    /// absolute 3; matched by id to a standard series of two seasons, its
+    /// aired position is 1x03. It is turned down for a 1x03 search, as
+    /// upstream turns down any title of season 0.
+    #[test]
+    fn an_absolute_title_in_a_series_of_several_seasons_is_judged_as_upstream() {
+        let mut second = ParsedEpisodeInfo::new("[Grp] Show S2 - 03 (1080p)");
+        second.series_title = "Show S2".to_owned();
+        second.season_numbers = vec![0];
+        second.absolute_episode_numbers = vec![3];
+        assert_eq!(
+            standard_in(2, 1, 3, &second, Some(1)),
+            rejected("wrongSeason", "Wrong season"),
+            "aired position 1x03 in a series of two seasons"
+        );
+        let mut plain = ParsedEpisodeInfo::new("[Grp] Show - 03 (1080p)");
+        plain.series_title = "Show".to_owned();
+        plain.season_numbers = vec![0];
+        plain.absolute_episode_numbers = vec![3];
+        assert_eq!(
+            standard_in(2, 1, 3, &plain, Some(1)),
+            rejected("wrongSeason", "Wrong season"),
+            "no season named, but two in the series"
+        );
+        assert_eq!(
+            standard_in(1, 1, 3, &plain, Some(1)),
+            None,
+            "the same title in a series of one season (D222)"
+        );
+    }
+
+    /// A series title naming a season is never taken for another, even
+    /// in a series of one season.
+    #[test]
+    fn a_season_named_in_the_series_title_is_never_another() {
+        let mut second = ParsedEpisodeInfo::new("[Grp] Show S2 - 03 (1080p)");
+        second.series_title = "Show S2".to_owned();
+        second.season_numbers = vec![0];
+        second.absolute_episode_numbers = vec![3];
+        assert_eq!(
+            standard(1, 3, &second, Some(1)),
+            rejected("wrongSeason", "Wrong season"),
+            "S2 in the title, season 1 searched"
+        );
+        second.series_title = "Show S1".to_owned();
+        assert_eq!(
+            standard(1, 3, &second, Some(1)),
+            None,
+            "S1 in the title is the searched season"
+        );
+    }
+
+    fn episode_in(id: i32, season: i32, scene_season: Option<i32>) -> EpisodeView {
+        EpisodeView {
+            id,
+            series_id: 1,
+            title: None,
+            overview: None,
+            air_date: None,
+            air_date_utc: None,
+            runtime: None,
+            finale_type: None,
+            monitored: true,
+            last_search_time: None,
+            season_number: season,
+            episode_number: id,
+            absolute_number: None,
+            tvdb_id: None,
+            tmdb_id: None,
+            images: serde_json::Value::Array(Vec::new()),
+            ratings: None,
+            scene_season_number: scene_season,
+            scene_episode_number: None,
+            scene_absolute_number: None,
+            unverified_scene_numbering: false,
+            episode_file_id: None,
+        }
+    }
+
+    fn by_id(episodes: Vec<EpisodeView>) -> HashMap<i32, EpisodeView> {
+        episodes
+            .into_iter()
+            .map(|episode| (episode.id, episode))
+            .collect()
+    }
+
+    #[test]
+    fn regular_seasons_leave_out_specials_and_count_scene_seasons() {
+        let one = by_id(vec![episode_in(1, 0, None), episode_in(2, 1, None)]);
+        assert_eq!(regular_seasons(&one), 1, "specials aren't a regular season");
+        let split = by_id(vec![episode_in(1, 1, None), episode_in(2, 1, Some(2))]);
+        assert_eq!(regular_seasons(&split), 2, "XEM splits season 1 in two");
+    }
+
+    #[test]
+    fn the_season_a_series_title_names() {
+        assert_eq!(title_season("Show S2"), Some(2));
+        assert_eq!(title_season("Show s02"), Some(2));
+        assert_eq!(title_season("Show Season 3"), Some(3));
+        assert_eq!(title_season("Show.Season.3"), Some(3));
+        assert_eq!(title_season("Show Season3"), Some(3));
+        assert_eq!(title_season("Show 2nd Season"), Some(2));
+        assert_eq!(title_season("Show 3rd season"), Some(3));
+        assert_eq!(title_season("Show"), None);
+        assert_eq!(title_season("Shows"), None);
+        assert_eq!(title_season("Show 2"), None);
+        assert_eq!(title_season("Show Season"), None);
+        assert_eq!(title_season("Show Seasons"), None);
+        assert_eq!(title_season(""), None);
+    }
+
     /// Sonarr's `SingleEpisodeSearchMatchSpecificationTests.AnimeSearchFixture`.
     #[test]
     fn an_anime_episode_search_turns_down_full_season_packs() {
@@ -1678,18 +1868,18 @@ mod tests {
         };
         let mut release = ParsedEpisodeInfo::new("[Grp] Show - 01 [720p]");
         assert_eq!(
-            single_episode_match(&searched, None, &release, None),
+            single_episode_match(&searched, None, &release, None, 1),
             None,
             "not a full season"
         );
         release.full_season = true;
         assert_eq!(
-            single_episode_match(&searched, None, &release, None),
+            single_episode_match(&searched, None, &release, None, 1),
             rejected("fullSeason", "Full season pack"),
             "a full season in an episode search"
         );
         assert_eq!(
-            single_episode_match(&searched, Some(1), &release, None),
+            single_episode_match(&searched, Some(1), &release, None, 1),
             None,
             "the anime season search's episode queries keep packs (D10)"
         );
@@ -1701,12 +1891,12 @@ mod tests {
         pack.episode_numbers = Vec::new();
         pack.full_season = true;
         assert_eq!(
-            single_episode_match(&single_episode(5, 1), Some(5), &pack, Some(5)),
+            single_episode_match(&single_episode(5, 1), Some(5), &pack, Some(5), 5),
             None,
             "a one-episode group of a season search (D195)"
         );
         assert_eq!(
-            single_episode_match(&SearchKind::Season { season: 5 }, None, &pack, Some(5)),
+            single_episode_match(&SearchKind::Season { season: 5 }, None, &pack, Some(5), 5),
             None,
             "not a single episode search"
         );

@@ -11,20 +11,68 @@
     }
 
     // One stream of /events per page, opened only when something on the
-    // page listens to it.
+    // page listens to it, and closed while the page is hidden or left:
+    // over HTTP/1.1 a browser keeps about six connections to a server,
+    // and a stream in every open tab would leave the pages' fetches
+    // waiting. Back in view it opens again and every listener runs once,
+    // for what it missed.
     const base = document.body.dataset.base || "";
     let stream = null;
+    const listeners = [];
+    const attach = function (listener) {
+      for (const name of listener.names) {
+        stream.addEventListener(name, listener.handler);
+      }
+    };
+    const open = function () {
+      if (stream !== null || listeners.length === 0 || document.hidden) {
+        return false;
+      }
+      stream = new EventSource(base + "/events");
+      for (const listener of listeners) {
+        attach(listener);
+      }
+      return true;
+    };
+    const close = function () {
+      if (stream !== null) {
+        stream.close();
+        stream = null;
+      }
+    };
+    const reopen = function () {
+      if (open()) {
+        for (const listener of listeners) {
+          listener.handler();
+        }
+      }
+    };
     const listen = function (names, handler) {
       if (!window.EventSource) {
         return;
       }
+      const listener = { names: names, handler: handler };
+      listeners.push(listener);
       if (stream === null) {
-        stream = new EventSource(base + "/events");
-      }
-      for (const name of names) {
-        stream.addEventListener(name, handler);
+        open();
+      } else {
+        attach(listener);
       }
     };
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        close();
+      } else {
+        reopen();
+      }
+    });
+    window.addEventListener("pagehide", close);
+    window.addEventListener("pageshow", function (event) {
+      // Back from the browser's page cache, which pagehide closed it for.
+      if (event.persisted) {
+        reopen();
+      }
+    });
 
     // Live sections: a `data-live` block is fetched again when the server
     // announces its topic on /events, at most every half second (so a
@@ -94,13 +142,17 @@
     }
 
     // The sidebar's running commands (D219): fetched again from
-    // /system/activity, at most every half second, when the queue
-    // changes. Without script they are as of page load.
+    // /system/activity when the queue changes, at most once a second:
+    // every command's change of status announces it, housekeeping's too,
+    // which the block leaves out, and the event doesn't say whose.
+    // Without script they are as of page load.
     const activity = document.querySelector("[data-sidebar-activity]");
     if (activity) {
       let pending = null;
+      let fetched = 0;
       const reload = function () {
         pending = null;
+        fetched = Date.now();
         fetch(base + "/system/activity", { credentials: "same-origin" })
           .then(function (response) {
             return response.ok ? response.text() : null;
@@ -121,7 +173,7 @@
       };
       listen(["commands", "all"], function () {
         if (pending === null) {
-          pending = setTimeout(reload, 500);
+          pending = setTimeout(reload, Math.max(500, fetched + 1000 - Date.now()));
         }
       });
     }
