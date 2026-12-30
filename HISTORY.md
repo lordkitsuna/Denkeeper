@@ -3907,3 +3907,7 @@ An audit checked that settings and functions do what they say and are called whe
 ## 2026-12-29: The audit's last items (D228)
 
 - RSS sync and import read `Show S2 - 03` as season 2's third episode, never another season's; Cleanup offers Library Import leftovers a disk scan recorded, and forgets that record with the file.
+
+## 2026-12-29: Settings > Metadata, one row per kind (D229)
+
+- Each kind of metadata consumer is listed once, and its form has a box per library and each library's own settings, as indexers and download clients do.

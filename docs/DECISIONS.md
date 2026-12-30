@@ -27,7 +27,7 @@ Gotchas:
 Decisions:
 
 - D1. License: GPL-3.0-only (2026-12-06)
-- D2. API compatibility target: Sonarr API v5 only (2026-12-06), amended by D98
+- D2. API compatibility target: Sonarr API v5 only (2026-12-06), amended by D98, amended by D230
 - D3. Database: PostgreSQL 19 only (2026-12-06)
 - D4. Listeners: Unix socket first, TCP HTTP/1.1 fallback (2026-12-06)
 - D5. Web UI: server-rendered with axum, minimal JS (2026-12-06)
@@ -173,7 +173,7 @@ Decisions:
 - D145. Moving movie folders (2026-12-20)
 - D146. Movie extras (2026-12-20)
 - D147. Movie covers and credits (2026-12-20)
-- D148. Metadata consumers per library (2026-12-20)
+- D148. Metadata consumers per library (2026-12-20), amended by D229
 - D149. Kodi's movie files (2026-12-20)
 - D150. The other movie consumers and existing metadata (2026-12-20)
 - D151. Manual import for movies (2026-12-20)
@@ -254,6 +254,8 @@ Decisions:
 - D226. Search and UI audit fixes (2026-12-29), amended by D228
 - D227. Reflink audit fixes (2026-12-29)
 - D228. The audit's last items: a title's season in the matcher, unmapped leftovers (2026-12-29)
+- D229. Settings > Metadata: one row per kind, a box per library (2026-12-29)
+- D230. Sonarr's API v3 after all (2026-12-29)
 
 ## Gotchas
 
@@ -346,6 +348,7 @@ the contract may differ where Sonarr's behaviour is a known bug.
 
 - Amended by D98: `/api/v3` serves Radarr's API v3; Sonarr's v3 still
   isn't served.
+- Amended by D230: Sonarr's v3 is to be served after all (step 25).
 
 ## D3. Database: PostgreSQL 19 only (2026-12-06)
 No SQLite. One database for main data and logs, with separate schemas. The
@@ -3881,6 +3884,8 @@ Step 17h4b2. Radarr's `Extras/Metadata` consumers' settings and
   its own; there is still nothing to add or remove.
 - Radarr's `/api/v3/config/metadata` (the certification country) comes
   with 17i. Writing the movies' files comes in 17h4b3.
+- Amended by D229: Settings > Metadata lists each kind once, with a box
+  per library.
 
 ## D149. Kodi's movie files (2026-12-20)
 Step 17h4b3. Radarr's `MetadataService` and `XbmcMetadata` for movies.
@@ -8524,3 +8529,35 @@ not yet added anything, so these came first.
   two-season series in every ordering kind and series type, and `S3 - 03`
   matching nothing; a leftover with an unmapped record listed and its
   record removed with it.
+
+## D229. Settings > Metadata: one row per kind, a box per library (2026-12-29)
+
+The owner: the page listed Kodi three times, Roksbox and WDTV three
+times each, with nothing saying whose; it should work as indexers and
+download clients do, one entry and a checkbox per library.
+- Behind the page nothing changes: each library keeps its own consumer
+  of each kind (D148), so `/api/v5`, `/api/v3` and `/api/v1/metadata`
+  still list what Sonarr, Radarr and Lidarr would. They aren't linked
+  as providers are (D129): they share no settings to keep in step.
+- The list has one row per kind (Kodi, Plex, Roksbox, WDTV, Emby
+  (Legacy)), with the libraries that have it and those it is on for.
+- Its form has a box per library that has the kind (its `enable`), then
+  each library's own settings under the library's name. Saving puts
+  each library's consumer the form showed through that library's API;
+  a library missing from the post is left alone. Any library's id opens
+  the same form.
+- The form has no Test button; `/metadata/test` stays in each API.
+- `metadata_pages.rs` replaces the provider pages' metadata kind.
+- Tests: the five rows, the one form from either library's Kodi, a
+  save turning Kodi on for the shows and movies and not the music with
+  each one's settings, and a kind only the posted library changes.
+
+## D230. Sonarr's API v3 after all (2026-12-29)
+
+The owner reopened D2: Ombi uses Sonarr's v5 only as an extension and
+relies on v3 for the rest, so it doesn't work against v5 alone. Sonarr's
+v3 is to be served (PLAN.md step 25). `/api/v3` is Radarr's (D98) and
+the two v3 APIs share paths with other meanings, so they can't share
+one path; the proposal is a prefix per program, for the owner to
+confirm.
+

@@ -15,9 +15,8 @@ differs from the originals.
 These are settled. A pull request does not reopen them; open an issue to
 discuss one. Their reasons are in `docs/DECISIONS.md`.
 
-- **Sonarr's API v5 only** (D2). No Sonarr v3 layer will be built, so don't
-  propose one. Radarr's v3 and Lidarr's v1 are those programs' current
-  APIs.
+- **Sonarr's API v5**, with its v3 to come for clients that need it (D2,
+  D230). Radarr's v3 and Lidarr's v1 are those programs' current APIs.
 - **PostgreSQL 19 is the only database.** Integrity rules live in the schema
   (constraints, foreign keys, triggers), not in housekeeping jobs.
 - **State is persistent and explicit.** Anything that must survive a

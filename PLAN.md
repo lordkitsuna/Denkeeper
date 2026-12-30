@@ -1522,3 +1522,24 @@ and read every provider's secrets.
   takes effect at once.
 - Foxden's side (its own project): the connection, the gap check's use
   of it, and the search button.
+
+## Step 25: Sonarr's API v3 (D230)
+The owner (2026-12-29): Ombi treats Sonarr's v5 as an extension and
+needs v3 for the rest, so it won't work until v3 is served. This
+reopens D2.
+- The clash: `/api/v3` is Radarr's (D98). Sonarr's v3 and Radarr's share
+  paths with other meanings (`system/status` names the app;
+  `qualityprofile`, `rootfolder`, `command`, `queue`, `history` and
+  more), so one `/api/v3` can't be both.
+- Proposed (owner to confirm): each API also under its program's prefix,
+  `/sonarr/api/v3`, `/radarr/api/v3` and `/lidarr/api/v1`; bare
+  `/api/v3` stays Radarr's and `/api/v5` stays Sonarr's. Ombi, Overseerr
+  or Jellyseerr and Prowlarr take a base URL per app (`/sonarr`).
+- 25a: the prefixes and the routing; the API tests run under them.
+- 25b: Sonarr's v3 contract vendored from the reference commit
+  (`src/Sonarr.Api.V3`), its resources mapped onto v5's handlers
+  (series, episodes, episode files, lookup, quality and language
+  profiles, root folders, tags, commands, queue, history, calendar,
+  wanted, system status), spec-checked as `api_v5/` is.
+- 25c: what Ombi calls, checked against its source, with a test.
+
