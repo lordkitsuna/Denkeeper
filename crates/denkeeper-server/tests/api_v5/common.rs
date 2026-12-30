@@ -38,6 +38,8 @@ pub(crate) fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Rout
 const STUB_COMMANDS: &[&str] = &[
     "RssSync",
     "RefreshSeries",
+    // A new Episode Numbering's scan (D243).
+    "RescanSeries",
     "ImportListSync",
     "MoveSeries",
     "ManualImport",

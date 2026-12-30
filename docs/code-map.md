@@ -329,7 +329,8 @@ file updates its line here. Decision numbers (`D186`) point into
     extras, and the consumers' files found by a scan; D146, D150), `source_folder.rs` (deleting a
     download folder once only samples are left, D89; a music one once no
     audio is, D177), `disk_scan.rs`
-    (`RescanSeries`: files added and removed), `episode_version_files.rs`
+    (`RescanSeries`: files added, removed, and moved to the chosen
+    numbering's episodes, D243), `episode_version_files.rs`
     (a series version's files deleted, the root folder guard the main
     files' deletion shares, a found file's version; D186).
   - `src/ui/`: the web UI (D29): `ui_state.rs` (`UiState`, what the

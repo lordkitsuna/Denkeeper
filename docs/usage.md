@@ -467,6 +467,14 @@ than the aired order, decides it, and scans and imports link the file.
 With the aired order shown, such a file is left alone instead of
 guessed: scans leave it unmatched.
 
+Changing the numbering scans the series. Files linked to the episodes
+another numbering reads their names as move to the episodes the new one
+reads them as, so files matched before the change follow it. Only the
+links change: no file is renamed or moved on disk. A file you placed on
+episodes its name doesn't point to stays where you put it. When two
+files would end up on one episode, neither moves; Manual Import settles
+them.
+
 ## When TMDB changes a series
 
 A refresh takes what TMDB says now, but it doesn't lose what you have:

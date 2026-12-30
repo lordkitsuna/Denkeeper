@@ -264,10 +264,11 @@ Decisions:
 - D236. Audit 2026-12-30, fourth round: performance (2026-12-30)
 - D237. Audit 2026-12-30, fifth round: the UI on desktop and mobile (2026-12-30)
 - D238. Sonarr v3 reports `/sonarr` as its URL base (2026-12-30)
-- D239. A display ordering the user chose decides between readings (2026-12-30)
+- D239. A display ordering the user chose decides between readings (2026-12-30), amended by D243
 - D240. Manual Import's Recheck keeps the listed size (2026-12-30)
 - D241. Media info from ffprobe, when installed (2026-12-30)
 - D242. Library Import's adds wait out a busy MusicBrainz (2026-12-30)
+- D243. Scans move files an earlier numbering linked (2026-12-30)
 
 ## Gotchas
 
@@ -910,6 +911,8 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
 - A rejected file blocks the download (`importBlocked`) with its reason; a
   skipped one doesn't (D8). Files already imported from the same download
   are never rejected again.
+- Amended by D243: a scan also moves stored files an earlier numbering
+  linked.
 - The disk scan only adds files whose episodes have no file and removes rows
   whose file is gone; it doesn't re-judge or replace existing files.
 
@@ -8999,3 +9002,32 @@ pixels wide, in a sandboxed copy of a real library without network.
   spell, and a stopped identification is picked up with "Go on".
 - Tests: the wait rule, and an add through 503s: past the pauses it stays
   queued with no file moved, then is added after a pause.
+
+## D243. Scans move files an earlier numbering linked (2026-12-30)
+
+- Found by a user: after choosing a numbering (D239), half a series'
+  files sat on the episodes TMDB's aired order reads their names as.
+  They had been matched before the change, and a scan never looks again
+  at a file it has, so the episodes they belonged on showed Missing and
+  the files meant for the taken ones were left out.
+- A scan now reads each stored file's name again (the main version's;
+  extra versions' files keep their links). A file moves when its name
+  matches other episodes without doubt (not ambiguous, as for new files)
+  and the episodes it holds are another ordering's reading of the same
+  name: an earlier numbering linked it, not the user. A file on
+  episodes no ordering reads its name as was placed by hand, in Manual
+  Import, and stays.
+- A move that would leave an episode with two files isn't made, nor the
+  moves that clash with the files kept that way; Manual Import settles
+  them. Moves are made in one transaction, all old links removed before
+  the new ones are added, so files may trade episodes. Only the links
+  change, nothing on disk, so dry run mode (D178) records them as it
+  records a scan's new files. The files then left out are added by the
+  same scan when their episodes are free.
+- Changing the numbering in the series' edit (the API, so the UI too)
+  queues `RescanSeries` for the series. Sonarr has no such choice;
+  `RescanSeries` is its scan.
+- Tests: two files linked by the aired order trade episodes after a
+  story order is chosen, one placed by hand stays, a scan under the
+  aired order moves nothing, and saving the same numbering queues no
+  scan.

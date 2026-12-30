@@ -5,9 +5,10 @@
 use std::path::Path;
 
 use denkeeper_db::history::{HistoryEventType, NewHistory};
-use denkeeper_db::library::{self, Coverage, EpisodeFileRow, ImportedFile};
+use denkeeper_db::library::{self, Coverage, EpisodeFileRow, ImportedFile, StoredFile};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_matching::episode_match::match_episodes;
+use denkeeper_matching::library::SeriesLibrary;
 use denkeeper_parser::language::Language;
 use denkeeper_parser::title_parser::parse_path;
 use serde_json::{Map, Value, json};
@@ -30,6 +31,9 @@ pub struct ScanResult {
     pub removed: usize,
     /// Video files that matched nothing, or episodes that already have one.
     pub unmatched: usize,
+    /// Stored files moved to the episodes the chosen numbering reads
+    /// their names as (D243).
+    pub relinked: usize,
 }
 
 /// Scans one series' folder.
@@ -118,7 +122,7 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         .await;
     }
 
-    let stored = library::series_files(pool, series_id).await?;
+    let mut stored = library::series_files(pool, series_id).await?;
     let versions = library::series_versions(pool, Some(&[series_id])).await?;
     let mut version_files = library::episode_version_files(pool, series_id, None).await?;
     // A recorded file behind a link that can't be read is kept as found.
@@ -228,6 +232,30 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         .map_or(Language::UNKNOWN, |info| {
             original_language(info.original_language.as_deref())
         });
+    // Files an earlier numbering linked to other episodes than the one
+    // chosen now reads their names as (D243).
+    let kept: Vec<&StoredFile> = stored
+        .iter()
+        .filter(|file| !gone.contains(&file.id))
+        .collect();
+    let moves = relinks(&series_library, &folder, &kept);
+    if !moves.is_empty() {
+        let mut connection = pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
+        library::relink_episode_files(&mut transaction, series_id, &moves).await?;
+        transaction.commit().await?;
+        tracing::info!(
+            series_id,
+            files = moves.len(),
+            "disk scan: files moved to the episodes the chosen numbering reads their names as"
+        );
+        result.relinked = moves.len();
+        for (id, coverage) in &moves {
+            if let Some(file) = stored.iter_mut().find(|file| file.id == *id) {
+                file.episode_ids = coverage.iter().map(|held| held.episode_id).collect();
+            }
+        }
+    }
     let mut held: Vec<i32> = stored
         .iter()
         .filter(|file| !gone.contains(&file.id))
@@ -344,6 +372,82 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
 
 /// After a scan: empty folders deleted when the settings say so, and each
 /// file's date set from its first episode's air time.
+/// The stored files to move, with their new coverage (D243): a file is
+/// moved when its name now matches other episodes without doubt, and
+/// the episodes it holds are another ordering's reading of the same name,
+/// so an earlier numbering linked it, not the user. A move that would
+/// leave an episode with two files isn't made; Manual Import settles it.
+fn relinks(
+    library: &SeriesLibrary,
+    folder: &Path,
+    stored: &[&StoredFile],
+) -> Vec<(i32, Vec<Coverage>)> {
+    let sorted = |mut ids: Vec<i32>| {
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    let mut moving: Vec<(i32, Vec<Coverage>)> = Vec::new();
+    for file in stored {
+        let Some(parsed) = parse_path(&folder.join(&file.relative_path).to_string_lossy()) else {
+            continue;
+        };
+        let matched = match_episodes(library, &parsed);
+        let target = sorted(matched.episode_ids());
+        let current = sorted(file.episode_ids.clone());
+        if target.is_empty() || matched.is_ambiguous() || target == current {
+            continue;
+        }
+        let linked_by_another = matched.alternatives.iter().any(|reading| {
+            sorted(
+                reading
+                    .episodes
+                    .iter()
+                    .map(|held| held.episode_id)
+                    .collect(),
+            ) == current
+        });
+        if !linked_by_another {
+            continue;
+        }
+        let coverage = matched
+            .episodes
+            .iter()
+            .map(|episode| Coverage {
+                episode_id: episode.episode_id,
+                part: episode.part,
+            })
+            .collect();
+        moving.push((file.id, coverage));
+    }
+    // Drop the moves that leave an episode with two files, until none do:
+    // dropping one keeps its file where it is, which may clash with
+    // another move.
+    loop {
+        let mut holders: HashMap<i32, Vec<i32>> = HashMap::new();
+        for file in stored {
+            let episodes: Vec<i32> = match moving.iter().find(|(id, _)| *id == file.id) {
+                Some((_, coverage)) => coverage.iter().map(|held| held.episode_id).collect(),
+                None => file.episode_ids.clone(),
+            };
+            for episode in sorted(episodes) {
+                holders.entry(episode).or_default().push(file.id);
+            }
+        }
+        let before = moving.len();
+        moving.retain(|(id, coverage)| {
+            coverage.iter().all(|held| {
+                holders
+                    .get(&held.episode_id)
+                    .is_none_or(|files| files == &[*id])
+            })
+        });
+        if moving.len() == before {
+            return moving;
+        }
+    }
+}
+
 async fn apply_settings_after_scan(
     pool: &PgPool,
     series_id: i32,

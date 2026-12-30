@@ -3991,3 +3991,10 @@ Confirmed albums failed as "Not added" when MusicBrainz was busy. Adding
 now pauses and tries the same album again for up to about 55 minutes,
 then leaves the rest queued, and `Retry-After` no longer shortens the
 client's backoff.
+
+## 2026-12-30: Scans move files an earlier numbering linked (D243)
+
+After choosing an Episode Numbering, files matched before the change
+stayed on the episodes the old numbering read them as. Changing the
+numbering now scans the series, and a scan moves such files to the
+episodes the chosen numbering reads their names as.

@@ -30,8 +30,8 @@ pub use episode::{
 pub use episode_file::{
     Coverage, EpisodeFileEdit, EpisodeFileRow, FileQuality, ImportedFile, NewEpisodeFile,
     StoredFile, delete_episode_files, episode_file_qualities, episode_file_rows,
-    insert_episode_file, replace_episode_files, series_files, set_episode_file_date_added,
-    set_episode_file_path, update_episode_file,
+    insert_episode_file, relink_episode_files, replace_episode_files, series_files,
+    set_episode_file_date_added, set_episode_file_path, update_episode_file,
 };
 pub use extra_file::{
     ExtraFile, NewExtraFile, delete_extra_files, episode_files_extras, move_extra_file,

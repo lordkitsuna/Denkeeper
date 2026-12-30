@@ -170,8 +170,26 @@ pub async fn update(
         library::set_season_monitored(&mut transaction, id, season.season_number, season.monitored)
             .await?;
     }
+    let renumbered = current
+        .season_type
+        .as_deref()
+        .is_some_and(|kind| kind != season_type);
     if !season_type.is_empty() {
         library::display_ordering_kind(&mut transaction, id, season_type).await?;
+    }
+    // A new numbering reads the stored files' names anew: a scan moves
+    // the ones an earlier numbering linked (D243).
+    if renumbered {
+        let command = api
+            .registry
+            .new_command(
+                command_names::RESCAN_SERIES,
+                json!({"seriesId": id}),
+                Priority::Normal,
+                Trigger::Manual,
+            )
+            .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+        commands::push_in(&mut transaction, &command).await?;
     }
     if queue_move {
         queue_move_series(&api, &mut transaction, id, &stored_path, &new_path).await?;

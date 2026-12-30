@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM episode_file_coverage WHERE series_id = $1 AND episode_file_id = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b3283d2d4662fa286b6e1792a9a37ccaf65e82bf273e5536747a968e9227f40a"
+}

@@ -183,6 +183,46 @@ pub async fn replace_episode_files(
     Ok(id)
 }
 
+/// Moves files to other episodes of `series_id` in the caller's
+/// transaction: each file's coverage becomes its new one (D243). All the
+/// old coverage goes before any is added, so files may trade episodes.
+pub async fn relink_episode_files(
+    connection: &mut PgConnection,
+    series_id: i32,
+    moves: &[(i32, Vec<Coverage>)],
+) -> Result<(), sqlx::Error> {
+    let ids: Vec<i32> = moves.iter().map(|(id, _)| *id).collect();
+    sqlx::query!(
+        "DELETE FROM episode_file_coverage WHERE series_id = $1 AND episode_file_id = ANY($2)",
+        series_id,
+        &ids,
+    )
+    .execute(&mut *connection)
+    .await?;
+    let (mut files, mut episodes, mut parts) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, coverage) in moves {
+        for held in coverage {
+            files.push(*id);
+            episodes.push(held.episode_id);
+            parts.push(held.part);
+        }
+    }
+    sqlx::query!(
+        r#"
+        INSERT INTO episode_file_coverage (episode_file_id, episode_id, series_id, part)
+        SELECT file, episode, $1, part
+        FROM unnest($2::int4[], $3::int4[], $4::int2[]) AS held(file, episode, part)
+        "#,
+        series_id,
+        &files,
+        &episodes,
+        &parts,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
 /// Sets when a file was added: an import keeps the other library's date
 /// (D35).
 pub async fn set_episode_file_date_added(
