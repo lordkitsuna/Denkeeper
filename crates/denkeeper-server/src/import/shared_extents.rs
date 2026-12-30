@@ -111,8 +111,72 @@ pub(crate) fn sampled_spans(path: &Path, size: u64) -> Option<Vec<Span>> {
     shared_spans(&file, size / 2).ok()
 }
 
-/// The shared spans of a set of files, by filesystem device, to look up
-/// whether another file's overlap them.
+/// Which filesystem's address space a file's physical addresses are in,
+/// by mount: every subvolume of one btrfs filesystem has a device number
+/// of its own (`st_dev`), but they share one address space, so a reflink
+/// across subvolumes shares blocks at the same addresses. The kernel's
+/// mount table names each mount's superblock device, one for the whole
+/// filesystem; a file's mount comes from `statx`. Where either can't be
+/// read, the file's own device stands in, as it does on filesystems
+/// without subvolumes.
+#[derive(Debug, Default)]
+pub(crate) struct Filesystems {
+    /// Mount id to its superblock's device number.
+    superblocks: HashMap<u64, u64>,
+}
+
+impl Filesystems {
+    /// This process's mount table (`/proc/self/mountinfo`); empty when it
+    /// can't be read, every file then known by its device. Blocking.
+    pub(crate) fn read() -> Self {
+        std::fs::read_to_string("/proc/self/mountinfo")
+            .map(|table| Self::from_mountinfo(&table))
+            .unwrap_or_default()
+    }
+
+    /// The mounts of a `mountinfo` table: each line's mount id (its first
+    /// field) and superblock device (its third, `major:minor`). Lines
+    /// that don't read are left out.
+    pub(crate) fn from_mountinfo(table: &str) -> Self {
+        let superblocks = table
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_ascii_whitespace();
+                let id = fields.next()?.parse::<u64>().ok()?;
+                let (major, minor) = fields.nth(1)?.split_once(':')?;
+                let device = rustix::fs::makedev(major.parse().ok()?, minor.parse().ok()?);
+                Some((id, device))
+            })
+            .collect();
+        Self { superblocks }
+    }
+
+    /// The key of the filesystem the file at `path`, on device `dev`, has
+    /// its blocks in: its mount's superblock device, else `dev`.
+    pub(crate) fn of(&self, path: &Path, dev: u64) -> u64 {
+        use rustix::fs::{AtFlags, StatxFlags};
+        let Ok(found) = rustix::fs::statx(
+            rustix::fs::CWD,
+            path,
+            AtFlags::SYMLINK_NOFOLLOW,
+            StatxFlags::MNT_ID,
+        ) else {
+            return dev;
+        };
+        if found.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
+            return dev;
+        }
+        self.superblock(found.stx_mnt_id).unwrap_or(dev)
+    }
+
+    /// The superblock device of mount `id`, when the table has it.
+    fn superblock(&self, id: u64) -> Option<u64> {
+        self.superblocks.get(&id).copied()
+    }
+}
+
+/// The shared spans of a set of files, by filesystem ([`Filesystems`]),
+/// to look up whether another file's overlap them.
 #[derive(Debug, Default)]
 pub(crate) struct SharedIndex {
     spans: HashMap<u64, Vec<Span>>,
@@ -122,12 +186,15 @@ pub(crate) struct SharedIndex {
 }
 
 impl SharedIndex {
-    /// Adds `spans` of a file on device `dev`.
-    pub(crate) fn add(&mut self, dev: u64, spans: &[Span]) {
+    /// Adds `spans` of a file on filesystem `filesystem`.
+    pub(crate) fn add(&mut self, filesystem: u64, spans: &[Span]) {
         for &(start, end) in spans {
             self.longest = self.longest.max(end - start);
         }
-        self.spans.entry(dev).or_default().extend_from_slice(spans);
+        self.spans
+            .entry(filesystem)
+            .or_default()
+            .extend_from_slice(spans);
     }
 
     /// Sorts what was added; [`overlaps`](Self::overlaps) needs it.
@@ -137,10 +204,10 @@ impl SharedIndex {
         }
     }
 
-    /// Whether any of `spans`, on device `dev`, shares a byte with one
-    /// added.
-    pub(crate) fn overlaps(&self, dev: u64, spans: &[Span]) -> bool {
-        let Some(known) = self.spans.get(&dev) else {
+    /// Whether any of `spans`, on filesystem `filesystem`, shares a byte
+    /// with one added.
+    pub(crate) fn overlaps(&self, filesystem: u64, spans: &[Span]) -> bool {
+        let Some(known) = self.spans.get(&filesystem) else {
             return false;
         };
         spans.iter().any(|&(start, end)| {
@@ -192,6 +259,80 @@ mod tests {
         assert!(index.overlaps(2, &[(3500, 3600)]), "on its own device");
         assert!(!index.overlaps(3, &[(0, u64::MAX)]), "a device unknown");
         assert!(!index.overlaps(1, &[]), "no spans");
+    }
+
+    /// Two btrfs subvolumes mounted from one filesystem (one superblock
+    /// device, 0:35, in the mount table; devices of their own in their
+    /// files' `st_dev`) are one filesystem to the index; another
+    /// filesystem's mount is not.
+    #[test]
+    fn subvolumes_of_one_filesystem_share_its_address_space() {
+        let table = "\
+43 1 0:35 /@ / rw,noatime shared:1 - btrfs /dev/sda2 rw,subvolid=256,subvol=/@
+60 43 0:35 /@media /srv/media rw shared:188 - btrfs /dev/sda2 rw,subvolid=257,subvol=/@media
+61 43 0:36 / /mnt/other rw shared:189 - btrfs /dev/sdb1 rw,subvolid=5,subvol=/
+not a mount line
+62 43 8:17 / /mnt/xfs rw shared:190 - xfs /dev/sdb1 rw
+";
+        let filesystems = Filesystems::from_mountinfo(table);
+        let root = filesystems.superblock(43).expect("the root's mount");
+        assert_eq!(root, rustix::fs::makedev(0, 35), "the superblock's device");
+        assert_eq!(
+            filesystems.superblock(60),
+            Some(root),
+            "the same filesystem"
+        );
+        assert_ne!(filesystems.superblock(61), Some(root), "another filesystem");
+        assert_eq!(
+            filesystems.superblock(62),
+            Some(rustix::fs::makedev(8, 17)),
+            "a device's major and minor"
+        );
+        assert_eq!(filesystems.superblock(99), None, "a mount unknown");
+
+        let mut index = SharedIndex::default();
+        let library = filesystems.superblock(60).expect("the media subvolume");
+        index.add(library, &[(4096, 8192)]);
+        index.finish();
+        let download = filesystems.superblock(43).expect("the root subvolume");
+        assert!(
+            index.overlaps(download, &[(4096, 8192)]),
+            "a reflink across subvolumes"
+        );
+        let other = filesystems.superblock(61).expect("another filesystem");
+        assert!(
+            !index.overlaps(other, &[(4096, 8192)]),
+            "the same addresses on another filesystem"
+        );
+    }
+
+    /// A file's filesystem is its mount's superblock where the mount table
+    /// names it, else its own device.
+    #[test]
+    fn a_file_is_known_by_its_mount_or_its_device() {
+        use std::os::unix::fs::MetadataExt;
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("file");
+        std::fs::write(&path, b"data").expect("written");
+        let dev = std::fs::metadata(&path).expect("read").dev();
+        assert_eq!(
+            Filesystems::default().of(&path, dev),
+            dev,
+            "without a mount table, its device"
+        );
+        let filesystems = Filesystems::read();
+        let Ok(found) = rustix::fs::statx(
+            rustix::fs::CWD,
+            &path,
+            rustix::fs::AtFlags::empty(),
+            rustix::fs::StatxFlags::MNT_ID,
+        ) else {
+            return;
+        };
+        let has_mount = found.stx_mask & rustix::fs::StatxFlags::MNT_ID.bits() != 0;
+        if has_mount && let Some(superblock) = filesystems.superblock(found.stx_mnt_id) {
+            assert_eq!(filesystems.of(&path, dev), superblock, "its mount's");
+        }
     }
 
     #[test]

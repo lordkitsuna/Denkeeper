@@ -70,21 +70,24 @@ fn settle(clone: &fs::File, source: &fs::Metadata) -> io::Result<()> {
 /// Whether a clone failed because none can be made there, as opposed to
 /// a failure of the file or the disk: another filesystem (`EXDEV`), one
 /// without reflinks (`EOPNOTSUPP`, which is Linux's `ENOTSUP`; `ENOTTY`
-/// or `ENOSYS` for no such call; `EINVAL` for one that can't clone these
-/// files).
+/// or `ENOSYS` for no such call). Not `EINVAL`: see [`invalid`].
 #[must_use]
 pub fn unsupported(error: &io::Error) -> bool {
     use rustix::io::Errno;
     Errno::from_io_error(error).is_some_and(|errno| {
-        [
-            Errno::XDEV,
-            Errno::OPNOTSUPP,
-            Errno::NOTTY,
-            Errno::NOSYS,
-            Errno::INVAL,
-        ]
-        .contains(&errno)
+        [Errno::XDEV, Errno::OPNOTSUPP, Errno::NOTTY, Errno::NOSYS].contains(&errno)
     })
+}
+
+/// Whether a clone failed with `EINVAL`: the filesystem can't clone these
+/// two files. Some filesystems without reflinks answer it for every file,
+/// but btrfs answers it for one file at a time, a file without
+/// copy-on-write (`chattr +C`) cloned into a folder with it, or the other
+/// way round, while its other files clone. Alone it says nothing about
+/// the filesystem.
+#[must_use]
+pub fn invalid(error: &io::Error) -> bool {
+    rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::INVAL)
 }
 
 /// The file a reflink was cloned from, read before the clone: the
@@ -198,6 +201,20 @@ pub(crate) mod tests {
         Err(rustix::io::Errno::OPNOTSUPP.into())
     }
 
+    /// A clone that fails as btrfs does for one file whose copy-on-write
+    /// differs from its folder's.
+    pub(crate) fn not_these_files(_: &fs::File, _: &fs::File) -> io::Result<()> {
+        Err(rustix::io::Errno::INVAL.into())
+    }
+
+    /// A stand-in for a clone on any filesystem: the source's bytes
+    /// copied into the destination, a file of its own as a reflink is.
+    pub(crate) fn copying(destination: &fs::File, source: &fs::File) -> io::Result<()> {
+        let (mut to, mut from) = (destination, source);
+        io::copy(&mut from, &mut to)?;
+        Ok(())
+    }
+
     #[test]
     fn a_failed_clone_leaves_nothing_behind() {
         let folder = tempfile::tempdir().expect("folder");
@@ -224,13 +241,18 @@ pub(crate) mod tests {
             rustix::io::Errno::OPNOTSUPP,
             rustix::io::Errno::NOTTY,
             rustix::io::Errno::NOSYS,
-            rustix::io::Errno::INVAL,
         ] {
             assert!(
                 unsupported(&errno.into()),
                 "{errno:?} means no reflinks there"
             );
+            assert!(!invalid(&errno.into()), "{errno:?} is not EINVAL");
         }
+        // EINVAL may be one file's (btrfs and `chattr +C`): the caller
+        // decides from the filesystem's other files.
+        let einval: io::Error = rustix::io::Errno::INVAL.into();
+        assert!(!unsupported(&einval), "EINVAL alone: {einval}");
+        assert!(invalid(&einval), "EINVAL is told apart: {einval}");
         for errno in [
             rustix::io::Errno::NOSPC,
             rustix::io::Errno::IO,

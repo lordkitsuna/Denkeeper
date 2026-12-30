@@ -92,7 +92,11 @@ pub fn place_with(
 /// [`place`], reflinks made by `clone` when there is one. The source's
 /// identity is read before anything is placed; a clone made of a source
 /// that couldn't be read, or for a move (whose source goes), is reported
-/// as no reflink, so nothing is recorded for it.
+/// as no reflink, so nothing is recorded for it. A source that already is
+/// the destination ([`same_file`]: another spelling of its path, or
+/// another hard link of it) is never cloned: the clone would be a new
+/// file put in the old one's place, which [`finish`] and [`take_name`]
+/// leave untouched when the placed file is the destination's own.
 fn place_by(
     source: &Path,
     destination: &Path,
@@ -100,6 +104,10 @@ fn place_by(
     clone: Option<reflink::Cloner>,
 ) -> io::Result<Placed> {
     crate::dry_run::writes_allowed()?;
+    let clone = match clone {
+        Some(_) if same_file(source, destination).unwrap_or(false) => None,
+        clone => clone,
+    };
     if let Some(folder) = destination.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -769,6 +777,46 @@ mod tests {
             b"video",
             "the file stays"
         );
+    }
+
+    /// Use Reflinks on (D216), a destination that is the source under
+    /// another path: a hardlink-or-copy and Hardlinks Only link it as
+    /// before, so the file keeps its inode and nothing is recorded; no
+    /// clone takes its place.
+    #[test]
+    fn a_destination_that_is_the_source_is_not_cloned() {
+        let root = tempfile::tempdir().expect("folder");
+        let real = root.path().join("real");
+        fs::create_dir_all(&real).expect("folder");
+        let destination = real.join("Show.S01E01.mkv");
+        fs::write(&destination, b"video").expect("file");
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).expect("linked");
+        let source = alias.join("Show.S01E01.mkv");
+        let ino = fs::metadata(&destination).expect("file").ino();
+        let cloner: Option<reflink::Cloner> = Some(reflink::tests::copying);
+        for mode in [Mode::HardlinkOrCopy, Mode::Hardlink] {
+            let placed = place_by(&source, &destination, mode, cloner).expect("placed");
+            assert_eq!(placed.reflink_of, None, "{mode:?}: no reflink");
+            let aside = take_name(&placed.temporary, &destination, true).expect("named");
+            assert!(aside.is_none(), "{mode:?}: not set aside: {aside:?}");
+            assert!(!placed.temporary.exists(), "{mode:?}: no temporary name");
+            let kept = fs::metadata(&destination).expect("kept");
+            assert_eq!(kept.ino(), ino, "{mode:?}: the same file");
+            assert_eq!(kept.nlink(), 1, "{mode:?}: no link left");
+        }
+        // Another file is still cloned.
+        let other = root.path().join("dl/Show.S01E02.mkv");
+        fs::create_dir_all(other.parent().expect("parent")).expect("folder");
+        fs::write(&other, b"video").expect("file");
+        let placed = place_by(
+            &other,
+            &real.join("Show.S01E02.mkv"),
+            Mode::HardlinkOrCopy,
+            cloner,
+        )
+        .expect("placed");
+        assert!(placed.reflink_of.is_some(), "cloned: {placed:?}");
     }
 
     #[test]

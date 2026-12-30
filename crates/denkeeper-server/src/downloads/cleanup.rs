@@ -33,7 +33,7 @@ use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 
 use crate::import::recycle_bin;
-use crate::import::shared_extents::{self, SharedIndex};
+use crate::import::shared_extents::{self, Filesystems, SharedIndex};
 use crate::music_library_import::add_job;
 use crate::music_library_import::folder_files::{self, KeptFolders};
 use crate::search::grab::connect;
@@ -498,11 +498,30 @@ fn reflink_kept(row: &ReflinkedSource, library: &HashSet<Inode>) -> bool {
     library.contains(&(row.library_dev, row.library_ino)) || !library_file_gone(&row.library_path)
 }
 
+/// Whether the library file at `path` is gone, not out of reach: nothing
+/// is there, and the nearest folder above it that is there holds
+/// something. A library mount offline leaves its mount point empty, so
+/// its files answer "not found" while they still exist: as a disk scan
+/// leaves a root folder that is missing or empty alone (D93), they are
+/// not gone. Any other error reading the file or a folder above it keeps
+/// it too. Blocking.
 fn library_file_gone(path: &str) -> bool {
-    matches!(
-        std::fs::symlink_metadata(path),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound
-    )
+    use std::io::ErrorKind;
+    let path = Path::new(path);
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        _ => return false,
+    }
+    for folder in path.ancestors().skip(1) {
+        match std::fs::metadata(folder) {
+            Ok(metadata) if metadata.is_dir() => {
+                return std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// `RemoveDeletedDownloads` (D188), queued when a series, movie or artist
@@ -1011,6 +1030,8 @@ struct Linked<'a> {
     /// the first time a download file shares some: a reflink made outside
     /// Denkeeper has no record.
     shared: OnceCell<SharedIndex>,
+    /// Which filesystem each file's blocks are in, for [`Self::shared`].
+    filesystems: OnceCell<Filesystems>,
 }
 
 impl<'a> Linked<'a> {
@@ -1031,6 +1052,7 @@ impl<'a> Linked<'a> {
             reflinked,
             library,
             shared: OnceCell::new(),
+            filesystems: OnceCell::new(),
         }
     }
 
@@ -1048,9 +1070,19 @@ impl<'a> Linked<'a> {
             return true;
         }
         match shared_extents::sampled_spans(path, size) {
-            Some(spans) if !spans.is_empty() => self.shared().overlaps(inode.0, &spans),
+            Some(spans) if !spans.is_empty() => {
+                let filesystem = self.filesystems().of(path, inode.0);
+                self.shared().overlaps(filesystem, &spans)
+            }
             _ => false,
         }
+    }
+
+    /// The mount table, read with the library's shared blocks: a btrfs
+    /// subvolume's files are known by their filesystem, not their
+    /// subvolume's device.
+    fn filesystems(&self) -> &Filesystems {
+        self.filesystems.get_or_init(Filesystems::read)
     }
 
     /// The library files' shared blocks, sampled from each file's middle
@@ -1063,7 +1095,7 @@ impl<'a> Linked<'a> {
                 if let Some(((dev, _), size)) = inode_and_size(path)
                     && let Some(spans) = shared_extents::sampled_spans(path, size)
                 {
-                    index.add(dev, &spans);
+                    index.add(self.filesystems().of(path, dev), &spans);
                 }
             }
             index.finish();
@@ -1628,6 +1660,40 @@ mod tests {
             ["C"],
             "without its identity, a reflink renamed away protects nothing"
         );
+    }
+
+    /// A library mount offline (its mount point empty) answers "not
+    /// found" for its files: their recorded reflinks stay until the
+    /// folder above holds something without them.
+    #[test]
+    fn a_library_file_out_of_reach_is_not_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let mount = root.path().join("mnt/tv");
+        std::fs::create_dir_all(&mount).unwrap();
+        let file = mount.join("Show/Season 1/e01.mkv");
+        let path = file.to_string_lossy().into_owned();
+        assert!(!library_file_gone(&path), "an empty mount point: offline");
+        let row = ReflinkedSource {
+            library_path: path.clone(),
+            source_dev: 1,
+            source_ino: 2,
+            source_size: 5,
+            library_dev: 0,
+            library_ino: 0,
+        };
+        assert!(
+            reflink_kept(&row, &HashSet::new()),
+            "kept while the mount is offline"
+        );
+        std::fs::create_dir_all(mount.join("Other Show")).unwrap();
+        assert!(
+            library_file_gone(&path),
+            "the mount holds other shows: the file is gone"
+        );
+        assert!(!reflink_kept(&row, &HashSet::new()), "then forgotten");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"video").unwrap();
+        assert!(!library_file_gone(&path), "the file is there");
     }
 
     #[test]
