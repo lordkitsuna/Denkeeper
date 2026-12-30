@@ -41,6 +41,7 @@ use crate::import::movie_import_decision::{
 use crate::import::movie_import_download::{Placement, movie_quality_titles, naming_movie_of};
 use crate::import::source_folder;
 use crate::import::transfer::Mode;
+use crate::media_info::MediaInfos;
 use crate::movie_search::movie_decision::file_formats;
 use crate::movie_search::movie_release_search::{LoadedMovie, load_movie, load_movie_version};
 
@@ -189,6 +190,9 @@ pub struct MovieManualImport<'a> {
     hardlinks_only: bool,
     naming: MovieNamingConfig,
     quality_titles: HashMap<i32, String>,
+    /// Analyse video files: files already in the library are read with
+    /// ffprobe too (D241).
+    analyse_existing: bool,
     /// By movie and version (`None`: the main one).
     movies: HashMap<(i32, Option<i32>), MovieState>,
 }
@@ -214,6 +218,7 @@ impl<'a> MovieManualImport<'a> {
             hardlinks_only: crate::media_settings::hardlinks_only(pool).await?,
             naming: movies::movie_naming_config(pool).await?,
             quality_titles: movie_quality_titles(pool).await?,
+            analyse_existing: media.enable_media_info,
             movies: HashMap::new(),
         })
     }
@@ -580,6 +585,7 @@ impl<'a> MovieManualImport<'a> {
         download: Option<&'s DownloadFacts<'s>>,
         siblings: &'s [PathBuf],
         movie_path: &'s Path,
+        media_info: &'s MediaInfos,
     ) -> MovieImportContext<'s> {
         MovieImportContext {
             judge: &state.loaded.judge,
@@ -598,6 +604,7 @@ impl<'a> MovieManualImport<'a> {
             naming: &self.naming,
             naming_movie: &state.naming_movie,
             quality_titles: &self.quality_titles,
+            media_info,
         }
     }
 
@@ -632,7 +639,16 @@ impl<'a> MovieManualImport<'a> {
         let folder =
             folder_name.and_then(|name| parse_movie_title(&cleaned_folder_name(name), false));
         let siblings: Vec<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
-        let context = self.context(state, folder.as_ref(), download, &siblings, &movie_path);
+        let media_info =
+            MediaInfos::read(siblings.clone(), &movie_path, self.analyse_existing).await;
+        let context = self.context(
+            state,
+            folder.as_ref(),
+            download,
+            &siblings,
+            &movie_path,
+            &media_info,
+        );
         Ok(files
             .into_iter()
             .map(|file| {
@@ -696,7 +712,16 @@ impl<'a> MovieManualImport<'a> {
         let chosen = chosen(state, request);
         let movie_path = PathBuf::from(&state.loaded.row.path);
         let siblings = vec![path.clone()];
-        let context = self.context(state, None, facts.as_ref(), &siblings, &movie_path);
+        let media_info =
+            MediaInfos::read(vec![path.clone()], &movie_path, self.analyse_existing).await;
+        let context = self.context(
+            state,
+            None,
+            facts.as_ref(),
+            &siblings,
+            &movie_path,
+            &media_info,
+        );
         let file = FoundFile {
             relative_path: file_name(&path),
             path: path.clone(),
@@ -943,12 +968,15 @@ impl MovieManualImport<'_> {
             indexer_flags: Some(file.indexer_flags),
         };
         let siblings = vec![path.clone()];
+        let media_info =
+            MediaInfos::read(vec![path.clone()], &movie_path, self.analyse_existing).await;
         let context = self.context(
             state,
             folder.as_ref(),
             facts.as_ref(),
             &siblings,
             &movie_path,
+            &media_info,
         );
         // The download's own relative path, for its file rows.
         let relative_path = tracked
@@ -1063,6 +1091,7 @@ async fn record_in_place(
         revision_real: i16::try_from(revision.real).unwrap_or(0),
         revision_is_repack: revision.is_repack,
         languages: decision.languages.clone(),
+        media_info: decision.stored_media_info(),
     }
     .insert(&mut transaction)
     .await?;

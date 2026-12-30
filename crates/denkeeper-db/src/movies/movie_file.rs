@@ -51,6 +51,9 @@ pub struct NewMovieFile {
     pub revision_real: i16,
     pub revision_is_repack: bool,
     pub languages: Vec<i32>,
+    /// What ffprobe read of the file (upstream's `MediaInfoModel`), when
+    /// it was read (D241).
+    pub media_info: Option<Value>,
 }
 
 impl NewMovieFile {
@@ -65,8 +68,8 @@ impl NewMovieFile {
             INSERT INTO movie_files (movie_id, relative_path, size, scene_name, release_group,
                                      edition, original_file_path, indexer_flags, quality_id,
                                      revision_version, revision_real, revision_is_repack,
-                                     languages, indexer)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                                     languages, indexer, media_info)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
             RETURNING id
             "#,
             self.movie_id,
@@ -83,6 +86,7 @@ impl NewMovieFile {
             self.revision_is_repack,
             &self.languages,
             self.indexer,
+            self.media_info,
         )
         .fetch_one(connection)
         .await

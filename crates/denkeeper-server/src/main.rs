@@ -629,6 +629,8 @@ async fn serve(config: &Config, serving: Serving, stop: &StopSwitch) -> anyhow::
     } = serving;
     let pool = database.pool();
     initial_user(pool, config).await?;
+    // ffprobe is optional: found on PATH or not, and logged (D241).
+    denkeeper_server::media_info::probe::init().await;
     tokio::spawn(denkeeper_server::logs::database_log::write_events(
         pool.clone(),
         database_events,

@@ -14,10 +14,10 @@ use denkeeper_organizer::NamingFormat;
 use denkeeper_organizer::movie_file_name_builder::{
     MovieNamingConfig, NamingMovie, NamingMovieFile, build_movie_file_name,
 };
-use denkeeper_parser::movie_language::MovieLanguage;
+use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
 use denkeeper_parser::movie_quality::{Modifier, MovieQuality, MovieQualitySource};
 use denkeeper_parser::movie_quality_parser::{
-    MovieQualityModel, find_by_source_and_resolution, parse_movie_quality,
+    MovieQualityModel, find_by_source_and_resolution, parse_movie_quality, parse_movie_quality_name,
 };
 use denkeeper_parser::movie_title_parser::{movie_scene_title, parse_movie_path};
 use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
@@ -28,6 +28,7 @@ use denkeeper_profiles::upgradable::ProperDownloadTypes;
 
 use crate::import::import_decision::{Outcome, UpgradeCheck, unpacking};
 use crate::import::media_files::{FoundFile, is_sample};
+use crate::media_info::{MediaInfoModel, MediaInfos, augment};
 use crate::movie_search::movie_decision::{MovieJudge, file_formats};
 use crate::search::series_judge::formats_of;
 
@@ -76,6 +77,8 @@ pub struct MovieImportContext<'a> {
     pub naming_movie: &'a NamingMovie,
     /// Quality titles by Radarr quality id (the definitions').
     pub quality_titles: &'a HashMap<i32, String>,
+    /// The files' media info, where ffprobe read it (D241).
+    pub media_info: &'a MediaInfos,
 }
 
 /// What is known of a file after judging it (Radarr's `LocalMovie`).
@@ -99,6 +102,18 @@ pub struct MovieFileDecision {
     pub custom_formats: Vec<(i32, String)>,
     pub format_score: i32,
     pub outcome: Outcome,
+    /// What ffprobe read of the file, kept on its row (D241).
+    pub media_info: Option<MediaInfoModel>,
+}
+
+impl MovieFileDecision {
+    /// The media info as its row keeps it (D241).
+    #[must_use]
+    pub fn stored_media_info(&self) -> Option<serde_json::Value> {
+        self.media_info
+            .as_ref()
+            .and_then(|media| serde_json::to_value(media).ok())
+    }
 }
 
 /// Radarr's `Confidence` for quality parts, in its order.
@@ -107,6 +122,7 @@ enum Confidence {
     Fallback,
     Default,
     Tag,
+    MediaInfo,
 }
 
 /// One augmenter's reading (Radarr's `AugmentQualityResult`).
@@ -117,7 +133,8 @@ struct Augmented {
     resolution_confidence: Confidence,
     modifier: Modifier,
     modifier_confidence: Confidence,
-    revision: Revision,
+    /// `None` for media info, which names no revision.
+    revision: Option<Revision>,
     revision_confidence: Confidence,
 }
 
@@ -137,19 +154,49 @@ fn augmented(model: &MovieQualityModel) -> Augmented {
         resolution_confidence: confidence(model.resolution_detection_source),
         modifier: model.quality.modifier,
         modifier_confidence: confidence(model.modifier_detection_source),
-        revision: model.revision,
+        revision: Some(model.revision),
         revision_confidence: confidence(model.revision_detection_source),
     }
 }
 
+/// Radarr's `AugmentQualityFromMediaInfo`: the resolution the video's
+/// size names, and the source and modifier its title names (D241).
+fn from_media_info(media: &MediaInfoModel) -> Option<Augmented> {
+    let resolution = augment::resolution(media)?;
+    let mut reading = Augmented {
+        source: MovieQualitySource::Unknown,
+        source_confidence: Confidence::Default,
+        resolution,
+        resolution_confidence: Confidence::MediaInfo,
+        modifier: Modifier::None,
+        modifier_confidence: Confidence::Default,
+        revision: None,
+        revision_confidence: Confidence::Default,
+    };
+    if let Some(title) = augment::title(media) {
+        let parsed = parse_movie_quality_name(title);
+        if parsed.quality.source != MovieQualitySource::Unknown
+            && parsed.source_detection_source == DetectionSource::Name
+        {
+            reading.source = parsed.quality.source;
+            reading.source_confidence = Confidence::MediaInfo;
+            reading.modifier = parsed.quality.modifier;
+            reading.modifier_confidence = Confidence::MediaInfo;
+        }
+    }
+    Some(reading)
+}
+
 /// Radarr's `AggregateQuality`: the file's name, the folder's, the
-/// download's, then the grabbed release's title (media info isn't read;
-/// D28), each part taken where it is surer.
+/// download's, the file's media info (D241), then the grabbed release's
+/// title, each part taken where it is surer. The video's own resolution
+/// is surest.
 #[must_use]
 pub fn aggregate_quality(
     file: Option<&ParsedMovieInfo>,
     folder: Option<&ParsedMovieInfo>,
     download: Option<&ParsedMovieInfo>,
+    media: Option<&MediaInfoModel>,
     grab_title: Option<&str>,
 ) -> MovieQualityModel {
     let grabbed = grab_title.map(parse_movie_quality);
@@ -157,6 +204,7 @@ pub fn aggregate_quality(
         file.map(|info| augmented(&info.quality)),
         folder.map(|info| augmented(&info.quality)),
         download.map(|info| augmented(&info.quality)),
+        media.and_then(from_media_info),
         grabbed.as_ref().map(augmented),
     ];
     let mut source = MovieQualitySource::Unknown;
@@ -188,20 +236,21 @@ pub fn aggregate_quality(
             modifier = reading.modifier;
             modifier_confidence = reading.modifier_confidence;
         }
-        if reading.revision_confidence > revision_confidence
-            || (reading.revision_confidence == revision_confidence && reading.revision > revision)
+        if let Some(read) = reading.revision
+            && (reading.revision_confidence > revision_confidence
+                || (reading.revision_confidence == revision_confidence && read > revision))
         {
-            revision = reading.revision;
+            revision = read;
             revision_confidence = reading.revision_confidence;
         }
     }
     MovieQualityModel {
         quality: find_by_source_and_resolution(source, resolution, modifier),
         revision,
-        resolution_detection_source: if resolution_confidence == Confidence::Fallback {
-            DetectionSource::Extension
-        } else {
-            DetectionSource::Name
+        resolution_detection_source: match resolution_confidence {
+            Confidence::MediaInfo => DetectionSource::MediaInfo,
+            Confidence::Fallback => DetectionSource::Extension,
+            _ => DetectionSource::Name,
         },
         source_detection_source: if source_confidence == Confidence::Fallback {
             DetectionSource::Extension
@@ -218,16 +267,31 @@ pub fn aggregate_quality(
 }
 
 /// Radarr's `AggregateLanguage`: the movie's original language, replaced
-/// by the file's, the folder's, then the download's reading, each that
+/// by the file's, the folder's, the download's reading, then the audio
+/// streams' languages (`AugmentLanguageFromMediaInfo`, D241), each that
 /// names a language.
 #[must_use]
-pub fn aggregate_languages(original: i32, readings: &[Option<&ParsedMovieInfo>]) -> Vec<i32> {
+pub fn aggregate_languages(
+    original: i32,
+    readings: &[Option<&ParsedMovieInfo>],
+    media: Option<&MediaInfoModel>,
+) -> Vec<i32> {
     let mut languages = vec![original];
     for info in readings.iter().flatten() {
         let found: Vec<i32> = info.languages.iter().map(|language| language.id).collect();
         if !found.is_empty() && found != [MovieLanguage::UNKNOWN.id] {
             languages = found;
         }
+    }
+    let audio: Vec<i32> = media
+        .map(augment::audio_languages)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(MovieIsoLanguage::find)
+        .map(|iso| iso.language.id)
+        .collect();
+    if !audio.is_empty() && audio != [MovieLanguage::UNKNOWN.id] {
+        languages = audio;
     }
     languages
 }
@@ -478,14 +542,17 @@ fn decide(
         .filter(|name| !name.is_empty())
         .map(str::to_owned);
     let readings = [file_info.as_ref(), context.folder, context.download];
+    let media = context.media_info.get(&file.path);
     let mut decision = MovieFileDecision {
         quality: aggregate_quality(
             file_info.as_ref(),
             context.folder,
             context.download,
+            media,
             grab_title,
         ),
-        languages: aggregate_languages(judge.movie.original_language, &readings),
+        languages: aggregate_languages(judge.movie.original_language, &readings, media),
+        media_info: media.cloned(),
         release_group: first_named(
             [context.download, context.folder, file_info.as_ref()],
             |info| info.release_group.clone(),
@@ -703,11 +770,12 @@ mod tests {
         // The file says nothing of the source; the download names it.
         let file = parsed("Some.Movie.2021.1080p.mkv");
         let download = parsed("Some.Movie.2021.1080p.BluRay.x264-GRP");
-        let quality = aggregate_quality(Some(&file), None, Some(&download), None);
+        let quality = aggregate_quality(Some(&file), None, Some(&download), None, None);
         assert_eq!(quality.quality.name, "Bluray-1080p");
         // A proper in the grabbed title beats the file's default revision.
         let quality = aggregate_quality(
             Some(&download),
+            None,
             None,
             None,
             Some("Some.Movie.2021.1080p.BluRay.PROPER.x264-GRP"),
@@ -715,14 +783,87 @@ mod tests {
         assert_eq!(quality.revision.version, 2);
     }
 
+    fn video(width: i32, height: i32) -> MediaInfoModel {
+        MediaInfoModel {
+            width,
+            height,
+            ..MediaInfoModel::default()
+        }
+    }
+
+    #[test]
+    fn the_videos_size_settles_the_resolution() {
+        // A name that gives a source and no resolution (D241's case).
+        let file = parsed("A.Fictional.Film.2001.BluRay.AV1-GRP.mkv");
+        let by_name = aggregate_quality(Some(&file), None, None, None, None);
+        assert_eq!(
+            by_name.resolution_detection_source,
+            DetectionSource::Extension,
+            "the name names no resolution, only the extension guesses: {by_name:?}"
+        );
+        let read = video(1920, 1040);
+        let quality = aggregate_quality(Some(&file), None, None, Some(&read), None);
+        assert_eq!(quality.quality.name, "Bluray-1080p", "{quality:?}");
+        assert_eq!(
+            quality.resolution_detection_source,
+            DetectionSource::MediaInfo,
+            "{quality:?}"
+        );
+        // Upstream's MediaInfo confidence is above a name's.
+        let named = parsed("Some.Movie.2021.1080p.BluRay.x264-GRP");
+        let quality = aggregate_quality(Some(&named), None, None, Some(&video(1280, 720)), None);
+        assert_eq!(quality.quality.name, "Bluray-720p", "the video wins");
+        assert_eq!(quality.revision.version, 1, "media info names no revision");
+        // A container title naming a source gives it.
+        let titled = MediaInfoModel {
+            title: Some("Some Movie 2021 Remux".to_owned()),
+            ..video(3840, 2160)
+        };
+        let bare = parsed("Some.Movie.2021.mkv");
+        let quality = aggregate_quality(Some(&bare), None, None, Some(&titled), None);
+        assert_eq!(quality.quality.resolution, 2160, "{quality:?}");
+    }
+
+    #[test]
+    fn audio_languages_come_last_and_win() {
+        use crate::media_info::model::AudioStream;
+        let english = MovieLanguage::ENGLISH.id;
+        let french = parsed("Some.Movie.2021.FRENCH.1080p.BluRay.x264-GRP");
+        let audio = |language: &str| AudioStream {
+            language: language.to_owned(),
+            ..AudioStream::default()
+        };
+        let media = MediaInfoModel {
+            audio_streams: vec![audio("jpn"), audio("und")],
+            ..MediaInfoModel::default()
+        };
+        assert_eq!(
+            aggregate_languages(english, &[Some(&french)], Some(&media)),
+            [MovieLanguage::JAPANESE.id],
+            "`und` names no language"
+        );
+        let undetermined = MediaInfoModel {
+            audio_streams: vec![audio("und")],
+            ..MediaInfoModel::default()
+        };
+        assert_eq!(
+            aggregate_languages(english, &[Some(&french)], Some(&undetermined)),
+            [MovieLanguage::FRENCH.id],
+            "no readable audio language keeps the name's"
+        );
+    }
+
     #[test]
     fn languages_fall_back_to_the_original() {
         let english = MovieLanguage::ENGLISH.id;
         let unknown = parsed("Some.Movie.2021.1080p.BluRay.x264-GRP");
-        assert_eq!(aggregate_languages(english, &[Some(&unknown)]), [english]);
+        assert_eq!(
+            aggregate_languages(english, &[Some(&unknown)], None),
+            [english]
+        );
         let french = parsed("Some.Movie.2021.FRENCH.1080p.BluRay.x264-GRP");
         assert_eq!(
-            aggregate_languages(english, &[Some(&french), Some(&unknown)]),
+            aggregate_languages(english, &[Some(&french), Some(&unknown)], None),
             [MovieLanguage::FRENCH.id]
         );
     }

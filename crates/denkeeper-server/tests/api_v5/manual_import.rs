@@ -736,6 +736,7 @@ async fn manual_import_leaves_a_versions_files_alone(pool: PgPool) {
             episode_id: show.first,
             part: 0,
         }],
+        media_info: None,
     };
     let mut connection = pool.acquire().await.unwrap();
     denkeeper_db::library::replace_episode_version_files(
@@ -910,6 +911,7 @@ async fn recheck_judges_a_row_against_its_version(pool: PgPool) {
                 episode_id: i32::try_from(third).unwrap(),
                 part: 0,
             }],
+            media_info: None,
         },
     )
     .await

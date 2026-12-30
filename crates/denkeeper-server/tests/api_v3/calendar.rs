@@ -206,6 +206,7 @@ async fn movie_calendar_feed_and_wanted(pool: PgPool) {
         revision_real: 0,
         revision_is_repack: false,
         languages: vec![1],
+        media_info: None,
     }
     .insert(&mut connection)
     .await

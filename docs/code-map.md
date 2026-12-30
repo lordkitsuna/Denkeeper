@@ -29,6 +29,11 @@ file updates its line here. Decision numbers (`D186`) point into
     worked out once by `main` and carried by `ApiState`, `UiState` and
     the commands' context; `Folders::under` puts them in a test's
     temporary folder.
+  - `src/media_info/`: media info from ffprobe, when installed (D241):
+    `probe.rs` (finding and running it), `model.rs` (upstream's
+    `MediaInfoModel` from its answer), `augment.rs` (resolution and audio
+    languages for the import decisions), `infos.rs` (the files of one
+    decision, read before judging them).
   - `src/media_cover.rs`: series and movie posters and fanart kept under
     `MediaCover/` (D67; movies in `MediaCover/Movies/`, D147);
     `src/music_covers.rs`: artist images and album covers in
@@ -647,6 +652,8 @@ file updates its line here. Decision numbers (`D186`) point into
     against PostgreSQL (D198).
   - `tests/dry_run.rs`: dry run mode (D178), its own binary since the
     mode is on for the whole process.
+  - `tests/media_info.rs`: media info from a stand-in ffprobe (D241),
+    its own binary since the ffprobe in use is the process's.
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5/`: API against PostgreSQL, responses checked against the

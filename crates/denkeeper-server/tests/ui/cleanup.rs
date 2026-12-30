@@ -354,6 +354,7 @@ async fn cleanup_keeps_downloads_imported_as_a_version(pool: PgPool) {
             revision_real: 0,
             revision_is_repack: false,
             languages: vec![1],
+            media_info: None,
         },
     )
     .await

@@ -266,6 +266,7 @@ Decisions:
 - D238. Sonarr v3 reports `/sonarr` as its URL base (2026-12-30)
 - D239. A display ordering the user chose decides between readings (2026-12-30)
 - D240. Manual Import's Recheck keeps the listed size (2026-12-30)
+- D241. Media info from ffprobe, when installed (2026-12-30)
 
 ## Gotchas
 
@@ -895,6 +896,7 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
   where reasonable). Upstream decides samples by runtime from media info;
   here a file is a sample when its name or folder says "sample" (upstream's
   own fallback words), else it is not. `mediaInfo` stays empty.
+  Amended by D241: ffprobe is read when it is installed.
 - Upstream's naming defaults: no renaming (the file keeps its name), season
   folders `Season {season}` and `Specials`. Naming settings come later.
 - Files move before the database knows: a file is placed under a temporary
@@ -8936,3 +8938,38 @@ pixels wide, in a sandboxed copy of a real library without network.
   pages. Nothing stored the wrong size: imports read it from the disk.
 - Tests: the movie page's listing carries the size and Recheck keeps it.
 
+## D241. Media info from ffprobe, when installed (2026-12-30)
+
+- A user's files imported as Unknown quality and language although the
+  video said 1080p. Sonarr and Radarr read media info with ffprobe
+  (FFMpegCore); Denkeeper read none (D28).
+- ffprobe is an optional outside program, not a library: found on `PATH`
+  at startup and run as a child process, so Denkeeper stays pure Rust.
+  Without it nothing changes. System > Status says whether it was found.
+- It is run as upstream runs it (`-show_format -show_streams`, a larger
+  probe when no stream has a channel layout, the first frame of PQ video
+  for its HDR side data), with a two-minute limit; disc images and
+  playlists (`.img`, `.iso`, `.vob`, `.m3u`, `.strm`) aren't read.
+  Its answer becomes upstream's `MediaInfoModel` (schema revision 16),
+  kept in the file row's `media_info` column, which was there unused.
+- Imports, Manual Import and disk scans read the files they judge. As
+  upstream (`EnableMediaInfo`), a file already in the library is read
+  only with Analyse video files on; a download's files always are.
+- Quality: upstream's `AugmentQualityFromMediaInfo`. The video's width
+  and height give the resolution (3200 x 2100 and up 2160p, 1800 x 1000
+  1080p, 1200 x 700 720p, 1000 x 560 576p, else 480p), with media info's
+  confidence, above the names'. A source the container title names
+  replaces the names' source. The quality is the one with that source and
+  resolution (`FindBySourceAndResolution`).
+- Language: upstream's `AugmentLanguageFromMediaInfo`, last and winning:
+  the audio streams' ISO languages, leaving out commentary tracks, when
+  any is a language upstream knows.
+- Manual Import's Recheck keeps the quality the row names, as Radarr's
+  `ReprocessItem` does; the first listing uses media info.
+- Not yet: naming tokens, the APIs' `mediaInfo` (still null), reading
+  files already stored, and samples by runtime. The Sonarr and Radarr
+  database imports don't copy upstream's model.
+- Tests: the model from ffprobe's JSON (streams, HDR formats, bit depth),
+  the probe against stand-in programs, quality and language aggregation,
+  and a movie disk scan with a stand-in ffprobe, with Analyse video files
+  on and off.

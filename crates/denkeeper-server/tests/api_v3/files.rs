@@ -90,6 +90,7 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
         revision_real: 0,
         revision_is_repack: false,
         languages: vec![1],
+        media_info: None,
     }
     .insert(&mut connection)
     .await
@@ -366,6 +367,7 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
         revision_real: 0,
         revision_is_repack: false,
         languages: vec![1],
+        media_info: None,
     }
     .insert(&mut connection)
     .await
@@ -442,6 +444,7 @@ async fn a_movie_file_not_deleted_keeps_its_extras(pool: PgPool) {
         revision_real: 0,
         revision_is_repack: false,
         languages: vec![1],
+        media_info: None,
     }
     .insert(&mut connection)
     .await

@@ -12,14 +12,17 @@ use denkeeper_db::library::SeriesType;
 use denkeeper_db::library::{EpisodeView, StoredFile};
 use denkeeper_matching::episode_match::{MatchedEpisode, match_episodes};
 use denkeeper_matching::library::SeriesLibrary;
+use denkeeper_parser::language::IsoLanguage;
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
-use denkeeper_parser::quality::{Quality, QualityModel};
+use denkeeper_parser::quality::{DetectionSource, Quality, QualityModel, QualitySource};
+use denkeeper_parser::quality_parser::parse_quality_name;
 use denkeeper_parser::title_parser::parse_path;
 use denkeeper_parser::title_parser::parse_season_folder;
 use denkeeper_parser::title_parser::parse_title;
 use denkeeper_profiles::custom_format::FormatInput;
 
 use crate::import::media_files::{FoundFile, is_sample};
+use crate::media_info::{MediaInfoModel, MediaInfos, augment};
 use crate::search::languages::{file_languages, original_language};
 use crate::search::series_judge::{SeriesJudge, episode_titles, formats_of};
 use denkeeper_parser::language::Language;
@@ -82,6 +85,8 @@ pub struct FileDecision {
     pub languages: Vec<Language>,
     /// The grab's `IndexerFlags`.
     pub indexer_flags: i32,
+    /// What ffprobe read of the file, kept on its row (D241).
+    pub media_info: Option<MediaInfoModel>,
 }
 
 impl FileDecision {
@@ -90,6 +95,60 @@ impl FileDecision {
         let mut ids: Vec<i32> = self.episodes.iter().map(|held| held.episode_id).collect();
         ids.dedup();
         ids
+    }
+
+    /// The media info as its row keeps it (D241).
+    #[must_use]
+    pub fn stored_media_info(&self) -> Option<serde_json::Value> {
+        self.media_info
+            .as_ref()
+            .and_then(|media| serde_json::to_value(media).ok())
+    }
+}
+
+/// Sonarr's `AugmentQualityFromMediaInfo` over the quality the names gave
+/// (D241): the video's resolution is surest, and a source its title
+/// names beats the names'.
+pub(crate) fn with_media_info(quality: QualityModel, media: &MediaInfoModel) -> QualityModel {
+    let Some(resolution) = augment::resolution(media) else {
+        return quality;
+    };
+    let mut source = quality.quality.source;
+    let mut source_detection_source = quality.source_detection_source;
+    if let Some(title) = augment::title(media) {
+        let parsed = parse_quality_name(title);
+        if parsed.quality.source != QualitySource::Unknown
+            && parsed.source_detection_source == DetectionSource::Name
+        {
+            source = parsed.quality.source;
+            source_detection_source = DetectionSource::Name;
+        }
+    }
+    QualityModel {
+        quality: Quality::find_by_source_and_resolution(source, resolution),
+        source_detection_source,
+        resolution_detection_source: DetectionSource::MediaInfo,
+        ..quality
+    }
+}
+
+/// Sonarr's `AugmentLanguageFromMediaInfo`, last of the readings: the
+/// audio streams' languages, when any is one upstream knows.
+pub(crate) fn with_audio_languages(
+    languages: Vec<Language>,
+    media: Option<&MediaInfoModel>,
+) -> Vec<Language> {
+    let audio: Vec<Language> = media
+        .map(augment::audio_languages)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(IsoLanguage::find)
+        .map(|iso| iso.language)
+        .collect();
+    if audio.is_empty() || audio == [Language::UNKNOWN] {
+        languages
+    } else {
+        audio
     }
 }
 
@@ -120,6 +179,8 @@ pub struct ImportContext<'a> {
     /// Folder name prefixes a client is still writing in (the download
     /// client settings' working folders; D53).
     pub working_folders: &'a [String],
+    /// The files' media info, where ffprobe read it (D241).
+    pub media_info: &'a MediaInfos,
 }
 
 /// Upstream's `NotUnpackingSpecification`, Radarr's and Lidarr's alike: a
@@ -151,6 +212,7 @@ fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> F
         outcome: Outcome::Rejected(vec![reason.to_owned()]),
         languages: Vec::new(),
         indexer_flags: 0,
+        media_info: None,
     }
 }
 
@@ -202,12 +264,16 @@ pub fn decide_file_with(
         );
     }
     // Upstream's quality augmentation, simplified: the file's own, else the
-    // download's.
+    // download's, then the video's own resolution (D241).
     let mut quality = parsed.quality;
     if quality.quality == Quality::UNKNOWN
         && let Some(download) = context.download
     {
         quality = download.quality;
+    }
+    let media = context.media_info.get(&file.path);
+    if let Some(media) = media {
+        quality = with_media_info(quality, media);
     }
     let file_name = file
         .path
@@ -223,7 +289,10 @@ pub fn decide_file_with(
         .map(|download| download.languages.clone())
         .unwrap_or_default();
     let original = original_language(judge.info.original_language.as_deref());
-    let languages = file_languages(original, &[&own_languages, &download_languages], &titles);
+    let languages = with_audio_languages(
+        file_languages(original, &[&own_languages, &download_languages], &titles),
+        media,
+    );
     let mut input = FormatInput::from_parsed(&parsed, file.size);
     input.languages = &languages;
     input.original_language = Some(original);
@@ -255,6 +324,7 @@ pub fn decide_file_with(
             upgrades,
         },
     );
+    let media_info = context.media_info.get(&file.path).cloned();
     FileDecision {
         file,
         parsed: Some(parsed),
@@ -265,6 +335,7 @@ pub fn decide_file_with(
         outcome,
         languages,
         indexer_flags: context.indexer_flags,
+        media_info,
     }
 }
 
@@ -322,6 +393,7 @@ pub fn decide_chosen(
             upgrades: UpgradeCheck::Required,
         },
     );
+    let media_info = context.media_info.get(&file.path).cloned();
     FileDecision {
         file,
         parsed: Some(parsed),
@@ -338,6 +410,7 @@ pub fn decide_chosen(
         outcome,
         languages,
         indexer_flags: context.indexer_flags,
+        media_info,
     }
 }
 

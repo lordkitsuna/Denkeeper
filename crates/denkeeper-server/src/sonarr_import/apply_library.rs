@@ -510,6 +510,8 @@ async fn fill_series(
             indexer: None,
             quality: file_quality(file, &item, log),
             languages: file_languages(file, &item, log),
+            // Sonarr's own model isn't copied; a later read fills it.
+            media_info: None,
             coverage,
         };
         match store_file(pool, &imported, file.date_added).await {

@@ -28,6 +28,7 @@ pub mod lifecycle;
 pub mod listen;
 pub mod logs;
 pub mod media_cover;
+pub mod media_info;
 pub mod media_settings;
 pub mod metadata_files;
 pub mod movie_adding;

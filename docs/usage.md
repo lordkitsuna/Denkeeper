@@ -299,6 +299,12 @@ Radarr and Lidarr keep them:
   an AcoustID key) and Change File Date (none, or the album's release
   date).
 
+**Analyse video files** needs `ffprobe` installed (System > Status
+says whether Denkeeper found it). With it, a video's own resolution
+settles its quality, and its audio tracks' languages its languages, as
+the file is imported or found by a scan. A download's files are always
+read; files already in the library only with this option on.
+
 Radarr's movie file date and Lidarr's Watch Root Folders for file
 changes aren't on the page, as Denkeeper doesn't act on them yet; what
 Radarr's and Lidarr's APIs set for them is kept.

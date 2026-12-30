@@ -442,8 +442,9 @@ pub async fn insert_movie_version_file(
         INSERT INTO movie_version_files (version_id, movie_id, relative_path, size, scene_name,
                                          release_group, edition, original_file_path,
                                          indexer_flags, quality_id, revision_version,
-                                         revision_real, revision_is_repack, languages, indexer)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                                         revision_real, revision_is_repack, languages, indexer,
+                                         media_info)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         RETURNING id
         "#,
         version_id,
@@ -461,6 +462,7 @@ pub async fn insert_movie_version_file(
         file.revision_is_repack,
         &file.languages,
         file.indexer,
+        file.media_info,
     )
     .fetch_one(connection)
     .await

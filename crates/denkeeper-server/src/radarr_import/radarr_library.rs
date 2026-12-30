@@ -520,6 +520,8 @@ async fn add_movie_file(
                 revision_real: i16::try_from(file.revision_real).unwrap_or(0),
                 revision_is_repack: file.revision_is_repack,
                 languages: file.languages.clone(),
+                // Radarr's own model isn't copied; a later read fills it.
+                media_info: None,
             }
             .insert(&mut transaction)
             .await

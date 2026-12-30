@@ -29,6 +29,7 @@ use crate::import::media_files::{FoundFile, list_downloaded_video_files, list_ot
 use crate::import::scene_name;
 use crate::import::script_import::{self, ScriptDecision, ScriptOutput};
 use crate::import::transfer::{self, Mode, Staged};
+use crate::media_info::MediaInfos;
 use crate::naming_inputs;
 use crate::notifications::notice_builder;
 use crate::rejected_files;
@@ -363,6 +364,12 @@ pub(crate) async fn import_download_with(
                 .map(str::to_owned)
                 .collect();
         let media = crate::media_settings::media_management(pool).await?;
+        let media_info = MediaInfos::read(
+            pending.iter().map(|file| file.path.clone()).collect(),
+            Path::new(&series_path),
+            media.enable_media_info,
+        )
+        .await;
         let context = ImportContext {
             minimum_free_space: (!media.skip_free_space_check_when_importing)
                 .then(|| crate::media_settings::minimum_free_space_bytes(&media)),
@@ -380,6 +387,7 @@ pub(crate) async fn import_download_with(
                 .and_then(crate::search::series_judge::indexer_flags_of)
                 .unwrap_or(0),
             indexer: tracked.indexer.as_deref(),
+            media_info: &media_info,
         };
         pending
             .into_iter()
@@ -1358,6 +1366,7 @@ impl Placement<'_> {
             indexer: self.tracked.and_then(|tracked| tracked.indexer.clone()),
             quality: json!(decision.quality),
             languages,
+            media_info: decision.stored_media_info(),
             coverage: decision
                 .episodes
                 .iter()

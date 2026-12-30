@@ -3977,3 +3977,10 @@ was given.
 
 Manual Import's Recheck showed 0 B for every row: the reprocess answer
 has no size. The listed size now goes back with the row.
+
+## 2026-12-30: Media info from ffprobe (D241)
+
+When ffprobe is installed, imports, Manual Import and disk scans read the
+video's resolution and the audio's languages, as Sonarr and Radarr do,
+and keep the media info on the file's row. System > Status says whether
+ffprobe was found. Without it nothing changes.

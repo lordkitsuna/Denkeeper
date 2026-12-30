@@ -549,6 +549,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
             revision_real: 0,
             revision_is_repack: false,
             languages: vec![1],
+            media_info: None,
         },
     )
     .await
@@ -863,6 +864,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         revision_real: 0,
         revision_is_repack: false,
         languages: vec![1],
+        media_info: None,
     }
     .insert(&mut connection)
     .await

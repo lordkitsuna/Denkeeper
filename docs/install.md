@@ -24,6 +24,9 @@ does once it runs, see [usage.md](usage.md).
   - `pg_dump`, `pg_restore` and `psql` from PostgreSQL 19, for backups that
     include the database and for restoring them;
   - nginx (or another reverse proxy) for TLS and HTTP/2.
+  - `ffprobe` (part of FFmpeg), to read the resolution and audio languages
+    of video files as they're imported, as Sonarr and Radarr do. Denkeeper
+    looks for it on `PATH` when it starts.
   - a fanart.tv key (artist images) and an AcoustID key (identifying music
     by its audio fingerprint).
 

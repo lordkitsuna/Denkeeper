@@ -17,6 +17,7 @@ use crate::import::movie_import_decision::{
     MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
 };
 use crate::import::movie_import_download::{movie_quality_titles, naming_movie_of};
+use crate::media_info::MediaInfos;
 use crate::movie_search::movie_release_search::{MovieShared, load_movie, load_versions_in};
 
 /// What a scan changed.
@@ -254,6 +255,14 @@ pub async fn scan_movie(
         let naming_movie = naming_movie_of(pool, &loaded.row).await?;
         let quality_titles = movie_quality_titles(pool).await?;
         let siblings: Vec<PathBuf> = found.iter().map(|file| file.path.clone()).collect();
+        // A scan's files are in the library: read with Analyse video
+        // files on (D241).
+        let media_info = MediaInfos::read(
+            unmapped.iter().map(|file| file.path.clone()).collect(),
+            &folder,
+            media.enable_media_info,
+        )
+        .await;
         let context = MovieImportContext {
             judge: &loaded.judge,
             movie_path: &folder,
@@ -271,6 +280,7 @@ pub async fn scan_movie(
             naming: &naming,
             naming_movie: &naming_movie,
             quality_titles: &quality_titles,
+            media_info: &media_info,
         };
         let mut approved: Vec<MovieFileDecision> = unmapped
             .into_iter()
@@ -438,6 +448,12 @@ async fn adopt_version_files(
             continue;
         };
         let (_, candidates) = wanted.swap_remove(at);
+        let media_info = MediaInfos::read(
+            candidates.iter().map(|file| file.path.clone()).collect(),
+            &folder,
+            media.enable_media_info,
+        )
+        .await;
         let context = MovieImportContext {
             judge: &loaded.judge,
             movie_path: &folder,
@@ -455,6 +471,7 @@ async fn adopt_version_files(
             naming: &naming,
             naming_movie: &naming_movie,
             quality_titles: &quality_titles,
+            media_info: &media_info,
         };
         let mut approved: Vec<MovieFileDecision> = candidates
             .into_iter()
@@ -569,6 +586,7 @@ async fn record_found(
         revision_real: i16::try_from(revision.real).unwrap_or(0),
         revision_is_repack: revision.is_repack,
         languages: decision.languages.clone(),
+        media_info: decision.stored_media_info(),
     };
     match version {
         None => file.insert(&mut transaction).await?,

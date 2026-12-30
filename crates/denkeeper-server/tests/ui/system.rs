@@ -292,6 +292,11 @@ async fn system_and_calendar_pages(pool: PgPool) {
         "{}",
         page.body
     );
+    assert!(
+        page.body.contains("Not read: ffprobe is not installed"),
+        "a test process looks for no ffprobe (D241): {}",
+        page.body
+    );
     // Health comes first; a fresh setup has no download client or indexer.
     assert!(
         html::has_text(&page.body, "h2", "", "Health")

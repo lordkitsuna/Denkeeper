@@ -272,6 +272,20 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
             result.unmatched += 1;
             continue;
         }
+        // Sonarr's scan reads a library file with Analyse video files on
+        // (D241).
+        let media_info = if media.enable_media_info {
+            crate::media_info::probe::read(&file.path).await
+        } else {
+            None
+        };
+        let quality = media_info.as_ref().map_or(parsed.quality, |read| {
+            crate::import::import_decision::with_media_info(parsed.quality, read)
+        });
+        let languages = crate::import::import_decision::with_audio_languages(
+            file_languages(original, &[&parsed.languages], &[]),
+            media_info.as_ref(),
+        );
         let new = ImportedFile {
             series_id,
             relative_path: file.relative_path.clone(),
@@ -282,8 +296,9 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
             release_type: "unknown".to_owned(),
             indexer_flags: 0,
             indexer: None,
-            quality: json!(parsed.quality),
-            languages: json!(file_languages(original, &[&parsed.languages], &[])),
+            quality: json!(quality),
+            languages: json!(languages),
+            media_info: media_info.and_then(|read| serde_json::to_value(read).ok()),
             coverage: matched
                 .episodes
                 .iter()

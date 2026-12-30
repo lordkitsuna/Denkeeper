@@ -35,6 +35,7 @@ use crate::import::movie_import_decision::{
 };
 use crate::import::script_import::{self, ScriptDecision, ScriptOutput};
 use crate::import::transfer::{self, Staged};
+use crate::media_info::MediaInfos;
 use crate::movie_search::movie_release_search::{LoadedMovie, load_movie, load_movie_version};
 use crate::movie_search::movie_specs::flag_names;
 use crate::notifications::notice_builder;
@@ -440,6 +441,12 @@ async fn decide_files(
             .await
             .flatten()
     };
+    let media_info = MediaInfos::read(
+        pending.iter().map(|file| file.path.clone()).collect(),
+        &movie_path,
+        media.enable_media_info,
+    )
+    .await;
     let context = MovieImportContext {
         judge: &loaded.judge,
         movie_path: &movie_path,
@@ -458,6 +465,7 @@ async fn decide_files(
         naming: naming.naming,
         naming_movie: naming.naming_movie,
         quality_titles: naming.quality_titles,
+        media_info: &media_info,
     };
     let mut decisions: Vec<MovieFileDecision> = pending
         .into_iter()
@@ -1131,6 +1139,7 @@ impl Placement<'_> {
             revision_real: i16::try_from(revision.real).unwrap_or(0),
             revision_is_repack: revision.is_repack,
             languages: decision.languages.clone(),
+            media_info: decision.stored_media_info(),
         };
         let file_id = match version {
             None => new_file.insert(&mut transaction).await?,

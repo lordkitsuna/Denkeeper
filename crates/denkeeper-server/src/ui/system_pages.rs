@@ -175,6 +175,14 @@ pub async fn status(State(ui): State<UiState>, Extension(viewer): Extension<View
             }
             .to_owned(),
         ),
+        (
+            "Media Info",
+            // Optional (D241): ffprobe on PATH reads files' video and audio.
+            crate::media_info::probe::program().map_or_else(
+                || "Not read: ffprobe is not installed".to_owned(),
+                |program| format!("Read with {}", program.display()),
+            ),
+        ),
         ("Authentication", text(&status["authentication"])),
         ("URL Base", text(&status["urlBase"])),
         ("Started", local_time(&status["startTime"])),

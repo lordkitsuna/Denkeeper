@@ -287,8 +287,8 @@ pub async fn replace_episode_version_files(
         INSERT INTO episode_version_files (version_id, series_id, relative_path, size,
                                            scene_name, release_group, original_file_path,
                                            release_type, indexer_flags, quality, languages,
-                                           indexer)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                                           indexer, media_info)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         RETURNING id
         "#,
         version_id,
@@ -303,6 +303,7 @@ pub async fn replace_episode_version_files(
         new.quality,
         new.languages,
         new.indexer,
+        new.media_info,
     )
     .fetch_one(&mut *connection)
     .await?;

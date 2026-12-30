@@ -39,6 +39,7 @@ use crate::import::manual_command::{
 use crate::import::media_files::{FoundFile, list_video_files};
 use crate::import::source_folder;
 use crate::import::transfer::Mode;
+use crate::media_info::MediaInfos;
 use crate::notifications::notice_builder;
 use crate::search::languages::original_language;
 use crate::search::profile_specs::file_quality;
@@ -156,6 +157,9 @@ pub struct ManualImport<'a> {
     identities: Vec<SeriesIdentity>,
     working_folders: Vec<String>,
     minimum_free_space: Option<i64>,
+    /// Analyse video files: files already in the library are read with
+    /// ffprobe too (D241).
+    analyse_existing: bool,
     series: HashMap<i32, SeriesState>,
 }
 
@@ -192,6 +196,7 @@ impl<'a> ManualImport<'a> {
             working_folders,
             minimum_free_space: (!media.skip_free_space_check_when_importing)
                 .then(|| crate::media_settings::minimum_free_space_bytes(&media)),
+            analyse_existing: media.enable_media_info,
             series: HashMap::new(),
         })
     }
@@ -506,6 +511,7 @@ impl<'a> ManualImport<'a> {
         download: Option<&DownloadFacts<'_>>,
         filter_existing: bool,
     ) -> Result<Vec<ManualItem>, sqlx::Error> {
+        let analyse_existing = self.analyse_existing;
         let working_folders = self.working_folders.clone();
         let minimum_free_space = self.minimum_free_space;
         let Some(state) = self.series_state(series_id).await? else {
@@ -537,6 +543,12 @@ impl<'a> ManualImport<'a> {
             })
             .collect();
         let folder_info = folder_name.and_then(parse_title);
+        let media_info = MediaInfos::read(
+            files.iter().map(|file| file.path.clone()).collect(),
+            Path::new(&state.series_path),
+            analyse_existing,
+        )
+        .await;
         let context = ImportContext {
             judge: &state.judge,
             files: &state.stored,
@@ -549,6 +561,7 @@ impl<'a> ManualImport<'a> {
             indexer_flags: download.map_or(0, |facts| facts.indexer_flags),
             indexer: download.and_then(|facts| facts.tracked.indexer.as_deref()),
             working_folders: &working_folders,
+            media_info: &media_info,
         };
         Ok(files
             .into_iter()
@@ -661,6 +674,7 @@ impl<'a> ManualImport<'a> {
         &mut self,
         request: &Reprocess,
     ) -> Result<Option<ManualItem>, sqlx::Error> {
+        let analyse_existing = self.analyse_existing;
         let path = PathBuf::from(&request.path);
         let root = path.parent().unwrap_or(Path::new("/")).to_path_buf();
         let tracked = match request.download_id.as_deref().filter(|id| !id.is_empty()) {
@@ -749,6 +763,12 @@ impl<'a> ManualImport<'a> {
             .release_group
             .clone()
             .or_else(|| parse_release_group(&request.path));
+        let media_info = MediaInfos::read(
+            vec![path.clone()],
+            Path::new(&state.series_path),
+            analyse_existing,
+        )
+        .await;
         let mut item = if request.episode_ids.is_empty() {
             if let Some(season) = request.season_number {
                 ManualItem {
@@ -777,6 +797,7 @@ impl<'a> ManualImport<'a> {
                         .as_ref()
                         .and_then(|facts| facts.tracked.indexer.as_deref()),
                     working_folders: &working_folders,
+                    media_info: &media_info,
                 };
                 let relative = file.relative_path.clone();
                 item_of(judge, decide_file(&context, file), relative)
@@ -798,6 +819,7 @@ impl<'a> ManualImport<'a> {
                     .as_ref()
                     .and_then(|facts| facts.tracked.indexer.as_deref()),
                 working_folders: &working_folders,
+                media_info: &media_info,
             };
             let relative = file.relative_path.clone();
             let decision = decide_chosen(
@@ -920,6 +942,7 @@ impl ManualImport<'_> {
         mode: Option<Mode>,
         tracked: Option<&TrackedDownload>,
     ) -> Result<Result<Imported, String>, sqlx::Error> {
+        let analyse_existing = self.analyse_existing;
         if file.episode_ids.is_empty() {
             return Ok(Err("No episodes chosen".to_owned()));
         }
@@ -1032,6 +1055,12 @@ impl ManualImport<'_> {
             .filter(|group| !group.trim().is_empty())
             .or_else(|| parse_release_group(&file.path));
         let download_parsed = facts.as_ref().and_then(|facts| facts.parsed.clone());
+        let media_info = MediaInfos::read(
+            vec![path.clone()],
+            Path::new(&state.series_path),
+            analyse_existing,
+        )
+        .await;
         let context = ImportContext {
             judge,
             files: stored_now,
@@ -1046,6 +1075,7 @@ impl ManualImport<'_> {
                 .as_ref()
                 .and_then(|facts| facts.tracked.indexer.as_deref()),
             working_folders: &working_folders,
+            media_info: &media_info,
         };
         let found = FoundFile {
             relative_path: path

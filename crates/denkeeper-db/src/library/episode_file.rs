@@ -127,6 +127,9 @@ pub struct ImportedFile {
     /// API v5 `QualityModel` and `Language` list.
     pub quality: Value,
     pub languages: Value,
+    /// What ffprobe read of the file (upstream's `MediaInfoModel`), when
+    /// it was read (D241).
+    pub media_info: Option<Value>,
     pub coverage: Vec<Coverage>,
 }
 
@@ -144,8 +147,8 @@ pub async fn replace_episode_files(
         r#"
         INSERT INTO episode_files (series_id, relative_path, size, scene_name, release_group,
                                    original_file_path, release_type, indexer_flags, quality,
-                                   languages, indexer)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                                   languages, indexer, media_info)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         RETURNING id
         "#,
         new.series_id,
@@ -159,6 +162,7 @@ pub async fn replace_episode_files(
         new.quality,
         new.languages,
         new.indexer,
+        new.media_info,
     )
     .fetch_one(&mut *connection)
     .await?;

@@ -494,6 +494,7 @@ async fn a_versions_removal_is_planned_and_it_stays(pool: PgPool) {
                 episode_id: first,
                 part: 0,
             }],
+            media_info: None,
         },
     )
     .await

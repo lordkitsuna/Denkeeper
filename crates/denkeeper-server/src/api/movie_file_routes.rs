@@ -92,7 +92,9 @@ pub(crate) fn file_resource(
         custom_formats,
         custom_format_score,
         indexer_flags: file.indexer_flags,
-        media_info: file.media_info.clone(),
+        // The stored model isn't Radarr's `MediaInfoResource`; that
+        // formatting comes later (D241).
+        media_info: None,
         original_file_path: file.original_file_path.clone(),
         quality_cutoff_not_met,
     }
