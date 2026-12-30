@@ -69,7 +69,7 @@
         <div class="field">
           <label for="{{ format.name }}">{{ format.label }}</label>
           <input id="{{ format.name }}" type="text" name="{{ format.name }}" value="{{ format.value }}">
-          {% if format.examples.is_empty() %}<span class="help danger-text">No valid example</span>{% else %}{% for example in format.examples %}<span class="help">Example: <code>{{ example }}</code></span>{% endfor %}{% endif %}
+          {% if format.examples.is_empty() %}<span class="help danger-text">No valid example</span>{% else %}{% for example in format.examples %}<span class="help naming-example">Example: <code>{{ example }}</code></span>{% endfor %}{% endif %}
         </div>
         {% endfor %}
         <p class="help">Tokens as upstream's: <code>{Series Title}</code>, <code>{season:00}</code>, <code>{episode:00}</code>, <code>{Episode Title}</code>, <code>{Quality Full}</code>, <code>{Release Group}</code>, <code>{absolute:000}</code>, <code>{Air-Date}</code>, <code>{Original Title}</code>. Media info tokens stay empty: Denkeeper reads no media info.</p>

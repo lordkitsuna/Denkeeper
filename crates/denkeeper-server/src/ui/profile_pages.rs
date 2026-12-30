@@ -341,10 +341,14 @@ async fn profile_form(
             max_size: size(&item["maxSize"]),
         });
     }
+    // A new profile allows nothing yet: every quality is offered then,
+    // so the list isn't empty until a save (V12); the save still wants
+    // the cutoff to be an allowed one.
+    let any_allowed = items.iter().any(|item| item["allowed"] == true);
     let cutoffs = items
         .iter()
         .rev()
-        .filter(|item| item["allowed"] == true)
+        .filter(|item| !any_allowed || item["allowed"] == true)
         .map(|item| (item_id(item), item_name(item), item_id(item) == cutoff))
         .collect();
     let formats = profile["formatItems"]

@@ -12,13 +12,14 @@
   {% if rows.is_empty() %}
   <div class="empty"><h2>No backups</h2></div>
   {% else %}
+  <div class="table-scroll">
   <table class="list form-page">
     <thead><tr><th>Type</th><th>Name</th><th>Size</th><th>Time</th><th></th></tr></thead>
     <tbody>
       {% for row in rows %}
       <tr>
         <td>{{ row.kind }}</td>
-        <td><a href="{{ row.download }}">{{ row.name }}</a></td>
+        <td class="wrap-anywhere"><a href="{{ row.download }}">{{ row.name }}</a></td>
         <td class="nowrap">{{ row.size }}</td>
         <td class="nowrap">{{ row.time }}</td>
         <td class="narrow nowrap"><a class="button" href="{{ here }}/{{ row.id }}/restore">Restore</a>
@@ -27,6 +28,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
   {% endif %}
 </div>
 {% endblock %}

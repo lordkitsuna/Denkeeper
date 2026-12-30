@@ -59,6 +59,7 @@
       {% if formats.is_empty() %}
       <p class="muted">No custom formats yet.</p>
       {% else %}
+      <div class="table-scroll">
       <table class="list form-page">
         <thead><tr><th>Format</th><th class="numeric">Score</th></tr></thead>
         <tbody>
@@ -67,6 +68,7 @@
           {% endfor %}
         </tbody>
       </table>
+      </div>
       {% endif %}
     </section>
 

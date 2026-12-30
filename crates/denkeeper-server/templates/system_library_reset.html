@@ -5,6 +5,7 @@
   {% if let Some(error) = error %}<div class="alert warning" role="alert">{{ error }}</div>{% endif %}
   <p>Clears the <strong>music</strong> library's records, so <a href="{{ frame.base }}/music/libraryimport">Music &gt; Library Import</a> can list every album on disk again. Music only for now: series and movies are left alone.</p>
   <h2>Removed</h2>
+  <div class="table-scroll">
   <table class="list form-page">
     <tbody>
       {% for row in removed %}
@@ -12,6 +13,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
   <p>Queued refreshes, rescans, moves, renames, retags and searches of artists and albums, and Library Import's queued jobs, are cancelled. {{ linked_downloads }} tracked music download(s) lose their link to an artist or album; the downloads stay in their clients, unlike a single artist's delete, and Activity &gt; Cleanup keeps treating the files they gave as in the library.</p>
   <p>Every music import list with automatic add on is paused (switched off), so a list sync doesn't add the artists again and search for their albums before Library Import has listed them. Music &gt; Library Import has a button that turns exactly those lists back on once your albums are added; nothing turns them on by itself.</p>
   <h2>Kept</h2>

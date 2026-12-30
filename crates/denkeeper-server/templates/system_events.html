@@ -26,7 +26,7 @@
         <td class="narrow"><span class="badge {{ row.badge }}" title="{{ row.level }}">{{ row.level }}</span></td>
         <td class="nowrap">{{ row.time }}</td>
         <td class="hide-small">{{ row.logger }}</td>
-        <td class="event-message">{{ row.message }}{% if !row.exception.is_empty() %}<details><summary>Exception</summary><pre>{{ row.exception }}</pre></details>{% endif %}</td>
+        <td class="event-message wide-text">{{ row.message }}{% if !row.exception.is_empty() %}<details><summary>Exception</summary><pre>{{ row.exception }}</pre></details>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

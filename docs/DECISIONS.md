@@ -262,6 +262,7 @@ Decisions:
 - D234. Audit 2026-12-30, second round: data integrity (2026-12-30)
 - D235. Audit 2026-12-30, third round: security (2026-12-30)
 - D236. Audit 2026-12-30, fourth round: performance (2026-12-30)
+- D237. Audit 2026-12-30, fifth round: the UI on desktop and mobile (2026-12-30)
 
 ## Gotchas
 
@@ -8832,3 +8833,50 @@ The fourth of D233's rounds.
   BREACH-style guessing.
 - Tests: an empty lease recovery and a heartbeat notify nothing, an
   added, started or finished command does.
+
+## D237. Audit 2026-12-30, fifth round: the UI on desktop and mobile (2026-12-30)
+
+The last of D233's rounds: every page looked over at 1440 and 390
+pixels wide, in a sandboxed copy of a real library without network.
+- **Nothing widens the page (V1, V2, V13).** The backup, status, library
+  reset, quality, profile and library import tables scroll inside their
+  own box like the others; long messages and file names keep a readable
+  width instead of a column one word wide.
+- **Less above the content on a phone (V3, V4).** The dry-run banner
+  keeps its label and link; the toolbar is one row that scrolls sideways
+  instead of two or three rows.
+- **Episodes fit (V5):** the episode table drops the air date on a phone,
+  so status and actions stay on screen.
+- **Touch targets (V6, V7):** icon buttons are 32 pixels (40 on a phone),
+  monitor toggles take taps around them, and buttons, inputs and sidebar
+  links grow to 40 pixels or more on a phone.
+- **Unmonitored rows are muted, not faded (V8):** their text takes the
+  muted colour, so badges and links keep their contrast; posters and
+  cards keep the fade.
+- **The phone's drawer (V9):** the menu button says whether it is open,
+  a scrim behind it or Escape closes it, and its links leave the tab
+  order while closed.
+- **Labels name their controls (V10)** in every provider, metadata,
+  custom format and auto tag form.
+- **A new profile offers a cutoff (V12):** with no quality allowed yet
+  every quality is listed, where the list was empty until a save.
+- **The calendar on a phone (V14, V15, V16):** days stack with their
+  names, empty days are left out, titles take two lines (all on a
+  phone) instead of a dozen characters, the special mark is readable,
+  and movies and albums drop the agenda's empty time column.
+- **An A–Z bar on the series index (V17, the owner's choice over
+  paging):** sorted by title, each letter jumps to its first series in
+  every view; letters with none are greyed.
+- **Events (V18)** keep the message readable beside the time.
+- **Controls outside a form field (V19, V20)**, such as Add Version's,
+  the row selects and the file input, look like the rest. Buttons keep
+  their label on one line (V21); a disabled one looks it, so "Cancel
+  Queued (0)" is no red call to action (V22); naming examples wrap
+  (V24).
+- **Not changed:** errors beside their fields rather than at the top
+  (V11; the API's failures name properties, not the form's inputs), and
+  the remaining low findings (V23, V25 to V30: link colours, heading
+  styles, several primary buttons, upstream's help texts, the episode
+  page's actions, an empty movie toolbar).
+- Tests: the A–Z bar's letters and anchors; the pages' existing tests,
+  whose markup checks the control ids leave intact.

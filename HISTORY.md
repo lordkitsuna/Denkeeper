@@ -3952,3 +3952,9 @@ An audit checked that settings and functions do what they say and are called whe
 
 - Open pages no longer refetch their activity every few seconds when no command changed.
 - The movie index and manual import read less; music lookups and `artist?mbId` read only the artists and albums they show; track file folder queries use an index.
+
+## 2026-12-30: Audit round 5, the UI on desktop and mobile (D237)
+
+- No page is wider than a phone's screen; the banner and toolbars take less room; touch targets are bigger; the drawer closes with a tap outside or Escape.
+- Unmonitored rows stay readable; form labels name their controls; a new profile offers a cutoff; the calendar stacks named days on a phone.
+- The series index has an A–Z bar when sorted by title.

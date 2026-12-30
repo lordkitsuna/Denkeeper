@@ -10,6 +10,7 @@
   {% if roots.is_empty() %}
   <div class="empty"><h2>No root folders</h2><p>Add one in Settings &gt; Media Management.</p></div>
   {% else %}
+  <div class="table-scroll">
   <table class="list">
     <thead><tr><th>Root folder</th><th class="numeric">Unmapped folders</th></tr></thead>
     <tbody>
@@ -18,6 +19,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
   {% endif %}
   {% else %}
   <p><a href="{{ here }}">All root folders</a> &middot; <strong>{{ root }}</strong></p>
@@ -27,6 +29,7 @@
   <form method="post" action="{{ here }}">
     <input type="hidden" name="root" value="{{ root }}">
     {% if let Some(pager) = pager %}<input type="hidden" name="page" value="{{ pager.page }}">{% endif %}
+    <div class="table-scroll">
     <table class="list">
       <thead><tr><th></th><th>Folder</th><th>Series</th></tr></thead>
       <tbody>
@@ -49,6 +52,7 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
     {% if let Some(pager) = pager %}{% include "pager.html" %}{% endif %}
     <div class="form-page">
       <div class="field">

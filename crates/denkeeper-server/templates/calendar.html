@@ -36,8 +36,8 @@
   <div class="calendar-grid {{ view }}">
     {% for weekday in weekdays %}<div class="calendar-weekday">{{ weekday }}</div>{% endfor %}
     {% for day in days %}
-    <section class="calendar-cell{% if day.today %} today{% endif %}{% if day.outside %} outside{% endif %}" aria-label="{{ day.label }}">
-      <h2>{% if view == "week" %}{{ day.label }}{% else %}{{ day.number }}{% endif %}</h2>
+    <section class="calendar-cell{% if day.today %} today{% endif %}{% if day.outside %} outside{% endif %}{% if day.episodes.is_empty() && day.movies.is_empty() && day.albums.is_empty() %} empty{% endif %}" aria-label="{{ day.label }}">
+      <h2>{% if view == "week" %}{{ day.label }}{% else %}<span class="day-number">{{ day.number }}</span><span class="day-label">{{ day.label }}</span>{% endif %}</h2>
       {% for episode in day.episodes %}
       <a class="calendar-event {{ episode.state }}" href="{{ episode.series_href }}" title="{{ episode.series_title }} {{ episode.number }} {{ episode.title }}">
         <span class="event-series">{{ episode.series_title }}</span>
@@ -80,14 +80,12 @@
         {% endfor %}
         {% for movie in day.movies %}
         <li class="agenda-episode movie {{ movie.state }}">
-          <span class="agenda-time"></span>
           <a href="{{ movie.href }}">{{ movie.title }}</a>
           <span class="muted">{{ movie.types }}</span>
         </li>
         {% endfor %}
         {% for album in day.albums %}
         <li class="agenda-episode album {{ album.state }}">
-          <span class="agenda-time"></span>
           <a href="{{ album.artist_href }}">{{ album.artist_name }}</a>
           <a href="{{ album.href }}">{{ album.title }}</a>
         </li>

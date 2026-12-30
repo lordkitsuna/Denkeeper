@@ -10,7 +10,7 @@
 </head>
 <body data-base="{{ frame.base }}">
   <header class="page-header">
-    <button id="sidebar-toggle" class="header-button sidebar-toggle" type="button" aria-label="Menu">&#9776;</button>
+    <button id="sidebar-toggle" class="header-button sidebar-toggle" type="button" aria-label="Menu" aria-controls="sidebar" aria-expanded="false">&#9776;</button>
     <a class="brand" href="{{ frame.base }}/"><img src="{{ frame.logo }}" alt=""><span>Denkeeper</span></a>
     <form class="series-search" action="{{ frame.base }}/series" method="get" role="search">
       <input type="search" name="q" value="{{ frame.search }}" placeholder="Search" aria-label="Search series" autocomplete="off">
@@ -25,7 +25,7 @@
     </div>
   </header>
   <div class="page-body">
-    <nav class="sidebar" aria-label="Main">
+    <nav class="sidebar" id="sidebar" aria-label="Main">
       <ul>
         {% for section in frame.nav %}
         <li class="section{% if section.active %} active{% endif %}">
@@ -42,8 +42,9 @@
       </ul>
       {% let activity = frame.activity %}{% include "sidebar_activity.html" %}
     </nav>
+    <div class="sidebar-scrim" id="sidebar-scrim" hidden></div>
     <main class="page-content">
-      {% if let Some(dry_run) = frame.dry_run %}<div class="alert warning dry-run-banner" role="status"><strong>Dry run mode:</strong> nothing on disk changes; what would have is on <a href="{{ frame.base }}/system/dryrun">System &gt; Dry Run</a>. {{ dry_run }}</div>{% endif %}
+      {% if let Some(dry_run) = frame.dry_run %}<div class="alert warning dry-run-banner" role="status"><strong>Dry run mode:</strong> <span class="hide-small">nothing on disk changes; what would have is on </span><a href="{{ frame.base }}/system/dryrun">System &gt; Dry Run</a><span class="hide-small">. {{ dry_run }}</span></div>{% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>

@@ -10,6 +10,7 @@
   <p class="help">The names shown for each quality. In v5, sizes belong to each profile's qualities (Settings &gt; Profiles).</p>
   {% endif %}
   <form action="{{ action }}" method="post" class="form-page">
+    <div class="table-scroll">
     <table class="list">
       <thead><tr><th>Quality</th><th>Title</th>{% if sizes %}<th class="numeric">Min</th><th class="numeric">Preferred</th><th class="numeric">Max</th>{% endif %}</tr></thead>
       <tbody>
@@ -24,6 +25,7 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
     <div class="form-actions"><button class="button primary" type="submit">Save</button></div>
   </form>
 </div>

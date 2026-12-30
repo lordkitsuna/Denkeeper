@@ -55,6 +55,10 @@ struct SeriesIndexPage {
     select_all: bool,
     select_toggle: String,
     select_all_href: String,
+    /// The A–Z bar (V17, the owner's choice over paging): each letter,
+    /// its anchor and whether a row starts with it; empty unless sorted
+    /// by title.
+    jump: Vec<(char, String, bool)>,
 }
 
 /// A menu entry: a link to the index with one option changed.
@@ -109,6 +113,8 @@ struct SeriesRow {
     path: String,
     /// The table's cells after the title, one per shown column.
     cells: Vec<Cell>,
+    /// The A–Z bar's anchor when this is its letter's first row.
+    anchor: Option<String>,
 }
 
 /// A table cell; `progress` draws the row's episode bar instead of text.
@@ -230,7 +236,7 @@ pub async fn show(
         .collect();
     let profile_name = |id: i32| profile_names.get(&id).cloned().unwrap_or_default();
     series.sort_by(|a, b| compare(options, profile_name, a, b));
-    let rows = series
+    let mut rows: Vec<SeriesRow> = series
         .iter()
         .map(|series| {
             let mut one = row(series, &profile_names, now);
@@ -242,6 +248,21 @@ pub async fn show(
             one
         })
         .collect();
+    let jump = if options.sort == SortKey::SortTitle {
+        let letters: Vec<char> = series
+            .iter()
+            .map(|series| jump_letter(&series.sort_title))
+            .collect();
+        for (one, first) in rows.iter_mut().zip(first_of_letters(&letters)) {
+            one.anchor = first.map(jump_anchor);
+        }
+        JUMP_LETTERS
+            .iter()
+            .map(|letter| (*letter, jump_anchor(*letter), letters.contains(letter)))
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let base = format!("{}/series", ui.url_base);
     let link = |query: String| format!("{base}?{query}");
@@ -326,6 +347,7 @@ pub async fn show(
             format!("{base}?select=1")
         },
         select_all_href: format!("{base}?select=1&all=1"),
+        jump,
     };
     let mut response = page_frame::render(&page, StatusCode::OK);
     if !asked.is_empty()
@@ -411,6 +433,51 @@ pub async fn run_command(
     }
 }
 
+/// The A–Z bar's entries: `#` for titles starting with anything else.
+const JUMP_LETTERS: [char; 27] = [
+    '#', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R',
+    'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+];
+
+/// The bar's letter for a sort title: its first character, uppercased,
+/// when it is A to Z, else `#`.
+fn jump_letter(sort_title: &str) -> char {
+    match sort_title
+        .chars()
+        .next()
+        .map(|first| first.to_ascii_uppercase())
+    {
+        Some(letter) if letter.is_ascii_uppercase() => letter,
+        _ => '#',
+    }
+}
+
+/// The element id the bar links to for `letter`.
+fn jump_anchor(letter: char) -> String {
+    if letter == '#' {
+        "jump-other".to_owned()
+    } else {
+        format!("jump-{letter}")
+    }
+}
+
+/// For each row in order, its letter when it is the first row with it
+/// (whatever the direction), else `None`.
+fn first_of_letters(letters: &[char]) -> Vec<Option<char>> {
+    let mut seen = Vec::new();
+    letters
+        .iter()
+        .map(|letter| {
+            if seen.contains(letter) {
+                None
+            } else {
+                seen.push(*letter);
+                Some(*letter)
+            }
+        })
+        .collect()
+}
+
 fn row(series: &SeriesResource, profiles: &HashMap<i32, String>, now: DateTime<Utc>) -> SeriesRow {
     let statistics = &series.statistics;
     let progress = if statistics.episode_count == 0 {
@@ -453,6 +520,7 @@ fn row(series: &SeriesResource, profiles: &HashMap<i32, String>, now: DateTime<U
         year: series.year,
         path: series.path.clone().unwrap_or_default(),
         cells: Vec::new(),
+        anchor: None,
     }
 }
 
@@ -607,6 +675,21 @@ fn relative_day(when: DateTime<Utc>, now: DateTime<Utc>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_jump_bar_marks_each_letters_first_row() {
+        let letters: Vec<char> = ["agents", "Alpha", "bravo", "2 Broke", "élan", "zulu"]
+            .iter()
+            .map(|title| jump_letter(title))
+            .collect();
+        assert_eq!(letters, ['A', 'A', 'B', '#', '#', 'Z']);
+        assert_eq!(
+            first_of_letters(&letters),
+            [Some('A'), None, Some('B'), Some('#'), None, Some('Z')]
+        );
+        assert_eq!(jump_anchor('#'), "jump-other");
+        assert_eq!(jump_anchor('Q'), "jump-Q");
+    }
 
     #[test]
     fn bars_follow_upstreams_kinds() {

@@ -7,11 +7,12 @@
     {% if health.is_empty() %}
     <p class="muted">No issues with your configuration.</p>
     {% else %}
+    <div class="table-scroll">
     <table class="list form-page">
       <tbody>{% for row in health %}<tr>
         <td class="narrow"><span class="badge {{ row.kind }}">{% if row.kind == "danger" %}Error{% else %}Warning{% endif %}</span></td>
         <td class="narrow">{{ row.library_label }}</td>
-        <td>{{ row.message }}</td>
+        <td class="wide-text">{{ row.message }}</td>
         <td class="narrow">{% if let Some(settle) = row.settle %}<a href="{{ settle }}">Queue</a>{% else %}<a href="{{ row.wiki }}" rel="noreferrer" target="_blank">Wiki</a>{% endif %}</td>
         <td class="narrow">
           <form action="{{ action }}/dismiss" method="post" class="inline-form">
@@ -28,19 +29,22 @@
         </td>
       </tr>{% endfor %}</tbody>
     </table>
+    </div>
     {% endif %}
     {% if !dismissed.is_empty() %}
     <details>
       <summary>Hidden issues ({{ dismissed.len() }})</summary>
       <p class="muted">Hidden here, in the API and from connections' health notices until restored, or until the snooze runs out. A dismissed issue whose message changes shows again.</p>
+      <div class="table-scroll">
       <table class="list form-page">
         <tbody>{% for row in dismissed %}<tr>
           <td class="narrow">{{ row.library_label }}</td>
-          <td>{{ row.message }}</td>
+          <td class="wide-text">{{ row.message }}</td>
           <td class="narrow">{{ row.state }}</td>
           <td class="narrow"><form action="{{ action }}/{{ row.id }}/restore" method="post"><button class="tool-button" type="submit">Restore</button></form></td>
         </tr>{% endfor %}</tbody>
       </table>
+      </div>
     </details>
     {% endif %}
   </section>
@@ -55,10 +59,12 @@
     {% if disks.is_empty() %}
     <p class="muted">No root folders yet.</p>
     {% else %}
+    <div class="table-scroll">
     <table class="list form-page">
       <thead><tr><th>Location</th><th class="numeric">Free</th><th class="numeric">Total</th></tr></thead>
       <tbody>{% for (path, free, total) in disks %}<tr><td>{{ path }}</td><td class="numeric">{{ free }}</td><td class="numeric">{{ total }}</td></tr>{% endfor %}</tbody>
     </table>
+    </div>
     {% endif %}
   </section>
 </div>

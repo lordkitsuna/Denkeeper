@@ -229,7 +229,9 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     .await;
     assert!(
         page.body.contains(r#"value="Drama, Crime""#)
-            && page.body.contains(r#"<select name="spec.1.field.value">"#)
+            && page
+                .body
+                .contains(r#"<select name="spec.1.field.value" id="control-spec.1.field.value">"#)
             && html::selected_option(&page.body, "spec.1.field.value")
                 .is_some_and(|(value, _)| value == "1")
             && html::input_value(&page.body, "tags").as_deref() == Some("drama"),
@@ -382,7 +384,8 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
     )
     .await;
     assert!(
-        page.body.contains(r#"<select name="spec.0.field.value">"#),
+        page.body
+            .contains(r#"<select name="spec.0.field.value" id="control-spec.0.field.value">"#),
         "{}",
         page.body
     );

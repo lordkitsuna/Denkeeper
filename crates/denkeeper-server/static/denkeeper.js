@@ -3,12 +3,37 @@
 
 (function () {
   document.addEventListener("DOMContentLoaded", function () {
+    // The small screens' drawer: the button says whether it is open, and
+    // the scrim behind it or Escape closes it.
     const sidebarButton = document.getElementById("sidebar-toggle");
+    const scrim = document.getElementById("sidebar-scrim");
+    const setSidebar = function (open) {
+      document.body.classList.toggle("sidebar-open", open);
+      if (sidebarButton) {
+        sidebarButton.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+      if (scrim) {
+        scrim.hidden = !open;
+      }
+    };
     if (sidebarButton) {
       sidebarButton.addEventListener("click", function () {
-        document.body.classList.toggle("sidebar-open");
+        setSidebar(!document.body.classList.contains("sidebar-open"));
       });
     }
+    if (scrim) {
+      scrim.addEventListener("click", function () {
+        setSidebar(false);
+      });
+    }
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && document.body.classList.contains("sidebar-open")) {
+        setSidebar(false);
+        if (sidebarButton) {
+          sidebarButton.focus();
+        }
+      }
+    });
 
     // One stream of /events per page, opened only when something on the
     // page listens to it, and closed while the page is hidden or left:

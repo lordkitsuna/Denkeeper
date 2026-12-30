@@ -100,6 +100,7 @@
   {% if roots.is_empty() %}
   <div class="empty"><h2>No music root folders</h2><p>Add one in <a href="{{ settings }}">Settings &gt; Music</a>.</p></div>
   {% else %}
+  <div class="table-scroll">
   <table class="list">
     <thead><tr><th>Root folder</th><th class="numeric">Albums listed</th><th class="numeric">Waiting</th><th class="numeric">To review</th></tr></thead>
     <tbody>
@@ -108,6 +109,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
   {% endif %}
   {% endif %}
 </div>

@@ -131,11 +131,12 @@ Unavailable and the log says why.
   Library Import for folders already on disk, Movies has Collections
   and Discover. Interactive search opens its page at once and fills in
   the results when the indexers answer; without JavaScript, Show the
-  results runs the search.
+  results runs the search. Sorted by title, the series index has an A–Z
+  bar that jumps to each letter's first series.
 - **Calendar:** episodes, movies and albums by date; an iCal feed per
   library for calendar programs, in the calendar's iCal Feeds menu (`/feed/v5/calendar/sonarr.ics`,
   `/feed/v3/calendar/radarr.ics`, `/feed/v1/calendar/lidarr.ics`, with
-  `?apikey=`).
+  `?apikey=`, the limited key when one is set).
 - **Activity:** the queue (with removal, blocklisting, manual import of
   blocked downloads), history, the blocklist, and Cleanup, which lists
   every library's finished downloads Denkeeper is done with (superseded,

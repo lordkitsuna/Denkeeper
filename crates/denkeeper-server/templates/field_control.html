@@ -5,24 +5,24 @@
     {% if !field.help.is_empty() %}<span class="help field-help">{{ field.help }}</span>{% endif %}
     {% else %}
     <div class="field{% if field.advanced %} advanced{% endif %}">
-      <label>{{ field.label }}</label>
+      <label for="control-{{ field.input }}">{{ field.label }}</label>
       {% if field.control == "select" %}
-      <select name="{{ field.input }}">
+      <select name="{{ field.input }}" id="control-{{ field.input }}">
         {% for (value, label, selected) in field.options %}<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
       {% else if field.control == "multiselect" %}
-      <select name="{{ field.input }}" multiple size="5">
+      <select name="{{ field.input }}" multiple size="5" id="control-{{ field.input }}">
         {% for (value, label, selected) in field.options %}<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
       {% else if field.control == "number" %}
-      <input type="number" step="{{ field.step }}" name="{{ field.input }}" value="{{ field.value }}">
+      <input type="number" step="{{ field.step }}" name="{{ field.input }}" value="{{ field.value }}" id="control-{{ field.input }}">
       {% else if field.control == "pairs" %}
-      <textarea name="{{ field.input }}" rows="3" placeholder="Name: value">{{ field.value }}</textarea>
+      <textarea name="{{ field.input }}" rows="3" placeholder="Name: value" id="control-{{ field.input }}">{{ field.value }}</textarea>
       <span class="help">One per line, as Name: value.</span>
       {% else if field.control == "password" %}
-      <input type="password" name="{{ field.input }}" value="{{ field.value }}" autocomplete="new-password">
+      <input type="password" name="{{ field.input }}" value="{{ field.value }}" autocomplete="new-password" id="control-{{ field.input }}">
       {% else %}
-      <input type="text" name="{{ field.input }}" value="{{ field.value }}">
+      <input type="text" name="{{ field.input }}" value="{{ field.value }}" id="control-{{ field.input }}">
       {% endif %}
       {% if field.control == "list" %}<span class="help">Comma-separated.</span>{% endif %}
       {% if !field.help.is_empty() %}<span class="help">{{ field.help }}</span>{% endif %}
