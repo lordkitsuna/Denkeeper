@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use denkeeper_db::commands::command_names;
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, NewCommand, Registry};
@@ -24,7 +25,7 @@ use denkeeper_db::music::{self, MusicFolderAlbum, MusicRootFolder, NewMusicLefto
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_matching::music_distance::{FileTrackInfo, LocalTrack, VARIOUS_ARTIST_IDS};
 use denkeeper_metadata::cover_art::CoverArtClient;
-use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
+use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
 use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_parser::music_quality_parser::MusicQualityModel;
@@ -165,6 +166,23 @@ pub async fn add_queued_with(
     musicbrainz: Option<&MusicBrainzClient>,
     covers: Option<&CoverArtClient>,
 ) -> Result<String, sqlx::Error> {
+    add_queued_pausing(pool, folders, musicbrainz, covers, &BUSY_PAUSES).await
+}
+
+/// [`add_queued_with`] with `pauses` before an album is tried again while
+/// MusicBrainz stays busy or unreachable past its client's own retries
+/// (D242). Past the last pause the run stops and what is left stays
+/// queued, the album it was adding too, for the next run.
+///
+/// # Errors
+/// As [`add_queued_with`].
+pub async fn add_queued_pausing(
+    pool: &PgPool,
+    folders: &Folders,
+    musicbrainz: Option<&MusicBrainzClient>,
+    covers: Option<&CoverArtClient>,
+    pauses: &[Duration],
+) -> Result<String, sqlx::Error> {
     music::requeue_adding_folder_albums(pool).await?;
     let clients = Clients {
         musicbrainz,
@@ -178,14 +196,45 @@ pub async fn add_queued_with(
         let Some(first) = set.first() else {
             break;
         };
-        let finished = match add_set(pool, clients, &set).await {
-            Ok(finished) => finished,
-            Err(error) => {
-                tracing::warn!(folder = %first.folder, %error, "music library import: album not added");
-                set.iter()
-                    .map(|row| Finished::failed(row.id, format!("Database error: {error}"), None))
-                    .collect()
+        let mut pause = pauses.iter();
+        let finished = loop {
+            match add_set(pool, clients, &set).await {
+                Ok(Added::Finished(finished)) => break Some(finished),
+                Ok(Added::Busy(error)) => {
+                    let Some(wait) = pause.next() else {
+                        break None;
+                    };
+                    tracing::warn!(
+                        folder = %first.folder,
+                        %error,
+                        retry_in = ?wait,
+                        "music library import: MusicBrainz busy; waiting, then the same album again"
+                    );
+                    tokio::time::sleep(*wait).await;
+                }
+                Err(error) => {
+                    tracing::warn!(folder = %first.folder, %error, "music library import: album not added");
+                    break Some(
+                        set.iter()
+                            .map(|row| {
+                                Finished::failed(row.id, format!("Database error: {error}"), None)
+                            })
+                            .collect(),
+                    );
+                }
             }
+        };
+        // Busy past the last pause: this album and the rest stay queued.
+        let Some(finished) = finished else {
+            music::requeue_adding_folder_albums(pool).await?;
+            tracing::warn!(
+                added,
+                failed,
+                "music library import: MusicBrainz stayed busy; the rest stay queued"
+            );
+            return Ok(format!(
+                "Added {added} albums from their folders; {failed} failed. MusicBrainz stayed busy, so the rest are still queued: they're added at the next start, or with Add on Music > Library Import"
+            ));
         };
         if finished
             .iter()
@@ -217,6 +266,50 @@ pub async fn add_queued_with(
             "Added {added} albums from their folders; {failed} failed (Music > Library Import says why)"
         ),
     })
+}
+
+/// The pauses before an album is tried again while MusicBrainz stays
+/// busy or unreachable: about 55 minutes in all, past the busy spells
+/// MusicBrainz has had (D242).
+const BUSY_PAUSES: [Duration; 7] = [
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(300),
+    Duration::from_secs(600),
+    Duration::from_secs(900),
+    Duration::from_secs(1200),
+];
+
+/// What adding one claim came to.
+enum Added {
+    Finished(Vec<Finished>),
+    /// MusicBrainz was busy or unreachable before anything was written:
+    /// the same claim can be tried again.
+    Busy(MusicBrainzError),
+}
+
+/// Why an album of MusicBrainz's wasn't added.
+enum Refusal {
+    /// For good, with why.
+    Reason(String),
+    /// MusicBrainz was busy or unreachable (D242).
+    Busy(MusicBrainzError),
+}
+
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Self::Reason(reason)
+    }
+}
+
+/// `error` as a refusal: busy when MusicBrainz may answer later.
+fn refusal_of(error: MusicBrainzError) -> Refusal {
+    if error.is_transient() {
+        Refusal::Busy(error)
+    } else {
+        Refusal::Reason(format!("MusicBrainz lookup failed: {error}"))
+    }
 }
 
 /// The outside services an add may ask.
@@ -410,11 +503,13 @@ async fn musicbrainz_album(
     row: &MusicFolderAlbum,
     root: &MusicRootFolder,
     metadata_profile_id: i32,
-) -> Result<Result<Target, String>, sqlx::Error> {
+) -> Result<Result<Target, Refusal>, sqlx::Error> {
     let chosen = row.chosen.as_deref().unwrap_or_default();
     let Some((foreign_album_id, title)) = chosen_candidate(&row.candidates, chosen) else {
         return Ok(Err(
-            "The chosen release is no longer among its candidates; look it up again".to_owned(),
+            "The chosen release is no longer among its candidates; look it up again"
+                .to_owned()
+                .into(),
         ));
     };
     if let Some(ids) = music::release_by_foreign_id(pool, chosen).await? {
@@ -433,20 +528,27 @@ async fn musicbrainz_album(
     {
         return Ok(Err(format!(
             "{title} is in the library without this release; refresh it, then add the folder again"
-        )));
+        )
+        .into()));
     }
     let Some(client) = client else {
         return Ok(Err(
-            "Adding it needs MusicBrainz, whose client couldn't be set up".to_owned(),
+            "Adding it needs MusicBrainz, whose client couldn't be set up"
+                .to_owned()
+                .into(),
         ));
     };
     let found = match music_artists::lookup_album(client, &foreign_album_id).await {
         Ok(found) => found,
         Err(AlbumAddError::Database(error)) => return Err(error),
         Err(AlbumAddError::NotFound) => {
-            return Ok(Err(format!("MusicBrainz no longer has {title}")));
+            return Ok(Err(format!("MusicBrainz no longer has {title}").into()));
         }
-        Err(error) => return Ok(Err(error.to_string())),
+        Err(
+            AlbumAddError::MusicBrainz(error)
+            | AlbumAddError::Artist(ArtistAddError::MusicBrainz(error)),
+        ) => return Ok(Err(refusal_of(error))),
+        Err(error) => return Ok(Err(error.to_string().into())),
     };
     let artist_foreign = found.artist.foreign_artist_id.clone();
     let artist_id = match music::artist_id_by_foreign(pool, &artist_foreign).await? {
@@ -488,23 +590,28 @@ async fn musicbrainz_album(
                             return Ok(Err(format!(
                                 "{} is already in the library",
                                 found.artist.name
-                            )));
+                            )
+                            .into()));
                         }
                     }
                 }
-                Err(error) => return Ok(Err(error.to_string())),
+                Err(ArtistAddError::MusicBrainz(error)) => return Ok(Err(refusal_of(error))),
+                Err(error) => return Ok(Err(error.to_string().into())),
             }
         }
     };
     let Some(artist) = music::artist_views(pool, Some(artist_id)).await?.pop() else {
-        return Ok(Err("Its artist is no longer in the library".to_owned()));
+        return Ok(Err("Its artist is no longer in the library"
+            .to_owned()
+            .into()));
     };
     let album_id =
         music_artists::store_added_album(pool, &found, &artist, true, true, false).await?;
     let Some(ids) = music::release_by_foreign_id(pool, chosen).await? else {
         return Ok(Err(format!(
             "MusicBrainz no longer lists the chosen release of {title}"
-        )));
+        )
+        .into()));
     };
     let mut transaction = pool.begin().await?;
     music::set_monitored_release(&mut transaction, ids.id).await?;
@@ -1064,14 +1171,17 @@ async fn add_set(
     pool: &PgPool,
     clients: Clients<'_>,
     set: &[MusicFolderAlbum],
-) -> Result<Vec<Finished>, sqlx::Error> {
+) -> Result<Added, sqlx::Error> {
     let all_failed = |message: String, album_id: Option<i32>| -> Vec<Finished> {
         set.iter()
             .map(|row| Finished::failed(row.id, message.clone(), album_id))
             .collect()
     };
     let Some(root) = music::music_root_folder(pool, set[0].root_folder_id).await? else {
-        return Ok(all_failed("Its music root folder is gone".to_owned(), None));
+        return Ok(Added::Finished(all_failed(
+            "Its music root folder is gone".to_owned(),
+            None,
+        )));
     };
     let best_at = pick_best(pool, set).await?;
     let best = &set[best_at];
@@ -1088,13 +1198,14 @@ async fn add_set(
                 foreign_album_id: None,
                 tracks: Some(added.tracks),
             },
-            Err(message) => return Ok(all_failed(message, None)),
+            Err(message) => return Ok(Added::Finished(all_failed(message, None))),
         }
     } else {
         match musicbrainz_album(pool, clients.musicbrainz, best, &root, metadata_profile_id).await?
         {
             Ok(target) => target,
-            Err(message) => return Ok(all_failed(message, None)),
+            Err(Refusal::Reason(message)) => return Ok(Added::Finished(all_failed(message, None))),
+            Err(Refusal::Busy(error)) => return Ok(Added::Busy(error)),
         }
     };
 
@@ -1187,23 +1298,23 @@ async fn add_set(
     );
     let album_id = Some(target.album_id);
     if imported.planned {
-        return Ok(all_failed(
+        return Ok(Added::Finished(all_failed(
             format!(
                 "Added {}; dry run: its files weren't moved (System > Dry Run lists what would be)",
                 target.label
             ),
             album_id,
-        ));
+        )));
     }
     if !done {
-        return Ok(all_failed(
+        return Ok(Added::Finished(all_failed(
             format!(
                 "Added {}, but none of its files were imported: {}",
                 target.label,
                 problems_text(&imported.problems)
             ),
             album_id,
-        ));
+        )));
     }
     let mut message = format!(
         "Added as {}: {} file(s) moved",
@@ -1222,7 +1333,7 @@ async fn add_set(
             problems_text(&imported.problems)
         ));
     }
-    Ok(set
+    Ok(Added::Finished(set
         .iter()
         .enumerate()
         .map(|(at, row)| {
@@ -1246,7 +1357,7 @@ async fn add_set(
                 Finished::added(row.id, message, target.album_id)
             }
         })
-        .collect())
+        .collect()))
 }
 
 #[cfg(test)]

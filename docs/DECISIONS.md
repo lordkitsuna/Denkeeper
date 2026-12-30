@@ -267,6 +267,7 @@ Decisions:
 - D239. A display ordering the user chose decides between readings (2026-12-30)
 - D240. Manual Import's Recheck keeps the listed size (2026-12-30)
 - D241. Media info from ffprobe, when installed (2026-12-30)
+- D242. Library Import's adds wait out a busy MusicBrainz (2026-12-30)
 
 ## Gotchas
 
@@ -8973,3 +8974,28 @@ pixels wide, in a sandboxed copy of a real library without network.
   the probe against stand-in programs, quality and language aggregation,
   and a movie disk scan with a stand-in ffprobe, with Analyse video files
   on and off.
+
+## D242. Library Import's adds wait out a busy MusicBrainz (2026-12-30)
+
+- Found by the owner: many confirmed albums ended "Not added" with
+  MusicBrainz's 503. The logs show busy spells of 7 to 37 minutes. The
+  client retried three times, and MusicBrainz's `Retry-After: 1`
+  replaced its 1, 2, 4 s backoff, so a request gave up within seconds.
+  Identifying already paused for busy spells (D218); adding didn't.
+- The client waits the longer of the backoff and `Retry-After`, so the
+  header can lengthen a wait but not shorten it. It still retries three
+  times: more retries would hold every MusicBrainz caller (refreshes,
+  searches, the API) for a minute, and the tests' fakes use the real
+  backoff.
+- Adding pauses instead: a busy or unreachable MusicBrainz (5xx, 429, a
+  network error, `is_transient`) while the album or its artist is looked
+  up, before anything is written, tries the same album again after 30 s,
+  1, 2, 5, 10, 15 and 20 minutes, about 55 minutes in all. Past the last
+  pause the run stops and the album, with the rest, stays queued:
+  queued albums are added at the next start (D198's resume) or with the
+  page's Add button, which counts queued albums no add is working on. Other MusicBrainz errors fail the album as
+  before.
+- Identifying keeps D218's 18 minutes; the longer adds wait for the same
+  spell, and a stopped identification is picked up with "Go on".
+- Tests: the wait rule, and an add through 503s: past the pauses it stays
+  queued with no file moved, then is added after a pause.

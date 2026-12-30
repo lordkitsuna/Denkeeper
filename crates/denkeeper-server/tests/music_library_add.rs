@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use axum::http::StatusCode;
 use denkeeper_db::music::{self, MusicRootFolderSettings};
 use denkeeper_fakes::music_brainz::FakeMusicBrainz;
 use denkeeper_metadata::cover_art::CoverArtClient;
@@ -332,6 +333,66 @@ async fn a_musicbrainz_album_comes_with_its_artist_files_and_cover(pool: PgPool)
 /// Files the daily disk scan kept as track files of no track (D224) are
 /// added like any others: their records become the album's, none left at
 /// the old paths.
+/// A busy MusicBrainz pauses adding instead of failing the album (D242):
+/// past its client's retries the same album is tried again after a
+/// pause, and past the last pause it stays queued for the next run.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_busy_musicbrainz_pauses_adding_instead_of_failing_it(pool: PgPool) {
+    let folders = TestFolders::new();
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path();
+    let old = root.join("rips").join("First");
+    let files = first_album(&old, "flac");
+    let fake = FakeMusicBrainz::start().await;
+    serve_first(&fake);
+    let (musicbrainz, covers) = clients(&fake);
+    let root_id = music_root(&pool, root).await;
+    let id = insert_group(
+        &pool,
+        root_id,
+        root,
+        Group {
+            folder: &old,
+            group_key: "",
+            files: &files,
+            album: Some("First"),
+            artist: Some("Made Up Band"),
+            year: Some(2001),
+            status: "queued",
+            candidates: first_candidates(),
+            chosen: "b1",
+        },
+    )
+    .await;
+    let pause = [Duration::from_millis(10)];
+
+    // Busy through one request's every retry, and past the one pause.
+    fake.fail_next(&[StatusCode::SERVICE_UNAVAILABLE; 8]);
+    let summary =
+        add_job::add_queued_pausing(&pool, &folders, Some(&musicbrainz), Some(&covers), &pause)
+            .await
+            .unwrap();
+    assert!(summary.contains("still queued"), "{summary}");
+    let (status, message, album_id) = outcome(&pool, id).await;
+    assert_eq!(
+        (status.as_str(), album_id),
+        ("queued", None),
+        "not failed, not added: {message:?}"
+    );
+    assert!(old.join("01.flac").exists(), "no file moved");
+
+    // Busy through one request's every retry only: added after the pause.
+    fake.fail_next(&[StatusCode::SERVICE_UNAVAILABLE; 4]);
+    let summary =
+        add_job::add_queued_pausing(&pool, &folders, Some(&musicbrainz), Some(&covers), &pause)
+            .await
+            .unwrap();
+    assert!(summary.contains("Added 1 albums"), "{summary}");
+    let (status, message, album_id) = outcome(&pool, id).await;
+    assert_eq!(status, "added", "{message:?}");
+    assert!(album_id.is_some(), "the group names its album");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn files_a_disk_scan_left_unmapped_are_added(pool: PgPool) {
     let folders = TestFolders::new();

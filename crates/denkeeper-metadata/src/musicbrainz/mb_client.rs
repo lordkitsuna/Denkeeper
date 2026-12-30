@@ -385,7 +385,7 @@ impl MusicBrainzClient {
                             message: error_message(&text),
                         });
                     }
-                    let wait = retry_after(&response).unwrap_or_else(|| backoff(attempt));
+                    let wait = retry_wait(retry_after(&response), attempt);
                     tracing::warn!(%path, status = status.as_u16(), retry_in = ?wait, "MusicBrainz asked to retry");
                     wait
                 }
@@ -410,6 +410,14 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_secs(2_u64.pow(attempt))
 }
 
+/// The wait before attempt `attempt + 1` after a 5xx: the backoff, or
+/// longer when `Retry-After` asks for it. MusicBrainz's busy answers ask
+/// for a second, which alone gave up within seconds of a spell lasting
+/// minutes (D242).
+fn retry_wait(asked: Option<Duration>, attempt: u32) -> Duration {
+    asked.map_or_else(|| backoff(attempt), |asked| asked.max(backoff(attempt)))
+}
+
 /// `Retry-After` in seconds, capped.
 fn retry_after(response: &reqwest::Response) -> Option<Duration> {
     let text = response
@@ -432,6 +440,23 @@ fn error_message(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_after_lengthens_the_backoff_but_never_shortens_it() {
+        let second = Some(Duration::from_secs(1));
+        assert_eq!(retry_wait(second, 0), Duration::from_secs(1), "first wait");
+        assert_eq!(
+            retry_wait(second, 2),
+            Duration::from_secs(4),
+            "a busy MusicBrainz's 1 s doesn't cut the third wait short"
+        );
+        assert_eq!(
+            retry_wait(Some(Duration::from_secs(20)), 1),
+            Duration::from_secs(20),
+            "a longer ask is honoured"
+        );
+        assert_eq!(retry_wait(None, 1), Duration::from_secs(2), "no ask");
+    }
 
     #[test]
     fn the_user_agent_names_the_application_and_its_address() {

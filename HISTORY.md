@@ -3984,3 +3984,10 @@ When ffprobe is installed, imports, Manual Import and disk scans read the
 video's resolution and the audio's languages, as Sonarr and Radarr do,
 and keep the media info on the file's row. System > Status says whether
 ffprobe was found. Without it nothing changes.
+
+## 2026-12-30: Library Import's adds wait out a busy MusicBrainz (D242)
+
+Confirmed albums failed as "Not added" when MusicBrainz was busy. Adding
+now pauses and tries the same album again for up to about 55 minutes,
+then leaves the rest queued, and `Retry-After` no longer shortens the
+client's backoff.

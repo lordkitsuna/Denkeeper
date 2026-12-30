@@ -192,6 +192,12 @@ them, are kept until it can be read again. A link pointing nowhere is
 simply passed over. A search you start while the work waits for a busy
 MusicBrainz is the one the album is identified by.
 
+Adding the confirmed albums waits out a busy MusicBrainz too: the same
+album is tried again after a pause, for up to about 55 minutes. If
+MusicBrainz is still busy then, adding stops and the albums not added
+yet stay queued, not failed. They're added at the next start, or when
+you press Add again.
+
 Each album shows the release Denkeeper takes it for and how well its
 tracks fit. "Match" means it is sure; "Check" means look before
 confirming; "Local" means MusicBrainz has nothing close, so it would be
