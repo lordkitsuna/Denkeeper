@@ -18,7 +18,8 @@ file updates its line here. Decision numbers (`D186`) point into
     general settings' API.
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
-  - `src/app.rs`: the router, URL base handling.
+  - `src/app.rs`: the router, URL base handling, the program prefixes
+    (`/sonarr`, `/radarr`, `/lidarr`; D230).
   - `src/backup.rs`: backups, the optional `pg_dump`, the `Backup`
     command (D60); `src/backup_restore.rs`: restoring one, the dump at
     the next start before the migrations, staged all or nothing (D61,
@@ -495,8 +496,12 @@ file updates its line here. Decision numbers (`D186`) point into
   - `src/api/`: `/api` routes: `api_state.rs` (`ApiState`, what the
     handlers share), `api_info.rs` (`GET /api`), `router/` (the route table:
     `app.rs` merges the areas behind the key check, `v5.rs`, `v3.rs` and
-    `v1.rs` one function per area, `provider_router.rs` a provider kind's
-    routes),
+    `v1.rs` one function per area, `sonarr_v3.rs` Sonarr's v3 under
+    `/sonarr/api/v3` (D232), `provider_router.rs` a provider kind's
+    routes), `sonarr_v3.rs` (v3 to v5 paths, the forward, Ombi's
+    spellings), `sonarr_v3_convert.rs` (bodies and statuses that differ),
+    `sonarr_v3_schema.rs` (answers pruned to the v3 schema),
+    `language_profile_routes.rs` (v3's deprecated language profile),
     `api_key.rs` (the key check, full or limited), `limited_key.rs` (what
     the limited key may do, D199), `api_error.rs` (Sonarr error shapes), `body.rs` (JSON
     bodies read case-insensitively, as upstream's binder), `query.rs` (ASP.NET-style
@@ -668,6 +673,9 @@ file updates its line here. Decision numbers (`D186`) point into
     areas use; one module per area (`profiles`, `settings`, `artists`,
     `albums`, `providers`, `releases`, `import_lists`, `system`,
     `approved_import`, `downloads_import`, `rescan`).
+    `tests/api_sonarr_v3/` for Sonarr's v3 under `/sonarr/api/v3` (D232):
+    `main.rs` holds `ROUTES`, the spec and the two route checks;
+    `flows` Ombi's calls and the other areas.
   - The test binaries build their app with `denkeeper-test-support`'s
     `TestApp` (none writes an `AppState` itself), send API and page
     requests with its `http` and `page` modules (`dry_run.rs` keeps its

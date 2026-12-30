@@ -524,10 +524,18 @@ Settings > General > Security:
 Programs that talk to Sonarr, Radarr or Lidarr can talk to Denkeeper with
 its API key (`X-Api-Key` header or `?apikey=`):
 
-- Sonarr's **API v5** at `/api/v5` (Denkeeper doesn't serve Sonarr's v3,
-  so a program that only speaks Sonarr v3 won't work);
+- Sonarr's **API v5** at `/api/v5`;
+- Sonarr's **API v3** at `/sonarr/api/v3`: give a program that speaks
+  Sonarr v3 (Ombi) the base URL `http://host:8989/sonarr`, so it asks
+  for `/sonarr/api/v3/...`;
 - Radarr's **API v3** at `/api/v3`;
 - Lidarr's **API v1** at `/api/v1`.
+
+Each is also under its program's prefix: `/sonarr/api/v5`,
+`/radarr/api/v3` and `/lidarr/api/v1` are the same as the plain paths,
+so a program can be given `http://host:8989/sonarr`, `/radarr` or
+`/lidarr` as its base URL. Sonarr's v3 is tested against the calls Ombi
+makes; other programs that speak it may work but haven't been checked.
 
 All three share one API key and one library database. With `url_base`
 set, the paths start with it.

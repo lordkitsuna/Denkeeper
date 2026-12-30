@@ -36,6 +36,7 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
         .merge(api::router(state.api))
         // Unknown API paths stay a bare 404; everything else is the UI's.
         .route("/api/{*rest}", routing::any(not_found))
+        .route("/sonarr/api/v3/{*rest}", routing::any(not_found))
         .merge(ui::ui_router::router(ui::ui_state::UiState {
             url_base: config.url_base.as_str().into(),
             allowed_hosts: config.allowed_hosts.clone().into(),
@@ -45,6 +46,10 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
             ..state.ui
         }))
         .layer(middleware::from_fn_with_state(trusted, client_info::layer));
+    // Each program's API also under its own prefix (D230), rewritten before
+    // routing, as the URL base is below.
+    let routes =
+        Router::new().fallback_service(middleware::from_fn(program_prefix_layer).layer(routes));
 
     if config.url_base.is_empty() {
         return routes;
@@ -60,6 +65,66 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
 
 async fn not_found() -> StatusCode {
     StatusCode::NOT_FOUND
+}
+
+/// The path `path` is routed as, for the program prefixes (D230):
+/// `/sonarr`, `/radarr` and `/lidarr` before `/api` or `/feed` name that
+/// program's API, for clients that need one base URL per program.
+/// Sonarr's v3 is routed under its prefix as it stands (`/api/v3` is
+/// Radarr's, D98); every other prefixed path drops the prefix, so
+/// `/sonarr/api/v5`, `/radarr/api/v3` and `/lidarr/api/v1` are the plain
+/// paths. `None` for a path without one.
+fn unprefixed(path: &str) -> Option<&str> {
+    let (program, rest) = ["/sonarr", "/radarr", "/lidarr"]
+        .iter()
+        .find_map(|program| path.strip_prefix(program).map(|rest| (*program, rest)))?;
+    let names = |area: &str| {
+        rest.strip_prefix(area)
+            .is_some_and(|after| after.is_empty() || after.starts_with('/'))
+    };
+    if !names("/api") && !names("/feed") {
+        return None;
+    }
+    let sonarr_v3 = ["/api/v3", "/feed/v3"].iter().any(|area| {
+        rest.strip_prefix(area)
+            .is_some_and(|after| after.is_empty() || after.starts_with('/'))
+    });
+    if program == "/sonarr" && sonarr_v3 {
+        return None;
+    }
+    Some(rest)
+}
+
+/// Rewrites a program-prefixed path ([`unprefixed`]), and a Sonarr v3
+/// path to its route's spelling (`sonarr_v3::normal_path`), before
+/// routing.
+async fn program_prefix_layer(mut request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let Some(rest) = unprefixed(path)
+        .map(str::to_owned)
+        .or_else(|| crate::api::sonarr_v3::normal_path(path))
+    else {
+        return next.run(request).await;
+    };
+    let path_and_query = match request.uri().query() {
+        Some(query) => format!("{rest}?{query}"),
+        None => rest.to_owned(),
+    };
+    let mut parts = request.uri().clone().into_parts();
+    let rewritten = path_and_query
+        .parse::<PathAndQuery>()
+        .ok()
+        .and_then(|path_and_query| {
+            parts.path_and_query = Some(path_and_query);
+            Uri::from_parts(parts).ok()
+        });
+    match rewritten {
+        Some(uri) => {
+            *request.uri_mut() = uri;
+            next.run(request).await
+        }
+        None => StatusCode::BAD_REQUEST.into_response(),
+    }
 }
 
 /// Strips the URL base before routing. A request outside the base gets a 307 to
@@ -303,6 +368,47 @@ mod tests {
         let Sent { status, body, .. } = send(app, "GET", "/tv/q?a=1&b=2").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, "/q?a=1&b=2");
+    }
+
+    #[test]
+    fn program_prefixes_name_each_programs_api() {
+        assert_eq!(unprefixed("/radarr/api/v3/movie"), Some("/api/v3/movie"));
+        assert_eq!(unprefixed("/lidarr/api/v1/artist"), Some("/api/v1/artist"));
+        assert_eq!(unprefixed("/sonarr/api/v5/series"), Some("/api/v5/series"));
+        assert_eq!(unprefixed("/sonarr/api"), Some("/api"));
+        assert_eq!(
+            unprefixed("/radarr/feed/v3/calendar/radarr.ics"),
+            Some("/feed/v3/calendar/radarr.ics")
+        );
+        assert_eq!(unprefixed("/sonarr/api/v3/series"), None, "routed as it is");
+        assert_eq!(unprefixed("/sonarr/feed/v3/calendar/sonarr.ics"), None);
+        assert_eq!(unprefixed("/sonarr/series"), None, "not an API path");
+        assert_eq!(unprefixed("/radarrs/api/v3"), None);
+        assert_eq!(unprefixed("/radarr/apis"), None);
+        assert_eq!(unprefixed("/api/v3/movie"), None);
+    }
+
+    #[tokio::test]
+    async fn a_prefixed_api_path_is_the_plain_one() {
+        let Sent { status, .. } = send(app(""), "GET", "/radarr/api/v3/nothing-here").await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "unknown, as /api/v3/nothing-here"
+        );
+        let Sent { status, .. } = send(app(""), "GET", "/sonarr/api/v3/nothing-here").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "a bare 404, not the UI");
+        let Sent { status, .. } = send(app("/tv"), "GET", "/tv/lidarr/api/v1/nothing").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "under the URL base too");
+        // A real route answers as the plain path does: asks for the key.
+        for path in [
+            "/radarr/api/v3/system/status",
+            "/lidarr/api/v1/system/status",
+            "/sonarr/api/v5/system/status",
+        ] {
+            let Sent { status, .. } = send(app(""), "GET", path).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+        }
     }
 
     #[tokio::test]

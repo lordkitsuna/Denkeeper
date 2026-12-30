@@ -1542,4 +1542,6 @@ reopens D2.
   profiles, root folders, tags, commands, queue, history, calendar,
   wanted, system status), spec-checked as `api_v5/` is.
 - 25c: what Ombi calls, checked against its source, with a test.
+- Done (D232): 25a and 25b, and 25c against Ombi's source; the owner's
+  own Ombi is the last check.
 

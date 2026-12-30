@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 24 of `PLAN.md` are done (2026-12-25). Decisions D1 to D231,
+Steps 0 to 24 of `PLAN.md` are done (2026-12-25). Decisions D1 to D232,
 gotchas G1 to G8 (`docs/DECISIONS.md`); one `HISTORY.md` entry per finished
 step or fix.
 
@@ -60,4 +60,5 @@ the audit of D216 to D224, D225 to D228; a UX pass: D183, D185.
 - Music > Library Import on the owner's own music, which was never in
   Lidarr (so the Lidarr import has only been tested on Lidarr's schema
   with made-up rows; a real `lidarr.db` would be checked if one comes).
-- Step 25: Sonarr's API v3, for Ombi (D230); the path prefix to confirm.
+- Step 25: Sonarr's API v3 is served under `/sonarr/api/v3` (D232);
+  left is the owner's check with Ombi itself (25c).

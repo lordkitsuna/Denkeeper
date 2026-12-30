@@ -3,6 +3,7 @@
 
 mod app;
 mod provider_router;
+mod sonarr_v3;
 mod v1;
 mod v3;
 mod v5;

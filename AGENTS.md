@@ -15,8 +15,8 @@ differs from the originals.
 These are settled. A pull request does not reopen them; open an issue to
 discuss one. Their reasons are in `docs/DECISIONS.md`.
 
-- **Sonarr's API v5**, with its v3 to come for clients that need it (D2,
-  D230). Radarr's v3 and Lidarr's v1 are those programs' current APIs.
+- **Sonarr's API v5**, and its v3 under `/sonarr/api/v3` for clients that
+  need it (D2, D230, D232). Radarr's v3 and Lidarr's v1 are those programs' current APIs.
 - **PostgreSQL 19 is the only database.** Integrity rules live in the schema
   (constraints, foreign keys, triggers), not in housekeeping jobs.
 - **State is persistent and explicit.** Anything that must survive a
@@ -198,7 +198,8 @@ Project notes:
   `corpus/DIFFERENCES.md` lists every case that doesn't run and why.
 - `crates/denkeeper-server/tests/api_v5/` checks responses against the
   spec. The `ROUTES` list in its `main.rs` must name every served route.
-  `api_v3/` and `api_v1/` do the same for Radarr's and Lidarr's APIs.
+  `api_v3/` and `api_v1/` do the same for Radarr's and Lidarr's APIs,
+  `api_sonarr_v3/` for Sonarr's v3.
 - Libraries share providers. Indexers, download clients and connections
   are stored once per library and linked (D129 to D131): a change to one
   library's copy must say what happens to the others.

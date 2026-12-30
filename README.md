@@ -228,10 +228,11 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
 
 Be sure these are acceptable before you switch:
 
-- **No Sonarr API v3.** Tools that speak only Sonarr's v3 API (Overseerr
-  and Jellyseerr, Prowlarr's app sync for Sonarr, Recyclarr, at the time
-  of writing) won't work with the series library. This is a deliberate
-  limit, and a v3 layer won't be added.
+- **Sonarr's API v3 is under `/sonarr/api/v3`**, because Radarr's v3
+  has `/api/v3`. Give a tool that speaks Sonarr v3 the base URL
+  `http://host:8989/sonarr`. It is tested against Ombi's calls; other
+  tools (Overseerr and Jellyseerr, Prowlarr's app sync, Recyclarr) may
+  work but haven't been checked.
 - **Linux only**, and **PostgreSQL 19 or newer**. You build it from source
   with stable Rust; there are no packages or container images yet.
 - **No TVDB.** Series metadata comes from TMDB, which needs your own API

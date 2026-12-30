@@ -19,3 +19,8 @@ unchanged from the `develop` branch at commit
 `f6025269321d67784e22215ec97e108a37d8099c` (2026-12-20). Lidarr is
 GPL-3.0 too. It is the contract the music routes under `/api/v1` are
 tested against (D177).
+
+`sonarr-v3.json` is Sonarr's `src/Sonarr.Api.V3/openapi.json`, copied
+unchanged from the same Sonarr commit as `v5.json`. It is the contract
+the routes under `/sonarr/api/v3` are tested against (D230): Sonarr's v3
+for clients that need it, under a prefix because `/api/v3` is Radarr's.

@@ -3919,3 +3919,9 @@ An audit checked that settings and functions do what they say and are called whe
 ## 2026-12-30: A new migration rebuilds the database crate (G5)
 
 - `denkeeper-db` has a build script watching its migrations, so a build after `git pull` includes a new migration; the owner's server had built without migration 143.
+
+## 2026-12-30: Sonarr's API v3 under /sonarr/api/v3 (step 25, D232)
+
+- Every API is also under its program's prefix; Sonarr's v3 is served at `/sonarr/api/v3` by forwarding to the v5 handlers, with bodies, statuses and `Location` converted and answers pruned to the v3 schema.
+- Ombi's spellings (capitals, trailing slashes, `PUT` with the id in the body) reach their routes, as on upstream's ASP.NET.
+- `tests/api_sonarr_v3/`: the routes against Sonarr's v3 spec both ways, and Ombi's calls end to end.

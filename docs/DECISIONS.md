@@ -255,8 +255,9 @@ Decisions:
 - D227. Reflink audit fixes (2026-12-29)
 - D228. The audit's last items: a title's season in the matcher, unmapped leftovers (2026-12-29)
 - D229. Settings > Metadata: one row per kind, a box per library (2026-12-29)
-- D230. Sonarr's API v3 after all (2026-12-29)
+- D230. Sonarr's API v3 after all (2026-12-29), amended by D232
 - D231. Root folders imported from Sonarr are stored clean (2026-12-30)
+- D232. Sonarr's v3 served by the v5 handlers (2026-12-30)
 
 ## Gotchas
 
@@ -8566,6 +8567,8 @@ v3 is to be served (PLAN.md step 25). `/api/v3` is Radarr's (D98) and
 the two v3 APIs share paths with other meanings, so they can't share
 one path; the proposal is a prefix per program, for the owner to
 confirm.
+- Amended by D232: the owner confirmed the prefixes (2026-12-30), and
+  v3 is served under `/sonarr/api/v3`.
 
 ## D231. Root folders imported from Sonarr are stored clean (2026-12-30)
 
@@ -8585,3 +8588,36 @@ not exist" although the root folder was listed and its folders seen.
 - Test: Sonarr's slashed root folders planned clean, and one already
   here skipped.
 
+## D232. Sonarr's v3 served by the v5 handlers (2026-12-30)
+
+Sonarr's v3 (D230) is served under `/sonarr/api/v3` (and its feed under
+`/sonarr/feed/v3`); every API is also under its program's prefix, so
+`/sonarr/api/v5`, `/radarr/api/v3` and `/lidarr/api/v1` are the plain
+paths. Bare `/api/v3` stays Radarr's.
+- v3 and v5 are one resource model with renames, so v3 has no handlers
+  of its own: each v3 route forwards the request, in process, to the v5
+  route for the same resource (`config/*` is v5's `settings/*`,
+  `notification` its `connection`), converting where the versions
+  differ and pointing `Location` back under v3. The key is checked once,
+  on the v3 path; the limited key (D199) has no v3 routes.
+- Conversions: a series names upstream's one deprecated language profile
+  (`languageProfileId: 1`, and v3's `languageprofile` routes serve it as
+  upstream's stub does); a missing `seasonType` is `official` and a
+  release profile's missing grace period 0, as upstream's v3 `ToModel`;
+  v3's one `indexerId` is v5's `indexerIds`; queue items, releases and
+  media info get v3's fields; quality definitions v3's sizes; the paged
+  exclusions are paged from the list; the episode and remote path
+  mapping updates answer 202, as every v3 update does.
+- Most of the v3 spec's resources allow no extra fields, so every
+  successful answer is pruned to its v3 response schema, read from the
+  vendored spec, rather than by a list of v5's additions per resource.
+- ASP.NET matches a route's literal segments in any case and with a
+  trailing slash, and `RestPutById` is `{id:int?}`; Ombi relies on all
+  three (`PUT /api/v3/series/`, `/api/v3/Episode/`). v3 paths are put in
+  their route's spelling before routing (parameter values keep their
+  case), and each update also takes `PUT` on the bare resource with the
+  id from the body.
+- Tests: `tests/api_sonarr_v3/` checks the served routes against the
+  spec both ways and every answer against it, and follows Ombi's calls
+  (read from its public source): status, profiles, root folders,
+  lookup by TVDB id, add, episodes, a search and the season pass.
