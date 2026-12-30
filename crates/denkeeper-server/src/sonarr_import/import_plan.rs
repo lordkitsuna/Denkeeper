@@ -119,12 +119,15 @@ pub fn plan_import(
         plan.tags
             .push(names(&existing.tag_labels, &tag.label, "tag"));
     }
+    // Sonarr keeps a trailing slash; root folders here are clean, as
+    // Radarr's and Lidarr's imports make them (D231).
     for path in &data.root_folders {
+        let cleaned = crate::disk::clean_path(path);
         plan.root_folders
-            .push(if existing.root_folders.contains(path) {
-                PlanItem::skip(path, "already a root folder")
+            .push(if existing.root_folders.contains(&cleaned) {
+                PlanItem::skip(&cleaned, "already a root folder")
             } else {
-                PlanItem::create(path)
+                PlanItem::create(&cleaned)
             });
     }
     // Only titles that differ: v4's sizes go into the imported profiles.
@@ -493,6 +496,31 @@ mod tests {
             (1, Ok(2045)),
             (2, Err("TMDB has no series with TVDB id 81797".to_owned())),
         ])
+    }
+
+    /// D231: Sonarr's trailing slash is dropped, so the root folder is
+    /// stored as the API compares it, and one already here is known.
+    #[tokio::test]
+    async fn root_folders_are_planned_clean() {
+        let Some(mut data) = fixture("").await else {
+            return;
+        };
+        data.root_folders = vec!["/mnt/tv/".to_owned(), "/mnt/anime/".to_owned()];
+        let existing = Existing {
+            root_folders: ["/mnt/anime".to_owned()].into(),
+            ..Existing::default()
+        };
+        let plan = plan_import(&data, &existing, &resolved());
+        let planned: Vec<(&str, Action)> = plan
+            .root_folders
+            .iter()
+            .map(|item| (item.name.as_str(), item.action))
+            .collect();
+        assert_eq!(
+            planned,
+            [("/mnt/tv", Action::Create), ("/mnt/anime", Action::Skip)],
+            "cleaned, and the one here skipped"
+        );
     }
 
     #[tokio::test]

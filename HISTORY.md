@@ -3911,3 +3911,7 @@ An audit checked that settings and functions do what they say and are called whe
 ## 2026-12-29: Settings > Metadata, one row per kind (D229)
 
 - Each kind of metadata consumer is listed once, and its form has a box per library and each library's own settings, as indexers and download clients do.
+
+## 2026-12-30: Root folders imported from Sonarr stored clean (D231)
+
+- Sonarr's trailing slash is dropped from imported root folders, and migration 143 cleans those already stored, so adding a series to one no longer fails with "does not exist".

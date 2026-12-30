@@ -256,6 +256,7 @@ Decisions:
 - D228. The audit's last items: a title's season in the matcher, unmapped leftovers (2026-12-29)
 - D229. Settings > Metadata: one row per kind, a box per library (2026-12-29)
 - D230. Sonarr's API v3 after all (2026-12-29)
+- D231. Root folders imported from Sonarr are stored clean (2026-12-30)
 
 ## Gotchas
 
@@ -8560,4 +8561,22 @@ v3 is to be served (PLAN.md step 25). `/api/v3` is Radarr's (D98) and
 the two v3 APIs share paths with other meanings, so they can't share
 one path; the proposal is a prefix per program, for the owner to
 confirm.
+
+## D231. Root folders imported from Sonarr are stored clean (2026-12-30)
+
+The owner: adding a series failed with "Root folder '/mnt/Anime/' does
+not exist" although the root folder was listed and its folders seen.
+- Sonarr stores a root folder with a trailing slash. Radarr's and
+  Lidarr's imports cleaned it (`disk::clean_path`); Sonarr's import
+  plan didn't, so the folder was stored as `/mnt/Anime/`, while adding a
+  series compares the clean path to the stored one.
+- Sonarr's plan cleans it now, as the others do, and an existing one
+  is matched clean.
+- Migration 143 strips the trailing slash from the root folders already
+  stored, unless the clean path is a root folder already (both are left
+  for the user to remove one) or another row with the same clean path
+  was cleaned first. Checked by hand on a database at migration 142:
+  slashed rows cleaned, a clean twin left alone, `/` untouched.
+- Test: Sonarr's slashed root folders planned clean, and one already
+  here skipped.
 
