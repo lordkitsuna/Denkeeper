@@ -91,6 +91,10 @@ async fn ombi_adds_a_series_and_searches_it(pool: PgPool) {
     )
     .await;
     assert_eq!(status["appName"], "Sonarr", "Ombi sees a Sonarr");
+    assert_eq!(
+        status["urlBase"], "/sonarr",
+        "Ombi's test wants the base URL it was given"
+    );
     let profiles = checked(
         &app,
         "GET",

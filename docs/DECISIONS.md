@@ -263,6 +263,7 @@ Decisions:
 - D235. Audit 2026-12-30, third round: security (2026-12-30)
 - D236. Audit 2026-12-30, fourth round: performance (2026-12-30)
 - D237. Audit 2026-12-30, fifth round: the UI on desktop and mobile (2026-12-30)
+- D238. Sonarr v3 reports `/sonarr` as its URL base (2026-12-30)
 
 ## Gotchas
 
@@ -8878,5 +8879,20 @@ pixels wide, in a sandboxed copy of a real library without network.
   the remaining low findings (V23, V25 to V30: link colours, heading
   styles, several primary buttons, upstream's help texts, the episode
   page's actions, an empty movie toolbar).
-- Tests: the A–Z bar's letters and anchors; the pages' existing tests,
-  whose markup checks the control ids leave intact.
+- Tests: the A–Z bar's letters and anchors; the auto tag form's two
+  exact markup checks now include the control id.
+
+## D238. Sonarr v3 reports `/sonarr` as its URL base
+
+- Found by the owner: Ombi, given the base URL `/sonarr`, said "We could
+  not connect to Sonarr!". Ombi's test (TesterController, `Sonarr`)
+  passes only when `system/status`'s `urlBase` equals the base URL it
+  was given; Sonarr's v3 reported Denkeeper's own `url_base` (empty by
+  default), so it failed although every call worked.
+- Sonarr's v3 lives under `/sonarr` (D230), which is the base a client
+  is given, so its `system/status` reports `url_base` followed by
+  `/sonarr`: `/sonarr`, or `/x/sonarr` with `url_base = "/x"` (the base
+  URL usage.md already tells Ombi to use). API v5 still reports
+  `url_base` alone.
+- Tests: Ombi's flow checks `urlBase` is `/sonarr`.
+

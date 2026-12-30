@@ -3958,3 +3958,9 @@ An audit checked that settings and functions do what they say and are called whe
 - No page is wider than a phone's screen; the banner and toolbars take less room; touch targets are bigger; the drawer closes with a tap outside or Escape.
 - Unmonitored rows stay readable; form labels name their controls; a new profile offers a cutoff; the calendar stacks named days on a phone.
 - The series index has an A–Z bar when sorted by title.
+
+## 2026-12-30: Ombi connects to Sonarr v3 (D238)
+
+Sonarr v3's `system/status` reports `/sonarr` (after any `url_base`) as
+its URL base, which Ombi's connection test compares with the base URL it
+was given.

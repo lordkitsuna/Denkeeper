@@ -101,6 +101,11 @@ pub fn response(method: &Method, route: &str, query: Option<&str>, body: &mut Va
         ("GET", "/system/status") => {
             body["isContainerized"] = Value::Bool(false);
             body["sqliteVersion"] = Value::Null;
+            // v3 lives under `/sonarr` (D230), so that is its base: Ombi's
+            // connection test fails unless `urlBase` equals the base URL
+            // it was given (D238).
+            let url_base = body["urlBase"].as_str().unwrap_or_default();
+            body["urlBase"] = Value::String(format!("{url_base}/sonarr"));
         }
         (_, "/qualitydefinition" | "/qualitydefinition/{id}" | "/qualitydefinition/update") => {
             // v3's sizes are the definition's; here they are each
