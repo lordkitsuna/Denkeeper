@@ -161,10 +161,14 @@ fn add() -> Router<UiState> {
     Router::new()
         .route(
             "/add/import",
-            routing::get(add_import_page::page).post(add_import_page::submit),
+            routing::get(add_import_page::page)
+                .post(add_import_page::submit)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/add/new",
-            routing::get(add_series_page::show).post(add_series_page::add),
+            routing::get(add_series_page::show)
+                .post(add_series_page::add)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
 }

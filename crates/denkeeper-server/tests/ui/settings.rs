@@ -141,6 +141,16 @@ async fn the_limited_api_key_is_made_replaced_and_removed_at_once(pool: PgPool) 
         StatusCode::FORBIDDEN,
         "it can't read settings"
     );
+    // The calendar's iCal links carry it, not the full key (S7).
+    let calendar = signed_in(&app, "GET", "/calendar", &cookie, None).await;
+    assert!(
+        calendar
+            .body
+            .contains(&format!("Sonarr.ics?apikey={}", first.expose()))
+            && !calendar.body.contains(&"k".repeat(32)),
+        "the feed links use the limited key: {}",
+        calendar.body
+    );
 
     signed_in(
         &app,

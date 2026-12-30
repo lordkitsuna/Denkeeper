@@ -260,6 +260,7 @@ Decisions:
 - D232. Sonarr's v3 served by the v5 handlers (2026-12-30), amended by D233
 - D233. Audit 2026-12-30, first round: urgent fixes (2026-12-30)
 - D234. Audit 2026-12-30, second round: data integrity (2026-12-30)
+- D235. Audit 2026-12-30, third round: security (2026-12-30)
 
 ## Gotchas
 
@@ -8738,3 +8739,56 @@ by the wrong part.
   empty XEM list keeps the titles; a bin at or above a client's folder is
   refused; deleting a client an indexer names gets 409 from the page and
   the API.
+
+## D235. Audit 2026-12-30, third round: security (2026-12-30)
+
+The third of D233's rounds: what endpoints let through, what leaks, and
+the headers.
+- **Nothing is cached or sniffed unless it says so (S3).** API answers
+  carry API keys and settings, and the backup and log downloads carry
+  everything; none set `Cache-Control` or `X-Content-Type-Options`. An
+  outer layer now adds `no-store` and `nosniff` to every response that
+  sets neither (upstream sends `no-cache, no-store` on its API). Covers
+  and static files keep their own caching.
+- **An unreadable forwarded address is no one's (S4).** A trusted proxy's
+  `X-Forwarded-For` hop that isn't an address left the client as the hop
+  before it, usually the loopback proxy, which "Disabled for local
+  addresses" lets in. The client is unknown now, so not local (ASP.NET,
+  upstream's, keeps the proxy's address). A proxy that sends no
+  `X-Forwarded-For` at all still makes every visitor the proxy;
+  docs/usage.md says the header is needed.
+- **More secrets are masked (S5).** Headphones' API key, a Discord
+  webhook's URL (it holds the webhook's token) and a webhook's header
+  values went out in the clear, as upstream sends them. They are masked
+  now; a masked header value keeps the stored value of the header with
+  its key.
+- **A masked secret never goes to a new address (S6).** A save that
+  keeps a masked password or key while changing `host`, `baseUrl`, `url`
+  or `server` kept the stored secret, so an edit could send it to
+  another server (a test runs at once). Such a save now keeps none: the
+  secret has to be typed again. Not upstream's.
+- **The calendar's feed links use the limited key (S7)** when one is set
+  (D199): the links go into calendar apps and their sync services.
+- **More pages refuse other sites (S9).** As D192 did for the
+  interactive searches, the GETs that start outside work refuse another
+  site's navigation: the add pages (their TMDB and MusicBrainz lookups),
+  the import pages (folder scans), Cleanup (it lists every client) and
+  Wanted > Manual Import. Typed addresses and Denkeeper's own links pass.
+- **Going back never leaves the site (S10).** The queue's redirect back
+  to the referring page took a `//host/...` path with no URL base; it
+  now goes through the sign-in's return check.
+- **Sonarr v3 reads at most 16 MiB of a request (S11)**, down from
+  256 MiB, which every read buffered whole; responses keep the larger
+  bound.
+- **Not changed: slow headers (S8).** hyper's 30-second header timeout
+  needs a timer, which `axum::serve` doesn't give it, so a client can
+  hold a connection by sending its headers slowly. Fixing it means
+  serving through hyper-util directly, a new dependency, which starts as
+  an issue (AGENTS.md); the reverse proxy in front (the deployment's
+  fixed decision) already times such clients out.
+- Tests: API answers and `/ping` carry both headers; an unreadable hop
+  leaves the client unknown (the unit test that pinned the proxy's
+  address now pins this); masked pairs keep their values by key, and a
+  new host keeps no masked secret; the feed links carry the limited key;
+  the newly guarded pages refuse a cross-site GET; a `//host` referrer
+  isn't gone back to.

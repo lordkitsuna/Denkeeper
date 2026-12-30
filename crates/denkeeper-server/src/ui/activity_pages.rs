@@ -987,10 +987,13 @@ fn referring_page(ui: &UiState, headers: &HeaderMap) -> Option<String> {
     if !path.starts_with(&format!("{}/", ui.url_base)) {
         return None;
     }
-    Some(match url.query() {
+    let back = match url.query() {
         Some(query) => format!("{path}?{query}"),
         None => path.to_owned(),
-    })
+    };
+    // `//host/...` passes the base check with no base and would redirect
+    // to another site (the audit's S10).
+    (crate::ui::ui_access::safe_return_path(Some(&back)) == back).then_some(back)
 }
 
 /// Upstream's `BlocklistDetailsModal`: (label, value), empty ones left out.
@@ -1284,6 +1287,30 @@ pub async fn clear_blocklist(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_our_own_pages_are_gone_back_to() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://127.0.0.1:1/unused")
+            .unwrap();
+        let ui = UiState::new(pool);
+        let back = |referer: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, "box:8989".parse().unwrap());
+            headers.insert(header::REFERER, referer.parse().unwrap());
+            referring_page(&ui, &headers)
+        };
+        assert_eq!(
+            back("http://box:8989/activity/queue?page=2").as_deref(),
+            Some("/activity/queue?page=2")
+        );
+        assert_eq!(
+            back("http://elsewhere/activity/queue"),
+            None,
+            "another host"
+        );
+        assert_eq!(back("http://box:8989//evil.example/x"), None, "S10");
+    }
 
     #[test]
     fn queue_status_prefers_the_tracked_state() {

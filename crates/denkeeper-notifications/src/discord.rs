@@ -80,7 +80,9 @@ pub(crate) fn fields() -> Vec<FieldDefinition> {
             ValueKind::Text,
             Value::Null,
         )
-        .with_help_text("Discord channel webhook url"),
+        .with_help_text("Discord channel webhook url")
+        // The URL holds the webhook's token: masked (S5; upstream shows it).
+        .with_privacy(Privacy::ApiKey),
         FieldDefinition::new(
             "username",
             "Username",

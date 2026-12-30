@@ -9,4 +9,4 @@ pub mod settings_rules;
 
 pub use field_definition::{FieldDefinition, FieldType, Privacy, SelectOption, ValueKind};
 pub use settings_failure::SettingsFailure;
-pub use settings_fields::{FieldValue, PRIVATE_VALUE, field_values, read_fields};
+pub use settings_fields::{ADDRESS_FIELDS, FieldValue, PRIVATE_VALUE, field_values, read_fields};

@@ -1,6 +1,7 @@
 //! The Activity, Wanted and Calendar pages.
 
 use axum::Router;
+use axum::middleware;
 use axum::routing;
 
 use crate::ui::activity_pages;
@@ -9,6 +10,7 @@ use crate::ui::cleanup_page;
 use crate::ui::manual_import_page;
 use crate::ui::movie_wanted_pages;
 use crate::ui::music_wanted_pages;
+use crate::ui::ui_access;
 use crate::ui::ui_state::UiState;
 use crate::ui::wanted_pages;
 
@@ -74,7 +76,11 @@ fn activity() -> Router<UiState> {
             "/activity/blocklist/{id}/remove",
             routing::post(activity_pages::remove_from_blocklist),
         )
-        .route("/activity/cleanup", routing::get(cleanup_page::show))
+        .route(
+            "/activity/cleanup",
+            routing::get(cleanup_page::show)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
+        )
         .route(
             "/activity/cleanup/confirm",
             routing::post(cleanup_page::confirm),
@@ -129,7 +135,9 @@ fn wanted() -> Router<UiState> {
         )
         .route(
             "/wanted/import",
-            routing::get(manual_import_page::page).post(manual_import_page::submit),
+            routing::get(manual_import_page::page)
+                .post(manual_import_page::submit)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
 }
 

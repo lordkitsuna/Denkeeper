@@ -45,7 +45,8 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
             folders: Some(folders),
             ..state.ui
         }))
-        .layer(middleware::from_fn_with_state(trusted, client_info::layer));
+        .layer(middleware::from_fn_with_state(trusted, client_info::layer))
+        .layer(middleware::from_fn(default_headers));
     // Each program's API also under its own prefix (D230), rewritten before
     // routing, as the URL base is below.
     let routes =
@@ -61,6 +62,23 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
     let base: Arc<str> = config.url_base.as_str().into();
     let with_base = middleware::from_fn_with_state(base, url_base_layer).layer(routes);
     Router::new().fallback_service(with_base)
+}
+
+/// What every response carries unless it says otherwise (the audit's S3):
+/// never cached (API answers hold API keys and settings, downloads hold
+/// backups and logs; upstream sends `no-cache, no-store` on its API), and
+/// never sniffed into another type. Covers and assets set their own
+/// caching, which stays.
+async fn default_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert(header::HeaderValue::from_static("no-store"));
+    headers
+        .entry(header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert(header::HeaderValue::from_static("nosniff"));
+    response
 }
 
 async fn not_found() -> StatusCode {

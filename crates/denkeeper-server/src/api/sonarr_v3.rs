@@ -21,9 +21,14 @@ use crate::client_info::{ClientInfo, Peer};
 pub const PREFIX: &str = "/sonarr/api/v3";
 const FEED_PREFIX: &str = "/sonarr/feed/v3";
 
-/// Largest body converted, either way (a big library's series list is
-/// well under it). Bodies that aren't converted pass through unread.
+/// Largest response converted (a big library's series list is well
+/// under it). Bodies that aren't converted pass through unread.
 const MAX_BODY: usize = 256 * 1024 * 1024;
+
+/// Largest request body read to convert it or to find its id: a client's
+/// edits are small, and each read buffers the whole body (the audit's
+/// S11).
+const MAX_REQUEST_BODY: usize = 16 * 1024 * 1024;
 
 /// The v3 resources whose update takes its id from the path or, without
 /// one, from the body: upstream's `RestPutById` is `{id:int?}`, and Ombi
@@ -238,7 +243,7 @@ pub async fn forward(inner: Router, request: Request) -> Response {
     let (mut parts, mut body) = request.into_parts();
     let mut path = parts.uri.path().to_owned();
     if method == Method::PUT && PUT_BY_BODY_ID.contains(&route.as_str()) {
-        let Ok(bytes) = body::to_bytes(body, MAX_BODY).await else {
+        let Ok(bytes) = body::to_bytes(body, MAX_REQUEST_BODY).await else {
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         };
         let id = serde_json::from_slice::<Value>(&bytes)
@@ -276,7 +281,7 @@ pub async fn forward(inner: Router, request: Request) -> Response {
     }
     parts.extensions = extensions;
     let body = if sonarr_v3_convert::converts_request(&method, &route) && is_json(&parts.headers) {
-        let Ok(bytes) = body::to_bytes(body, MAX_BODY).await else {
+        let Ok(bytes) = body::to_bytes(body, MAX_REQUEST_BODY).await else {
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         };
         match serde_json::from_slice::<Value>(&bytes) {

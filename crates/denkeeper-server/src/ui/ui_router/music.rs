@@ -32,16 +32,22 @@ fn add() -> Router<UiState> {
     Router::new()
         .route(
             "/music/add",
-            routing::get(music_pages::show_add).post(music_pages::add),
+            routing::get(music_pages::show_add)
+                .post(music_pages::add)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route("/music/add/album", routing::post(music_pages::add_album))
         .route(
             "/music/import",
-            routing::get(music_import_page::page).post(music_import_page::submit),
+            routing::get(music_import_page::page)
+                .post(music_import_page::submit)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/music/libraryimport",
-            routing::get(music_library_import_page::page).post(music_library_import_page::submit),
+            routing::get(music_library_import_page::page)
+                .post(music_library_import_page::submit)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
 }
 

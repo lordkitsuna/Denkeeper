@@ -119,9 +119,13 @@ pub fn resolve(peer: Option<Peer>, headers: &HeaderMap, trusted: &TrustedProxies
 
     // Walk the chain from the nearest hop outwards. Each hop is the client of the
     // one after it; stop at the first hop we don't trust to tell the truth.
+    // A hop that isn't an address leaves the client unknown, never the
+    // trusted hop before it, which is likely loopback and so "local"
+    // (the audit's S4).
     let mut ip = peer_ip;
     for entry in list_values(headers, "x-forwarded-for").iter().rev() {
         let Some(hop) = parse_forwarded_ip(entry) else {
+            ip = None;
             break;
         };
         ip = Some(hop);
@@ -327,9 +331,15 @@ mod tests {
 
     #[test]
     fn unparseable_hop_stops_the_walk() {
+        // Not the loopback proxy's address, which would count as local
+        // (S4; ASP.NET, upstream's, keeps the proxy's).
         let h = headers(&[("x-forwarded-for", "198.51.100.7, unknown")]);
         let info = resolve(tcp("127.0.0.1"), &h, &trusting(&[]));
-        assert_eq!(info.ip, Some(address("127.0.0.1")));
+        assert_eq!(info.ip, None);
+        // A readable chain still resolves, through a trusted hop too.
+        let h = headers(&[("x-forwarded-for", "198.51.100.7, 127.0.0.2")]);
+        let info = resolve(tcp("127.0.0.1"), &h, &trusting(&[]));
+        assert_eq!(info.ip, Some(address("198.51.100.7")));
     }
 
     #[test]

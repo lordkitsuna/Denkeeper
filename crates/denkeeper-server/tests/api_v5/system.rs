@@ -257,3 +257,41 @@ async fn shutdown_and_restart_stop_the_server(pool: PgPool) {
     assert!(restarting.stopping(), "a restart stops the server");
     assert!(restarting.restarting(), "a restart is marked as one");
 }
+
+/// The audit's S3: API answers (which carry API keys and settings) are
+/// never cached or sniffed; covers keep their own caching.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn api_answers_are_not_cached_or_sniffed(pool: PgPool) {
+    use axum::body::Body;
+    use axum::http::{Request, header};
+    use tower::ServiceExt;
+
+    let app = app(pool);
+    for path in ["/api/v5/settings/general", "/api/v5/nothing-here", "/ping"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("X-Api-Key", denkeeper_test_support::app::KEY)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let headers = response.headers();
+        assert_eq!(
+            headers
+                .get(header::CACHE_CONTROL)
+                .map(|value| value.as_bytes()),
+            Some(&b"no-store"[..]),
+            "{path}"
+        );
+        assert_eq!(
+            headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .map(|value| value.as_bytes()),
+            Some(&b"nosniff"[..]),
+            "{path}"
+        );
+    }
+}

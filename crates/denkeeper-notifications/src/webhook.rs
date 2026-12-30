@@ -56,7 +56,9 @@ pub(crate) fn fields() -> Vec<FieldDefinition> {
             FieldType::KeyValueList,
             ValueKind::KeyValueList,
             json!([]),
-        ),
+        )
+        // Headers carry tokens: their values masked (S5; upstream shows them).
+        .with_privacy(Privacy::Password),
     ]
 }
 

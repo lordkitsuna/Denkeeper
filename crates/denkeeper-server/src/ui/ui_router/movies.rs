@@ -111,11 +111,15 @@ fn add() -> Router<UiState> {
         )
         .route(
             "/movies/import",
-            routing::get(movie_import_page::page).post(movie_import_page::submit),
+            routing::get(movie_import_page::page)
+                .post(movie_import_page::submit)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/movies/add",
-            routing::get(movie_pages::show_add).post(movie_pages::add),
+            routing::get(movie_pages::show_add)
+                .post(movie_pages::add)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
 }
 

@@ -11,6 +11,10 @@ use crate::ValueKind;
 /// unchanged, it keeps the stored secret.
 pub const PRIVATE_VALUE: &str = "********";
 
+/// The settings that say where a provider is: a save changing one keeps no
+/// masked secret ([`read_fields`]).
+pub const ADDRESS_FIELDS: &[&str] = &["host", "baseUrl", "url", "server"];
+
 /// A field with the value it shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldValue<'a> {
@@ -20,7 +24,8 @@ pub struct FieldValue<'a> {
 
 /// The fields of stored settings, in declaration order. A setting missing
 /// from `stored` shows its default; a non-empty secret shows as
-/// [`PRIVATE_VALUE`].
+/// [`PRIVATE_VALUE`], and a secret list of pairs (a webhook's headers)
+/// shows its keys with each non-empty value masked.
 #[must_use]
 pub fn field_values<'a>(
     definitions: &'a [FieldDefinition],
@@ -33,7 +38,17 @@ pub fn field_values<'a>(
             .cloned()
             .unwrap_or_else(|| definition.default.clone());
         let is_set = !(value.is_null() || value.as_str() == Some(""));
-        if definition.is_secret() && is_set {
+        if definition.is_secret() && definition.value_kind == ValueKind::KeyValueList {
+            if let Value::Array(pairs) = &mut value {
+                for pair in pairs {
+                    if let Some(text) = pair.get_mut("value")
+                        && !(text.is_null() || text.as_str() == Some(""))
+                    {
+                        *text = Value::String(PRIVATE_VALUE.to_owned());
+                    }
+                }
+            }
+        } else if definition.is_secret() && is_set {
             value = Value::String(PRIVATE_VALUE.to_owned());
         }
         values.push(FieldValue { definition, value });
@@ -46,7 +61,11 @@ pub fn field_values<'a>(
 /// [`PRIVATE_VALUE`] for a secret keeps the value in `existing`. With no
 /// value there (a new provider, or a row stored without it) the mask means
 /// none and the secret takes its default: upstream stores the mask itself
-/// on an add, which a later save then keeps as the secret.
+/// on an add, which a later save then keeps as the secret. Not upstream's:
+/// when the save changes where the provider is ([`ADDRESS_FIELDS`]), the
+/// mask keeps nothing, so a stored secret never goes to a new address
+/// (the audit's S6); a secret pair's masked value keeps the stored value
+/// of the pair with its key (S5).
 pub fn read_fields(
     definitions: &[FieldDefinition],
     incoming: &[(String, Value)],
@@ -54,11 +73,24 @@ pub fn read_fields(
 ) -> Result<Map<String, Value>, Vec<SettingsFailure>> {
     let mut settings = Map::new();
     let mut failures = Vec::new();
-    for definition in definitions {
-        let sent = incoming
+    let sent_value = |name: &str| {
+        incoming
             .iter()
-            .find(|(name, _)| name == definition.name)
-            .map(|(_, value)| value);
+            .find(|(sent, _)| sent == name)
+            .map(|(_, value)| value)
+    };
+    let existing = existing.filter(|stored| {
+        !definitions
+            .iter()
+            .filter(|definition| ADDRESS_FIELDS.contains(&definition.name))
+            .any(|definition| {
+                let sent = sent_value(definition.name).unwrap_or(&definition.default);
+                let kept = stored.get(definition.name).unwrap_or(&definition.default);
+                text_of(sent).trim() != text_of(kept).trim()
+            })
+    });
+    for definition in definitions {
+        let sent = sent_value(definition.name);
         let value = match sent {
             None => definition.default.clone(),
             Some(value) if definition.is_secret() && value.as_str() == Some(PRIVATE_VALUE) => {
@@ -66,6 +98,38 @@ pub fn read_fields(
                     .and_then(|stored| stored.get(definition.name))
                     .cloned()
                     .unwrap_or_else(|| definition.default.clone())
+            }
+            Some(value)
+                if definition.is_secret() && definition.value_kind == ValueKind::KeyValueList =>
+            {
+                let Some(mut pairs) = key_values(value) else {
+                    failures.push(SettingsFailure::new(
+                        &pascal_case(definition.name),
+                        format!("'{}' has an invalid value.", definition.label),
+                        value.clone(),
+                        "PredicateValidator",
+                    ));
+                    continue;
+                };
+                let stored = existing.and_then(|stored| stored.get(definition.name));
+                if let Value::Array(items) = &mut pairs {
+                    for pair in items {
+                        if pair["value"].as_str() != Some(PRIVATE_VALUE) {
+                            continue;
+                        }
+                        let kept = stored
+                            .and_then(Value::as_array)
+                            .and_then(|stored| {
+                                stored.iter().find(|item| item["key"] == pair["key"])
+                            })
+                            .map_or_else(
+                                || Value::String(String::new()),
+                                |item| item["value"].clone(),
+                            );
+                        pair["value"] = kept;
+                    }
+                }
+                pairs
             }
             Some(value) => match convert(definition.value_kind, value) {
                 Some(converted) => converted,
@@ -283,6 +347,82 @@ mod tests {
             read["addPaused"],
             json!(false),
             "unsent fields take their default"
+        );
+    }
+
+    #[test]
+    fn a_new_address_keeps_no_masked_secret() {
+        let defs = definitions();
+        let stored = read_fields(
+            &defs,
+            &incoming(json!({"host": "box", "password": "hunter2"})),
+            None,
+        )
+        .unwrap();
+        let same = read_fields(
+            &defs,
+            &incoming(json!({"host": " box ", "port": "2", "password": PRIVATE_VALUE})),
+            Some(&stored),
+        )
+        .unwrap();
+        assert_eq!(same["password"], "hunter2", "the same host keeps it");
+        let moved = read_fields(
+            &defs,
+            &incoming(json!({"host": "elsewhere", "password": PRIVATE_VALUE})),
+            Some(&stored),
+        )
+        .unwrap();
+        assert_eq!(moved["password"], Value::Null, "a new host gets none (S6)");
+    }
+
+    #[test]
+    fn secret_pairs_mask_their_values_and_keep_them_by_key() {
+        let defs = vec![
+            FieldDefinition::new(
+                "headers",
+                "Headers",
+                FieldType::KeyValueList,
+                ValueKind::KeyValueList,
+                json!([]),
+            )
+            .with_privacy(Privacy::Password),
+        ];
+        let stored = read_fields(
+            &defs,
+            &incoming(json!({"headers": [
+                {"key": "Authorization", "value": "Bearer token"},
+                {"key": "X-Empty", "value": ""}
+            ]})),
+            None,
+        )
+        .unwrap();
+        let shown = field_values(&defs, &stored);
+        assert_eq!(
+            shown[0].value,
+            json!([
+                {"key": "Authorization", "value": PRIVATE_VALUE},
+                {"key": "X-Empty", "value": ""}
+            ]),
+            "values masked, keys shown (S5)"
+        );
+        let saved = read_fields(
+            &defs,
+            &incoming(json!({"headers": [
+                {"key": "Authorization", "value": PRIVATE_VALUE},
+                {"key": "X-New", "value": PRIVATE_VALUE},
+                {"key": "X-Plain", "value": "seen"}
+            ]})),
+            Some(&stored),
+        )
+        .unwrap();
+        assert_eq!(
+            saved["headers"],
+            json!([
+                {"key": "Authorization", "value": "Bearer token"},
+                {"key": "X-New", "value": ""},
+                {"key": "X-Plain", "value": "seen"}
+            ]),
+            "a masked value keeps its key's, a key not stored gets none"
         );
     }
 

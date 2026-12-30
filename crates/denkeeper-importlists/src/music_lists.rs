@@ -380,13 +380,15 @@ pub(crate) fn headphones_fields() -> Vec<FieldDefinition> {
             ValueKind::Text,
             json!("http://localhost:8181/"),
         ),
+        // Masked (the audit's S5; upstream shows it).
         FieldDefinition::new(
             "apiKey",
             "API Key",
             FieldType::Textbox,
             ValueKind::Text,
             json!(""),
-        ),
+        )
+        .with_privacy(Privacy::ApiKey),
     ]
 }
 

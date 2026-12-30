@@ -31,7 +31,9 @@ checkbox per library. Installing it: [install.md](install.md).
    the client sees the files under another path than Denkeeper (a
    container, another machine), add a remote path mapping. A client an
    indexer sends its grabs to can't be deleted until the indexer names
-   another client or none.
+   another client or none. Saved passwords and API keys show as
+   `********`; changing a client's, indexer's or connection's host or URL
+   asks for them again, so they never go to the new address unseen.
 5. **Add something.** Series > Add New, Movies > Add New, Music > Add New
    search TMDB (series, movies) and MusicBrainz (artists, albums). Existing
    folders: Series > Library Import, Music > Library Import (below), or
@@ -515,7 +517,12 @@ Settings > General > Security:
   stops DNS rebinding). Add the LAN names you use, such as
   `allowed_hosts = ["denkeeper.lan"]`. A client that saves Allowed Hosts
   in the general settings writes this list to the config file; like
-  the other config file settings, it applies after a restart.
+  the other config file settings, it applies after a restart. Behind a
+  proxy on the same machine, the proxy must set `X-Forwarded-For` (nginx:
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`):
+  without it every visitor arrives from the proxy's loopback address and
+  counts as local. An address there that can't be read counts as not
+  local.
 - **External:** a proxy in front (Authelia, Authentik, oauth2-proxy) does
   the signing in. Requests through the Unix socket are let in this way.
   So are requests from loopback or `trusted_networks` over TCP, but only

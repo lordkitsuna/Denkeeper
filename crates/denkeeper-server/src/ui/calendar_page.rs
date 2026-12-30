@@ -668,22 +668,17 @@ pub async fn calendar(
         CalendarView::Day => date.format("%A, %B %-d %Y").to_string(),
         _ => format!("{} – {}", start.format("%b %-d"), end.format("%b %-d %Y")),
     };
+    // The links end up in calendar apps and their sync services: the
+    // limited key (D199), which reads only the feeds and a few lists,
+    // when one is set, else the full key (the audit's S7).
+    let limited = ui.api().limited_key().current().await;
+    let key = limited
+        .as_ref()
+        .map_or_else(|| ui.api().api_key().expose(), |key| key.expose());
     let page = CalendarPage {
-        feed: format!(
-            "{}/feed/v5/calendar/Sonarr.ics?apikey={}",
-            ui.url_base,
-            ui.api().api_key().expose()
-        ),
-        movie_feed: format!(
-            "{}/feed/v3/calendar/radarr.ics?apikey={}",
-            ui.url_base,
-            ui.api().api_key().expose()
-        ),
-        music_feed: format!(
-            "{}/feed/v1/calendar/lidarr.ics?apikey={}",
-            ui.url_base,
-            ui.api().api_key().expose()
-        ),
+        feed: format!("{}/feed/v5/calendar/Sonarr.ics?apikey={key}", ui.url_base),
+        movie_feed: format!("{}/feed/v3/calendar/radarr.ics?apikey={key}", ui.url_base),
+        music_feed: format!("{}/feed/v1/calendar/lidarr.ics?apikey={key}", ui.url_base),
         frame: PageFrame::new(&ui, &viewer, "Calendar", "/calendar"),
         title,
         previous: link(view, step(view, date, false), unmonitored),

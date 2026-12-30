@@ -127,6 +127,17 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         "/series/possible-agents/versions/1/search?season=1&results=1".to_owned(),
         "/music/album/00000000-0000-0000-0000-000000000000/search".to_owned(),
         "/music/album/00000000-0000-0000-0000-000000000000/search?results=1".to_owned(),
+        // D235 (S9): pages whose GET reaches TMDB, MusicBrainz, the
+        // download clients or the disk.
+        "/add/new?term=possible".to_owned(),
+        "/add/import?path=%2F".to_owned(),
+        "/movies/add?term=film".to_owned(),
+        "/movies/import?folder=%2F".to_owned(),
+        "/music/add?term=band".to_owned(),
+        "/music/import?folder=%2F".to_owned(),
+        "/music/libraryimport".to_owned(),
+        "/activity/cleanup?list=1".to_owned(),
+        "/wanted/import?folder=%2F".to_owned(),
     ] {
         let mut call = Call::get(&uri);
         call.cookie = Some(&cookie);
