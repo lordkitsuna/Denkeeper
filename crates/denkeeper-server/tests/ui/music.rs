@@ -1037,7 +1037,7 @@ async fn the_music_library_import_page_reviews_albums_before_adding(pool: PgPool
             tag_year: Some(2001),
         })
         .collect();
-    music::sync_folder_albums(&pool, root_id, &found)
+    music::sync_folder_albums(&pool, root_id, &found, &[])
         .await
         .unwrap();
     let rows = music::folder_albums(&pool, root_id, &[], 0, 100)
@@ -1087,6 +1087,7 @@ async fn the_music_library_import_page_reviews_albums_before_adding(pool: PgPool
                 &pool,
                 id(n),
                 &rows[n - 1].files,
+                rows[n - 1].updated_at,
                 &identification
             )
             .await

@@ -747,3 +747,169 @@ async fn a_music_import_script_places_the_file_by_its_exit_code(pool: PgPool) {
         "left as it was"
     );
 }
+
+/// Records a track file of no track at `path`, as the disk scan keeps a
+/// file it can't match (D224).
+async fn unmapped_record(pool: &PgPool, path: &std::path::Path) {
+    sqlx::query(
+        "INSERT INTO track_files (path, size, modified, quality_id)
+         VALUES ($1, 0, now(),
+                 (SELECT quality FROM music_quality_definitions ORDER BY quality LIMIT 1))",
+    )
+    .bind(path.to_string_lossy().into_owned())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A copy leaves its source's record of no track, the file staying (D224
+/// forgets it only when the file moves away); a stale record of no track
+/// at a file's name, nothing on disk there, gives way instead of failing
+/// the import on the path's uniqueness.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_copy_keeps_its_sources_unmapped_record_and_a_stale_one_at_its_name_goes(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    use denkeeper_profiles::upgradable::ProperDownloadTypes;
+    use denkeeper_server::import::transfer::Mode;
+    use denkeeper_server::music_import::music_import_approved::{
+        ImportOptions, MusicImportResultType, import_approved_tracks,
+    };
+    use denkeeper_server::music_import::music_import_decision::{
+        MusicImportRequest, MusicImportSettings, music_import_decisions,
+    };
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+        server_folders.cloned(),
+    );
+    let app = app_with_folders(pool.clone(), Some(client), &server_folders);
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    let artist_path = added.body["path"].as_str().unwrap().to_owned();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["renameTracks"] = json!(true);
+    send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+
+    // The files sit in the root folder, the scan having kept them as of
+    // no track; a stale record names Two's destination.
+    let folder = music.path().join("rips").join("Made Up Band - First");
+    std::fs::create_dir_all(&folder).unwrap();
+    let paths: Vec<std::path::PathBuf> = ["One", "Two"]
+        .iter()
+        .zip(1..)
+        .map(|(title, number)| {
+            let path = folder.join(format!("0{number} {title}.flac"));
+            tagged_flac(&path, "Made Up Band", "First", title, number);
+            path
+        })
+        .collect();
+    for path in &paths {
+        unmapped_record(&pool, path).await;
+    }
+    let album_folder = std::path::Path::new(&artist_path).join("First (2001)");
+    let stale = album_folder.join("Made Up Band - First - 02 - Two.flac");
+    unmapped_record(&pool, &stale).await;
+
+    let settings = MusicImportSettings {
+        propers: ProperDownloadTypes::PreferAndUpgrade,
+        minimum_free_space: None,
+        working_folders: Vec::new(),
+        fingerprinting: None,
+    };
+    let request = MusicImportRequest {
+        new_download: true,
+        ..MusicImportRequest::default()
+    };
+    let options = ImportOptions {
+        replace_existing: false,
+        download: None,
+        mode: Mode::Copy,
+        folder: None,
+        cut_tracks: &[],
+        always_rename: false,
+        folders: &server_folders,
+    };
+    let decisions = music_import_decisions(&pool, paths.clone(), &request, &settings, 2026)
+        .await
+        .unwrap();
+    let results = import_approved_tracks(&pool, decisions, &options)
+        .await
+        .unwrap();
+    for result in &results {
+        assert_eq!(
+            result.result_type(),
+            MusicImportResultType::Imported,
+            "{:?}",
+            result.errors
+        );
+    }
+    assert_eq!(results.len(), 2, "both files decided on");
+    assert!(stale.is_file(), "Two copied to its name");
+    assert!(paths.iter().all(|path| path.is_file()), "copied, not moved");
+    let records: Vec<(String, Option<i32>)> =
+        sqlx::query_as("SELECT path, album_id FROM track_files ORDER BY path")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let album_of = |path: &std::path::Path| {
+        let path = path.to_string_lossy().into_owned();
+        records
+            .iter()
+            .find(|(recorded, _)| *recorded == path)
+            .map(|(_, album)| *album)
+    };
+    for path in &paths {
+        assert_eq!(
+            album_of(path),
+            Some(None),
+            "the copied source keeps its record of no track: {records:?}"
+        );
+    }
+    assert!(
+        matches!(album_of(&stale), Some(Some(_))),
+        "the stale record gave way to the album's file: {records:?}"
+    );
+}

@@ -17,7 +17,8 @@ pub struct DownloadOutcome {
     pub imported: i64,
     /// Of those, files whose episode, movie or track file, or extra
     /// version's file (D186), is still in the library (an upgrade or a
-    /// deletion clears the link).
+    /// deletion clears the link), or whose track file a music library
+    /// reset forgot (D217): their files most likely still are there.
     pub in_library: i64,
     /// Denkeeper grabbed it: the row has a grab time (a grab, or the grab
     /// read back from the history, D205). A download the poll only
@@ -37,9 +38,10 @@ pub async fn download_outcomes(
                num_nonnulls(t.series_id, t.movie_id, t.artist_id) > 0 AS "has_item!",
                count(*) FILTER (WHERE f.state = 'imported') AS "imported!",
                count(*) FILTER (WHERE f.state = 'imported'
-                                  AND num_nonnulls(f.episode_file_id, f.movie_file_id,
-                                                   f.track_file_id, f.episode_version_file_id,
-                                                   f.movie_version_file_id) > 0)
+                                  AND (num_nonnulls(f.episode_file_id, f.movie_file_id,
+                                                    f.track_file_id, f.episode_version_file_id,
+                                                    f.movie_version_file_id) > 0
+                                       OR f.unlinked_by_reset))
                    AS "in_library!",
                t.added IS NOT NULL AS "grabbed!"
         FROM tracked_downloads t

@@ -453,6 +453,147 @@ async fn a_busy_musicbrainz_pauses_identifying_instead_of_stopping_it(pool: PgPo
     assert_eq!(second.status, "error", "{second:?}");
 }
 
+/// A search the user starts while identifying waits out a busy
+/// MusicBrainz is what the album is identified by: the retry after the
+/// pause reads the album again, and an older read is never written over
+/// a newer one.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_search_during_a_busy_pause_is_not_overwritten(pool: PgPool) {
+    let disk = tempfile::tempdir().expect("a temporary folder");
+    let base = disk.path().join("Music");
+    let root = base.to_str().expect("a UTF-8 path").to_owned();
+    album(&base, "Mystery", "Unknown Thing", &["Something"], None);
+    let fake = FakeMusicBrainz::start().await;
+    fake.serve_release_group_search(
+        "releasegroup:(unknown thing) AND artist:(made up band)",
+        Vec::new(),
+    );
+    fake.serve_release_group_search("unknown thing", Vec::new());
+    fake.serve_release_group_search("my search", Vec::new());
+    let client = client(&fake);
+    let root_id = music_root(&pool, &root).await;
+    let pause = [Duration::from_secs(2)];
+
+    // Busy through the first request's every retry; the user searches
+    // during the pause that follows.
+    fake.fail_next(&[StatusCode::SERVICE_UNAVAILABLE; 4]);
+    let identifying = identify_job::identify_root_pausing(&pool, Some(&client), root_id, &pause);
+    let searching = async {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while fake.seen().len() < 4 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the busy requests are made");
+        let mystery = by_name(&rows(&pool, root_id).await, "Mystery").clone();
+        assert_eq!(mystery.status, "pending", "not identified yet: {mystery:?}");
+        music::search_folder_album(&pool, mystery.id, "My Search")
+            .await
+            .expect("searched")
+    };
+    let (identified, searched) = tokio::join!(identifying, searching);
+    identified.expect("identified after the pause");
+    assert!(searched, "the search is written");
+    let mystery = by_name(&rows(&pool, root_id).await, "Mystery").clone();
+    assert_eq!(
+        (mystery.basis.as_deref(), mystery.term.as_deref()),
+        (Some("search"), Some("My Search")),
+        "identified by the user's search, not the older read: {mystery:?}"
+    );
+    assert_ne!(mystery.status, "pending", "{mystery:?}");
+}
+
+/// A folder that can't be read is no proof its albums are gone: the
+/// albums listed under it, and the user's choices, stay, and the folder
+/// is named for the page.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn albums_under_an_unreadable_folder_stay_listed(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+    let disk = tempfile::tempdir().expect("a temporary folder");
+    let base = disk.path().join("Music");
+    let root = base.to_str().expect("a UTF-8 path").to_owned();
+    album(
+        &base,
+        "Locked/Mystery",
+        "Unknown Thing",
+        &["Something"],
+        None,
+    );
+    album(&base, "Open", "Zed", &["Last"], None);
+    let fake = FakeMusicBrainz::start().await;
+    for query in [
+        "releasegroup:(unknown thing) AND artist:(made up band)",
+        "unknown thing",
+        "releasegroup:(zed) AND artist:(made up band)",
+        "zed",
+    ] {
+        fake.serve_release_group_search(query, Vec::new());
+    }
+    let client = client(&fake);
+    let root_id = music_root(&pool, &root).await;
+    identify_job::identify_root(&pool, Some(&client), root_id)
+        .await
+        .expect("the albums are identified");
+    let mystery = by_name(&rows(&pool, root_id).await, "Locked/Mystery").clone();
+    assert!(
+        music::skip_folder_album(&pool, mystery.id)
+            .await
+            .expect("skipped"),
+        "left out"
+    );
+
+    let locked = base.join("Locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
+        .expect("the folder is locked");
+    if std::fs::read_dir(&locked).is_ok() {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        eprintln!("skipped: running with rights that read a folder of mode 000");
+        return;
+    }
+    let summary = identify_job::identify_root(&pool, Some(&client), root_id).await;
+    let unreadable = music::music_root_unreadable_folders(&pool, root_id)
+        .await
+        .expect("the unreadable folders");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
+        .expect("the folder is unlocked");
+    let summary = summary.expect("looked again");
+    assert!(
+        summary.contains("1 folders couldn't be read"),
+        "the summary says so: {summary}"
+    );
+    assert_eq!(
+        unreadable,
+        [locked.to_string_lossy().into_owned()],
+        "the folder is named"
+    );
+    let kept: Vec<(String, String)> = rows(&pool, root_id)
+        .await
+        .into_iter()
+        .map(|row| (row.name, row.status))
+        .collect();
+    assert!(
+        kept.contains(&("Locked/Mystery".to_owned(), "skipped".to_owned())),
+        "the album under the locked folder stays, still left out: {kept:?}"
+    );
+    assert!(
+        kept.iter().any(|(name, _)| name == "Open"),
+        "the readable album stays too: {kept:?}"
+    );
+
+    // Readable again: nothing is named any more.
+    identify_job::identify_root(&pool, Some(&client), root_id)
+        .await
+        .expect("looked again");
+    assert!(
+        music::music_root_unreadable_folders(&pool, root_id)
+            .await
+            .expect("the unreadable folders")
+            .is_empty(),
+        "every folder was read"
+    );
+}
+
 /// A root folder that is empty (a share not mounted yet at start-up,
 /// when the identification resumes) or missing is not walked: the
 /// albums listed for it and the user's choices stay.
@@ -569,7 +710,7 @@ async fn queued_albums_are_claimed_with_their_copies(pool: PgPool) {
         found("/music/C", "", "C", &["/music/C/01.flac"]),
     ];
     assert_eq!(
-        music::sync_folder_albums(&pool, root_id, &listed)
+        music::sync_folder_albums(&pool, root_id, &listed, &[])
             .await
             .expect("listed"),
         4,
@@ -615,7 +756,7 @@ async fn queued_albums_are_claimed_with_their_copies(pool: PgPool) {
             &["/music/C/01.flac", "/music/C/02.flac"],
         ),
     ];
-    music::sync_folder_albums(&pool, root_id, &relisted)
+    music::sync_folder_albums(&pool, root_id, &relisted, &[])
         .await
         .expect("listed again");
     let a = music::folder_album(&pool, flac).await.unwrap().unwrap();
@@ -701,7 +842,7 @@ async fn queued_albums_are_claimed_with_their_copies(pool: PgPool) {
     );
 
     // An added album stays when its files are gone; the rest go.
-    music::sync_folder_albums(&pool, root_id, &[])
+    music::sync_folder_albums(&pool, root_id, &[], &[])
         .await
         .expect("listed");
     let left: Vec<i64> = rows(&pool, root_id)

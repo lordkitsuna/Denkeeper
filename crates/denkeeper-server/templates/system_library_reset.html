@@ -12,9 +12,10 @@
       {% endfor %}
     </tbody>
   </table>
-  <p>Queued refreshes, rescans, moves, renames, retags and searches of artists and albums, and Library Import's queued jobs, are cancelled. {{ linked_downloads }} tracked music download(s) lose their link to an artist or album; the downloads stay in their clients, unlike a single artist's delete.</p>
+  <p>Queued refreshes, rescans, moves, renames, retags and searches of artists and albums, and Library Import's queued jobs, are cancelled. {{ linked_downloads }} tracked music download(s) lose their link to an artist or album; the downloads stay in their clients, unlike a single artist's delete, and Activity &gt; Cleanup keeps treating the files they gave as in the library.</p>
+  <p>Every music import list with automatic add on is paused (switched off), so a list sync doesn't add the artists again and search for their albums before Library Import has listed them. Music &gt; Library Import has a button that turns exactly those lists back on once your albums are added; nothing turns them on by itself.</p>
   <h2>Kept</h2>
-  <p>Every file on disk: nothing is moved, deleted or recycled. Music root folders, quality and metadata profiles, naming, import lists and their exclusions, tags, settings, indexers, download clients and the downloads in them.</p>
+  <p>Every file on disk: nothing is moved, deleted or recycled. Music root folders, quality and metadata profiles, naming, import lists (the music ones paused) and their exclusions, tags, settings, indexers, download clients and the downloads in them.</p>
   <h2>Backup first</h2>
   <p>A manual backup is written to {{ backup_folder }} before anything is removed. If it fails{% if dumping %} or lacks the database dump{% endif %}, nothing is reset, and System &gt; Tasks says why.</p>
   {% if !dumping %}

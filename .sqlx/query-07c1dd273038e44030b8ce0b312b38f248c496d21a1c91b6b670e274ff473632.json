@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_import_lists SET enable_automatic_add = true, paused_by_reset = false\n         WHERE paused_by_reset",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "07c1dd273038e44030b8ce0b312b38f248c496d21a1c91b6b670e274ff473632"
+}

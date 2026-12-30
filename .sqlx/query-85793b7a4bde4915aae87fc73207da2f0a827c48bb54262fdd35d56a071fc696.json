@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE download_files SET unlinked_by_reset = true WHERE track_file_id IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "85793b7a4bde4915aae87fc73207da2f0a827c48bb54262fdd35d56a071fc696"
+}

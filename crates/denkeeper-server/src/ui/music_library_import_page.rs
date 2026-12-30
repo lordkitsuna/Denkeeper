@@ -62,6 +62,10 @@ struct LibraryImportPage {
     roots: Vec<RootRow>,
     root: Option<RootView>,
     pager: Option<Pager>,
+    /// Music import lists a library reset paused (D217), still off.
+    paused_lists: i64,
+    /// The chosen root folder's id, for the form that turns them on.
+    root_id: Option<i32>,
 }
 
 struct RootRow {
@@ -107,6 +111,9 @@ struct RootView {
     to_add: i64,
     /// Refresh on a timer too while something runs.
     running: bool,
+    /// The folders the last walk couldn't read, relative to the root
+    /// folder: the albums listed under them were kept as they were.
+    unreadable: Vec<String>,
     /// The filter's query value.
     show: String,
     filters: Vec<FilterLink>,
@@ -222,6 +229,7 @@ fn notice_text(query: &LibraryImportQuery) -> Option<String> {
         "searching" => {
             "Searching MusicBrainz in the background; the releases it finds appear here.".to_owned()
         }
+        "listsResumed" => format!("Turned {count} import lists back on."),
         _ => return None,
     };
     Some(text)
@@ -408,6 +416,18 @@ async fn root_view(
     let queued = count_of(&counts, &["queued", "adding"]);
     let stranded = queued > 0 && !adding;
     let identified = total - pending;
+    let unreadable = music::music_root_unreadable_folders(&ui.pool, root.id)
+        .await?
+        .iter()
+        .map(|folder| {
+            std::path::Path::new(folder)
+                .strip_prefix(&root.path)
+                .map_or_else(
+                    |_| folder.clone(),
+                    |relative| relative.to_string_lossy().into_owned(),
+                )
+        })
+        .collect();
     let link = format!("{here}?root={}&show={show}&page=", root.id);
     let filters = FILTERS
         .iter()
@@ -439,6 +459,7 @@ async fn root_view(
         local: count_of(&counts, &["local"]),
         to_add: count_of(&counts, &["confirmed"]) + if stranded { queued } else { 0 },
         running: identifying || adding,
+        unreadable,
         show: show.to_owned(),
         filters,
         page,
@@ -484,8 +505,11 @@ async fn build(
         view = Some(shown);
         pager = Some(paged);
     }
+    let paused_lists = music::music_import_lists_paused_by_reset(&ui.pool).await?;
     Ok(LibraryImportPage {
         frame: PageFrame::new(ui, viewer, "Library Import", PATH),
+        paused_lists,
+        root_id: view.as_ref().map(|shown: &RootView| shown.id),
         settings: format!("{}/settings/music", ui.url_base),
         here,
         notice: notice_text(query),
@@ -563,11 +587,13 @@ fn field(fields: &[(String, String)], name: &str) -> Option<String> {
 }
 
 /// `POST /music/libraryimport`: one action, by the button pressed:
-/// `identify`, `confirmSure`, `confirmLocal` and `add` for the root
-/// folder; `confirm:<id>` (with `choice_<id>`, a release or `local`),
-/// `local:<id>`, `skip:<id>`, `include:<id>` and `search:<id>` (with
-/// `term_<id>`) for an album. Enter in a search field searches for that
-/// album. Back to the same page and filter, saying what was done.
+/// `resumeLists` turns on the import lists a library reset paused (with
+/// or without a root folder); `identify`, `confirmSure`, `confirmLocal`
+/// and `add` for the root folder; `confirm:<id>` (with `choice_<id>`, a
+/// release or `local`), `local:<id>`, `skip:<id>`, `include:<id>` and
+/// `search:<id>` (with `term_<id>`) for an album. Enter in a search field
+/// searches for that album. Back to the same page and filter, saying
+/// what was done.
 pub async fn submit(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
@@ -580,6 +606,18 @@ pub async fn submit(
         show: field(&fields, "show"),
         ..LibraryImportQuery::default()
     };
+    if field(&fields, "action").as_deref() == Some("resumeLists") {
+        return match music::resume_music_import_lists_paused_by_reset(&ui.pool).await {
+            Ok(count) => {
+                let mut link = format!("{}{PATH}?", ui.url_base);
+                if let Some(root_id) = query.root {
+                    link = format!("{link}root={root_id}&");
+                }
+                Redirect::to(&format!("{link}notice=listsResumed&count={count}")).into_response()
+            }
+            Err(error) => page_frame::server_error(&error),
+        };
+    }
     let Some(root_id) = query.root else {
         return render(
             &ui,

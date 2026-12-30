@@ -105,7 +105,8 @@ pub enum MusicResetError {
 /// albums and leftovers, track files with their extra and metadata
 /// files' records, history, blocklist, held releases, artists, albums
 /// (their releases and tracks with them), the artists' metadata, the
-/// downloads' links to artists and albums, and the queued commands
+/// downloads' links to artists and albums (their files' links to track
+/// files marked as unlinked by the reset), and the queued commands
 /// [`RESET_CANCELS`] names (with `RenameFiles` and `ManualImport` naming
 /// an artist). Refused while Library Import is adding albums. What was
 /// removed, counted as [`music_library_counts`] counts it.
@@ -155,6 +156,14 @@ pub async fn reset_music_library(
     sqlx::query!("UPDATE tracked_downloads SET artist_id = NULL WHERE artist_id IS NOT NULL")
         .execute(&mut *connection)
         .await?;
+    // The downloads' files the library has lose their link with the
+    // track files (SET NULL) but most likely stay in the library: marked,
+    // so Activity > Cleanup doesn't offer them as removed from it.
+    sqlx::query!(
+        "UPDATE download_files SET unlinked_by_reset = true WHERE track_file_id IS NOT NULL"
+    )
+    .execute(&mut *connection)
+    .await?;
     // Tracks point at track files (SET NULL); releases and tracks go
     // with their albums (CASCADE); artist tags with their artists.
     sqlx::query!("DELETE FROM track_files")

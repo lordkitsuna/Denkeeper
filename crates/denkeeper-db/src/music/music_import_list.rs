@@ -151,7 +151,9 @@ pub async fn insert_music_import_list(
     Ok(inserted)
 }
 
-/// Replaces a list's definition; `false` if there is none.
+/// Replaces a list's definition; `false` if there is none. A list paused
+/// by a library reset that this turns on again loses the mark: the user
+/// took it back by hand.
 /// Runs in a savepoint when the caller holds a transaction (a bulk edit's).
 pub async fn update_music_import_list(
     connection: &mut PgConnection,
@@ -165,7 +167,8 @@ pub async fn update_music_import_list(
         SET name = $2, implementation = $3, config_contract = $4, settings = $5,
             enable_automatic_add = $6, should_monitor = $7, should_monitor_existing = $8,
             should_search = $9, root_folder_path = $10, monitor_new_items = $11,
-            quality_profile_id = $12, metadata_profile_id = $13
+            quality_profile_id = $12, metadata_profile_id = $13,
+            paused_by_reset = paused_by_reset AND NOT $6
         WHERE id = $1
         "#,
         id,
@@ -225,6 +228,53 @@ async fn set_tags(
     .execute(&mut *transaction)
     .await?;
     Ok(())
+}
+
+/// Switches off every list with automatic add on and marks it paused by
+/// the music library reset (D217), in the reset's transaction, so a list
+/// sync doesn't add the artists back and search for their albums while
+/// Library Import lists them. How many were.
+///
+/// # Errors
+/// The database's.
+pub async fn pause_music_import_lists_for_reset(
+    connection: &mut PgConnection,
+) -> Result<u64, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE music_import_lists SET enable_automatic_add = false, paused_by_reset = true
+         WHERE enable_automatic_add"
+    )
+    .execute(connection)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// How many lists a library reset paused and nobody turned on since.
+///
+/// # Errors
+/// The database's.
+pub async fn music_import_lists_paused_by_reset(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "paused!" FROM music_import_lists WHERE paused_by_reset"#
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// Turns the lists a library reset paused back on, and only those,
+/// clearing the mark; how many. Only ever the user's doing: nothing calls
+/// it by itself.
+///
+/// # Errors
+/// The database's.
+pub async fn resume_music_import_lists_paused_by_reset(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE music_import_lists SET enable_automatic_add = true, paused_by_reset = false
+         WHERE paused_by_reset"
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 /// Deletes lists; returns how many existed.

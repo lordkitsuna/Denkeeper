@@ -8,8 +8,10 @@
 //! (Disc 2)`) are one album. Hidden folders are skipped, and files the
 //! library already has left out. Each album's files are then grouped as
 //! an import groups them, and a group holding the same tracks in two
-//! formats split into one group per format. Blocking: run on the
-//! blocking pool.
+//! formats split into one group per format. A folder that can't be read
+//! whole is passed over and named, so the albums listed under it aren't
+//! taken for gone; a link pointing nowhere is no such folder. Blocking:
+//! run on the blocking pool.
 
 use std::collections::HashSet;
 use std::fs;
@@ -78,6 +80,28 @@ struct Listing {
     audio: Vec<PathBuf>,
     /// By name.
     folders: Vec<(String, PathBuf)>,
+    /// Entries that couldn't be looked at (not a link pointing nowhere):
+    /// what they are isn't known, so they may be folders of albums.
+    unreadable: Vec<PathBuf>,
+}
+
+/// The album units [`album_units`] found, and the folders it couldn't
+/// read whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WalkedUnits {
+    pub units: Vec<AlbumUnit>,
+    /// Full paths: folders that couldn't be listed or looked at, and
+    /// entries that couldn't be. What was at or under them is unknown.
+    pub unreadable: Vec<String>,
+}
+
+/// The album groups [`walk_root`] found, and the folders it couldn't
+/// read whole.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RootWalk {
+    pub found: Vec<FoundFolderAlbum>,
+    /// As [`WalkedUnits::unreadable`].
+    pub unreadable: Vec<String>,
 }
 
 /// A subfolder, listed.
@@ -90,6 +114,7 @@ struct Child {
 fn list(folder: &Path) -> io::Result<Listing> {
     let mut audio = Vec::new();
     let mut folders = Vec::new();
+    let mut unreadable = Vec::new();
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -98,9 +123,15 @@ fn list(folder: &Path) -> io::Result<Listing> {
         }
         let path = entry.path();
         // Links are read as what they point at; one pointing nowhere is
-        // passed over.
-        let Ok(metadata) = fs::metadata(&path) else {
-            continue;
+        // passed over. Anything else that can't be looked at is named.
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "music library import: entry unreadable");
+                unreadable.push(path);
+                continue;
+            }
         };
         if metadata.is_dir() {
             if !SKIPPED_FOLDERS
@@ -115,7 +146,11 @@ fn list(folder: &Path) -> io::Result<Listing> {
     }
     audio.sort();
     folders.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(Listing { audio, folders })
+    Ok(Listing {
+        audio,
+        folders,
+        unreadable,
+    })
 }
 
 struct Walker<'a> {
@@ -124,13 +159,23 @@ struct Walker<'a> {
     /// Folders walked, by device and inode: a link back up is walked once.
     walked: HashSet<(u64, u64)>,
     units: Vec<AlbumUnit>,
+    /// Folders and entries that couldn't be read.
+    unreadable: Vec<PathBuf>,
 }
 
 impl Walker<'_> {
+    /// Whether `path` wasn't walked yet. One that can't be looked at any
+    /// more is named unreadable (one gone since it was listed isn't).
     fn first_visit(&mut self, path: &Path) -> bool {
         match fs::metadata(path) {
             Ok(metadata) => self.walked.insert((metadata.dev(), metadata.ino())),
-            Err(_) => false,
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    tracing::warn!(folder = %path.display(), %error, "music library import: folder unreadable");
+                    self.unreadable.push(path.to_path_buf());
+                }
+                false
+            }
         }
     }
 
@@ -158,13 +203,19 @@ impl Walker<'_> {
                 continue;
             }
             match list(&path) {
-                Ok(listing) => children.push(Child {
-                    name,
-                    path,
-                    listing,
-                }),
+                Ok(mut listing) => {
+                    self.unreadable.append(&mut listing.unreadable);
+                    children.push(Child {
+                        name,
+                        path,
+                        listing,
+                    });
+                }
                 Err(error) => {
                     tracing::warn!(folder = %path.display(), %error, "music library import: folder unreadable");
+                    if error.kind() != io::ErrorKind::NotFound {
+                        self.unreadable.push(path);
+                    }
                 }
             }
         }
@@ -330,18 +381,30 @@ fn base_name(path: &Path) -> String {
 /// listed. Blocking.
 ///
 /// # Errors
-/// `root` can't be read; a folder under it that can't is passed over.
-pub fn album_units(root: &Path, in_library: &HashSet<String>) -> io::Result<Vec<AlbumUnit>> {
-    let listing = list(root)?;
+/// `root` can't be read; a folder under it that can't is passed over and
+/// named in [`WalkedUnits::unreadable`].
+pub fn album_units(root: &Path, in_library: &HashSet<String>) -> io::Result<WalkedUnits> {
+    let mut listing = list(root)?;
     let mut walker = Walker {
         root: root.to_path_buf(),
         in_library,
         walked: HashSet::new(),
         units: Vec::new(),
+        unreadable: std::mem::take(&mut listing.unreadable),
     };
     walker.first_visit(root);
     walker.walk(root, listing);
-    Ok(walker.units)
+    let mut unreadable: Vec<String> = walker
+        .unreadable
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    unreadable.sort();
+    unreadable.dedup();
+    Ok(WalkedUnits {
+        units: walker.units,
+        unreadable,
+    })
 }
 
 /// The file's extension, lowercase; empty without one.
@@ -579,18 +642,23 @@ pub fn found_albums(unit: &AlbumUnit, groups: Vec<AlbumGroup>) -> Vec<FoundFolde
 }
 
 /// Every album group under `root` (see [`album_units`]), its files'
-/// tags read. Blocking: a large root folder takes a while.
+/// tags read, and the folders that couldn't be read. Blocking: a large
+/// root folder takes a while.
 ///
 /// # Errors
 /// `root` can't be read.
-pub fn walk_root(root: &Path, in_library: &HashSet<String>) -> io::Result<Vec<FoundFolderAlbum>> {
+pub fn walk_root(root: &Path, in_library: &HashSet<String>) -> io::Result<RootWalk> {
+    let walked = album_units(root, in_library)?;
     let mut found = Vec::new();
-    for unit in album_units(root, in_library)? {
+    for unit in walked.units {
         let tracks = read_tracks(&unit.files);
         let groups = album_groups(&unit.folder, tracks);
         found.extend(found_albums(&unit, groups));
     }
-    Ok(found)
+    Ok(RootWalk {
+        found,
+        unreadable: walked.unreadable,
+    })
 }
 
 #[cfg(test)]
@@ -615,6 +683,37 @@ mod tests {
             },
             acoust_id_results: None,
         }
+    }
+
+    /// A folder that can't be read is named, so its albums aren't taken
+    /// for gone; a link pointing nowhere is passed over without a word.
+    #[test]
+    fn unreadable_folders_are_named_and_dangling_links_are_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let disk = tempfile::tempdir().expect("a temporary folder");
+        let root = disk.path();
+        touch(root, "Readable/01.flac");
+        touch(root, "Locked/Album/01.flac");
+        std::os::unix::fs::symlink(root.join("nowhere"), root.join("Dangling"))
+            .expect("the link is made");
+        let locked = root.join("Locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))
+            .expect("the folder is locked");
+        let readable_anyway = fs::read_dir(&locked).is_ok();
+        let walked = album_units(root, &HashSet::new()).expect("the walk");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755))
+            .expect("the folder is unlocked");
+        if readable_anyway {
+            eprintln!("skipped: running with rights that read a folder of mode 000");
+            return;
+        }
+        let names: Vec<&str> = walked.units.iter().map(|unit| unit.name.as_str()).collect();
+        assert_eq!(names, ["Readable"], "only the readable album is found");
+        assert_eq!(
+            walked.unreadable,
+            [locked.to_string_lossy().into_owned()],
+            "the locked folder is named, the dangling link isn't"
+        );
     }
 
     /// A tree shaped like a real collection: albums in a container, an
@@ -651,7 +750,7 @@ mod tests {
         }
         let at = |relative: &str| root.join(relative).to_str().expect("UTF-8").to_owned();
         let in_library = HashSet::from([at("Owned/01.flac"), at("Half Owned/01.flac")]);
-        let mut units = album_units(root, &in_library).expect("the walk");
+        let mut units = album_units(root, &in_library).expect("the walk").units;
         units.sort_by(|a, b| a.name.cmp(&b.name));
         let listed: Vec<(&str, usize)> = units
             .iter()

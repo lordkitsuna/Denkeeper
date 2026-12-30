@@ -42,7 +42,8 @@ pub async fn download_files(
     .await
 }
 
-/// Records a file's outcome (in the caller's transaction).
+/// Records a file's outcome (in the caller's transaction); one recorded
+/// anew is no longer one a music library reset unlinked.
 pub async fn set_download_file(
     connection: &mut PgConnection,
     file: &DownloadFile,
@@ -59,7 +60,7 @@ pub async fn set_download_file(
             track_file_id = EXCLUDED.track_file_id,
             episode_version_file_id = EXCLUDED.episode_version_file_id,
             movie_version_file_id = EXCLUDED.movie_version_file_id, reasons = EXCLUDED.reasons,
-            updated_at = now()
+            unlinked_by_reset = false, updated_at = now()
         "#,
         file.tracked_download_id,
         file.relative_path,

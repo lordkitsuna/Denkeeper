@@ -4,6 +4,13 @@
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  {% if paused_lists > 0 %}
+  <form class="alert warning" role="status" method="post" action="{{ here }}">
+    {% if let Some(root_id) = root_id %}<input type="hidden" name="root" value="{{ root_id }}">{% endif %}
+    {{ paused_lists }} import lists were paused by the library reset. Turn them back on once your albums are added.
+    <button class="button" type="submit" name="action" value="resumeLists">Turn them back on</button>
+  </form>
+  {% endif %}
   {% if let Some(root) = root %}
   <p><a href="{{ here }}">All music root folders</a> &middot; <strong>{{ root.name }}</strong> <span class="muted">{{ root.path }}</span></p>
   <section data-live="musicfolders"{% if root.running %} data-live-every="10"{% endif %}>
@@ -18,6 +25,9 @@
         <span class="bar primary" style="width: {{ root.percent }}%"></span>
         <span class="label">{{ root.identified }} of {{ root.total }} albums identified ({{ root.percent }}%)</span>
       </div>
+      {% endif %}
+      {% if !root.unreadable.is_empty() %}
+      <div class="alert warning" role="status">{{ root.unreadable.len() }} folders couldn't be read when the folders were last looked at, so the albums listed under them were kept as they were: {% for folder in root.unreadable %}{{ folder }}{% if !loop.last %}, {% endif %}{% endfor %}. Check their permissions, then look again.</div>
       {% endif %}
       {% if root.identifying %}
       <p class="muted" role="status">Identifying the albums. MusicBrainz answers about once a second, so a large library takes a while; this page updates as they come.</p>

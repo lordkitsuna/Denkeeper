@@ -94,8 +94,11 @@ pub struct FolderAlbumStatusCount {
 /// found: new ones come pending; the others keep their place, those the
 /// user hasn't acted on taking the files and tags found (pending again
 /// when their files changed); failed lookups are tried again; groups no
-/// longer found go unless queued, being added or added. How many are
-/// pending now.
+/// longer found go unless queued, being added or added, or at or under
+/// a folder of `unreadable` (full paths the walk couldn't read whole:
+/// what was there is unknown, so nothing there is forgotten). The
+/// `unreadable` folders are kept with the root folder for the page to
+/// name. How many are pending now.
 ///
 /// # Errors
 /// The database's.
@@ -103,6 +106,7 @@ pub async fn sync_folder_albums(
     pool: &PgPool,
     root_folder_id: i32,
     found: &[FoundFolderAlbum],
+    unreadable: &[String],
 ) -> Result<i64, sqlx::Error> {
     let folders: Vec<String> = found.iter().map(|album| album.folder.clone()).collect();
     let keys: Vec<String> = found.iter().map(|album| album.group_key.clone()).collect();
@@ -111,10 +115,21 @@ pub async fn sync_folder_albums(
         "DELETE FROM music_folder_albums
          WHERE root_folder_id = $1 AND status NOT IN ('queued', 'adding', 'added')
            AND (folder, group_key) NOT IN
-               (SELECT f, k FROM unnest($2::text[], $3::text[]) AS found (f, k))",
+               (SELECT f, k FROM unnest($2::text[], $3::text[]) AS found (f, k))
+           AND NOT EXISTS (SELECT 1 FROM unnest($4::text[]) AS unreadable (u)
+                           WHERE folder = u OR starts_with(folder, rtrim(u, '/') || '/'))",
         root_folder_id,
         &folders,
         &keys,
+        unreadable,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query!(
+        "UPDATE music_root_folders SET unreadable_folders = $2
+         WHERE root_folder_id = $1 AND unreadable_folders IS DISTINCT FROM $2",
+        root_folder_id,
+        unreadable,
     )
     .execute(&mut *transaction)
     .await?;
@@ -165,6 +180,24 @@ pub async fn sync_folder_albums(
     Ok(pending)
 }
 
+/// The folders under the root folder that Library Import's last walk
+/// couldn't read whole, full paths; empty when it read them all.
+///
+/// # Errors
+/// The database's.
+pub async fn music_root_unreadable_folders(
+    pool: &PgPool,
+    root_folder_id: i32,
+) -> Result<Vec<String>, sqlx::Error> {
+    Ok(sqlx::query_scalar!(
+        "SELECT unreadable_folders FROM music_root_folders WHERE root_folder_id = $1",
+        root_folder_id,
+    )
+    .fetch_optional(pool)
+    .await?
+    .unwrap_or_default())
+}
+
 /// The root folder's next group to identify, by name.
 ///
 /// # Errors
@@ -187,8 +220,11 @@ pub async fn next_pending_folder_album(
 }
 
 /// Writes a pending group's identification, if its files are still
-/// `files`. False when it's no longer pending (the user acted on it
-/// meanwhile, or it's gone) or its files changed.
+/// `files` and nothing changed it since it was read at `read_at` (its
+/// `updated_at`). False when it's no longer pending (the user acted on it
+/// meanwhile, or it's gone), its files changed, or it changed otherwise:
+/// a search the user started while it was being identified (or while
+/// MusicBrainz was busy, D218) is never overwritten by the older work.
 ///
 /// # Errors
 /// The database's.
@@ -196,13 +232,14 @@ pub async fn write_folder_album_identification(
     pool: &PgPool,
     id: i64,
     files: &[String],
+    read_at: DateTime<Utc>,
     found: &FolderAlbumIdentification,
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!(
         "UPDATE music_folder_albums
          SET status = $3, basis = $4, term = $5, candidates = $6, chosen = $7, message = $8,
              updated_at = now()
-         WHERE id = $1 AND files = $2 AND status = 'pending'",
+         WHERE id = $1 AND files = $2 AND status = 'pending' AND updated_at = $9",
         id,
         files,
         found.status,
@@ -211,6 +248,7 @@ pub async fn write_folder_album_identification(
         found.candidates,
         found.chosen,
         found.message,
+        read_at,
     )
     .execute(pool)
     .await?;

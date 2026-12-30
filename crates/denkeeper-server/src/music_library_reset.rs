@@ -3,7 +3,9 @@
 //! cleared in one transaction (`music::reset_music_library`), so Music >
 //! Library Import can list every album on disk again. No file is moved,
 //! deleted or recycled, and no `ArtistDelete` notice goes out; the
-//! downloads stay in their clients. Exclusive, so it waits for running
+//! downloads stay in their clients. The music import lists with
+//! automatic add on are paused in the same transaction, until the user
+//! turns them back on from Library Import. Exclusive, so it waits for running
 //! commands (a refresh, Library Import's jobs, the download poll) and
 //! nothing starts beside it.
 
@@ -105,6 +107,11 @@ pub async fn reset_music_library(pool: &PgPool, sources: Sources) -> HandlerResu
                 MusicResetError::Database(error) => database(error),
                 refused => CommandError::new(refused.to_string()),
             })?;
+    // The lists would add the artists back and search for their albums
+    // before Library Import lists them: off until the user turns them on.
+    let paused_lists = music::pause_music_import_lists_for_reset(&mut transaction)
+        .await
+        .map_err(database)?;
     transaction.commit().await.map_err(database)?;
     tracing::info!(
         artists = removed.artists,
@@ -115,13 +122,20 @@ pub async fn reset_music_library(pool: &PgPool, sources: Sources) -> HandlerResu
         history = removed.history,
         folder_albums = removed.folder_albums,
         linked_downloads = removed.linked_downloads,
+        paused_lists,
         %backup,
         "music library reset: records removed, files on disk kept"
     );
-    Ok(Some(format!(
+    let mut message = format!(
         "Music library reset: {} artists, {} albums and {} track files removed, files on disk kept; backup {backup} written first",
         removed.artists, removed.albums, removed.track_files
-    )))
+    );
+    if paused_lists > 0 {
+        message = format!(
+            "{message}. {paused_lists} music import lists paused; Music > Library Import turns them back on"
+        );
+    }
+    Ok(Some(message))
 }
 
 /// A manual backup in the backup folder the settings name; its file

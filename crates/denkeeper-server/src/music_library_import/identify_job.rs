@@ -180,12 +180,12 @@ pub async fn identify_root_pausing(
         Some(folder_walk::walk_root(&path, &owned))
     })
     .await;
-    let found = match walked {
+    let walk = match walked {
         Ok(None) => {
             tracing::warn!(root = %root.path, "music library import: root folder empty or missing; nothing changed");
             return Err(IdentifyError::EmptyRoot(root.path));
         }
-        Ok(Some(Ok(found))) => found,
+        Ok(Some(Ok(walk))) => walk,
         Ok(Some(Err(error))) => {
             tracing::warn!(root = %root.path, %error, "music library import: root folder unreadable");
             return Err(IdentifyError::Unreadable(root.path));
@@ -195,8 +195,17 @@ pub async fn identify_root_pausing(
             return Err(IdentifyError::Unreadable(root.path));
         }
     };
-    let pending = music::sync_folder_albums(pool, root_folder_id, &found).await?;
-    tracing::info!(root = %root.path, albums = found.len(), pending, "music library import: albums listed");
+    if !walk.unreadable.is_empty() {
+        tracing::warn!(
+            root = %root.path,
+            folders = ?walk.unreadable,
+            "music library import: folders couldn't be read; the albums listed under them are kept as they were"
+        );
+    }
+    let pending =
+        music::sync_folder_albums(pool, root_folder_id, &walk.found, &walk.unreadable).await?;
+    tracing::info!(root = %root.path, albums = walk.found.len(), pending, "music library import: albums listed");
+    let unreadable = walk.unreadable.len();
     let Some(client) = client else {
         return Err(IdentifyError::NoMusicBrainz);
     };
@@ -207,7 +216,7 @@ pub async fn identify_root_pausing(
     // newer, and identified again.
     let mut seen = HashSet::new();
     let mut identified = 0;
-    while let Some(row) = music::next_pending_folder_album(pool, root_folder_id).await? {
+    while let Some(mut row) = music::next_pending_folder_album(pool, root_folder_id).await? {
         if !seen.insert((row.id, row.updated_at)) {
             break;
         }
@@ -216,7 +225,7 @@ pub async fn identify_root_pausing(
             match identify_album(pool, client, acoustid.as_deref(), &row, current_year).await {
                 Err(IdentifyError::MusicBrainz(error)) if error.is_transient() => {
                     let Some(wait) = pause.next() else {
-                        break Err(IdentifyError::MusicBrainz(error));
+                        break Some(Err(IdentifyError::MusicBrainz(error)));
                     };
                     tracing::warn!(
                         folder = %row.folder,
@@ -225,14 +234,34 @@ pub async fn identify_root_pausing(
                         "music library import: MusicBrainz busy; waiting, then the same album again"
                     );
                     tokio::time::sleep(*wait).await;
+                    // Read again: the user may have searched for it, left
+                    // it out or confirmed it during the pause.
+                    match music::folder_album(pool, row.id).await? {
+                        Some(fresh) if fresh.status == "pending" => row = fresh,
+                        _ => break None,
+                    }
                 }
-                outcome => break outcome,
+                outcome => break Some(outcome),
             }
         };
+        // No longer pending after a pause: nothing to write.
+        let Some(outcome) = outcome else {
+            continue;
+        };
+        // Each write is refused when the row changed since it was read.
         match outcome {
             Ok(found) => {
-                music::write_folder_album_identification(pool, row.id, &row.files, &found).await?;
-                identified += 1;
+                let written = music::write_folder_album_identification(
+                    pool,
+                    row.id,
+                    &row.files,
+                    row.updated_at,
+                    &found,
+                )
+                .await?;
+                if written {
+                    identified += 1;
+                }
             }
             Err(IdentifyError::MusicBrainz(error)) => {
                 let failed = FolderAlbumIdentification {
@@ -248,17 +277,31 @@ pub async fn identify_root_pausing(
                         "MusicBrainz failed ({error}); looking again tries it once more"
                     )),
                 };
-                music::write_folder_album_identification(pool, row.id, &row.files, &failed).await?;
+                music::write_folder_album_identification(
+                    pool,
+                    row.id,
+                    &row.files,
+                    row.updated_at,
+                    &failed,
+                )
+                .await?;
                 return Err(IdentifyError::MusicBrainz(error));
             }
             Err(error) => return Err(error),
         }
     }
     tracing::info!(root = %root.path, identified, "music library import: albums identified");
-    Ok(format!(
+    let summary = format!(
         "Identified {identified} albums of {}; Music > Library Import shows them",
         root.path
-    ))
+    );
+    Ok(if unreadable == 0 {
+        summary
+    } else {
+        format!(
+            "{summary}. {unreadable} folders couldn't be read; the albums listed under them were kept as they were"
+        )
+    })
 }
 
 /// AcoustID's client when the user gave a key and fingerprinting is

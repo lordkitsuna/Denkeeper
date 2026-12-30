@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT unreadable_folders FROM music_root_folders WHERE root_folder_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "unreadable_folders",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "music_root_folders",
+            "name": "unreadable_folders"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dc34d2a4c9df63eead1d2cc7b8a534a0622eedeff370401a474bd55afa8428ba"
+}

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use axum::http::StatusCode;
+use denkeeper_db::music::MusicImportListDefinition;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_server::backup::Sources;
 use denkeeper_test_support::app::TestFolders;
@@ -550,4 +551,195 @@ async fn a_reset_waits_for_library_import_to_finish_adding(pool: PgPool) {
     );
     assert!(!backups.exists(), "a refused reset takes no backup");
     assert_eq!(music_records(&pool).await, before, "nothing is removed");
+}
+
+/// A music import list as the reset tests need it, `on` or off.
+fn music_list(name: &str, on: bool, quality: i32, metadata: i32) -> MusicImportListDefinition {
+    MusicImportListDefinition {
+        name: name.to_owned(),
+        implementation: "LidarrLists".to_owned(),
+        config_contract: "LidarrListsSettings".to_owned(),
+        settings: serde_json::Map::new(),
+        enable_automatic_add: on,
+        should_monitor: "entireArtist".to_owned(),
+        should_monitor_existing: false,
+        should_search: true,
+        root_folder_path: "/music".to_owned(),
+        monitor_new_items: "all".to_owned(),
+        quality_profile_id: quality,
+        metadata_profile_id: metadata,
+        tags: Vec::new(),
+    }
+}
+
+/// The music lists by name: whether automatic add is on, and whether
+/// the reset paused them.
+async fn music_lists(pool: &PgPool) -> Vec<(String, bool, bool)> {
+    sqlx::query_as(
+        "SELECT name, enable_automatic_add, paused_by_reset FROM music_import_lists ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// The reset pauses the music import lists that were on, and only those
+/// (TV's stay on), so a list sync doesn't add the artists back before
+/// Library Import has listed them; Music > Library Import says so and
+/// turns exactly those back on with one button; a list turned on by hand
+/// loses its mark. A download whose file the library had isn't offered
+/// on Activity > Cleanup as removed from the library.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_reset_pauses_the_music_lists_until_library_import_turns_them_on(pool: PgPool) {
+    setup(&pool).await;
+    let disk = tempfile::tempdir().unwrap();
+    let seeded = seed(&pool, disk.path()).await;
+    sqlx::query(
+        "INSERT INTO download_files (tracked_download_id, relative_path, size, state,
+                                     track_file_id)
+         VALUES ($1, '01 One.flac', 10, 'imported', (SELECT id FROM track_files))",
+    )
+    .bind(seeded.tracked_download_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let quality = denkeeper_db::music::music_quality_profiles(&pool)
+        .await
+        .unwrap()[0]
+        .id;
+    let metadata = denkeeper_db::music::music_metadata_profiles(&pool)
+        .await
+        .unwrap()[0]
+        .id;
+    let mut ids = Vec::new();
+    for (name, on) in [("Off", false), ("On", true), ("Other", true)] {
+        ids.push(
+            denkeeper_db::music::insert_music_import_list(
+                &pool,
+                &music_list(name, on, quality, metadata),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    sqlx::query(
+        "INSERT INTO import_lists (name, implementation, config_contract, enable_automatic_add,
+                                   quality_profile_id, root_folder_path)
+         VALUES ('TV', 'PlexImport', 'PlexListSettings', true,
+                 (SELECT min(id) FROM quality_profiles), '/tv')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    backups_in(&pool, &disk.path().join("backups")).await;
+    let config = disk.path().join("config.toml");
+    std::fs::write(&config, b"# config").unwrap();
+
+    let message = denkeeper_server::music_library_reset::reset_music_library(
+        &pool,
+        Sources {
+            config: Some(config),
+            dump: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap_or_default();
+    assert!(
+        message.contains("2 music import lists paused"),
+        "the message says the lists were paused: {message}"
+    );
+    let paused = |name: &str, on: bool, mark: bool| (name.to_owned(), on, mark);
+    assert_eq!(
+        music_lists(&pool).await,
+        [
+            paused("Off", false, false),
+            paused("On", false, true),
+            paused("Other", false, true)
+        ],
+        "the lists that were on are off and marked"
+    );
+    assert_eq!(
+        count(&pool, "import_lists WHERE enable_automatic_add").await,
+        1,
+        "the TV list stays on"
+    );
+
+    // Its file's track file is forgotten, but the download isn't taken
+    // for removed from the library.
+    let client: i32 =
+        sqlx::query_scalar("SELECT download_client_id FROM tracked_downloads WHERE id = $1")
+            .bind(seeded.tracked_download_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let outcomes = denkeeper_db::downloads::download_outcomes(&pool, client)
+        .await
+        .unwrap();
+    assert_eq!(outcomes.len(), 1, "{outcomes:?}");
+    assert_eq!(
+        (outcomes[0].imported, outcomes[0].in_library),
+        (1, 1),
+        "the imported file still counts as in the library: {outcomes:?}"
+    );
+
+    // Turned on by hand: no longer the reset's to turn on.
+    let mut connection = pool.acquire().await.unwrap();
+    assert!(
+        denkeeper_db::music::update_music_import_list(
+            &mut connection,
+            ids[2],
+            &music_list("Other", true, quality, metadata),
+        )
+        .await
+        .unwrap(),
+        "the list is saved"
+    );
+    drop(connection);
+    assert_eq!(
+        music_lists(&pool).await[2],
+        paused("Other", true, false),
+        "the list turned on by hand loses its mark"
+    );
+
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/music/libraryimport", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains(
+            "1 import lists were paused by the library reset. Turn them back on once your albums are added."
+        ),
+        "Library Import says so: {}",
+        page.body
+    );
+    let resumed = signed_in(
+        &app,
+        "POST",
+        "/music/libraryimport",
+        &cookie,
+        Some("action=resumeLists"),
+    )
+    .await;
+    assert_eq!(resumed.status, StatusCode::SEE_OTHER, "{}", resumed.body);
+    assert_eq!(
+        resumed.location.as_deref(),
+        Some("/music/libraryimport?notice=listsResumed&count=1"),
+        "back to the page, saying how many"
+    );
+    assert_eq!(
+        music_lists(&pool).await,
+        [
+            paused("Off", false, false),
+            paused("On", true, false),
+            paused("Other", true, false)
+        ],
+        "exactly the paused list is on again, its mark gone"
+    );
+    let page = signed_in(&app, "GET", "/music/libraryimport", &cookie, None).await;
+    assert!(
+        !page.body.contains("paused by the library reset"),
+        "the notice is gone: {}",
+        page.body
+    );
 }

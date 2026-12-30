@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE music_root_folders SET unreadable_folders = $2\n         WHERE root_folder_id = $1 AND unreadable_folders IS DISTINCT FROM $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "77e01a723936a9d2d73f484e4040aa244ee069811958671da64cb40d5be97d3d"
+}

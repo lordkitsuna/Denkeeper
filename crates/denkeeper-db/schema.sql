@@ -1544,6 +1544,7 @@ CREATE TABLE public.download_files (
     track_file_id integer,
     episode_version_file_id integer,
     movie_version_file_id integer,
+    unlinked_by_reset boolean DEFAULT false NOT NULL,
     CONSTRAINT download_files_check CHECK (((state <> 'rejected'::text) OR (cardinality(reasons) > 0))),
     CONSTRAINT download_files_check1 CHECK (((episode_file_id IS NULL) OR (movie_file_id IS NULL))),
     CONSTRAINT download_files_check2 CHECK ((num_nonnulls(episode_file_id, movie_file_id, track_file_id) <= 1)),
@@ -3437,9 +3438,11 @@ CREATE TABLE public.music_import_lists (
     monitor_new_items text DEFAULT 'all'::text NOT NULL,
     quality_profile_id integer NOT NULL,
     metadata_profile_id integer NOT NULL,
+    paused_by_reset boolean DEFAULT false NOT NULL,
     CONSTRAINT music_import_lists_implementation_check CHECK ((implementation <> ''::text)),
     CONSTRAINT music_import_lists_monitor_new_items_check CHECK ((monitor_new_items = ANY (ARRAY['all'::text, 'none'::text, 'new'::text]))),
     CONSTRAINT music_import_lists_name_check CHECK ((name <> ''::text)),
+    CONSTRAINT music_import_lists_paused_is_off CHECK ((NOT (paused_by_reset AND enable_automatic_add))),
     CONSTRAINT music_import_lists_settings_check CHECK ((jsonb_typeof(settings) = 'object'::text)),
     CONSTRAINT music_import_lists_should_monitor_check CHECK ((should_monitor = ANY (ARRAY['none'::text, 'specificAlbum'::text, 'entireArtist'::text])))
 );
@@ -3705,6 +3708,7 @@ CREATE TABLE public.music_root_folders (
     default_quality_profile_id integer NOT NULL,
     default_monitor_option text DEFAULT 'all'::text NOT NULL,
     default_new_item_monitor_option text DEFAULT 'all'::text NOT NULL,
+    unreadable_folders text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT music_root_folders_default_monitor_option_check CHECK ((default_monitor_option = ANY (ARRAY['all'::text, 'future'::text, 'missing'::text, 'existing'::text, 'latest'::text, 'first'::text, 'none'::text, 'unknown'::text]))),
     CONSTRAINT music_root_folders_default_new_item_monitor_option_check CHECK ((default_new_item_monitor_option = ANY (ARRAY['all'::text, 'none'::text, 'new'::text]))),
     CONSTRAINT music_root_folders_name_check CHECK ((name <> ''::text))

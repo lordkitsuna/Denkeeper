@@ -79,9 +79,9 @@ pub use music_folder_album::{
     any_folder_albums_to_add, claim_next_folder_albums, confirm_folder_album,
     confirm_folder_albums_with_status, finish_folder_album, folder_album, folder_album_counts,
     folder_album_roots_identifying, folder_album_status_counts, folder_albums,
-    include_folder_album, music_folder_job_active, next_pending_folder_album,
-    queue_confirmed_folder_albums, requeue_adding_folder_albums, search_folder_album,
-    skip_folder_album, sync_folder_albums, track_file_paths_under,
+    include_folder_album, music_folder_job_active, music_root_unreadable_folders,
+    next_pending_folder_album, queue_confirmed_folder_albums, requeue_adding_folder_albums,
+    search_folder_album, skip_folder_album, sync_folder_albums, track_file_paths_under,
     write_folder_album_identification,
 };
 pub use music_history::{
@@ -93,8 +93,10 @@ pub use music_history::{
 pub use music_history_event::MusicHistoryEvent;
 pub use music_import_list::{
     MusicImportListDefinition, MusicImportListRow, delete_music_import_lists,
-    insert_music_import_list, music_import_list, music_import_lists, music_list_statuses,
-    record_music_list_failure, record_music_list_synced, update_music_import_list,
+    insert_music_import_list, music_import_list, music_import_lists,
+    music_import_lists_paused_by_reset, music_list_statuses, pause_music_import_lists_for_reset,
+    record_music_list_failure, record_music_list_synced, resume_music_import_lists_paused_by_reset,
+    update_music_import_list,
 };
 pub use music_leftover::{
     MusicLeftover, NewMusicLeftover, add_music_leftovers, delete_music_leftovers, music_leftover,

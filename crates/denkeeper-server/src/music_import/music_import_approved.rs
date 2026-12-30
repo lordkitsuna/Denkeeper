@@ -33,7 +33,7 @@ use crate::music_import::audio_tag::{MediaInfo, read_audio_tag};
 use crate::music_import::music_extras::{
     TrackExtrasSource, import_track_extras, recycle_extras_of_deleted, recycle_music_extras,
 };
-use crate::music_import::music_import_decision::MusicImportDecision;
+use crate::music_import::music_import_decision::{MusicImportDecision, MusicImportFile};
 use crate::music_import::track_file_deletion::record_deleted;
 use crate::music_import::track_naming::{TrackNaming, track_file_path};
 use crate::music_search::music_decision::track_file_formats;
@@ -495,8 +495,33 @@ async fn import_one(
     let Some(destination) = destination(context, &naming, decision, &record) else {
         return Ok(Err(FAILED.to_owned()));
     };
-    if destination == source {
-        return Ok(Err(FAILED.to_owned()));
+    // A file already at its name (an album organized before a library
+    // reset, D217): recorded where it is, nothing moved.
+    let in_place = destination == source || {
+        let (source, destination) = (source.clone(), destination.clone());
+        tokio::task::spawn_blocking(move || same_entry_spelled_otherwise(&source, &destination))
+            .await
+            .unwrap_or(false)
+    };
+    if in_place {
+        if crate::dry_run::active() {
+            return Ok(Err(crate::dry_run::plan_import(
+                pool,
+                Library::Music,
+                &naming.artist.name,
+                &source,
+                &destination,
+            )
+            .await));
+        }
+        note_origin(&mut record, context, file);
+        let in_place = InPlace {
+            album_id,
+            destination: &destination,
+            root: &parent,
+            old_files,
+        };
+        return import_in_place(pool, loaded, context, decision, &record, in_place).await;
     }
     // Replacing the album's files: one of them at the name is replaced by
     // this file whatever tracks it holds, set aside until the record
@@ -541,18 +566,7 @@ async fn import_one(
         )
         .await));
     }
-    record.scene_name = file.scene_name.clone();
-    record.original_file_path = Some(original_file_path(
-        context
-            .options
-            .download
-            .and_then(|download| download.output_path),
-        context
-            .options
-            .folder
-            .map(|info| info.release_title.as_str()),
-        &file.path,
-    ));
+    note_origin(&mut record, context, file);
     // Lidarr's script import (D96): the script may place the file
     // itself, and says so by its exit code.
     if let Some(script) = script_import::configured(context.settings) {
@@ -629,15 +643,22 @@ async fn import_one(
         }
     };
     record.path = destination.to_string_lossy().into_owned();
+    let mode = transfer_mode(context.options, &source);
+    let placement = if mode == Mode::Move {
+        Placement::Moved
+    } else {
+        Placement::Kept
+    };
     let (file_id, old_extras, transaction) = staged
-        .recorded(record_import(pool, context, decision, &record, &old_files))
+        .recorded(record_import(
+            pool, context, decision, &record, &old_files, placement,
+        ))
         .await?;
     let bin = context.settings.recycle_bin.clone();
     let (same_name, old_paths): (Vec<PathBuf>, Vec<PathBuf>) = old_files
         .iter()
         .map(|old| PathBuf::from(&old.path))
         .partition(|old| *old == destination);
-    let mode = transfer_mode(context.options, &source);
     // The file takes its name before the record is committed, so an
     // import is never recorded without its file in place. One of the same
     // name is set aside first, so it isn't overwritten, and recycled after
@@ -819,6 +840,18 @@ async fn import_scripted(
     scripted: ScriptedTrack<'_>,
 ) -> Result<Result<i32, String>, sqlx::Error> {
     let script_file = scripted.destination.to_path_buf();
+    // The script moved the file when its source is gone.
+    let placement = {
+        let source = scripted.source.to_path_buf();
+        let gone = tokio::task::spawn_blocking(move || std::fs::symlink_metadata(source).is_err())
+            .await
+            .unwrap_or(false);
+        if gone {
+            Placement::Moved
+        } else {
+            Placement::Kept
+        }
+    };
     let renamed = if scripted.decision == ScriptDecision::RenameRequested {
         let reading = script_file.clone();
         let tag = tokio::task::spawn_blocking(move || read_audio_tag(&reading)).await;
@@ -891,6 +924,7 @@ async fn import_scripted(
                 decision,
                 &record,
                 scripted.old_files,
+                placement,
             ))
             .await?;
         let named = staged
@@ -905,8 +939,15 @@ async fn import_scripted(
             Err(error) => return Ok(Err(not_renamed(error))),
         }
     } else {
-        let (file_id, old_extras, transaction) =
-            record_import(pool, context, decision, &record, scripted.old_files).await?;
+        let (file_id, old_extras, transaction) = record_import(
+            pool,
+            context,
+            decision,
+            &record,
+            scripted.old_files,
+            placement,
+        )
+        .await?;
         transaction.commit().await?;
         (file_id, old_extras, None)
     };
@@ -1179,18 +1220,38 @@ fn as_row(record: &NewTrackFile, scene_name: Option<String>) -> TrackFileRow {
     }
 }
 
+/// What becomes of the decision's file, for [`record_import`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placement<'a> {
+    /// The source goes once the import commits: a move.
+    Moved,
+    /// The source stays: a copy or a link.
+    Kept,
+    /// The file already is at its name; `paths` are its own and the
+    /// naming's spelling of it, and any record at either is this file's.
+    InPlace { paths: [&'a str; 2] },
+}
+
 /// In one transaction: the replaced files' records go with Lidarr's
 /// `trackFileDeleted` history (reason `Upgrade`), the new one is recorded
 /// with its `trackFileImported` history per track. The new record's id
 /// and the replaced files' extras, to recycle; the transaction is
 /// returned uncommitted, for the caller to commit once the file has its
 /// name.
+///
+/// A record of no track at the new path is stale (nothing is on disk
+/// there, or the file would have been in the way) and goes, so it can't
+/// fail the import on the path's uniqueness. One at the source goes only
+/// when the source does (a move, D224): a copied or linked source keeps
+/// its record. A file recorded in place replaces whatever record its
+/// paths had, keeping that record's extras.
 async fn record_import(
     pool: &PgPool,
     context: &Context<'_>,
     decision: &MusicImportDecision,
     record: &NewTrackFile,
     old_files: &[TrackFileRow],
+    placement: Placement<'_>,
 ) -> Result<
     (
         i32,
@@ -1204,11 +1265,29 @@ async fn record_import(
     for old in old_files {
         old_extras.extend(record_deleted(&mut transaction, old, "Upgrade").await?);
     }
+    let mut carried_extras: Vec<i32> = Vec::new();
+    match placement {
+        Placement::InPlace { paths } => {
+            for path in paths {
+                if let Some(previous) = music::track_file_at(&mut transaction, path).await? {
+                    carried_extras
+                        .extend(music::detach_music_extra_files(&mut transaction, previous).await?);
+                    music::delete_track_files(&mut transaction, &[previous]).await?;
+                }
+            }
+        }
+        Placement::Moved | Placement::Kept => {
+            music::delete_unmapped_track_file_at(&mut transaction, &record.path).await?;
+        }
+    }
     // A file a disk scan kept as of no track is recorded again here.
-    if record.path != decision.file.path {
+    if placement == Placement::Moved && record.path != decision.file.path {
         music::delete_unmapped_track_file_at(&mut transaction, &decision.file.path).await?;
     }
     let file_id = record.insert(&mut transaction).await?;
+    if !carried_extras.is_empty() {
+        music::attach_music_extra_files(&mut transaction, &carried_extras, file_id).await?;
+    }
     if let Some(artist_id) = decision.artist_id {
         let file = &decision.file;
         let mut data = Map::new();
@@ -1259,6 +1338,108 @@ async fn record_import(
         }
     }
     Ok((file_id, old_extras, transaction))
+}
+
+/// Notes where the file came from on its record: its scene name and its
+/// path relative to the download or its folder.
+fn note_origin(record: &mut NewTrackFile, context: &Context<'_>, file: &MusicImportFile) {
+    record.scene_name = file.scene_name.clone();
+    record.original_file_path = Some(original_file_path(
+        context
+            .options
+            .download
+            .and_then(|download| download.output_path),
+        context
+            .options
+            .folder
+            .map(|info| info.release_title.as_str()),
+        &file.path,
+    ));
+}
+
+/// Blocking: whether `destination` is `source`'s own name spelled
+/// otherwise: in the same folder, under a name differing only in letter
+/// case, and the same file (a case-insensitive filesystem). Not a second
+/// hard link elsewhere, which would leave the source's name behind.
+fn same_entry_spelled_otherwise(source: &Path, destination: &Path) -> bool {
+    let (Some(source_folder), Some(source_name), Some(folder), Some(name)) = (
+        source.parent(),
+        source.file_name(),
+        destination.parent(),
+        destination.file_name(),
+    ) else {
+        return false;
+    };
+    let lowercase = |name: &std::ffi::OsStr| name.to_string_lossy().to_lowercase();
+    lowercase(source_name) == lowercase(name)
+        && transfer::same_file(source_folder, folder).unwrap_or(false)
+        && transfer::same_file(source, destination).unwrap_or(false)
+}
+
+/// A file already at its name, for [`import_in_place`].
+struct InPlace<'a> {
+    album_id: i32,
+    /// The naming's path for it: the file's own, or the same file spelled
+    /// otherwise.
+    destination: &'a Path,
+    /// The artists' root folder, for the recycle bin's subfolders.
+    root: &'a Path,
+    /// The album's files holding the file's tracks.
+    old_files: Vec<TrackFileRow>,
+}
+
+/// A file already at its naming destination recorded where it is (any
+/// record there replaced, its extras kept), with its import history and
+/// the album's tags; the album's other files holding its tracks are
+/// replaced as by any import. Library Import adds such files after a
+/// library reset (D217).
+async fn import_in_place(
+    pool: &PgPool,
+    loaded: &mut Loaded,
+    context: &Context<'_>,
+    decision: &MusicImportDecision,
+    record: &NewTrackFile,
+    in_place: InPlace<'_>,
+) -> Result<Result<i32, String>, sqlx::Error> {
+    let destination = in_place.destination.to_string_lossy().into_owned();
+    // A record at the file's own path is this file's, never a replaced one.
+    let others: Vec<TrackFileRow> = in_place
+        .old_files
+        .into_iter()
+        .filter(|old| old.path != record.path && old.path != destination)
+        .collect();
+    let placement = Placement::InPlace {
+        paths: [record.path.as_str(), destination.as_str()],
+    };
+    let (file_id, old_extras, transaction) =
+        record_import(pool, context, decision, record, &others, placement).await?;
+    transaction.commit().await?;
+    loaded
+        .replaced
+        .entry(in_place.album_id)
+        .or_default()
+        .extend(others.iter().cloned());
+    let bin = context.settings.recycle_bin.clone();
+    let root = in_place.root.to_path_buf();
+    let kept = PathBuf::from(&record.path);
+    let old_paths: Vec<PathBuf> = others.iter().map(|old| PathBuf::from(&old.path)).collect();
+    crate::blocking::run("recycle replaced track files", move || {
+        recycle_music_extras(&bin, &old_extras);
+        for old in old_paths.iter().filter(|old| old.is_file()) {
+            // Never the file just recorded, under another name.
+            if transfer::same_file(old, &kept).unwrap_or(true) {
+                continue;
+            }
+            let folder = old.parent().unwrap_or(Path::new(""));
+            let subfolder = recycle_subfolder(folder, &root);
+            if let Err(error) = recycle_file(&bin, old, &subfolder) {
+                tracing::warn!(path = %old.display(), %error, "replaced track file not deleted");
+            }
+        }
+    })
+    .await;
+    write_tags_after_import(pool, context.options.folders, file_id, true).await;
+    Ok(Ok(file_id))
 }
 
 /// The indexer flags the download's latest grab recorded.
