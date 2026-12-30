@@ -27,7 +27,7 @@ Gotchas:
 Decisions:
 
 - D1. License: GPL-3.0-only (2026-12-06)
-- D2. API compatibility target: Sonarr API v5 only (2026-12-06), amended by D98, amended by D230
+- D2. API compatibility target: Sonarr API v5 only (2026-12-06), amended by D98, amended by D230, amended by D232
 - D3. Database: PostgreSQL 19 only (2026-12-06)
 - D4. Listeners: Unix socket first, TCP HTTP/1.1 fallback (2026-12-06)
 - D5. Web UI: server-rendered with axum, minimal JS (2026-12-06)
@@ -123,7 +123,7 @@ Decisions:
 - D95. Rejected file extensions and Fail Downloads (2026-12-16)
 - D96. Script import (2026-12-16), amended by D202
 - D97. The outbound proxy (2026-12-16)
-- D98. Movies beside shows (Radarr) (2026-12-16)
+- D98. Movies beside shows (Radarr) (2026-12-16), amended by D232
 - D99. Movie metadata from TMDB (2026-12-16), amended by D127
 - D100. Movie qualities (2026-12-16)
 - D101. The first Radarr API v3 routes (2026-12-16)
@@ -356,6 +356,7 @@ the contract may differ where Sonarr's behaviour is a known bug.
 - Amended by D98: `/api/v3` serves Radarr's API v3; Sonarr's v3 still
   isn't served.
 - Amended by D230: Sonarr's v3 is to be served after all (step 25).
+- Amended by D232: Sonarr's v3 is served under `/sonarr/api/v3`.
 
 ## D3. Database: PostgreSQL 19 only (2026-12-06)
 No SQLite. One database for main data and logs, with separate schemas. The
@@ -2669,6 +2670,8 @@ does both. Plan: PLAN.md step 17. The owner's choices:
   quality and profile settings, import lists, the library itself (movies
   get their own tables, not series rows).
 - **Radarr import**: last, like the Sonarr import (step 17j).
+- Amended by D232: Sonarr's v3 is served under `/sonarr/api/v3`, so the
+  two v3 APIs don't share a path.
 
 ## D99. Movie metadata from TMDB (2026-12-16)
 Step 17b1. Radarr asks its own metadata server, which reads TMDB;

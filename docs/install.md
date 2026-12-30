@@ -1,8 +1,9 @@
 # Installing Denkeeper
 
 Denkeeper manages TV series, movies and music in one program: it does what
-Sonarr, Radarr and Lidarr do, serves their APIs (Sonarr's v5 at `/api/v5`,
-Radarr's v3 at `/api/v3`, Lidarr's v1 at `/api/v1`) and has its own web UI.
+Sonarr, Radarr and Lidarr do, serves their APIs (Sonarr's v5 at `/api/v5` and
+its v3 at `/sonarr/api/v3`, Radarr's v3 at `/api/v3`, Lidarr's v1 at
+`/api/v1`) and has its own web UI.
 This guide sets it up on a Linux server behind nginx. For what each setting
 does once it runs, see [usage.md](usage.md).
 

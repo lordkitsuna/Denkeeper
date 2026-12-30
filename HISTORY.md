@@ -3925,3 +3925,7 @@ An audit checked that settings and functions do what they say and are called whe
 - Every API is also under its program's prefix; Sonarr's v3 is served at `/sonarr/api/v3` by forwarding to the v5 handlers, with bodies, statuses and `Location` converted and answers pruned to the v3 schema.
 - Ombi's spellings (capitals, trailing slashes, `PUT` with the id in the body) reach their routes, as on upstream's ASP.NET.
 - `tests/api_sonarr_v3/`: the routes against Sonarr's v3 spec both ways, and Ombi's calls end to end.
+
+## 2026-12-30: The README and guides say Sonarr's v3 is served
+
+- `README.md` and `docs/install.md` list Sonarr's v3 at `/sonarr/api/v3` with the other APIs and drop the old "no Sonarr v3" limit; D2 and D98 note D232.

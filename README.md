@@ -29,9 +29,12 @@ and works through that list of requests.
   folders, profiles, custom formats, naming rules and import lists.
 - **Indexers, download clients and connections set up once**, with a
   checkbox for each library they serve.
-- **All three APIs on one port and one API key**: Sonarr's v5 at
-  `/api/v5`, Radarr's v3 at `/api/v3` and Lidarr's v1 at `/api/v1`. Tools
-  that speak those APIs can talk to it.
+- **All three programs' APIs on one port and one API key**: Sonarr's v5
+  at `/api/v5` and its v3 at `/sonarr/api/v3`, Radarr's v3 at `/api/v3`
+  and Lidarr's v1 at `/api/v1`. Each is also under its program's prefix
+  (`/sonarr`, `/radarr`, `/lidarr`), so a tool can be given
+  `http://host:8989/sonarr` as its Sonarr. Tools that speak those APIs,
+  such as Ombi, can talk to it.
 - **Imports from existing Sonarr, Radarr and Lidarr databases.** They bring
   over the library, its files, profiles, custom formats, indexers,
   clients, connections and lists, from one page that tells them apart.
@@ -228,11 +231,10 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
 
 Be sure these are acceptable before you switch:
 
-- **Sonarr's API v3 is under `/sonarr/api/v3`**, because Radarr's v3
-  has `/api/v3`. Give a tool that speaks Sonarr v3 the base URL
-  `http://host:8989/sonarr`. It is tested against Ombi's calls; other
-  tools (Overseerr and Jellyseerr, Prowlarr's app sync, Recyclarr) may
-  work but haven't been checked.
+- **Sonarr's API v3 needs the `/sonarr` base URL**, because Radarr's v3
+  has the plain `/api/v3`. It is tested against the calls Ombi makes;
+  other tools that speak it (Overseerr and Jellyseerr, Prowlarr's app
+  sync, Recyclarr) may work but haven't been checked.
 - **Linux only**, and **PostgreSQL 19 or newer**. You build it from source
   with stable Rust; there are no packages or container images yet.
 - **No TVDB.** Series metadata comes from TMDB, which needs your own API
