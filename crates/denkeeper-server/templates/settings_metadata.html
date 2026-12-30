@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if rows.is_empty() %}
+  <p class="muted">None yet.</p>
+  {% else %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead><tr><th>Name</th><th>Libraries</th><th>Enabled</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr{% if row.on.is_empty() %} class="unmonitored"{% endif %}>
+        <td class="title"><a href="{{ here }}/{{ row.id }}">{{ row.name }}</a></td>
+        <td>{% for name in row.available %}<span class="badge{% if !row.on.contains(name) %} muted{% endif %}">{{ name }}</span> {% endfor %}</td>
+        <td>{% if row.on.is_empty() %}<span class="badge muted">Disabled</span>{% else %}{% for name in row.on %}<span class="badge success">{{ name }}</span> {% endfor %}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <p class="help">Files for media servers, written into series, movie and artist folders when they are refreshed and files imported. Each kind can be turned on for each library that has it.</p>
+</div>
+{% endblock %}

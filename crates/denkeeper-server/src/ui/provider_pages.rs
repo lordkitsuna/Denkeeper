@@ -4,7 +4,7 @@
 //! Indexers, download clients and connections have a copy per library
 //! (D129–D131): a page lists each once, and its form edits one copy with
 //! a checkbox adding or removing the other library's (D132). Metadata
-//! consumers are each library's own (D148).
+//! consumers have their own pages (`metadata_pages`, D229).
 
 use askama::Template;
 use axum::Extension;
@@ -31,8 +31,6 @@ pub enum ProviderKind {
     DownloadClients,
     Connections,
     ImportLists,
-    /// Metadata consumers (D72): one per implementation, edited only.
-    Metadata,
     /// Radarr's import lists (D163), the movies' own.
     MovieImportLists,
     /// Lidarr's import lists (D177), the music's own.
@@ -51,13 +49,10 @@ impl ProviderKind {
             (Self::Indexers, Library::Movies) => "/api/v3/indexer",
             (Self::DownloadClients, Library::Movies) => "/api/v3/downloadclient",
             (Self::Connections, Library::Movies) => "/api/v3/notification",
-            (Self::Metadata, Library::Movies) => "/api/v3/metadata",
-            (Self::Metadata, Library::Music) => "/api/v1/metadata",
             (Self::Indexers, _) => "/api/v5/indexer",
             (Self::DownloadClients, _) => "/api/v5/downloadclient",
             (Self::Connections, _) => "/api/v5/connection",
             (Self::ImportLists, _) => "/api/v5/importlist",
-            (Self::Metadata, _) => "/api/v5/metadata",
             (Self::MovieImportLists, _) => "/api/v3/importlist",
             (Self::MusicImportLists, _) => "/api/v1/importlist",
         }
@@ -71,10 +66,9 @@ impl ProviderKind {
         )
     }
 
-    /// The libraries with providers of this kind: metadata consumers are
-    /// each library's own, not linked (D148).
+    /// The libraries with providers of this kind.
     fn libraries(self) -> &'static [Library] {
-        if self.linked() || self == Self::Metadata {
+        if self.linked() {
             &[Library::Series, Library::Movies, Library::Music]
         } else if self == Self::MovieImportLists {
             &[Library::Movies]
@@ -91,7 +85,6 @@ impl ProviderKind {
             Self::DownloadClients => "/settings/downloadclients",
             Self::Connections => "/settings/connect",
             Self::ImportLists => "/settings/importlists",
-            Self::Metadata => "/settings/metadata",
             Self::MovieImportLists => "/settings/movies/importlists",
             Self::MusicImportLists => "/settings/music/importlists",
         }
@@ -103,7 +96,6 @@ impl ProviderKind {
             Self::DownloadClients => "Download Clients",
             Self::Connections => "Connect",
             Self::ImportLists => "Import Lists",
-            Self::Metadata => "Metadata",
             Self::MovieImportLists => "Movie Import Lists",
             Self::MusicImportLists => "Music Import Lists",
         }
@@ -115,7 +107,6 @@ impl ProviderKind {
             Self::DownloadClients => "Download Client",
             Self::Connections => "Connection",
             Self::ImportLists | Self::MovieImportLists | Self::MusicImportLists => "Import List",
-            Self::Metadata => "Metadata",
         }
     }
 
@@ -136,7 +127,6 @@ impl ProviderKind {
                 ("removeCompletedDownloads", "Remove Completed"),
                 ("removeFailedDownloads", "Remove Failed"),
             ],
-            Self::Metadata => &[("enable", "Enable")],
             // Radarr's add list form, in its order and words.
             Self::MovieImportLists => &[
                 ("enabled", "Enable"),
@@ -184,12 +174,6 @@ impl ProviderKind {
     /// connections neither.
     fn has_priority(self) -> bool {
         matches!(self, Self::Indexers | Self::DownloadClients)
-    }
-
-    /// Upstream keeps one metadata consumer per implementation: nothing to
-    /// add or remove.
-    fn fixed(self) -> bool {
-        self == Self::Metadata
     }
 }
 
@@ -286,7 +270,6 @@ async fn copies(
                 .map(|row| (row.id, row.link_id))
                 .collect(),
             ProviderKind::ImportLists
-            | ProviderKind::Metadata
             | ProviderKind::MovieImportLists
             | ProviderKind::MusicImportLists => Vec::new(),
         };
@@ -306,17 +289,6 @@ async fn library_of(
     kind: ProviderKind,
     id: i32,
 ) -> Result<Option<Library>, denkeeper_db::sqlx::Error> {
-    if kind == ProviderKind::Metadata {
-        for library in [Library::Movies, Library::Music] {
-            if denkeeper_db::metadata::metadata_consumer(&ui.pool, library, id)
-                .await?
-                .is_some()
-            {
-                return Ok(Some(library));
-            }
-        }
-        return Ok(Some(Library::Series));
-    }
     if kind == ProviderKind::MovieImportLists {
         return Ok(Some(Library::Movies));
     }
@@ -386,7 +358,6 @@ struct ProvidersPage {
     here: String,
     singular: &'static str,
     /// No adding or removing.
-    fixed: bool,
     notice: Option<&'static str>,
     rows: Vec<ProviderRow>,
     implementations: Vec<(String, String)>,
@@ -542,7 +513,6 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
             .map_or("", |&library| library_label(library)),
         here: format!("{}{}", ui.url_base, kind.page()),
         singular: kind.singular(),
-        fixed: kind.fixed(),
         notice: notice(query.notice.as_deref()),
         rows,
         implementations,
@@ -584,32 +554,6 @@ pub async fn import_lists(
     Query(query): Query<ListQuery>,
 ) -> Response {
     list(&ui, &viewer, ProviderKind::ImportLists, query).await
-}
-
-pub async fn metadata(
-    State(ui): State<UiState>,
-    Extension(viewer): Extension<Viewer>,
-    Query(query): Query<ListQuery>,
-) -> Response {
-    list(&ui, &viewer, ProviderKind::Metadata, query).await
-}
-
-pub async fn edit_metadata(
-    State(ui): State<UiState>,
-    Extension(viewer): Extension<Viewer>,
-    Path(id): Path<i32>,
-) -> Response {
-    edit(&ui, &viewer, ProviderKind::Metadata, id).await
-}
-
-/// `POST /settings/metadata/save`: update or test; there is no adding.
-pub async fn save_metadata(
-    State(ui): State<UiState>,
-    Extension(viewer): Extension<Viewer>,
-    Extension(client): Extension<ClientInfo>,
-    body: Bytes,
-) -> Response {
-    save(&ui, &viewer, &client, ProviderKind::Metadata, &body).await
 }
 
 pub async fn new_import_list(
@@ -1696,7 +1640,6 @@ async fn stored_settings(
                 .unwrap_or_default(),
         ),
         ProviderKind::ImportLists
-        | ProviderKind::Metadata
         | ProviderKind::MovieImportLists
         | ProviderKind::MusicImportLists => (Default::default(), Vec::new()),
     })

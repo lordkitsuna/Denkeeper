@@ -7,7 +7,7 @@ use axum::http::{Request, StatusCode};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_test_support::html;
 use denkeeper_test_support::page::{Call, PASSWORD, send, sign_in};
-use serde_json::json;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::{LOCAL, api_json, app, setup, signed_in};
@@ -380,6 +380,9 @@ async fn naming_settings_are_shown_with_examples_and_saved(pool: PgPool) {
     );
 }
 
+/// Settings > Metadata (D229): one row per kind of consumer, all the
+/// libraries' together, and one form with a box per library that has it
+/// and each library's own settings, saved through each library's API.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
     setup(&pool).await;
@@ -388,11 +391,24 @@ async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
 
     let page = signed_in(&app, "GET", "/settings/metadata", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    // Sonarr's Kodi, Plex, Roksbox and WDTV, Radarr's Emby (Legacy), the
+    // libraries' Kodi, Roksbox and WDTV listed once each.
     assert!(
-        page.body.contains("Kodi (XBMC) / Emby") && page.body.contains("Disabled"),
+        html::has_text(&page.body, "span", "count", "5")
+            && page.body.matches(">Kodi (XBMC) / Emby</a>").count() == 1
+            && page.body.contains("Emby (Legacy)")
+            && page.body.contains("Disabled"),
         "{}",
         page.body
     );
+    for label in ["Shows", "Movies", "Music"] {
+        assert!(
+            page.body
+                .contains(&format!(r#"<span class="badge muted">{label}</span>"#)),
+            "{label} has consumers, all off: {}",
+            page.body
+        );
+    }
     assert!(
         !page.body.contains("Add Metadata") && !page.body.contains("/delete"),
         "one per implementation: nothing to add or remove"
@@ -402,26 +418,50 @@ async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
         "in the sidebar"
     );
 
-    let id = api_json(&app, "/api/v5/metadata").await[0]["id"]
-        .as_i64()
-        .unwrap();
-    let form = signed_in(
-        &app,
-        "GET",
-        &format!("/settings/metadata/{id}"),
-        &cookie,
-        None,
-    )
-    .await;
-    assert!(
-        form.body.contains("Series Metadata") && form.body.contains("Episode Images"),
-        "{}",
-        form.body
-    );
+    let id_of = |consumers: &Value, implementation: &str| -> i64 {
+        consumers
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|consumer| consumer["implementation"] == implementation)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let shows_kodi = id_of(&api_json(&app, "/api/v5/metadata").await, "XbmcMetadata");
+    let movie_kodi = id_of(&api_json(&app, "/api/v3/metadata").await, "XbmcMetadata");
+    let music_kodi = id_of(&api_json(&app, "/api/v1/metadata").await, "XbmcMetadata");
+    for id in [shows_kodi, movie_kodi] {
+        let form = signed_in(
+            &app,
+            "GET",
+            &format!("/settings/metadata/{id}"),
+            &cookie,
+            None,
+        )
+        .await;
+        assert!(
+            form.body.contains("Series Metadata")
+                && form.body.contains("Episode Images")
+                && form.body.contains("Use movie.nfo")
+                && form.body.contains("Movie Metadata Language")
+                && form.body.contains(r#"name="enable.series""#)
+                && form.body.contains(r#"name="enable.movies""#)
+                && form.body.contains(r#"name="enable.music""#)
+                && form
+                    .body
+                    .contains(&format!(r#"name="id.music" value="{music_kodi}""#)),
+            "any library's Kodi opens the one form: {}",
+            form.body
+        );
+    }
 
     let posted = format!(
-        "id={id}&implementation=XbmcMetadata&intent=save&name=Kodi+%28XBMC%29+%2F+Emby\
-         &enable=on&field.seriesMetadata=on&field.episodeMetadata=on"
+        "implementation=XbmcMetadata&intent=save\
+         &id.series={shows_kodi}&id.movies={movie_kodi}&id.music={music_kodi}\
+         &enable.series=on&series.field.seriesMetadata=on&series.field.episodeMetadata=on\
+         &enable.movies=on&movies.field.movieMetadata=on&movies.field.movieMetadataLanguage=2\
+         &movies.field.movieImages=on"
     );
     let saved = signed_in(
         &app,
@@ -437,81 +477,57 @@ async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
         "{}",
         saved.body
     );
-    let kodi = &api_json(&app, "/api/v5/metadata").await[0];
-    assert_eq!(kodi["enable"], true);
-    let value = |name: &str| {
-        kodi["fields"]
+    let find = |consumers: &Value, id: i64| -> Value {
+        consumers
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|consumer| consumer["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let value = |consumer: &Value, name: &str| {
+        consumer["fields"]
             .as_array()
             .unwrap()
             .iter()
             .find(|field| field["name"] == name)
             .map(|field| field["value"].clone())
     };
-    assert_eq!(value("seriesMetadata"), Some(json!(true)));
-    assert_eq!(value("seriesImages"), Some(json!(false)), "unchecked");
+    let kodi = find(&api_json(&app, "/api/v5/metadata").await, shows_kodi);
+    assert_eq!(kodi["enable"], true, "ticked for the shows");
+    assert_eq!(value(&kodi, "seriesMetadata"), Some(json!(true)));
+    assert_eq!(
+        value(&kodi, "seriesImages"),
+        Some(json!(false)),
+        "unchecked"
+    );
+    let kodi = find(&api_json(&app, "/api/v3/metadata").await, movie_kodi);
+    assert_eq!(kodi["enable"], true, "ticked for the movies");
+    assert_eq!(value(&kodi, "useMovieNfo"), Some(json!(false)), "unchecked");
+    assert_eq!(
+        value(&kodi, "movieMetadataLanguage"),
+        Some(json!(2)),
+        "French"
+    );
+    let kodi = find(&api_json(&app, "/api/v1/metadata").await, music_kodi);
+    assert_eq!(kodi["enable"], false, "not ticked for the music");
 
-    // The movies' consumers are listed too, each edited on its own (D148).
-    assert!(page.body.contains("Emby (Legacy)"), "{}", page.body);
-    let movie_kodi = api_json(&app, "/api/v3/metadata")
-        .await
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|consumer| consumer["implementation"] == "XbmcMetadata")
-        .unwrap()["id"]
-        .as_i64()
-        .unwrap();
-    let form = signed_in(
-        &app,
-        "GET",
-        &format!("/settings/metadata/{movie_kodi}"),
-        &cookie,
-        None,
-    )
-    .await;
+    let page = signed_in(&app, "GET", "/settings/metadata", &cookie, None).await;
     assert!(
-        form.body.contains("Use movie.nfo") && form.body.contains("Movie Metadata Language"),
-        "{}",
-        form.body
-    );
-    let posted = format!(
-        "id={movie_kodi}&implementation=XbmcMetadata&intent=save&name=Kodi+%28XBMC%29+%2F+Emby\
-         &enable=on&field.movieMetadata=on&field.movieMetadataLanguage=2&field.movieImages=on"
-    );
-    let saved = signed_in(
-        &app,
-        "POST",
-        "/settings/metadata/save",
-        &cookie,
-        Some(&posted),
-    )
-    .await;
-    assert_eq!(
-        saved.location.as_deref(),
-        Some("/settings/metadata?notice=saved"),
-        "{}",
-        saved.body
-    );
-    let movies = api_json(&app, "/api/v3/metadata").await;
-    let kodi = movies
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|consumer| consumer["id"] == movie_kodi)
-        .unwrap();
-    assert_eq!(kodi["enable"], true);
-    assert_eq!(kodi["fields"][1]["value"], false, "useMovieNfo unchecked");
-    assert_eq!(kodi["fields"][2]["value"], 2, "French");
-    assert_eq!(
-        api_json(&app, "/api/v5/metadata").await[0]["fields"][0]["name"],
-        "seriesMetadata",
-        "the shows' Kodi is apart"
+        page.body
+            .contains(r#"<span class="badge success">Shows</span>"#)
+            && page
+                .body
+                .contains(r#"<span class="badge success">Movies</span>"#),
+        "the list says where it is on: {}",
+        page.body
     );
 
-    // And the music's, Lidarr's three (D177).
-    let music_wdtv = api_json(&app, "/api/v1/metadata").await[2]["id"]
-        .as_i64()
-        .unwrap();
+    // A kind only one library has: the music's WDTV alone is posted, and
+    // the other libraries' WDTV is left as it was.
+    let music_wdtv = id_of(&api_json(&app, "/api/v1/metadata").await, "WdtvMetadata");
+    let shows_wdtv = id_of(&api_json(&app, "/api/v5/metadata").await, "WdtvMetadata");
     let form = signed_in(
         &app,
         "GET",
@@ -522,7 +538,7 @@ async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
     .await;
     assert!(form.body.contains("Track Metadata"), "{}", form.body);
     let posted =
-        format!("id={music_wdtv}&implementation=WdtvMetadata&intent=save&name=WDTV&enable=on");
+        format!("implementation=WdtvMetadata&intent=save&id.music={music_wdtv}&enable.music=on");
     let saved = signed_in(
         &app,
         "POST",
@@ -537,9 +553,11 @@ async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
         "{}",
         saved.body
     );
-    let wdtv = &api_json(&app, "/api/v1/metadata").await[2];
+    let wdtv = find(&api_json(&app, "/api/v1/metadata").await, music_wdtv);
     assert_eq!(wdtv["enable"], true);
     assert_eq!(wdtv["fields"][0]["value"], false, "trackMetadata unchecked");
+    let wdtv = find(&api_json(&app, "/api/v5/metadata").await, shows_wdtv);
+    assert_eq!(wdtv["enable"], false, "not posted: not changed");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

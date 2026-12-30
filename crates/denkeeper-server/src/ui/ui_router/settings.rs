@@ -10,6 +10,7 @@ use crate::ui::dry_run_page;
 use crate::ui::exclusion_pages;
 use crate::ui::import_page;
 use crate::ui::list_sync_pages;
+use crate::ui::metadata_pages;
 use crate::ui::naming_form;
 use crate::ui::options_pages;
 use crate::ui::profile_pages;
@@ -175,14 +176,14 @@ fn providers() -> Router<UiState> {
             "/settings/connect/{id}/delete",
             routing::post(provider_pages::delete_connection),
         )
-        .route("/settings/metadata", routing::get(provider_pages::metadata))
+        .route("/settings/metadata", routing::get(metadata_pages::metadata))
         .route(
             "/settings/metadata/save",
-            routing::post(provider_pages::save_metadata),
+            routing::post(metadata_pages::save_metadata),
         )
         .route(
             "/settings/metadata/{id}",
-            routing::get(provider_pages::edit_metadata),
+            routing::get(metadata_pages::edit_metadata),
         )
 }
 

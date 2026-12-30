@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Edit Metadata - {{ implementation_name }}</h1>
+  {% if !info_link.is_empty() %}<span class="toolbar-gap"></span><a class="tool-button" href="{{ info_link }}" rel="noreferrer" target="_blank">More info</a>{% endif %}
+</div>
+<div class="content">
+  <form class="form-page" action="{{ action }}" method="post">
+    {% if !errors.is_empty() %}
+    <div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
+    {% endif %}
+    <input type="hidden" name="implementation" value="{{ implementation }}">
+    <fieldset class="field">
+      <legend>Libraries</legend>
+      {% for section in sections %}
+      <label class="checkbox"><input type="checkbox" name="enable.{{ section.key }}" value="on"{% if section.enabled %} checked{% endif %}> {{ section.label }}</label>
+      <input type="hidden" name="id.{{ section.key }}" value="{{ section.id }}">
+      {% endfor %}
+      <span class="help">Writes its files for the libraries ticked. Each library has its own settings below.</span>
+    </fieldset>
+    {% for section in sections %}
+    <section class="settings-section">
+      <h2>{{ section.label }}</h2>
+      {% for field in section.fields %}
+      {% include "field_control.html" %}
+      {% endfor %}
+    </section>
+    {% endfor %}
+    <div class="form-actions">
+      <a class="button" href="{{ back }}">Cancel</a>
+      <button class="button primary" type="submit" name="intent" value="save">Save</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

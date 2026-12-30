@@ -383,9 +383,11 @@ file updates its line here. Decision numbers (`D186`) point into
     (the movies' Wanted lists; D175), `music_wanted_pages.rs` (the
     music's; D177), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
-    (indexers, download clients, connections, import lists and metadata (D72), forms from field lists;
+    (indexers, download clients, connections and import lists, forms from field lists;
     one entry per linked provider, a checkbox per library, D132; the
-    music's too, D177),
+    music's too, D177), `metadata_pages.rs` (Settings > Metadata: one
+    row and one form per kind of consumer, a box and a section per
+    library, D72, D229),
     `profile_pages.rs` (quality profiles, quality titles; the shows',
     the movies' or the music's by `Library`, D103, D177),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
