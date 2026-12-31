@@ -273,6 +273,7 @@ Decisions:
 - D245. Library Import's actions come back to the row (2026-12-30), amended by D247
 - D246. The aired order can be picked; ambiguous rows keep their reading (2026-12-30)
 - D247. Library Import's album actions act in place (2026-12-30)
+- D248. An absolute number several episodes hold reads nothing (2026-12-30)
 
 ## Gotchas
 
@@ -9113,3 +9114,23 @@ pixels wide, in a sandboxed copy of a real library without network.
   script was checked in headless Chromium against a stand-in server: one
   POST with the action, no reload, the row and notice updated, another
   row's unsent choice kept. No browser test runs in the suites.
+
+## D248. An absolute number several episodes hold reads nothing (2026-12-30)
+
+- Found by a user: a four-season series named by number alone
+  (`[Group] Show - 01 [1080p]`) and with no TMDB episode groups was left
+  unmatched. Manual Import's reason (D246) said "1x01 by the aired order,
+  1x01 2x01 3x01 4x01 by Scene (XEM)": XEM's scene numbers for it start
+  again each season, so the scene ordering read absolute 1 as every
+  season's first episode, the readings differed, and the default's
+  choice was ambiguous.
+- Upstream's `GetAnimeEpisodes` drops a scene absolute lookup that finds
+  more than one episode ("Don't allow multiple results without a scene
+  name mapping") and falls back to the plain absolute number. Matching's
+  `at_absolute` now does the same: an ordering's own absolute number
+  held by more than one episode reads nothing (the parts of one episode
+  still read together), so that ordering doesn't read the release and
+  the others decide. Upstream's scene season lookup by release title is
+  not ported here.
+- Test: a scene ordering numbering each season from 1 leaves `- 02` to
+  the aired order, agreed, not ambiguous.

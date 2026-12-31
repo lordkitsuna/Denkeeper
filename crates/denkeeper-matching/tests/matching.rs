@@ -393,3 +393,41 @@ fn nothing_fits() {
         "a season the series lacks matches no episode: {found:?}"
     );
 }
+
+/// XEM's scene numbers for some shows start again each season, so scene
+/// absolute 1 is every season's first episode (D248).
+#[test]
+fn a_scene_absolute_number_held_by_several_episodes_reads_nothing() {
+    // Two aired seasons of 3; the scene ordering numbers each from 1.
+    let aired: Vec<Entry> = (1..=6)
+        .map(|n| entry(n, (n + 2) / 3, (n - 1) % 3 + 1))
+        .collect();
+    let scene: Vec<Entry> = aired
+        .iter()
+        .map(|aired| Entry {
+            absolute: Some(aired.episode),
+            ..*aired
+        })
+        .collect();
+    let library = SeriesLibrary {
+        series_id: 1,
+        kind: SeriesKind::Standard,
+        episodes: Vec::new(),
+        orderings: vec![
+            ordering(10, "official", true, aired),
+            OrderingData {
+                provider: "scene".to_owned(),
+                name: "Scene (XEM)".to_owned(),
+                ..ordering(20, "scene", false, scene)
+            },
+        ],
+    };
+    let found = matched("[SubsGroup] Made Up Show - 02 [1080p].mkv", &library);
+    assert_eq!(ids(&found), vec![2], "the aired order's second episode");
+    assert_eq!(
+        found.decided_by,
+        Decision::Agreement,
+        "the scene ordering can't read a number two seasons share: {found:?}"
+    );
+    assert!(!found.is_ambiguous(), "{found:?}");
+}

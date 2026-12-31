@@ -4024,3 +4024,9 @@ the aired order's reading and each numbering's.
 Confirm and the other album buttons on Music > Library Import reloaded
 the page, which flashed and jumped. With script they now post in the
 background and swap in the updated list; the bulk buttons still reload.
+
+## 2026-12-30: An absolute number several episodes hold reads nothing (D248)
+
+A series XEM numbers from 1 each season had its number-only files left
+unmatched: the scene ordering read `- 01` as every season's first
+episode. As upstream, such a number now reads nothing in that ordering.

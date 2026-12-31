@@ -231,19 +231,27 @@ fn in_named_season(ordering: &OrderingData, named: i32, number: i32) -> Vec<Entr
 }
 
 /// Absolute `number`: the ordering's own absolute numbers when it has any,
-/// else the position in aired order across regular seasons.
+/// else the position in aired order across regular seasons. An own number
+/// held by more than one episode reads nothing (upstream's "Don't allow
+/// multiple results without a scene name mapping" in `GetAnimeEpisodes`):
+/// XEM's scene numbers may start again each season (D248).
 fn at_absolute(ordering: &OrderingData, number: i32) -> Vec<Entry> {
     if ordering
         .entries
         .iter()
         .any(|entry| entry.absolute.is_some())
     {
-        return ordering
+        let found: Vec<Entry> = ordering
             .entries
             .iter()
             .copied()
             .filter(|entry| entry.absolute == Some(number))
             .collect();
+        let first = found.first().map(|entry| entry.episode_id);
+        if found.iter().any(|entry| Some(entry.episode_id) != first) {
+            return Vec::new();
+        }
+        return found;
     }
     let mut regular: Vec<Entry> = ordering
         .entries
