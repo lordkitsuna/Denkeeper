@@ -90,7 +90,7 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
         (
             "Import Lists",
             "/settings/importlists",
-            "Lists series are added from",
+            "Lists series, movies and music are added from",
         ),
         (
             "Connect",

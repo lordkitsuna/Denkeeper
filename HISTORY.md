@@ -4045,3 +4045,10 @@ in the background and swap only the part they change (a header, a
 season, an album type, the tasks or health list, or just the notice);
 open seasons, unsent fields and the scroll position are kept. Without
 script they post and reload as before.
+
+## 2026-12-30: One import lists page for the three libraries (D251)
+
+Settings > Import Lists showed only the shows' lists; the movies' and
+the music's were on pages of their own. It now has a TV, a Movies and a
+Music section, and the old pages forward to theirs. Settings > Import,
+the database imports, is in the sidebar too.

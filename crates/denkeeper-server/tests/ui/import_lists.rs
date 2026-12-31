@@ -9,6 +9,36 @@ use serde_json::json;
 
 use crate::{api_json, api_post, app, app_with_tmdb, setup, signed_in};
 
+/// A library's section of the import lists page (D251), after checking
+/// its old page forwards there; `body` is the section's markup.
+struct Section {
+    body: String,
+}
+
+async fn lists_section(app: &axum::Router, cookie: &str, old: &str, anchor: &str) -> Section {
+    let forwarded = signed_in(app, "GET", old, cookie, None).await;
+    assert_eq!(
+        forwarded.location,
+        Some(format!("/settings/importlists#{anchor}")),
+        "{old} forwards to its section: {}",
+        forwarded.body
+    );
+    let page = signed_in(app, "GET", "/settings/importlists", cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let body = html::elements(&page.body, "section")
+        .into_iter()
+        .find(|section| section.attribute("id") == Some(anchor))
+        .map(|section| section.inner_html().to_owned());
+    assert!(
+        body.is_some(),
+        "the page has a {anchor} section: {}",
+        page.body
+    );
+    Section {
+        body: body.unwrap_or_default(),
+    }
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn import_lists_are_added_with_their_series_options(pool: PgPool) {
     setup(&pool).await;
@@ -253,10 +283,9 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
     let (status, _) = api_post(&app, "/api/v3/rootfolder", &json!({"path": root})).await;
     assert_eq!(status, StatusCode::CREATED);
     let here = "/settings/movies/importlists";
-    let page = signed_in(&app, "GET", here, &cookie, None).await;
-    assert_eq!(page.status, StatusCode::OK);
+    let page = lists_section(&app, &cookie, here, "movies").await;
     for text in [
-        "Movie Import Lists",
+        "<h2>Movies <span class=\"count\">",
         "StevenLu Custom",
         "Remove and Delete",
         "No exclusions.",
@@ -265,7 +294,12 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
     }
     let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
     assert!(
-        html::has_link(&settings.body, "/settings/movies/importlists"),
+        html::has_link(&settings.body, "/settings/import"),
+        "the sidebar links Settings > Import: {}",
+        settings.body
+    );
+    assert!(
+        html::has_link(&settings.body, "/settings/importlists#movies"),
         "the movies' settings link their lists: {}",
         settings.body
     );
@@ -338,10 +372,22 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
         "the edit form shows the saved list's name: {}",
         edit.body
     );
-    let shows = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
+    let page = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
+    let shows = html::elements(&page.body, "section")
+        .into_iter()
+        .find(|section| section.attribute("id") == Some("tv"))
+        .map(|section| section.inner_html().to_owned());
     assert!(
-        !shows.body.contains("Heist Feed"),
-        "the shows' lists are apart"
+        shows
+            .as_deref()
+            .is_some_and(|tv| !tv.contains("Heist Feed")),
+        "the shows' lists are apart, in their own section: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("Heist Feed"),
+        "the movie list is on the same page: {}",
+        page.body
     );
 
     let level = signed_in(
@@ -375,7 +421,7 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
         again.location.as_deref(),
         Some("/settings/movies/importlists?notice=notexcluded")
     );
-    let page = signed_in(&app, "GET", here, &cookie, None).await;
+    let page = lists_section(&app, &cookie, here, "movies").await;
     assert!(
         page.body.contains("The Matrix"),
         "the exclusions list the excluded movie: {}",
@@ -431,10 +477,9 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let here = "/settings/music/importlists";
-    let page = signed_in(&app, "GET", here, &cookie, None).await;
-    assert_eq!(page.status, StatusCode::OK);
+    let page = lists_section(&app, &cookie, here, "music").await;
     for text in [
-        "Music Import Lists",
+        "<h2>Music <span class=\"count\">",
         "Last.fm User",
         "MusicBrainz Series",
         "No exclusions.",
@@ -443,7 +488,7 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
     }
     let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
     assert!(
-        html::has_link(&settings.body, "/settings/music/importlists"),
+        html::has_link(&settings.body, "/settings/importlists#music"),
         "the music settings link their lists: {}",
         settings.body
     );
@@ -531,7 +576,7 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
         "{}",
         edit.body
     );
-    let movies = signed_in(&app, "GET", "/settings/movies/importlists", &cookie, None).await;
+    let movies = lists_section(&app, &cookie, "/settings/movies/importlists", "movies").await;
     assert!(
         !movies.body.contains("Friends"),
         "each library's lists apart"
@@ -558,7 +603,7 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
         again.location.as_deref(),
         Some("/settings/music/importlists?notice=notexcludedmusic")
     );
-    let page = signed_in(&app, "GET", here, &cookie, None).await;
+    let page = lists_section(&app, &cookie, here, "music").await;
     assert!(
         page.body.contains("Made Up Band"),
         "the exclusions list the excluded artist: {}",

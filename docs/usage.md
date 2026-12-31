@@ -255,7 +255,7 @@ over, use System > Library Reset, then Music > Library Import:
    add the albums as above. Once they are added, click "Turn them back
    on" on the notice there: it turns on exactly the import lists the
    reset paused (nothing turns them on by itself; a list you turn on in
-   Settings > Music > Import Lists is no longer counted).
+   the Music section of Settings > Import Lists is no longer counted).
 
 ## Season packs before episodes
 

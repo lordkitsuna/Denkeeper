@@ -1,195 +1,200 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span>{% if let Some(options) = options %}<span class="toolbar-gap"></span><a class="tool-button" href="{{ options }}">Options</a>{% endif %}</div>
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ total }}</span>{% if let Some(options) = options %}<span class="toolbar-gap"></span><a class="tool-button" href="{{ options }}">Options</a>{% endif %}</div>
 <div class="content">
   <div data-inline-messages>{% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}</div>
-  {% if rows.is_empty() %}
-  <p class="muted">None yet.</p>
-  {% else %}
-  <div class="table-scroll">
-  <table class="list">
-    <thead><tr><th>Name</th><th>Type</th>{% if linked %}<th>Libraries</th>{% endif %}{% if has_priority %}<th class="hide-small">Protocol</th>{% endif %}<th>Enabled</th>{% if has_priority %}<th class="numeric">Priority</th>{% endif %}<th></th></tr></thead>
-    <tbody>
-      {% for row in rows %}
-      <tr{% if row.enabled.is_empty() %} class="unmonitored"{% endif %}>
-        <td class="title"><a href="{{ here }}/{{ row.id }}">{{ row.name }}</a></td>
-        <td>{{ row.implementation }}</td>
-        {% if linked %}<td>{% for label in row.libraries %}<span class="badge">{{ label }}</span> {% endfor %}</td>{% endif %}
-        {% if has_priority %}<td class="hide-small">{{ row.protocol }}</td>{% endif %}
-        <td>{% if row.enabled.is_empty() %}<span class="badge muted">Disabled</span>{% else %}{% for label in row.enabled %}<span class="badge success">{{ label }}</span> {% endfor %}{% endif %}</td>
-        {% if has_priority %}<td class="numeric">{{ row.priority }}</td>{% endif %}
-        <td class="narrow">
-          <form action="{{ here }}/{{ row.id }}/delete" method="post">
-            <button class="icon-button" type="submit" title="Remove" aria-label="Remove {{ row.name }}">&#10005;</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {% endif %}
-  <section class="settings-section add-provider">
-    <h2>Add {{ singular }}</h2>
-    <ul class="settings-index">
-      {% for (implementation, name) in implementations %}
-      {% if add_for.is_empty() %}
-      <li><a href="{{ here }}/new?implementation={{ implementation }}"><strong>{{ name }}</strong></a></li>
-      {% else %}
-      <li class="provider-add"><strong>{{ name }}</strong><span class="muted">Add for <a href="{{ here }}/new?implementation={{ implementation }}">{{ default_for }}</a>{% for (key, label) in add_for %} &middot; <a href="{{ here }}/new?implementation={{ implementation }}&amp;library={{ key }}">{{ label }}</a>{% endfor %}</span></li>
-      {% endif %}
-      {% endfor %}
-    </ul>
-  </section>
-  {% if let Some(mappings) = mappings %}
-  <section class="settings-section">
-    <div class="toolbar"><h2>Remote Path Mappings</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/remotepath/new">Add Mapping</a></div>
-    <p class="help">For a download client on another machine or in a container: where its folders are here.</p>
+  {% for section in sections %}
+  <section id="{{ section.anchor }}" class="provider-kind">
+  {% if let Some(heading) = section.heading %}<h2>{{ heading }} <span class="count">{{ section.rows.len() }}</span></h2>{% endif %}
+    {% if section.rows.is_empty() %}
+    <p class="muted">None yet.</p>
+    {% else %}
     <div class="table-scroll">
     <table class="list">
-      <thead><tr><th>Host</th><th>Remote Path</th><th>Local Path</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Type</th>{% if section.linked %}<th>Libraries</th>{% endif %}{% if section.has_priority %}<th class="hide-small">Protocol</th>{% endif %}<th>Enabled</th>{% if section.has_priority %}<th class="numeric">Priority</th>{% endif %}<th></th></tr></thead>
       <tbody>
-        {% for mapping in mappings %}
-        <tr>
-          <td class="title"><a href="{{ here }}/remotepath/{{ mapping.id }}">{{ mapping.host }}</a></td>
-          <td>{{ mapping.remote_path }}</td>
-          <td>{{ mapping.local_path }}</td>
-          <td class="narrow"><form class="inline" action="{{ here }}/remotepath/{{ mapping.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove mapping for {{ mapping.host }}">&#10005;</button></form></td>
+        {% for row in section.rows %}
+        <tr{% if row.enabled.is_empty() %} class="unmonitored"{% endif %}>
+          <td class="title"><a href="{{ section.here }}/{{ row.id }}">{{ row.name }}</a></td>
+          <td>{{ row.implementation }}</td>
+          {% if section.linked %}<td>{% for label in row.libraries %}<span class="badge">{{ label }}</span> {% endfor %}</td>{% endif %}
+          {% if section.has_priority %}<td class="hide-small">{{ row.protocol }}</td>{% endif %}
+          <td>{% if row.enabled.is_empty() %}<span class="badge muted">Disabled</span>{% else %}{% for label in row.enabled %}<span class="badge success">{{ label }}</span> {% endfor %}{% endif %}</td>
+          {% if section.has_priority %}<td class="numeric">{{ row.priority }}</td>{% endif %}
+          <td class="narrow">
+            <form action="{{ section.here }}/{{ row.id }}/delete" method="post">
+              <button class="icon-button" type="submit" title="Remove" aria-label="Remove {{ row.name }}">&#10005;</button>
+            </form>
+          </td>
         </tr>
-        {% else %}
-        <tr><td colspan="4" class="muted">No mappings.</td></tr>
         {% endfor %}
       </tbody>
     </table>
     </div>
-  </section>
-  {% endif %}
-  {% if let Some(sync) = list_sync %}
-  <section class="settings-section">
-    <div class="toolbar"><h2>Options</h2><span class="toolbar-gap"></span>
-      <form class="inline" action="{{ here }}/sync/run" method="post"><button class="tool-button" type="submit" data-inline="messages">Sync Now</button></form>
-    </div>
-    <form action="{{ here }}/sync/save" method="post">
-      <div class="form-page">
-        <div class="field">
-          <label for="listSyncLevel">Clean Library Level</label>
-          <select id="listSyncLevel" name="listSyncLevel">
-            {% for (value, label, chosen) in sync.levels %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
-          </select>
-          <span class="help">What happens to series that are on no list any more, once every list has synced: logged, unmonitored or tagged. Nothing is deleted.</span>
+    {% endif %}
+    <section class="settings-section add-provider">
+      <{{ section.sub }}>Add {{ section.singular }}</{{ section.sub }}>
+      <ul class="settings-index">
+        {% for (implementation, name) in section.implementations %}
+        {% if section.add_for.is_empty() %}
+        <li><a href="{{ section.here }}/new?implementation={{ implementation }}"><strong>{{ name }}</strong></a></li>
+        {% else %}
+        <li class="provider-add"><strong>{{ name }}</strong><span class="muted">Add for <a href="{{ section.here }}/new?implementation={{ implementation }}">{{ section.default_for }}</a>{% for (key, label) in section.add_for %} &middot; <a href="{{ section.here }}/new?implementation={{ implementation }}&amp;library={{ key }}">{{ label }}</a>{% endfor %}</span></li>
+        {% endif %}
+        {% endfor %}
+      </ul>
+    </section>
+    {% if let Some(mappings) = section.mappings %}
+    <section class="settings-section">
+      <div class="toolbar"><{{ section.sub }}>Remote Path Mappings</{{ section.sub }}><span class="toolbar-gap"></span><a class="tool-button" href="{{ section.here }}/remotepath/new">Add Mapping</a></div>
+      <p class="help">For a download client on another machine or in a container: where its folders are here.</p>
+      <div class="table-scroll">
+      <table class="list">
+        <thead><tr><th>Host</th><th>Remote Path</th><th>Local Path</th><th></th></tr></thead>
+        <tbody>
+          {% for mapping in mappings %}
+          <tr>
+            <td class="title"><a href="{{ section.here }}/remotepath/{{ mapping.id }}">{{ mapping.host }}</a></td>
+            <td>{{ mapping.remote_path }}</td>
+            <td>{{ mapping.local_path }}</td>
+            <td class="narrow"><form class="inline" action="{{ section.here }}/remotepath/{{ mapping.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove mapping for {{ mapping.host }}">&#10005;</button></form></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="muted">No mappings.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </section>
+    {% endif %}
+    {% if let Some(sync) = section.list_sync %}
+    <section class="settings-section">
+      <div class="toolbar"><{{ section.sub }}>Options</{{ section.sub }}><span class="toolbar-gap"></span>
+        <form class="inline" action="{{ section.here }}/sync/run" method="post"><button class="tool-button" type="submit" data-inline="messages">Sync Now</button></form>
+      </div>
+      <form action="{{ section.here }}/sync/save" method="post">
+        <div class="form-page">
+          <div class="field">
+            <label for="{{ section.anchor }}-listSyncLevel">Clean Library Level</label>
+            <select id="{{ section.anchor }}-listSyncLevel" name="listSyncLevel">
+              {% for (value, label, chosen) in sync.levels %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <span class="help">What happens to series that are on no list any more, once every list has synced: logged, unmonitored or tagged. Nothing is deleted.</span>
+          </div>
+          <div class="field">
+            <label for="{{ section.anchor }}-listSyncTag">Tag</label>
+            <select id="{{ section.anchor }}-listSyncTag" name="listSyncTag">
+              <option value="0"{% if sync.no_tag %} selected{% endif %}>None</option>
+              {% for (id, label, chosen) in sync.tags %}<option value="{{ id }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <span class="help">For Keep and Tag: the tag those series get.</span>
+          </div>
         </div>
-        <div class="field">
-          <label for="listSyncTag">Tag</label>
-          <select id="listSyncTag" name="listSyncTag">
-            <option value="0"{% if sync.no_tag %} selected{% endif %}>None</option>
-            {% for (id, label, chosen) in sync.tags %}<option value="{{ id }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
-          </select>
-          <span class="help">For Keep and Tag: the tag those series get.</span>
+        <div class="form-actions form-page"><button class="button primary" type="submit">Save Options</button></div>
+      </form>
+    </section>
+    {% endif %}
+    {% if let Some(exclusions) = section.exclusions %}
+    <section class="settings-section">
+      <div class="toolbar"><{{ section.sub }}>Import List Exclusions</{{ section.sub }}><span class="toolbar-gap"></span><a class="tool-button" href="{{ section.here }}/exclusion/new">Add Exclusion</a></div>
+      <p class="help">Series the lists never add. Deleting a series can add it here.</p>
+      <div class="table-scroll">
+      <table class="list">
+        <thead><tr><th>Title</th><th>TMDB ID</th><th>TVDB ID</th><th></th></tr></thead>
+        <tbody>
+          {% for exclusion in exclusions %}
+          <tr>
+            <td class="title"><a href="{{ section.here }}/exclusion/{{ exclusion.id }}">{{ exclusion.title }}</a></td>
+            <td>{{ exclusion.tmdb_id }}</td>
+            <td>{{ exclusion.tvdb_id }}</td>
+            <td class="narrow"><form class="inline" action="{{ section.here }}/exclusion/{{ exclusion.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove exclusion of {{ exclusion.title }}">&#10005;</button></form></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="muted">No exclusions.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </section>
+    {% endif %}
+    {% if let Some(movie_lists) = section.movie_lists %}
+    <section class="settings-section">
+      <div class="toolbar"><{{ section.sub }}>Options</{{ section.sub }}><span class="toolbar-gap"></span>
+        <form class="inline" action="{{ section.here }}/sync/run" method="post"><button class="tool-button" type="submit" data-inline="messages">Sync Lists</button></form>
+      </div>
+      <form action="{{ section.here }}/sync/save" method="post">
+        <div class="form-page">
+          <div class="field">
+            <label for="{{ section.anchor }}-listSyncLevel">Clean Library Level</label>
+            <select id="{{ section.anchor }}-listSyncLevel" name="listSyncLevel">
+              {% for (value, label, chosen) in movie_lists.levels %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <span class="help">Movies in the library on no list are logged, unmonitored or removed, once every list has synced. Remove and Delete deletes their files: an empty list removes every movie.</span>
+          </div>
         </div>
+        <div class="form-actions form-page"><button class="button primary" type="submit">Save Options</button></div>
+      </form>
+    </section>
+    <section class="settings-section">
+      <div class="toolbar"><{{ section.sub }}>Import List Exclusions</{{ section.sub }}></div>
+      <p class="help">Movies the lists and collections never add. Deleting a movie can add it here.</p>
+      <div class="table-scroll">
+      <table class="list">
+        <thead><tr><th>Title</th><th>Year</th><th>TMDB ID</th><th></th></tr></thead>
+        <tbody>
+          {% for exclusion in movie_lists.exclusions %}
+          <tr>
+            <td class="title">{{ exclusion.title }}</td>
+            <td>{% if exclusion.year > 0 %}{{ exclusion.year }}{% endif %}</td>
+            <td>{{ exclusion.tmdb_id }}</td>
+            <td class="narrow"><form class="inline" action="{{ section.here }}/exclusion/{{ exclusion.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove exclusion of {{ exclusion.title }}">&#10005;</button></form></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="muted">No exclusions.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
       </div>
-      <div class="form-actions form-page"><button class="button primary" type="submit">Save Options</button></div>
-    </form>
-  </section>
-  {% endif %}
-  {% if let Some(exclusions) = exclusions %}
-  <section class="settings-section">
-    <div class="toolbar"><h2>Import List Exclusions</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/exclusion/new">Add Exclusion</a></div>
-    <p class="help">Series the lists never add. Deleting a series can add it here.</p>
-    <div class="table-scroll">
-    <table class="list">
-      <thead><tr><th>Title</th><th>TMDB ID</th><th>TVDB ID</th><th></th></tr></thead>
-      <tbody>
-        {% for exclusion in exclusions %}
-        <tr>
-          <td class="title"><a href="{{ here }}/exclusion/{{ exclusion.id }}">{{ exclusion.title }}</a></td>
-          <td>{{ exclusion.tmdb_id }}</td>
-          <td>{{ exclusion.tvdb_id }}</td>
-          <td class="narrow"><form class="inline" action="{{ here }}/exclusion/{{ exclusion.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove exclusion of {{ exclusion.title }}">&#10005;</button></form></td>
-        </tr>
-        {% else %}
-        <tr><td colspan="4" class="muted">No exclusions.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    </div>
-  </section>
-  {% endif %}
-  {% if let Some(movie_lists) = movie_lists %}
-  <section class="settings-section">
-    <div class="toolbar"><h2>Options</h2><span class="toolbar-gap"></span>
-      <form class="inline" action="{{ here }}/sync/run" method="post"><button class="tool-button" type="submit" data-inline="messages">Sync Lists</button></form>
-    </div>
-    <form action="{{ here }}/sync/save" method="post">
-      <div class="form-page">
-        <div class="field">
-          <label for="listSyncLevel">Clean Library Level</label>
-          <select id="listSyncLevel" name="listSyncLevel">
-            {% for (value, label, chosen) in movie_lists.levels %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
-          </select>
-          <span class="help">Movies in the library on no list are logged, unmonitored or removed, once every list has synced. Remove and Delete deletes their files: an empty list removes every movie.</span>
+      <form action="{{ section.here }}/exclusion/save" method="post">
+        <div class="form-page">
+          <div class="field"><label for="{{ section.anchor }}-exclusionTmdbId">TMDB ID</label><input id="{{ section.anchor }}-exclusionTmdbId" name="tmdbId" type="number" min="1" required></div>
+          <div class="field"><label for="{{ section.anchor }}-exclusionTitle">Title</label><input id="{{ section.anchor }}-exclusionTitle" name="movieTitle" type="text" required></div>
+          <div class="field"><label for="{{ section.anchor }}-exclusionYear">Year</label><input id="{{ section.anchor }}-exclusionYear" name="movieYear" type="number" min="0"></div>
         </div>
+        <div class="form-actions form-page"><button class="button" type="submit">Add Exclusion</button></div>
+      </form>
+    </section>
+    {% endif %}
+    {% if let Some(music_exclusions) = section.music_exclusions %}
+    <section class="settings-section">
+      <div class="toolbar"><{{ section.sub }}>Import List Exclusions</{{ section.sub }}></div>
+      <p class="help">Artists and albums the lists never add. Deleting an artist or an album can add it here.</p>
+      <div class="table-scroll">
+      <table class="list">
+        <thead><tr><th>Name</th><th>MusicBrainz ID</th><th></th></tr></thead>
+        <tbody>
+          {% for exclusion in music_exclusions %}
+          <tr>
+            <td class="title">{{ exclusion.name }}</td>
+            <td>{{ exclusion.foreign_id }}</td>
+            <td class="narrow"><form class="inline" action="{{ section.here }}/exclusion/{{ exclusion.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove exclusion of {{ exclusion.name }}">&#10005;</button></form></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3" class="muted">No exclusions.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
       </div>
-      <div class="form-actions form-page"><button class="button primary" type="submit">Save Options</button></div>
-    </form>
+      <form action="{{ section.here }}/exclusion/save" method="post">
+        <div class="form-page">
+          <div class="field"><label for="{{ section.anchor }}-exclusionForeignId">MusicBrainz ID</label><input id="{{ section.anchor }}-exclusionForeignId" name="foreignId" type="text" required><span class="help">An artist's or an album's (release group's) id.</span></div>
+          <div class="field"><label for="{{ section.anchor }}-exclusionName">Name</label><input id="{{ section.anchor }}-exclusionName" name="artistName" type="text" required></div>
+        </div>
+        <div class="form-actions form-page"><button class="button" type="submit">Add Exclusion</button></div>
+      </form>
+    </section>
+    {% endif %}
   </section>
-  <section class="settings-section">
-    <div class="toolbar"><h2>Import List Exclusions</h2></div>
-    <p class="help">Movies the lists and collections never add. Deleting a movie can add it here.</p>
-    <div class="table-scroll">
-    <table class="list">
-      <thead><tr><th>Title</th><th>Year</th><th>TMDB ID</th><th></th></tr></thead>
-      <tbody>
-        {% for exclusion in movie_lists.exclusions %}
-        <tr>
-          <td class="title">{{ exclusion.title }}</td>
-          <td>{% if exclusion.year > 0 %}{{ exclusion.year }}{% endif %}</td>
-          <td>{{ exclusion.tmdb_id }}</td>
-          <td class="narrow"><form class="inline" action="{{ here }}/exclusion/{{ exclusion.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove exclusion of {{ exclusion.title }}">&#10005;</button></form></td>
-        </tr>
-        {% else %}
-        <tr><td colspan="4" class="muted">No exclusions.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    </div>
-    <form action="{{ here }}/exclusion/save" method="post">
-      <div class="form-page">
-        <div class="field"><label for="exclusionTmdbId">TMDB ID</label><input id="exclusionTmdbId" name="tmdbId" type="number" min="1" required></div>
-        <div class="field"><label for="exclusionTitle">Title</label><input id="exclusionTitle" name="movieTitle" type="text" required></div>
-        <div class="field"><label for="exclusionYear">Year</label><input id="exclusionYear" name="movieYear" type="number" min="0"></div>
-      </div>
-      <div class="form-actions form-page"><button class="button" type="submit">Add Exclusion</button></div>
-    </form>
-  </section>
-  {% endif %}
-  {% if let Some(music_exclusions) = music_exclusions %}
-  <section class="settings-section">
-    <div class="toolbar"><h2>Import List Exclusions</h2></div>
-    <p class="help">Artists and albums the lists never add. Deleting an artist or an album can add it here.</p>
-    <div class="table-scroll">
-    <table class="list">
-      <thead><tr><th>Name</th><th>MusicBrainz ID</th><th></th></tr></thead>
-      <tbody>
-        {% for exclusion in music_exclusions %}
-        <tr>
-          <td class="title">{{ exclusion.name }}</td>
-          <td>{{ exclusion.foreign_id }}</td>
-          <td class="narrow"><form class="inline" action="{{ here }}/exclusion/{{ exclusion.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove exclusion of {{ exclusion.name }}">&#10005;</button></form></td>
-        </tr>
-        {% else %}
-        <tr><td colspan="3" class="muted">No exclusions.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    </div>
-    <form action="{{ here }}/exclusion/save" method="post">
-      <div class="form-page">
-        <div class="field"><label for="exclusionForeignId">MusicBrainz ID</label><input id="exclusionForeignId" name="foreignId" type="text" required><span class="help">An artist's or an album's (release group's) id.</span></div>
-        <div class="field"><label for="exclusionName">Name</label><input id="exclusionName" name="artistName" type="text" required></div>
-      </div>
-      <div class="form-actions form-page"><button class="button" type="submit">Add Exclusion</button></div>
-    </form>
-  </section>
-  {% endif %}
+  {% endfor %}
 </div>
 {% endblock %}

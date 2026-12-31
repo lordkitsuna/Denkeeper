@@ -391,6 +391,7 @@ file updates its line here. Decision numbers (`D186`) point into
     music's; D177), `manual_import_page.rs` (Wanted > Manual Import, and a series' files by `seriesId`; D64, D244), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients, connections and import lists, forms from field lists;
+    the import lists page holds the three libraries' sections, D251;
     one entry per linked provider, a checkbox per library, D132; the
     music's too, D177), `metadata_pages.rs` (Settings > Metadata: one
     row and one form per kind of consumer, a box and a section per

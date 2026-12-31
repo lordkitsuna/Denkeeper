@@ -276,6 +276,7 @@ Decisions:
 - D248. An absolute number several episodes hold reads nothing (2026-12-30)
 - D249. A group of specials alone doesn't compete in matching (2026-12-30)
 - D250. Simple buttons act in place (2026-12-30)
+- D251. One import lists page for the three libraries (2026-12-30)
 
 ## Gotchas
 
@@ -9192,3 +9193,25 @@ pixels wide, in a sandboxed copy of a real library without network.
   toggle and the notice updated, a season the user opened (rendered
   collapsed) still open, the toggle kept in place on screen. No browser
   test runs in the suites.
+
+## D251. One import lists page for the three libraries (2026-12-30)
+
+- Found by the owner: Settings > Import Lists offered Sonarr but not
+  Radarr. The movies' lists (D163) and the music's (D177) were on their
+  own pages, reached only from the Movies and Music settings toolbars,
+  and the sidebar's entry didn't say it was the shows'. The owner: one
+  page, separated by type.
+- Settings > Import Lists has a TV, a Movies and a Music section (ids
+  `tv`, `movies`, `music`), each as its own page was: its lists, Add
+  links, sync options and exclusions; the field ids carry the section's
+  prefix so the three don't clash. The movies' and music's list pages
+  (`/settings/movies/importlists`, `/settings/music/importlists`)
+  forward to their section with their notice, so their forms' saves and
+  deletes, and old links, land there; their new, edit, save and delete
+  routes are unchanged. The Movies and Music toolbars link the sections.
+- Settings > Import (the Sonarr, Radarr and Lidarr database imports,
+  D35, D176) was only on the Settings index; the sidebar's Settings menu
+  lists it too.
+- Tests: the old pages forward to their sections, which hold what the
+  pages held; the TV section keeps a movie list out; the sidebar links
+  Import.

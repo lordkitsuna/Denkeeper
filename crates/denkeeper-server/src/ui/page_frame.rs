@@ -89,6 +89,7 @@ const NAV: &[NavSection] = &[
             ("Tags", "/settings/tags"),
             ("General", "/settings/general"),
             ("UI", "/settings/ui"),
+            ("Import", "/settings/import"),
         ],
     },
     NavSection {

@@ -347,6 +347,25 @@ pub struct ListQuery {
 #[template(path = "settings_providers.html")]
 struct ProvidersPage {
     frame: PageFrame,
+    /// No adding or removing.
+    notice: Option<&'static str>,
+    /// Indexers and download clients: their options page (D92).
+    options: Option<String>,
+    /// Every section's providers, for the toolbar's count.
+    total: usize,
+    /// One per kind: import lists show the shows', the movies' and the
+    /// music's on one page (D251), every other kind one.
+    sections: Vec<ProviderSection>,
+}
+
+/// One kind's providers and what goes with them.
+struct ProviderSection {
+    /// The library's heading where a page holds several (D251).
+    heading: Option<&'static str>,
+    /// The section's id, and the prefix of its fields' ids.
+    anchor: &'static str,
+    /// The subsections' heading level: `h3` under a heading, else `h2`.
+    sub: &'static str,
     /// Protocol and priority columns.
     has_priority: bool,
     /// The libraries column and the other libraries' add links.
@@ -357,8 +376,6 @@ struct ProvidersPage {
     default_for: &'static str,
     here: String,
     singular: &'static str,
-    /// No adding or removing.
-    notice: Option<&'static str>,
     rows: Vec<ProviderRow>,
     implementations: Vec<(String, String)>,
     /// Download clients only (D41).
@@ -371,8 +388,6 @@ struct ProvidersPage {
     movie_lists: Option<crate::ui::movie_list_pages::MovieListSection>,
     /// Music import lists only (D177): the music exclusions.
     music_exclusions: Option<Vec<crate::ui::music_list_pages::MusicExclusionRow>>,
-    /// Indexers and download clients: their options page (D92).
-    options: Option<String>,
 }
 
 struct ProviderRow {
@@ -388,10 +403,64 @@ struct ProviderRow {
 }
 
 async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuery) -> Response {
+    // The shows', the movies' and the music's import lists, on one page.
+    let parts: &[(ProviderKind, Option<&'static str>, &'static str)] =
+        if kind == ProviderKind::ImportLists {
+            &[
+                (ProviderKind::ImportLists, Some("TV"), "tv"),
+                (ProviderKind::MovieImportLists, Some("Movies"), "movies"),
+                (ProviderKind::MusicImportLists, Some("Music"), "music"),
+            ]
+        } else {
+            &[(kind, None, "providers")]
+        };
+    let mut sections = Vec::with_capacity(parts.len());
+    for &(part, heading, anchor) in parts {
+        match section(ui, part, heading, anchor).await {
+            Ok(section) => sections.push(section),
+            Err(response) => return response,
+        }
+    }
+    let page = ProvidersPage {
+        options: matches!(kind, ProviderKind::Indexers | ProviderKind::DownloadClients)
+            .then(|| format!("{}{}/options", ui.url_base, kind.page())),
+        frame: PageFrame::new(ui, viewer, kind.title(), kind.page()),
+        notice: notice(query.notice.as_deref()),
+        total: sections.iter().map(|section| section.rows.len()).sum(),
+        sections,
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+/// A movie or music import list page's address: their section of the
+/// import lists page (D251), with its notice.
+fn import_lists_section(ui: &UiState, query: &ListQuery, anchor: &str) -> Response {
+    let notice = query
+        .notice
+        .as_deref()
+        .map(|notice| {
+            let encoded: String = url::form_urlencoded::byte_serialize(notice.as_bytes()).collect();
+            format!("?notice={encoded}")
+        })
+        .unwrap_or_default();
+    Redirect::to(&format!(
+        "{}/settings/importlists{notice}#{anchor}",
+        ui.url_base
+    ))
+    .into_response()
+}
+
+/// One kind's section. A failure comes back as the error page.
+async fn section(
+    ui: &UiState,
+    kind: ProviderKind,
+    heading: Option<&'static str>,
+    anchor: &'static str,
+) -> Result<ProviderSection, Response> {
     let api = ui.api();
     let copies = match copies(ui, kind).await {
         Ok(copies) => copies,
-        Err(error) => return page_frame::server_error(&error),
+        Err(error) => return Err(page_frame::server_error(&error)),
     };
     // One row per provider: a linked pair is listed once, as its shows'
     // copy when it has one.
@@ -400,7 +469,7 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     for &library in kind.libraries() {
         let providers: Vec<Value> = match api.get(kind.api(library)).await {
             Ok(providers) => providers,
-            Err(error) => return page_frame::server_error(&error),
+            Err(error) => return Err(page_frame::server_error(&error)),
         };
         for provider in &providers {
             let id = provider["id"].as_i64().unwrap_or_default();
@@ -437,7 +506,7 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
         .await
     {
         Ok(schema) => schema,
-        Err(error) => return page_frame::server_error(&error),
+        Err(error) => return Err(page_frame::server_error(&error)),
     };
     let implementations = schema
         .iter()
@@ -451,7 +520,7 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     let mappings = if matches!(kind, ProviderKind::DownloadClients) {
         match crate::ui::remote_path_pages::mapping_rows(ui).await {
             Ok(rows) => Some(rows),
-            Err(error) => return page_frame::server_error(&error),
+            Err(error) => return Err(page_frame::server_error(&error)),
         }
     } else {
         None
@@ -459,7 +528,7 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     let exclusions = if matches!(kind, ProviderKind::ImportLists) {
         match crate::ui::exclusion_pages::exclusion_rows(ui).await {
             Ok(rows) => Some(rows),
-            Err(error) => return page_frame::server_error(&error),
+            Err(error) => return Err(page_frame::server_error(&error)),
         }
     } else {
         None
@@ -467,7 +536,7 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     let list_sync = if matches!(kind, ProviderKind::ImportLists) {
         match crate::ui::list_sync_pages::list_sync_section(ui).await {
             Ok(section) => Some(section),
-            Err(error) => return page_frame::server_error(&error),
+            Err(error) => return Err(page_frame::server_error(&error)),
         }
     } else {
         None
@@ -475,7 +544,7 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     let movie_lists = if matches!(kind, ProviderKind::MovieImportLists) {
         match crate::ui::movie_list_pages::movie_list_section(ui).await {
             Ok(section) => Some(section),
-            Err(error) => return page_frame::server_error(&error),
+            Err(error) => return Err(page_frame::server_error(&error)),
         }
     } else {
         None
@@ -483,21 +552,20 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     let music_exclusions = if matches!(kind, ProviderKind::MusicImportLists) {
         match crate::ui::music_list_pages::music_exclusion_rows(ui).await {
             Ok(rows) => Some(rows),
-            Err(error) => return page_frame::server_error(&error),
+            Err(error) => return Err(page_frame::server_error(&error)),
         }
     } else {
         None
     };
-    let options = matches!(kind, ProviderKind::Indexers | ProviderKind::DownloadClients)
-        .then(|| format!("{}{}/options", ui.url_base, kind.page()));
-    let page = ProvidersPage {
-        options,
+    Ok(ProviderSection {
+        heading,
+        anchor,
+        sub: if heading.is_some() { "h3" } else { "h2" },
         movie_lists,
         music_exclusions,
         list_sync,
         mappings,
         exclusions,
-        frame: PageFrame::new(ui, viewer, kind.title(), kind.page()),
         has_priority: kind.has_priority(),
         linked: kind.linked(),
         add_for: kind
@@ -513,11 +581,9 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
             .map_or("", |&library| library_label(library)),
         here: format!("{}{}", ui.url_base, kind.page()),
         singular: kind.singular(),
-        notice: notice(query.notice.as_deref()),
         rows,
         implementations,
-    };
-    page_frame::render(&page, StatusCode::OK)
+    })
 }
 
 fn text(value: &Value) -> String {
@@ -590,12 +656,13 @@ pub async fn delete_import_list(
     delete(&ui, &client, ProviderKind::ImportLists, id).await
 }
 
+/// `GET /settings/movies/importlists`: their section of the import lists page
+/// (D251).
 pub async fn movie_import_lists(
     State(ui): State<UiState>,
-    Extension(viewer): Extension<Viewer>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    list(&ui, &viewer, ProviderKind::MovieImportLists, query).await
+    import_lists_section(&ui, &query, "movies")
 }
 
 pub async fn new_movie_import_list(
@@ -632,12 +699,13 @@ pub async fn delete_movie_import_list(
     delete(&ui, &client, ProviderKind::MovieImportLists, id).await
 }
 
+/// `GET /settings/music/importlists`: their section of the import lists page
+/// (D251).
 pub async fn music_import_lists(
     State(ui): State<UiState>,
-    Extension(viewer): Extension<Viewer>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    list(&ui, &viewer, ProviderKind::MusicImportLists, query).await
+    import_lists_section(&ui, &query, "music")
 }
 
 pub async fn new_music_import_list(
