@@ -280,6 +280,7 @@ Decisions:
 - D252. The movie index's Posters view (2026-12-30)
 - D253. Episode-only file names in a season pack's folder (2026-12-30)
 - D254. A file's episode title finds or questions its episode (2026-12-30)
+- D255. With no default reading, the one most orderings share (2026-12-31)
 
 ## Gotchas
 
@@ -9309,3 +9310,20 @@ pixels wide, in a sandboxed copy of a real library without network.
   another spelling and a word inside another word change nothing; the
   series' name and a phrase inside a longer title name nothing; through
   Manual Import, both rows and the reason.
+
+## D255. With no default reading, the one most orderings share (2026-12-31)
+
+- Found by the matching audit on the owner's current library: a fansub
+  name for a season the aired order lacks (`Show S4 - 01`, the aired
+  order holding it as its season 2) was read by three TMDB groups, one
+  numbering two side-story specials as its season 4 and two the
+  season's first episodes. Neither default ordering read it, so the
+  first ordering's reading (a special) was the one Manual Import showed.
+- `choose()` now takes, before falling back on the first ordering, the
+  reading more orderings share than any other (`MostOrderings`). It is
+  still ambiguous (D14): files are left to be checked, with the shared
+  reading shown first and the other offered. The display and aired
+  orders still come before it.
+- Audit: of about 27,000 paths, 13 changed, all held as before; two now
+  show the right episode first, 11 the same one under the new decision.
+- Test: a season the aired order lacks, read by three groups.

@@ -4073,3 +4073,9 @@ both shown. Titles the library spells otherwise change nothing. An audit
 on a real library's file names found no regression from the matching
 changes since D239; it fixed the title check's false alarms and the
 season pack files' quality (D253).
+
+## 2026-12-31: With no default reading, the one most orderings share (D255)
+
+When neither the displayed nor the aired order reads a file, Manual
+Import now shows the reading most episode groups agree on first, rather
+than the first group's.

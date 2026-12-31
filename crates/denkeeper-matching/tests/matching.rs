@@ -589,3 +589,75 @@ fn a_files_episode_title_finds_or_checks_its_episode() {
         "the series' name finds no episode of a whole season: {found:?}"
     );
 }
+
+/// D255: a season the aired order lacks, read differently by the groups:
+/// one numbers two specials as its season 4, two others the season's
+/// first episodes. The reading two groups share is the one shown; the
+/// file stays held.
+#[test]
+fn the_reading_most_orderings_share_comes_first_when_no_default_reads_it() {
+    let library = SeriesLibrary {
+        series_id: 1,
+        kind: SeriesKind::Standard,
+        episodes: vec![
+            episode(1, "A Side Story", None),
+            episode(2, "Another Side Story", None),
+            episode(3, "Becoming a Noble", None),
+            episode(4, "A Family Reunion", None),
+        ],
+        orderings: vec![
+            ordering(
+                10,
+                "official",
+                true,
+                vec![
+                    entry(1, 0, 1),
+                    entry(2, 0, 2),
+                    entry(3, 2, 1),
+                    entry(4, 2, 2),
+                ],
+            ),
+            ordering(
+                20,
+                "digital",
+                false,
+                vec![
+                    entry(1, 4, 1),
+                    entry(2, 4, 2),
+                    entry(3, 5, 1),
+                    entry(4, 5, 2),
+                ],
+            ),
+            ordering(
+                30,
+                "production",
+                false,
+                vec![
+                    entry(1, 0, 1),
+                    entry(2, 0, 2),
+                    entry(3, 4, 1),
+                    entry(4, 4, 2),
+                ],
+            ),
+            ordering(
+                40,
+                "tv",
+                false,
+                vec![
+                    entry(1, 0, 1),
+                    entry(2, 0, 2),
+                    entry(3, 4, 1),
+                    entry(4, 4, 2),
+                ],
+            ),
+        ],
+    };
+    let found = matched("Possible.Agents.S04E01.720p.HDTV.x264-GRP", &library);
+    assert_eq!(
+        (ids(&found), found.decided_by),
+        (vec![3], Decision::MostOrderings),
+        "the reading two groups share: {found:?}"
+    );
+    assert!(found.is_ambiguous(), "still left to be checked");
+    assert_eq!(found.alternatives.len(), 1, "the other reading is offered");
+}

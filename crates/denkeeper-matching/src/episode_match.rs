@@ -42,7 +42,11 @@ pub enum Decision {
     ChosenOrdering,
     /// Readings differ; TMDB's aired order was taken.
     AiredOrder,
-    /// Readings differ and neither default ordering reads it.
+    /// Readings differ, neither default ordering reads it, and more
+    /// orderings read it this way than any other (D255).
+    MostOrderings,
+    /// Readings differ, neither default ordering reads it, and no reading
+    /// is shared by more orderings than the others.
     FirstOrdering,
     /// A file's number reads one episode and its title names another of
     /// the season, the alternative (D254).
@@ -86,6 +90,7 @@ impl EpisodeMatch {
                 self.decided_by,
                 Decision::DisplayOrdering
                     | Decision::AiredOrder
+                    | Decision::MostOrderings
                     | Decision::FirstOrdering
                     | Decision::TitleDisagrees
             )
@@ -508,6 +513,18 @@ fn choose(
     }
     if let Some(index) = with(OrderingData::is_aired_order) {
         return finish(index, Decision::AiredOrder);
+    }
+    // Neither default reads it: the reading more orderings share than any
+    // other (D255), else the first.
+    let most = groups.iter().map(|(_, orderings)| orderings.len()).max();
+    let widest: Vec<usize> = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, orderings))| Some(orderings.len()) == most)
+        .map(|(index, _)| index)
+        .collect();
+    if let [only] = widest.as_slice() {
+        return finish(*only, Decision::MostOrderings);
     }
     finish(0, Decision::FirstOrdering)
 }
