@@ -274,6 +274,7 @@ Decisions:
 - D246. The aired order can be picked; ambiguous rows keep their reading (2026-12-30)
 - D247. Library Import's album actions act in place (2026-12-30)
 - D248. An absolute number several episodes hold reads nothing (2026-12-30)
+- D249. A group of specials alone doesn't compete in matching (2026-12-30)
 
 ## Gotchas
 
@@ -9134,3 +9135,19 @@ pixels wide, in a sandboxed copy of a real library without network.
   not ported here.
 - Test: a scene ordering numbering each season from 1 leaves `- 02` to
   the aired order, agreed, not ambiguous.
+
+## D249. A group of specials alone doesn't compete in matching (2026-12-30)
+
+- Found by a user: `Show - S01E01` to `S01E05` were left unmatched
+  while 06 to 24 linked. Manual Import's reason (D246): "1x01 by the
+  aired order, 0x02 by OAD Limited Edition Blu-ray (Japan)". That TMDB
+  episode group (type DVD) holds five specials only, the OADs, laid out
+  as its own season 1, so its `S01E01` to `S01E05` were OADs and the
+  readings differed.
+- An ordering every episode of which is a special in TMDB's aired order
+  no longer reads releases in matching, unless it is the displayed
+  ordering (picked on the Edit page, D239). Its season 1 is an OAD only
+  by its layout; a group that also holds regular episodes (a story
+  order placing an OVA among them) still competes as before.
+- Test: an OAD group leaves `S01E01` to the aired order, agreed; picked,
+  it reads it as its OAD.

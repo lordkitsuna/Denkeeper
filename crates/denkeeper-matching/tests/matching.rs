@@ -431,3 +431,37 @@ fn a_scene_absolute_number_held_by_several_episodes_reads_nothing() {
     );
     assert!(!found.is_ambiguous(), "{found:?}");
 }
+
+/// TMDB's "OAD" groups hold only specials, laid out as their own season 1,
+/// so their `S01E01` is an OAD only by layout (D249).
+#[test]
+fn a_group_of_specials_alone_doesnt_compete_unless_displayed() {
+    // Aired: three regular episodes and two specials (ids 4 and 5).
+    let mut aired: Vec<Entry> = (1..=3).map(|n| entry(n, 1, n)).collect();
+    aired.extend([entry(4, 0, 1), entry(5, 0, 2)]);
+    let oads = vec![entry(5, 1, 1), entry(4, 1, 2)];
+    let library = |display_oads: bool| SeriesLibrary {
+        series_id: 1,
+        kind: SeriesKind::Standard,
+        episodes: Vec::new(),
+        orderings: vec![
+            ordering(10, "official", !display_oads, aired.clone()),
+            ordering(20, "dvd", display_oads, oads.clone()),
+        ],
+    };
+    let found = matched("Made.Up.Show.S01E01.1080p.BluRay-GRP", &library(false));
+    assert_eq!(ids(&found), vec![1], "the aired order's first episode");
+    assert_eq!(
+        found.decided_by,
+        Decision::Agreement,
+        "the OAD group doesn't read it: {found:?}"
+    );
+    assert!(!found.is_ambiguous(), "{found:?}");
+
+    let picked = matched("Made.Up.Show.S01E01.1080p.BluRay-GRP", &library(true));
+    assert_eq!(
+        (ids(&picked), picked.decided_by),
+        (vec![5], Decision::ChosenOrdering),
+        "displayed, the group reads as the user picked it: {picked:?}"
+    );
+}

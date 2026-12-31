@@ -124,6 +124,7 @@ pub fn match_episodes(library: &SeriesLibrary, parsed: &ParsedEpisodeInfo) -> Ep
     let readings: Vec<Reading> = library
         .orderings
         .iter()
+        .filter(|ordering| ordering.is_display || !specials_only(library, ordering))
         .filter_map(|ordering| {
             read(library, ordering, parsed, season).map(|episodes| Reading {
                 ordering_id: ordering.id,
@@ -132,6 +133,24 @@ pub fn match_episodes(library: &SeriesLibrary, parsed: &ParsedEpisodeInfo) -> Ep
         })
         .collect();
     choose(library, parsed, readings)
+}
+
+/// Whether every episode `ordering` holds is a special in TMDB's aired
+/// order: an episode group of OADs (D249), numbered as its own season 1.
+/// Such a group doesn't read releases unless displayed: its `S01E01` is an
+/// OAD only by its layout. `false` without an aired order to tell.
+fn specials_only(library: &SeriesLibrary, ordering: &OrderingData) -> bool {
+    let Some(aired) = library.orderings.iter().find(|o| o.is_aired_order()) else {
+        return false;
+    };
+    !ordering.is_aired_order()
+        && !ordering.entries.is_empty()
+        && ordering.entries.iter().all(|entry| {
+            aired
+                .entries
+                .iter()
+                .any(|held| held.episode_id == entry.episode_id && held.season == 0)
+        })
 }
 
 /// One ordering's reading, `None` unless every number the release names is

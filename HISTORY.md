@@ -4030,3 +4030,9 @@ background and swap in the updated list; the bulk buttons still reload.
 A series XEM numbers from 1 each season had its number-only files left
 unmatched: the scene ordering read `- 01` as every season's first
 episode. As upstream, such a number now reads nothing in that ordering.
+
+## 2026-12-30: A group of specials alone doesn't compete in matching (D249)
+
+A TMDB group holding only a show's OADs, numbered as its own season 1,
+made `S01E01` to `S01E05` ambiguous. Such a group now reads releases only
+when picked as the series' Episode Numbering.
