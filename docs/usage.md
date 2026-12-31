@@ -152,7 +152,10 @@ Unavailable and the log says why.
   list comes 50 to a page and can be narrowed to one reason; Pick All on
   This Page checks a page's items, and Clean All takes every item the
   list (or the chosen reason) shows, on every page, to the same
-  confirmation before anything goes.
+  confirmation before anything goes. Up to ten items are removed at
+  once; more are removed in the background, and the page shows how far
+  it is. You can leave the page: the removal goes on, after a restart
+  too, and the sidebar's activity shows it.
 - **Wanted:** missing and cutoff-unmet items, searched from there.
 - **Settings:** as above; Settings > General holds sign-in, the account,
   the API key and the limited API key, the proxy, backups and dry run mode; Settings > UI the

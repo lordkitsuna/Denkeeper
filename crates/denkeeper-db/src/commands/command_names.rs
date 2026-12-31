@@ -19,6 +19,9 @@ pub const REFRESH_MONITORED_DOWNLOADS: &str = "RefreshMonitoredDownloads";
 /// apps still send.
 pub const CHECK_FOR_FINISHED_DOWNLOAD: &str = "CheckForFinishedDownload";
 pub const REMOVE_DELETED_DOWNLOADS: &str = "RemoveDeletedDownloads";
+/// Removing what was picked on Activity > Cleanup (D256), Denkeeper's
+/// own.
+pub const CLEAN_UP_DOWNLOADS: &str = "CleanUpDownloads";
 pub const IMPORT_LIST_SYNC: &str = "ImportListSync";
 pub const MANUAL_IMPORT: &str = "ManualImport";
 pub const RENAME_FILES: &str = "RenameFiles";

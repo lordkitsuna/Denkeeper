@@ -4079,3 +4079,9 @@ season pack files' quality (D253).
 When neither the displayed nor the aired order reads a file, Manual
 Import now shows the reading most episode groups agree on first, rather
 than the first group's.
+
+## 2026-12-31: A large cleanup runs in the background (D256)
+
+Removing more than ten items from Activity > Cleanup now queues a
+`CleanUpDownloads` command and shows its progress on the page, which
+can be left; it goes on after a restart too.

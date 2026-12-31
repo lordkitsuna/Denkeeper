@@ -2,7 +2,9 @@
 //! items, a confirmation listing exactly what goes, then removal. UI routes
 //! only: API v5 has no such endpoint. The list is paged and filtered by
 //! reason; a page's items can be picked at once, and Clean All takes every
-//! item the filter shows to the same confirmation (D197).
+//! item the filter shows to the same confirmation (D197). More than
+//! [`IN_PLACE_MOST`] items are removed by a `CleanUpDownloads` command,
+//! whose progress the page follows (D256).
 
 use askama::Template;
 use axum::Extension;
@@ -12,6 +14,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Local, Utc};
 use serde::Deserialize;
+
+use denkeeper_db::commands::{Command, Status, command_names};
 
 use crate::downloads::cleanup::{self, CleanupItem, CleanupReason};
 use crate::ui::activity_pages::Pager;
@@ -28,6 +32,11 @@ const PAGE_SIZE: usize = page_frame::PAGE_SIZE as usize;
 /// Rows the confirmation shows; it removes all it was given, and says how
 /// many more there are.
 const CONFIRM_ROWS: usize = 200;
+
+/// The most items removed while the confirmation's request waits; more
+/// go to a `CleanUpDownloads` command (D256), as each download is a call
+/// to its client.
+const IN_PLACE_MOST: usize = 10;
 
 /// Every reason, in the order the filter offers them.
 const REASONS: [CleanupReason; 7] = [
@@ -141,6 +150,54 @@ struct CleanupPage {
     /// The page with its list, for a browser without script (`?run=1`).
     run_url: String,
     notice: Option<String>,
+    /// A background removal (`?task=`, D256): followed instead of the list.
+    task: Option<TaskView>,
+}
+
+/// A `CleanUpDownloads` command as the page shows it (D256).
+#[derive(Debug, PartialEq, Eq)]
+struct TaskView {
+    /// Queued or running: the page follows it.
+    running: bool,
+    heading: String,
+    /// Its progress or report, or why it is waiting.
+    text: String,
+    /// Items done and in all, while its message counts them.
+    counts: Option<(usize, usize)>,
+    percent: usize,
+}
+
+impl TaskView {
+    fn of(command: &Command) -> Self {
+        let total = command
+            .body
+            .get("items")
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len);
+        let running = matches!(command.status, Status::Queued | Status::Started);
+        let heading = match command.status {
+            Status::Queued | Status::Started => format!("Removing {total} item(s)"),
+            Status::Completed => "Cleanup finished".to_owned(),
+            _ => "Cleanup stopped".to_owned(),
+        };
+        let message = command.message.clone().unwrap_or_default();
+        let counts = running
+            .then(|| cleanup::progress_counts(&message))
+            .flatten();
+        let text = match (command.status, message.is_empty()) {
+            (Status::Queued, _) | (Status::Started, true) => "Waiting to start".to_owned(),
+            (_, false) => message,
+            (_, true) => command.exception.clone().unwrap_or_default(),
+        };
+        let percent = counts.map_or(0, |(done, all)| (done * 100).checked_div(all).unwrap_or(0));
+        Self {
+            running,
+            heading,
+            text,
+            counts,
+            percent,
+        }
+    }
 }
 
 /// The list area alone, for the page's script.
@@ -184,6 +241,8 @@ pub struct CleanupQuery {
     /// `?run=1`: the whole page with its list, for a browser without
     /// script.
     run: Option<String>,
+    /// `?task=`: the `CleanUpDownloads` command to follow (D256).
+    task: Option<i32>,
 }
 
 /// The list's link with the filter and `extra` parameters.
@@ -241,8 +300,17 @@ pub async fn show(
         None => format!("{base}?{flag}=1"),
     };
     let (list_url, run_url) = (flag("list"), flag("run"));
+    let task = match query.task {
+        Some(id) => match denkeeper_db::commands::get(&ui.pool, id).await {
+            Ok(command) => command
+                .filter(|command| command.name == command_names::CLEAN_UP_DOWNLOADS)
+                .map(|command| TaskView::of(&command)),
+            Err(error) => return page_frame::server_error(&error),
+        },
+        None => None,
+    };
     let wants = |flag: &Option<String>| flag.as_deref() == Some("1");
-    let list = if wants(&query.list) || wants(&query.run) {
+    let list = if task.is_none() && (wants(&query.list) || wants(&query.run)) {
         match cleanup::cleanup_list(&ui.pool).await {
             Ok(list) => Some(list_view(&base, &query, list)),
             Err(error) => return page_frame::server_error(&error),
@@ -261,6 +329,7 @@ pub async fn show(
                 list_url,
                 run_url,
                 notice: notice(&query),
+                task,
             };
             page_frame::render(&view, StatusCode::OK)
         }
@@ -425,11 +494,27 @@ pub async fn confirm(
 }
 
 /// `POST /activity/cleanup/remove`: removes the confirmed items, then back
-/// to the list with what happened.
+/// to the list with what happened. More than [`IN_PLACE_MOST`] are queued
+/// as `CleanUpDownloads` instead, and the page follows it (D256).
 pub async fn remove(State(ui): State<UiState>, body: Bytes) -> Response {
     let form = posted(&body);
     if !form.confirmed {
         return (StatusCode::BAD_REQUEST, "Removal wasn't confirmed").into_response();
+    }
+    if form.keys.len() > IN_PLACE_MOST {
+        let command = crate::command_queue::queued(
+            command_names::CLEAN_UP_DOWNLOADS,
+            cleanup::clean_up_body(&form.keys),
+        );
+        return match denkeeper_db::commands::push(&ui.pool, &command).await {
+            Ok(pushed) => Redirect::to(&format!(
+                "{}{PATH}?task={}",
+                ui.url_base,
+                pushed.command().id
+            ))
+            .into_response(),
+            Err(error) => page_frame::server_error(&error),
+        };
     }
     match cleanup::remove_items(&ui.pool, &form.keys).await {
         Ok(report) => Redirect::to(&format!(

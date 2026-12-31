@@ -266,7 +266,9 @@ file updates its line here. Decision numbers (`D186`) point into
     own category, Library Import leftovers checked again and recycled,
     D204; downloads Denkeeper reflinked into the library kept, D216, and
     those sharing blocks with a library file, D221; a deleted
-    item's downloads removed by `RemoveDeletedDownloads`, D188), `stalled.rs`
+    item's downloads removed by `RemoveDeletedDownloads`, D188; what the
+    page confirmed removed by `CleanUpDownloads` with its progress,
+    D256), `stalled.rs`
     (stalled downloads failed after each poll; D187), `awaiting_removal.rs`
     (downloads nothing of which was imported as no file was an upgrade:
     waiting for removal, their later removal after each poll, and the
@@ -418,7 +420,8 @@ file updates its line here. Decision numbers (`D186`) point into
     pages, the reason filter, a page picked at once, Clean All; D197;
     Library Import's leftover copies, D198; the page opens at once and
     its script fetches the list, `?list=1`, which
-    `templates/activity_cleanup_list.html` renders, D223),
+    `templates/activity_cleanup_list.html` renders, D223; more than ten
+    items queued as `CleanUpDownloads` and followed at `?task=`, D256),
     `dry_run_page.rs` (System > Dry Run and Settings > General's switch;
     D178),
     `field_form.rs` (controls from API field lists and reading them back,

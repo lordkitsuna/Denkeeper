@@ -213,6 +213,20 @@ pub async fn heartbeat(
     Ok(done.rows_affected() == 1)
 }
 
+/// Sets a running command's progress message ("Removed 40 of 1,953"),
+/// which the pages following it show as it changes. Nothing when it is no
+/// longer running.
+pub async fn progress(pool: &PgPool, id: i32, message: &str) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE commands SET message = $2 WHERE id = $1 AND status = 'started'",
+        id,
+        message,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Records how a run ended. `false` if `owner`'s run `attempt` had lost
 /// the command.
 pub async fn finish(

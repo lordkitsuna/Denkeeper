@@ -4,6 +4,7 @@
 use axum::http::StatusCode;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_fakes::transmission::FakeTransmission;
+use denkeeper_server::downloads::cleanup;
 use denkeeper_test_support::html;
 use denkeeper_test_support::page::sign_in;
 use serde_json::json;
@@ -720,7 +721,26 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
         }))
         .collect::<Vec<_>>()
         .join("&");
-    let done = signed_in(
+    // More than ten go in the background (D256): the page follows the
+    // command, which holds every key before anything is removed.
+    let queued = signed_in(
+        &app,
+        "POST",
+        "/activity/cleanup/remove",
+        &cookie,
+        Some(&form),
+    )
+    .await;
+    let location = queued.location.clone().unwrap_or_default();
+    let id: i32 = location
+        .strip_prefix("/activity/cleanup?task=")
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_else(|| panic!("follows the command: {location} {}", queued.body));
+    assert!(
+        downloads.join("stray-00.part").exists(),
+        "nothing goes while the request waits"
+    );
+    let again = signed_in(
         &app,
         "POST",
         "/activity/cleanup/remove",
@@ -729,14 +749,73 @@ async fn a_long_cleanup_list_pages_filters_and_cleans_all(pool: PgPool) {
     )
     .await;
     assert_eq!(
-        done.location.as_deref(),
-        Some("/activity/cleanup?removed=60&failed=0&skipped=0"),
-        "{}",
-        done.body
+        again.location, queued.location,
+        "a second press follows the same command"
     );
+    let waiting = signed_in(&app, "GET", &location, &cookie, None).await;
+    assert_eq!(waiting.status, StatusCode::OK, "{}", waiting.body);
+    for text in [
+        "Removing 60 item(s)",
+        "Waiting to start",
+        "you can leave this page",
+    ] {
+        assert!(waiting.body.contains(text), "{text}\n{}", waiting.body);
+    }
+    assert!(
+        waiting.body.contains(r#"data-live="commands""#)
+            && !waiting.body.contains("data-search-results"),
+        "it follows the command, not the list: {}",
+        waiting.body
+    );
+    let owner = uuid::Uuid::new_v4();
+    let started = denkeeper_db::commands::claim(&pool, owner, std::time::Duration::from_secs(60))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(started.id, id, "the cleanup is the command queued");
+    denkeeper_db::commands::progress(&pool, id, &cleanup::progress_message(20, 60, 0))
+        .await
+        .unwrap();
+    let running = signed_in(&app, "GET", &location, &cookie, None).await;
+    assert!(
+        running.body.contains("20 of 60 (33%)") && running.body.contains("width: 33%"),
+        "{}",
+        running.body
+    );
+    let message = cleanup::clean_up_downloads(&pool, &started)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message, "Removed 60", "the command's report");
     assert!(
         !downloads.join("stray-59.part").exists(),
         "the second page's went too"
+    );
+    denkeeper_db::commands::finish(
+        &pool,
+        id,
+        owner,
+        started.attempts,
+        &denkeeper_db::commands::Outcome::Completed {
+            message: Some(message),
+        },
+    )
+    .await
+    .unwrap();
+    let finished = signed_in(&app, "GET", &location, &cookie, None).await;
+    for text in ["Cleanup finished", "Removed 60", "Back to the list"] {
+        assert!(finished.body.contains(text), "{text}\n{}", finished.body);
+    }
+    assert!(
+        !finished.body.contains("data-live-every"),
+        "a finished cleanup stops being polled: {}",
+        finished.body
+    );
+    // Run again, as after a restart, it finds them gone and leaves them.
+    let rerun = cleanup::clean_up_downloads(&pool, &started).await.unwrap();
+    assert_eq!(
+        rerun.as_deref(),
+        Some("Removed 0; 60 no longer on the list, left alone")
     );
     assert!(
         downloads.join("Unknown.Show.S01E01").exists(),

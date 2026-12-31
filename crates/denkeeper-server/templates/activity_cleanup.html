@@ -8,7 +8,24 @@
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
   <p class="muted">Downloads and files that no longer serve the library. Nothing is removed until you pick items and confirm. Anything still downloading, still being imported, or hardlinked to a file in the library isn't listed.</p>
-  {% if let Some(list) = list %}
+  {% if let Some(task) = task %}
+  <section class="settings-section" data-live="commands"{% if task.running %} data-live-every="10"{% endif %}>
+    <h2>{{ task.heading }}</h2>
+    {% if let Some((done, all)) = task.counts %}
+    <div class="progress" title="{{ done }} of {{ all }} done">
+      <span class="bar primary" style="width: {{ task.percent }}%"></span>
+      <span class="label">{{ done }} of {{ all }} ({{ task.percent }}%)</span>
+    </div>
+    {% endif %}
+    {% if task.running %}
+    <p class="muted" role="status">{{ task.text }}. It goes on in the background: you can leave this page, and it carries on after a restart. This page updates as it goes.</p>
+    <noscript><p><a class="button" href="">Refresh</a></p></noscript>
+    {% else %}
+    <pre class="log-text">{{ task.text }}</pre>
+    <p><a class="button" href="{{ frame.base }}/activity/cleanup">Back to the list</a></p>
+    {% endif %}
+  </section>
+  {% else if let Some(list) = list %}
   {% include "activity_cleanup_list.html" %}
   {% else %}
   <div data-search-results="{{ list_url }}" data-failed="Reading the list failed; reload to try again" aria-live="polite" aria-busy="true">

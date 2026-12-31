@@ -298,6 +298,15 @@ fn register_downloads(registry: &mut Registry, context: &CommandContext) {
             crate::downloads::cleanup::remove_deleted_downloads(&context.pool, &command).await
         },
     );
+    // Removing what Activity > Cleanup confirmed, in the background (D256).
+    context.register(
+        registry,
+        command_names::CLEAN_UP_DOWNLOADS,
+        CommandFlags::default(),
+        |context, command| async move {
+            crate::downloads::cleanup::clean_up_downloads(&context.pool, &command).await
+        },
+    );
 }
 
 /// RSS sync, the held releases and every library's searches (D25).

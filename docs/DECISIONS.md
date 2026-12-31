@@ -281,6 +281,7 @@ Decisions:
 - D253. Episode-only file names in a season pack's folder (2026-12-30)
 - D254. A file's episode title finds or questions its episode (2026-12-30)
 - D255. With no default reading, the one most orderings share (2026-12-31)
+- D256. A large cleanup runs in the background, its progress shown (2026-12-31)
 
 ## Gotchas
 
@@ -9327,3 +9328,26 @@ pixels wide, in a sandboxed copy of a real library without network.
 - Audit: of about 27,000 paths, 13 changed, all held as before; two now
   show the right episode first, 11 the same one under the new decision.
 - Test: a season the aired order lacks, read by three groups.
+
+## D256. A large cleanup runs in the background, its progress shown (2026-12-31)
+
+- Reported by the owner: removing almost 2,000 items from Activity >
+  Cleanup left the confirm button loading with nothing to show, and
+  leaving the page might stop it. The removal ran inside the request,
+  one client call or file at a time.
+- More than ten confirmed items (`IN_PLACE_MOST`) are now queued as
+  `CleanUpDownloads`, Denkeeper's own command, whose body holds every
+  confirmed key: it is written before anything is removed, so a restart
+  runs it again (what it already removed is off the list by then and
+  counts as left alone). The page goes to `?task=<id>`, which follows
+  the command on the `commands` topic: a bar from its progress message
+  ("40 of 1953 done", posted every ten items through the new
+  `commands::progress`), then its report with what failed and why. The
+  sidebar's activity shows it as other commands. Ten or fewer are still
+  removed in the request, as before.
+- Pressing Remove again queues nothing new: `push` returns the
+  identical command already running, and the page follows that one.
+- The removal itself is unchanged: it re-reads the list and takes only
+  what is still on it (D15), dry run and all.
+- Test: Clean All's sixty leftovers, queued, followed waiting, part way
+  and finished, the second press and a rerun.

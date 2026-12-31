@@ -451,11 +451,92 @@ pub async fn remove_items(
     pool: &PgPool,
     keys: &[String],
 ) -> Result<RemoveReport, denkeeper_db::sqlx::Error> {
+    remove_items_of(pool, keys, None).await
+}
+
+/// [`remove_items`], posting its progress on the running command
+/// `progress` as it goes.
+async fn remove_items_of(
+    pool: &PgPool,
+    keys: &[String],
+    progress: Option<i32>,
+) -> Result<RemoveReport, denkeeper_db::sqlx::Error> {
     forget_gone_reflinks(pool).await?;
     let mut list = download_list_for(pool, None).await?;
     list.items
         .extend(music_leftover_items(pool, Leftovers::Prune).await?);
-    remove_listed(pool, &list, keys).await
+    remove_listed(pool, &list, keys, progress).await
+}
+
+/// Items between two progress messages of [`clean_up_downloads`]: each
+/// message notifies every open page.
+const PROGRESS_EVERY: usize = 10;
+
+/// The progress message after `done` of `total` items: "40 of 1953
+/// done", with how many failed. Activity > Cleanup reads its leading
+/// numbers for the bar ([`progress_counts`]).
+pub fn progress_message(done: usize, total: usize, failed: usize) -> String {
+    match failed {
+        0 => format!("{done} of {total} done"),
+        failed => format!("{done} of {total} done, {failed} not removed"),
+    }
+}
+
+/// The `done` and `total` of a [`progress_message`]; `None` for any other
+/// message (a finished command's report).
+pub fn progress_counts(message: &str) -> Option<(usize, usize)> {
+    let (done, rest) = message.split_once(" of ")?;
+    let total = rest.split(' ').next()?;
+    let done: usize = done.parse().ok()?;
+    let total: usize = total.parse().ok()?;
+    (rest.starts_with(&format!("{total} done")) && done <= total).then_some((done, total))
+}
+
+/// The body of `CleanUpDownloads` (D256): the confirmed items' keys.
+pub fn clean_up_body(keys: &[String]) -> serde_json::Value {
+    serde_json::json!({ "items": keys })
+}
+
+/// `CleanUpDownloads` (D256): removes the items Activity > Cleanup
+/// confirmed, as [`remove_items`] does, posting how far it is every
+/// [`PROGRESS_EVERY`] items. The keys are in the command, so a run cut
+/// short (a restart) runs again: what it already removed is off the list
+/// by then and counts as skipped.
+pub async fn clean_up_downloads(pool: &PgPool, command: &Command) -> HandlerResult {
+    let keys: Vec<String> = command
+        .body
+        .get("items")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|key| key.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let report = remove_items_of(pool, &keys, Some(command.id))
+        .await
+        .map_err(|error| CommandError::new(format!("Database error while cleaning up: {error}")))?;
+    Ok(Some(report_message(&report)))
+}
+
+/// A finished cleanup in words: how many went, and each that didn't.
+pub fn report_message(report: &RemoveReport) -> String {
+    let mut message = format!("Removed {}", report.removed.len());
+    if report.skipped > 0 {
+        message.push_str(&format!(
+            "; {} no longer on the list, left alone",
+            report.skipped
+        ));
+    }
+    if !report.failed.is_empty() {
+        message.push_str(&format!(
+            "; not removed ({}): {}",
+            report.failed.len(),
+            report.failed.join("; ")
+        ));
+    }
+    message
 }
 
 /// Forgets the recorded reflinks (D216) whose library file is gone, under
@@ -549,7 +630,9 @@ pub async fn remove_deleted_downloads(pool: &PgPool, command: &Command) -> Handl
         .filter(|item| item.download_id.is_some())
         .map(CleanupItem::key)
         .collect();
-    let report = remove_listed(pool, &list, &keys).await.map_err(database)?;
+    let report = remove_listed(pool, &list, &keys, None)
+        .await
+        .map_err(database)?;
     for problem in &list.problems {
         tracing::warn!(%problem, "removing a deleted item's downloads");
     }
@@ -601,11 +684,13 @@ pub(crate) async fn queue_deleted_downloads(
 
 /// Removes the items of `list` whose key is in `keys`. A Library Import
 /// leftover is read again first and skipped unless it may still go
-/// ([`still_spare`]); it goes to the recycle bin when one is set.
+/// ([`still_spare`]); it goes to the recycle bin when one is set. With
+/// `progress`, that running command's message says how far it is.
 async fn remove_listed(
     pool: &PgPool,
     list: &CleanupList,
     keys: &[String],
+    progress: Option<i32>,
 ) -> Result<RemoveReport, denkeeper_db::sqlx::Error> {
     let mut report = RemoveReport::default();
     let chosen: Vec<&CleanupItem> = list
@@ -617,7 +702,14 @@ async fn remove_listed(
     let clients = all_clients(pool).await?;
     let mut kept_folders: Option<KeptFolders> = None;
     let mut bin: Option<LeftoverBin> = None;
-    for item in chosen {
+    let total = chosen.len();
+    for (done, item) in chosen.into_iter().enumerate() {
+        if let Some(command) = progress
+            && done % PROGRESS_EVERY == 0
+        {
+            let message = progress_message(done, total, report.failed.len());
+            denkeeper_db::commands::progress(pool, command, &message).await?;
+        }
         if let Some(id) = item.leftover_id
             && !still_spare(pool, id, &item.path).await?
         {
@@ -1179,6 +1271,36 @@ fn size_of(path: &Path) -> u64 {
 mod tests {
     use super::*;
     use denkeeper_download::DownloadItemStatus;
+
+    #[test]
+    fn progress_messages_read_back_and_reports_name_what_failed() {
+        assert_eq!(progress_message(40, 1953, 0), "40 of 1953 done");
+        assert_eq!(
+            progress_message(40, 1953, 2),
+            "40 of 1953 done, 2 not removed"
+        );
+        for (message, counts) in [
+            ("40 of 1953 done", Some((40, 1953))),
+            ("40 of 1953 done, 2 not removed", Some((40, 1953))),
+            ("0 of 12 done", Some((0, 12))),
+            ("Removed 60", None),
+            ("13 of 12 done", None),
+            ("one of 12 done", None),
+            ("4 of 12 things", None),
+        ] {
+            assert_eq!(progress_counts(message), counts, "{message}");
+        }
+        let report = RemoveReport {
+            removed: vec!["A".to_owned(), "B".to_owned()],
+            failed: vec!["C: its download client is gone".to_owned()],
+            skipped: 1,
+        };
+        assert_eq!(
+            report_message(&report),
+            "Removed 2; 1 no longer on the list, left alone; not removed (1): C: its download client is gone"
+        );
+        assert_eq!(report_message(&RemoveReport::default()), "Removed 0");
+    }
 
     fn item(hash: &str, path: &str, remaining: i64) -> DownloadClientItem {
         DownloadClientItem {
