@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT series_type AS \"series_type: SeriesType\", numbering_chosen FROM series WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "series_type: SeriesType",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "series_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "numbering_chosen",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "numbering_chosen"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "510e46c74c21905a0c09f13347c6f8ef4d3925a8448725a72ec5c2a9c1a3177f"
+}

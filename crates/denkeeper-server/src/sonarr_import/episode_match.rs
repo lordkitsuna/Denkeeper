@@ -225,6 +225,7 @@ mod tests {
             provider: "tmdb".to_owned(),
             name: kind.to_owned(),
             is_display: kind == "official",
+            is_chosen: false,
             seasons: Vec::new(),
             entries,
         };

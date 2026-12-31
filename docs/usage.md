@@ -462,12 +462,15 @@ numbering your files follow, and the seasons, episodes and new file names
 follow it. Existing files keep their names until Organize renames them.
 
 When two numberings read a file name differently (`S03E01` is episode
-49 in one group and 25 in another), a numbering you picked here, other
-than the aired order, decides it, and scans and imports link the file.
-With the aired order shown, such a file is left alone instead of
-guessed: scans leave it unmatched. To link it, open Manual Import on the
-series page: it lists the series folder's files, those left out checked
-and those already stored unchecked, and you pick their episodes.
+49 in one group and 25 in another), the numbering you picked here
+decides it, the aired order included, and scans and imports link the
+file. Picking one scans the series. Until you pick one (**Not picked**,
+the aired order shown), such a file is left alone instead of guessed:
+scans leave it unmatched. Manual Import on the series page lists the
+series folder's files: such a file comes unchecked, with the episodes
+the aired order reads it as filled in and what each numbering reads it
+as, so you check them and import. Files already stored come unchecked
+too.
 
 Changing the numbering scans the series. Files linked to the episodes
 another numbering reads their names as move to the episodes the new one

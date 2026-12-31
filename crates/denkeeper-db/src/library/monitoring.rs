@@ -151,6 +151,37 @@ pub async fn ordering_kinds(
     Ok(kinds)
 }
 
+/// Whether the user picked the series' Episode Numbering (D246); `false`
+/// for no such series.
+pub async fn numbering_chosen(
+    connection: &mut PgConnection,
+    series_id: i32,
+) -> Result<bool, sqlx::Error> {
+    let chosen = sqlx::query_scalar!(
+        "SELECT numbering_chosen FROM series WHERE id = $1",
+        series_id
+    )
+    .fetch_optional(connection)
+    .await?;
+    Ok(chosen.unwrap_or(false))
+}
+
+/// Records whether the user picked the series' Episode Numbering (D246).
+pub async fn set_numbering_chosen(
+    connection: &mut PgConnection,
+    series_id: i32,
+    chosen: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE series SET numbering_chosen = $2 WHERE id = $1",
+        series_id,
+        chosen
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 /// Displays the series' first ordering of `kind`; `false` if it has none.
 /// Nothing changes when that ordering is already displayed.
 pub async fn display_ordering_kind(

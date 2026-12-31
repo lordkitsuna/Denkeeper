@@ -1331,8 +1331,13 @@ async fn the_edit_page_picks_the_episode_numbering(pool: PgPool) {
     let page = signed_in(&app, "GET", "/series/possible-agents/edit", &cookie, None).await;
     assert_eq!(
         html::selected_option(&page.body, "seasonType").map(|(value, _)| value),
-        Some("official".to_owned()),
-        "the aired order is shown first: {}",
+        Some("notPicked".to_owned()),
+        "the aired order is shown, not yet picked (D246): {}",
+        page.body
+    );
+    assert!(
+        html::option(&page.body, "seasonType", "official").is_some(),
+        "the aired order can be picked: {}",
         page.body
     );
     assert!(
@@ -1677,5 +1682,186 @@ async fn the_series_page_opens_manual_import_on_its_files(pool: PgPool) {
             .contains(&format!(r#"name="seriesId" value="{id}""#)),
         "Recheck and Import keep the series: {}",
         page.body
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn picking_the_aired_order_settles_what_the_numberings_disagree_on(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    // A story order swapping the first two.
+    fake.serve(
+        &format!("/tv/{SHOW}"),
+        json!({
+            "id": SHOW, "name": "Possible Agents", "original_name": "Possible Agents",
+            "status": "Ended", "first_air_date": "2002-06-07",
+            "original_language": "en", "seasons": [{"season_number": 1}],
+            "external_ids": {"tvdb_id": 70001},
+            "episode_groups": {"results": [
+                {"id": "grp-story", "name": "Story", "type": 6, "episode_count": 2, "group_count": 1}]}
+        }),
+    );
+    fake.serve(
+        "/tv/episode_group/grp-story",
+        json!({"id": "grp-story", "name": "Story", "type": 6, "groups": [
+            {"id": "s1", "name": "Season 1", "order": 1, "episodes": [
+                {"id": 1102, "order": 0}, {"id": 1101, "order": 1}]}]}),
+    );
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    denkeeper_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    let added = signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let id = i32::try_from(
+        api_json(&app, "/api/v5/series").await[0]["id"]
+            .as_i64()
+            .unwrap(),
+    )
+    .unwrap();
+    denkeeper_metadata::refresh_series(&pool, &tmdb, id)
+        .await
+        .unwrap();
+    let folder = std::path::Path::new(&root).join("Possible Agents");
+    let season = folder.join("Season 01");
+    std::fs::create_dir_all(&season).unwrap();
+    std::fs::write(
+        season.join("Possible Agents - S01E02.mkv"),
+        vec![7_u8; 1024],
+    )
+    .unwrap();
+    let linked = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT e.title FROM episode_files f
+             JOIN episode_file_coverage c ON c.episode_file_id = f.id
+             JOIN episodes e ON e.id = c.episode_id
+             WHERE f.series_id = $1",
+        )
+        .bind(id)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+
+    // Not picked: the numberings disagree, so the scan leaves it.
+    denkeeper_server::series_commands::rescan_series(&pool, id)
+        .await
+        .unwrap();
+    assert!(linked().await.is_empty(), "left for a review");
+
+    // Manual Import shows the default's reading and both numberings'.
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/wanted/import?seriesId={id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let episodes = html::elements(&page.body, "input")
+        .into_iter()
+        .find(|input| input.attribute("name") == Some("episodes_0"))
+        .and_then(|input| input.attribute("value").map(str::to_owned));
+    assert_eq!(
+        episodes.as_deref(),
+        Some("1x02"),
+        "the aired order's reading, ready to check: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("1x02 by the aired order, 1x01 by Story"),
+        "the message names both readings: {}",
+        page.body
+    );
+    assert!(
+        !box_checked(&page.body, "Import Season 01/Possible Agents - S01E02.mkv"),
+        "still unchecked: {}",
+        page.body
+    );
+
+    let selected = |body: &str| {
+        html::select_options(body, "seasonType")
+            .into_iter()
+            .find(|choice| choice.selected)
+            .map(|choice| choice.value)
+    };
+    let edit = signed_in(&app, "GET", "/series/possible-agents/edit", &cookie, None).await;
+    assert_eq!(
+        selected(&edit.body).as_deref(),
+        Some("notPicked"),
+        "{}",
+        edit.body
+    );
+    let path = folder
+        .to_str()
+        .unwrap()
+        .replace('/', "%2F")
+        .replace(' ', "+");
+    let save = |season_type: &'static str| {
+        let (app, cookie, path) = (app.clone(), cookie.clone(), path.clone());
+        async move {
+            signed_in(
+                &app,
+                "POST",
+                "/series/possible-agents/edit",
+                &cookie,
+                Some(&format!(
+                    "monitored=on&monitorNewItems=all&qualityProfileId=1&seriesType=standard&seasonType={season_type}&path={path}"
+                )),
+            )
+            .await
+        }
+    };
+    let saved = save("official").await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    let chosen = || async {
+        sqlx::query_scalar::<_, bool>("SELECT numbering_chosen FROM series WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert!(chosen().await, "the aired order picked");
+    let scans: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commands WHERE name = 'RescanSeries' AND body->>'seriesId' = $1",
+    )
+    .bind(id.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(scans, 1, "picking it queues a scan");
+    denkeeper_server::series_commands::rescan_series(&pool, id)
+        .await
+        .unwrap();
+    assert_eq!(
+        linked().await,
+        ["Mission 2".to_owned()],
+        "linked as the aired order reads it"
+    );
+    let edit = signed_in(&app, "GET", "/series/possible-agents/edit", &cookie, None).await;
+    assert_eq!(
+        selected(&edit.body).as_deref(),
+        Some("official"),
+        "{}",
+        edit.body
+    );
+
+    let saved = save("notPicked").await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert!(!chosen().await, "back to not picked");
+    assert_eq!(
+        linked().await,
+        ["Mission 2".to_owned()],
+        "what was linked stays"
     );
 }

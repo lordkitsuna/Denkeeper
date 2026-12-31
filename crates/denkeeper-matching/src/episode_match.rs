@@ -37,7 +37,8 @@ pub enum Decision {
     /// aired order, the default, so this is only a default's choice.
     DisplayOrdering,
     /// Readings differ; the display ordering's was taken, and it is one
-    /// the user chose (any but TMDB's aired order, D239).
+    /// the user chose (any but TMDB's aired order, D239, or that one once
+    /// picked, D246).
     ChosenOrdering,
     /// Readings differ; TMDB's aired order was taken.
     AiredOrder,
@@ -459,11 +460,12 @@ fn choose(
             .position(|(_, orderings)| orderings.iter().any(|id| ordering(*id).is_some_and(test)))
     };
     if let Some(index) = with(|o| o.is_display) {
-        // Only TMDB's aired order is displayed without being chosen.
+        // Only TMDB's aired order is displayed without being chosen, until
+        // the user picks it (D246).
         let chosen = groups[index]
             .1
             .iter()
-            .any(|id| ordering(*id).is_some_and(|o| o.is_display && !o.is_aired_order()));
+            .any(|id| ordering(*id).is_some_and(|o| o.is_display && o.is_chosen));
         let decided_by = if chosen {
             Decision::ChosenOrdering
         } else {

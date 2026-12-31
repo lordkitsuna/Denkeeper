@@ -216,6 +216,54 @@ fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> F
     }
 }
 
+/// Why an ambiguous file needs a review: what each numbering reads it as,
+/// the default's first (`1x07 by the aired order, 1x08 by Chronological
+/// Order`).
+fn ambiguity_reason(
+    judge: &SeriesJudge,
+    library: &SeriesLibrary,
+    matched: &denkeeper_matching::episode_match::EpisodeMatch,
+) -> String {
+    let numbers = |episodes: &[MatchedEpisode]| {
+        let mut ids: Vec<i32> = episodes.iter().map(|held| held.episode_id).collect();
+        ids.dedup();
+        ids.iter()
+            .filter_map(|id| judge.episodes.get(id))
+            .map(|episode| format!("{}x{:02}", episode.season_number, episode.episode_number))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let named = |ordering_id: Option<i32>| {
+        library
+            .orderings
+            .iter()
+            .find(|ordering| Some(ordering.id) == ordering_id)
+            .map_or_else(
+                || "another numbering".to_owned(),
+                |ordering| {
+                    if ordering.is_aired_order() {
+                        "the aired order".to_owned()
+                    } else {
+                        ordering.name.clone()
+                    }
+                },
+            )
+    };
+    let readings: Vec<String> = std::iter::once((matched.ordering_id, &matched.episodes))
+        .chain(
+            matched
+                .alternatives
+                .iter()
+                .map(|reading| (Some(reading.ordering_id), &reading.episodes)),
+        )
+        .map(|(ordering_id, episodes)| format!("{} by {}", numbers(episodes), named(ordering_id)))
+        .collect();
+    format!(
+        "Episode numbering differs between orderings ({}); check the episodes, then import. Episode Numbering on the series' Edit page decides it for good.",
+        readings.join(", ")
+    )
+}
+
 /// Judges one file. `file.path` is where it is now.
 #[must_use]
 pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision {
@@ -257,11 +305,13 @@ pub fn decide_file_with(
         return reject(file, Some(parsed), "Invalid season or episode");
     };
     if matched.is_ambiguous() {
-        return reject(
-            file,
-            Some(parsed),
-            "Episode numbering differs between orderings; import needs a review.",
-        );
+        // The default's reading stays on the rejection, so Manual Import
+        // shows it to be checked rather than an empty row (D246).
+        let reason = ambiguity_reason(judge, library, &matched);
+        return FileDecision {
+            episodes: matched.episodes,
+            ..reject(file, Some(parsed), &reason)
+        };
     }
     // Upstream's quality augmentation, simplified: the file's own, else the
     // download's, then the video's own resolution (D241).
@@ -1109,6 +1159,7 @@ mod tests {
                 provider: "tmdb".to_owned(),
                 name: "Aired".to_owned(),
                 is_display: true,
+                is_chosen: false,
                 seasons: vec![(1, None), (2, None)],
                 entries,
             }],

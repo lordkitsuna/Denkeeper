@@ -26,6 +26,15 @@ use crate::api::series_add::{Failures, blank, path_failure, text_value};
 use crate::api::series_routes::series_resources;
 use crate::disk;
 
+/// Denkeeper's own field in the series PUT (D246): whether the Episode
+/// Numbering sent was picked by the user. Clients that leave it out pick
+/// one by changing `seasonType`.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnFields {
+    numbering_chosen: Option<bool>,
+}
+
 /// 202 with the updated series. Everything changes in one transaction; a
 /// season whose flag changes carries it to its episodes.
 pub async fn update(
@@ -36,6 +45,7 @@ pub async fn update(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let request: SeriesRequest = read_body(&headers, &body, "series")?;
+    let own: OwnFields = read_body(&headers, &body, "series")?;
     let query = Query::parse(raw.as_deref())?;
     let move_files = query
         .text("moveFiles")
@@ -177,9 +187,17 @@ pub async fn update(
     if !season_type.is_empty() {
         library::display_ordering_kind(&mut transaction, id, season_type).await?;
     }
+    // A client changing `seasonType` picks it; the Edit page says so
+    // itself, the aired order included (D246).
+    let was_chosen = library::numbering_chosen(&mut transaction, id).await?;
+    let chosen = own.numbering_chosen.unwrap_or(was_chosen || renumbered);
+    if chosen != was_chosen {
+        library::set_numbering_chosen(&mut transaction, id, chosen).await?;
+    }
     // A new numbering reads the stored files' names anew: a scan moves
-    // the ones an earlier numbering linked (D243).
-    if renumbered {
+    // the ones an earlier numbering linked (D243), and links the ones a
+    // numbering just picked settles (D246).
+    if renumbered || (chosen && !was_chosen) {
         let command = api
             .registry
             .new_command(

@@ -45,8 +45,9 @@ pub use match_data::{
     SeriesSearchInfo, series_identities, series_library, series_location, series_search_info,
 };
 pub use monitoring::{
-    SeasonEdit, display_ordering_kind, monitor_added_episodes, new_items_monitored, ordering_kinds,
-    set_episodes_monitored, set_last_search_time, set_season_monitored,
+    SeasonEdit, display_ordering_kind, monitor_added_episodes, new_items_monitored,
+    numbering_chosen, ordering_kinds, set_episodes_monitored, set_last_search_time,
+    set_numbering_chosen, set_season_monitored,
 };
 pub use ordering::{
     NewOrdering, NewOrderingEntry, Ordering, OrderingProvider, OrderingSeason, delete_ordering,

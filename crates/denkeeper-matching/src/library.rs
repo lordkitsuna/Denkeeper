@@ -56,6 +56,11 @@ pub struct OrderingData {
     pub provider: String,
     pub name: String,
     pub is_display: bool,
+    /// Displayed because the user picked it: any displayed ordering but
+    /// TMDB's aired order (D239), and the aired order once picked on the
+    /// Edit page (D246). Its reading settles a file the orderings read
+    /// differently.
+    pub is_chosen: bool,
     /// Season numbers and their titles.
     pub seasons: Vec<(i32, Option<String>)>,
     pub entries: Vec<Entry>,

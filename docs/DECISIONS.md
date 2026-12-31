@@ -264,13 +264,14 @@ Decisions:
 - D236. Audit 2026-12-30, fourth round: performance (2026-12-30)
 - D237. Audit 2026-12-30, fifth round: the UI on desktop and mobile (2026-12-30)
 - D238. Sonarr v3 reports `/sonarr` as its URL base (2026-12-30)
-- D239. A display ordering the user chose decides between readings (2026-12-30), amended by D243
+- D239. A display ordering the user chose decides between readings (2026-12-30), amended by D243 and D246
 - D240. Manual Import's Recheck keeps the listed size (2026-12-30)
 - D241. Media info from ffprobe, when installed (2026-12-30)
 - D242. Library Import's adds wait out a busy MusicBrainz (2026-12-30)
 - D243. Scans move files an earlier numbering linked (2026-12-30)
 - D244. Manual Import from the series page (2026-12-30)
 - D245. Library Import's actions come back to the row (2026-12-30)
+- D246. The aired order can be picked; ambiguous rows keep their reading (2026-12-30)
 
 ## Gotchas
 
@@ -9045,8 +9046,8 @@ pixels wide, in a sandboxed copy of a real library without network.
   stored files and the folder's others. As on the movie page, a file
   already stored starts unchecked; one left out starts checked when
   nothing rejects it. Recheck and Import keep the series.
-- Not done: picking the aired order on the Edit page still isn't a
-  choice (D239), so it doesn't settle such files; offered to the owner.
+- Not done here: picking the aired order on the Edit page wasn't yet a
+  choice (D239); D246 made it one.
 - Tests: the series page links it, the listing offers the file left out
   checked and the stored one unchecked, and the form keeps `seriesId`.
 
@@ -9062,3 +9063,31 @@ pixels wide, in a sandboxed copy of a real library without network.
   (`#albums`). Root folder actions still come back to the top.
 - Tests: the first row's Confirm comes back to the table, a later row's
   Leave out to the row above, which has its anchor.
+
+## D246. The aired order can be picked; ambiguous rows keep their reading (2026-12-30)
+
+- Found by users: series whose names carry only a number (`- 07`) and
+  that TMDB also numbers in a story-order group were left unmatched, as
+  D14 and D239 mean, with nothing to settle them for good: the aired
+  order was only ever a default. Manual Import's rows for them had empty
+  Episodes boxes, so every number was typed by hand.
+- `series.numbering_chosen` records that the user picked the Episode
+  Numbering. Matching's `OrderingData.is_chosen` is the displayed
+  ordering when it isn't the aired order (D239, unchanged) or when the
+  series' numbering was picked; a chosen ordering's reading is
+  `ChosenOrdering`, not ambiguous.
+- The Edit page's picker starts on **Not picked** (the aired order, not
+  chosen) and offers the aired order itself as a pick. It sends
+  Denkeeper's own `numberingChosen` with the PUT; a v5 client leaving it
+  out picks a numbering by changing `seasonType`. A pick newly made
+  queues `RescanSeries`, as a changed numbering does (D243). Going back
+  to Not picked moves nothing.
+- An ambiguous file's rejection keeps the default's reading as its
+  episodes and names each numbering's reading ("1x02 by the aired order,
+  1x01 by Story"); only approved decisions are imported, so nothing acts
+  on it. The series' Manual Import (`seriesId`, D244) judges the files
+  the scans left out as a folder's are, so those rows show why and what.
+- Tests: matching's picked aired order is a choice; the UI flow, from a
+  file left unmatched with its reading shown on Manual Import, through
+  picking the aired order (stored, a scan queued, the file linked), to
+  Not picked again leaving the link.

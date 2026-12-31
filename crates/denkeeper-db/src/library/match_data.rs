@@ -75,8 +75,8 @@ pub async fn series_library(
     pool: &PgPool,
     series_id: i32,
 ) -> Result<Option<SeriesLibrary>, sqlx::Error> {
-    let Some(series_type) = sqlx::query_scalar!(
-        r#"SELECT series_type AS "series_type: SeriesType" FROM series WHERE id = $1"#,
+    let Some(series) = sqlx::query!(
+        r#"SELECT series_type AS "series_type: SeriesType", numbering_chosen FROM series WHERE id = $1"#,
         series_id
     )
     .fetch_optional(pool)
@@ -84,6 +84,7 @@ pub async fn series_library(
     else {
         return Ok(None);
     };
+    let series_type = series.series_type;
     let episodes = sqlx::query_as!(
         EpisodeContent,
         "SELECT id, title, air_date FROM episodes WHERE series_id = $1 ORDER BY id",
@@ -119,28 +120,33 @@ pub async fn series_library(
     .await?;
     let orderings = orderings
         .into_iter()
-        .map(|ordering| OrderingData {
-            seasons: seasons
-                .iter()
-                .filter(|season| season.ordering_id == ordering.id)
-                .map(|season| (season.season_number, season.title.clone()))
-                .collect(),
-            entries: entries
-                .iter()
-                .filter(|entry| entry.ordering_id == ordering.id)
-                .map(|entry| Entry {
-                    episode_id: entry.episode_id,
-                    part: entry.part,
-                    season: entry.season_number,
-                    episode: entry.episode_number,
-                    absolute: entry.absolute_number,
-                })
-                .collect(),
-            id: ordering.id,
-            kind: ordering.kind,
-            provider: ordering.provider,
-            name: ordering.name,
-            is_display: ordering.is_display,
+        .map(|ordering| {
+            let is_chosen =
+                ordering.is_display && (ordering.kind != "official" || series.numbering_chosen);
+            OrderingData {
+                seasons: seasons
+                    .iter()
+                    .filter(|season| season.ordering_id == ordering.id)
+                    .map(|season| (season.season_number, season.title.clone()))
+                    .collect(),
+                entries: entries
+                    .iter()
+                    .filter(|entry| entry.ordering_id == ordering.id)
+                    .map(|entry| Entry {
+                        episode_id: entry.episode_id,
+                        part: entry.part,
+                        season: entry.season_number,
+                        episode: entry.episode_number,
+                        absolute: entry.absolute_number,
+                    })
+                    .collect(),
+                id: ordering.id,
+                kind: ordering.kind,
+                provider: ordering.provider,
+                name: ordering.name,
+                is_chosen,
+                is_display: ordering.is_display,
+            }
         })
         .collect();
     Ok(Some(SeriesLibrary {

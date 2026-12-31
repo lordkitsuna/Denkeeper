@@ -55,6 +55,10 @@ pub const SERIES_TYPES: &[(&str, &str)] = &[
 
 const NEW_ITEMS: &[(&str, &str)] = &[("all", "All Seasons"), ("none", "None")];
 
+/// The picker's value for the aired order shown but not picked (D246):
+/// files the numberings read differently wait for a review.
+const NOT_PICKED: &str = "notPicked";
+
 /// The orderings to pick the display ordering from, one per kind, as v5's
 /// `seasonType` picks by kind (D239). Orderings sharing a kind are named
 /// together; the counts are the first one's, which is the one displayed.
@@ -88,6 +92,16 @@ fn numbering_choices(types: &[SeasonTypeSummary], selected: &str) -> Vec<Choice>
             ),
             selected: season_type.kind == selected,
         });
+    }
+    if choices.len() > 1 && choices.iter().any(|choice| choice.value == "official") {
+        choices.insert(
+            0,
+            Choice {
+                value: NOT_PICKED.to_owned(),
+                label: "Not picked: the aired order, with files the numberings read differently left for Manual Import".to_owned(),
+                selected: selected == NOT_PICKED,
+            },
+        );
     }
     choices
 }
@@ -152,6 +166,15 @@ async fn edit_page(
         Ok(profiles) => profiles,
         Err(error) => return page_frame::server_error(&error),
     };
+    let chosen = match ui.pool.acquire().await {
+        Ok(mut connection) => {
+            match denkeeper_db::library::numbering_chosen(&mut connection, series.id).await {
+                Ok(chosen) => chosen,
+                Err(error) => return page_frame::server_error(&error),
+            }
+        }
+        Err(error) => return page_frame::server_error(&error),
+    };
     let path = format!("/series/{}/edit", series.title_slug);
     let page = SeriesEditPage {
         frame: PageFrame::new(ui, viewer, &format!("Edit - {}", series.title), &path),
@@ -176,10 +199,14 @@ async fn edit_page(
             form.map_or(&series.series_type, |form| &form.series_type),
         ),
         numberings: {
-            let selected = form
-                .and_then(|form| form.season_type.as_deref())
-                .or(series.season_type.as_deref())
-                .unwrap_or_default();
+            let shown = series.season_type.as_deref().unwrap_or_default();
+            let selected = form.and_then(|form| form.season_type.as_deref()).unwrap_or(
+                if shown == "official" && !chosen {
+                    NOT_PICKED
+                } else {
+                    shown
+                },
+            );
             let choices = numbering_choices(&series.season_types, selected);
             if choices.len() > 1 {
                 choices
@@ -231,8 +258,16 @@ pub async fn save_edit(
     raw["monitorNewItems"] = Value::String(form.monitor_new_items.clone());
     raw["qualityProfileId"] = Value::from(form.quality_profile_id);
     raw["seriesType"] = Value::String(form.series_type.clone());
+    // Any pick but "Not picked" is the user's, the aired order too
+    // (D246); `numberingChosen` is Denkeeper's own field.
     if let Some(season_type) = &form.season_type {
-        raw["seasonType"] = Value::String(season_type.clone());
+        let picked = season_type != NOT_PICKED;
+        raw["seasonType"] = Value::String(if picked {
+            season_type.clone()
+        } else {
+            "official".to_owned()
+        });
+        raw["numberingChosen"] = Value::Bool(picked);
     }
     raw["path"] = Value::String(form.path.trim().to_owned());
     let mut path = format!("/api/v5/series/{}", series.id);

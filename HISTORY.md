@@ -4010,3 +4010,11 @@ those already stored unchecked.
 Confirm and the other album actions on Music > Library Import came back
 at the top of the page. They now come back to the row above the album,
 so the next one to review is in view.
+
+## 2026-12-30: The aired order can be picked (D246)
+
+Files the numberings read differently waited for Manual Import even
+when the aired order was what the user wanted, and their rows there had
+empty Episodes boxes. Episode Numbering now offers Not picked and the
+aired order as a pick, which settles such files; Manual Import rows show
+the aired order's reading and each numbering's.

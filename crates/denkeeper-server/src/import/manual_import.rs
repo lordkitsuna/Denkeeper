@@ -642,18 +642,24 @@ impl<'a> ManualImport<'a> {
                 .ok()
                 .and_then(Result::ok)
                 .unwrap_or_default();
-            for file in found {
-                if rows
-                    .iter()
-                    .any(|row| row.relative_path == file.relative_path)
-                    || state.is_version_file(&file.path)
-                {
-                    continue;
-                }
+            let left_out: Vec<FoundFile> = found
+                .into_iter()
+                .filter(|file| {
+                    !rows
+                        .iter()
+                        .any(|row| row.relative_path == file.relative_path)
+                        && !state.is_version_file(&file.path)
+                })
+                .collect();
+            for file in left_out {
+                // Judged as a folder's file is, so a file the scans left out
+                // says why, with the episodes it reads as (D246).
+                let judged = self
+                    .process_file(&file, &file.relative_path, None, Some(series_id))
+                    .await?;
                 items.push(ManualItem {
                     folder_name: Some(folder.clone()),
-                    series_id: Some(series_id),
-                    ..ManualItem::bare(&file.path, file.relative_path.clone(), file.size)
+                    ..judged
                 });
             }
         }

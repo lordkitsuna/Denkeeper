@@ -4245,6 +4245,7 @@ CREATE TABLE public.series (
     pending_add jsonb,
     pending_path text,
     actors jsonb DEFAULT '[]'::jsonb NOT NULL,
+    numbering_chosen boolean DEFAULT false NOT NULL,
     CONSTRAINT series_actors_check CHECK ((jsonb_typeof(actors) = 'array'::text)),
     CONSTRAINT series_images_check CHECK ((jsonb_typeof(images) = 'array'::text)),
     CONSTRAINT series_metadata_provider_check CHECK ((metadata_provider = ANY (ARRAY['tmdb'::text, 'tvdb'::text]))),

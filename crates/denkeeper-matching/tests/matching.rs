@@ -34,6 +34,7 @@ fn ordering(id: i32, kind: &str, display: bool, entries: Vec<Entry>) -> Ordering
         provider: "tmdb".to_owned(),
         name: kind.to_owned(),
         is_display: display,
+        is_chosen: display && kind != "official",
         seasons: seasons.into_iter().map(|s| (s, None)).collect(),
         entries,
     }
@@ -168,6 +169,19 @@ fn without_evidence_the_display_ordering_wins_and_says_so() {
     assert!(
         !dvd.is_ambiguous(),
         "the user's chosen ordering settles it (D239): {dvd:?}"
+    );
+
+    // The aired order, once the user picks it, settles it too (D246).
+    let mut picked = two_parter(false);
+    for ordering in &mut picked.orderings {
+        ordering.is_chosen = ordering.is_display;
+    }
+    let aired = matched("Possible.Agents.S01E02.720p.HDTV.x264-GRP", &picked);
+    assert_eq!(aired.decided_by, Decision::ChosenOrdering, "{aired:?}");
+    assert_eq!(ids(&aired), vec![2], "the aired order's reading");
+    assert!(
+        !aired.is_ambiguous(),
+        "a picked aired order is a choice: {aired:?}"
     );
 }
 
