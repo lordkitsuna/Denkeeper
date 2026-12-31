@@ -393,6 +393,63 @@ fn release_hash(found: &Captures<'_>) -> String {
     }
 }
 
+/// A folder named as one season's release (`Show.S03.2160p-GROUP`): its
+/// series title, followed by a space when there is one, and the season.
+/// Upstream reads episode-only file names (`E01.Title.mkv`) only in
+/// folders named for the season (`Season 3`); in a season pack's folder
+/// it reads them as the whole season and refuses them (D253).
+fn season_pack_folder(directory: &str) -> Option<(String, String)> {
+    let folder = parse_title(directory)?;
+    let [season] = folder.season_numbers.as_slice() else {
+        return None;
+    };
+    let pack = folder.full_season
+        && !folder.is_partial_season
+        && !folder.is_season_extra
+        && !folder.special
+        && folder.episode_numbers.is_empty()
+        && folder.absolute_episode_numbers.is_empty();
+    pack.then(|| {
+        let title = if folder.series_title.is_empty() {
+            String::new()
+        } else {
+            format!("{} ", folder.series_title)
+        };
+        (title, season.to_string())
+    })
+}
+
+/// A file name made of an episode and a title (`E03.4-5-1.mkv`,
+/// `E04E05.Title.mkv`, `E04-05.mkv`): the first and last episode and the
+/// rest. Unlike upstream's `SimpleEpisodeNumberRegex`, the `E` is needed
+/// and the title may start with digits.
+fn episode_only_name(file_name: &str) -> Option<(i32, i32, &str)> {
+    fn number(text: &str) -> Option<(i32, &str)> {
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        if !(1..=3).contains(&digits) {
+            return None;
+        }
+        Some((text[..digits].parse().ok()?, &text[digits..]))
+    }
+    let rest = file_name
+        .strip_prefix('E')
+        .or_else(|| file_name.strip_prefix('e'))?;
+    let (low, mut rest) = number(rest)?;
+    let mut high = low;
+    if let Some(next) = rest
+        .strip_prefix(['E', 'e', '-'])
+        .and_then(|after| after.strip_prefix(['E', 'e']).or(Some(after)))
+        .and_then(number)
+    {
+        (high, rest) = next;
+    }
+    match rest.chars().next() {
+        None => Some((low, high, "")),
+        Some('.' | '_' | ' ') => Some((low, high, &rest[1..])),
+        Some(_) => None,
+    }
+}
+
 /// A file's episode info from its name, falling back on its folder
 /// (upstream's `Parser.ParsePath`). Both `/` and `\` separate folders.
 #[must_use]
@@ -435,6 +492,23 @@ pub fn parse_path(path: &str) -> Option<ParsedEpisodeInfo> {
     let Some(directory) = directory else {
         return result;
     };
+    // D253: an episode-only name in a season pack's folder.
+    if result
+        .as_ref()
+        .is_none_or(|r| r.is_mini_series || !r.absolute_episode_numbers.is_empty())
+        && let Some((low, high, rest)) = episode_only_name(&file_name)
+        && let Some((title, season)) = season_pack_folder(directory)
+    {
+        let mut path_title = format!("{title}S{season}E{low:02}");
+        if low != high {
+            path_title.push_str(&format!("-E{high:02}"));
+        }
+        if !rest.is_empty() {
+            path_title.push(' ');
+            path_title.push_str(rest);
+        }
+        return parse_title(&path_title);
+    }
     if result.is_none() {
         let stem = file_name
             .rfind('.')

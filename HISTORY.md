@@ -4057,3 +4057,9 @@ the database imports, is in the sidebar too.
 
 Movies has a View menu with Table and Posters, like the series index;
 the choice is kept for the next visit.
+
+## 2026-12-30: Episode-only file names in a season pack's folder (D253)
+
+Files named only `E01.Title.mkv` inside a season pack's folder
+(`Show.S03.2160p-GROUP`) read as that season's episodes instead of the
+whole season, which the import refused.

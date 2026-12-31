@@ -601,3 +601,47 @@ fn parsed_episode_info_properties() {
     info.full_season = false;
     assert!(info.to_string().contains("S02E05-06"), "{info}");
 }
+
+/// D253: an episode-only file name in a season pack's folder is that
+/// season's episode, with the folder's series title, as upstream reads
+/// one in a `Season 3` folder; a folder that isn't one season's pack
+/// still reads as before.
+#[test]
+fn episode_only_files_in_a_season_packs_folder_are_its_episodes() {
+    let read = |path: &str| {
+        parse_path(path).map(|r| {
+            (
+                r.series_title.clone(),
+                r.season_numbers.clone(),
+                r.episode_numbers.clone(),
+                r.full_season,
+            )
+        })
+    };
+    let folder = "/downloads/Possible.Agents.S03.2160p.REMUX-GROUP";
+    assert_eq!(
+        read(&format!("{folder}/E01.Smells.Like.Fresh.Paint.mkv")),
+        Some(("Possible Agents".to_owned(), vec![3], vec![1], false)),
+        "the pack's season and title, the file's episode"
+    );
+    assert_eq!(
+        read(&format!("{folder}/E03.4-5-1.mkv")),
+        Some(("Possible Agents".to_owned(), vec![3], vec![3], false)),
+        "a title that starts with numbers after the episode"
+    );
+    assert_eq!(
+        read(&format!("{folder}/E04E05.Double.Bill.mkv")),
+        Some(("Possible Agents".to_owned(), vec![3], vec![4, 5], false)),
+        "two episodes in one file"
+    );
+    assert_eq!(
+        read("/downloads/Season 3/E02.Second.mkv").map(|r| (r.1, r.2)),
+        Some((vec![3], vec![2])),
+        "a season folder reads as upstream"
+    );
+    assert_eq!(
+        read("/downloads/Possible.Agents.S01-S03.1080p-GROUP/E01.First.mkv").map(|r| r.3),
+        Some(true),
+        "several seasons' pack names no one season: read as before"
+    );
+}

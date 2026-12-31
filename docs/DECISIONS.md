@@ -278,6 +278,7 @@ Decisions:
 - D250. Simple buttons act in place (2026-12-30)
 - D251. One import lists page for the three libraries (2026-12-30)
 - D252. The movie index's Posters view (2026-12-30)
+- D253. Episode-only file names in a season pack's folder (2026-12-30)
 
 ## Gotchas
 
@@ -9233,3 +9234,25 @@ pixels wide, in a sandboxed copy of a real library without network.
 - Tests: the table is the default; Posters shows the cards, sets the
   cookie, which a later visit follows with its links keeping the view;
   Table goes back over it.
+
+## D253. Episode-only file names in a season pack's folder (2026-12-30)
+
+- Found by the owner: a season pack whose files are named only by
+  episode and title (`Show.S03.2160p.REMUX-GROUP/E01.Title.mkv`) was
+  refused file by file: "Single episode file contains all episodes in
+  seasons". Upstream does the same (`Parser.ParsePath`,
+  `FullSeasonSpecification`): it reads such a name with its folder only
+  when the folder is named for the season (`Season 3`); otherwise the
+  file name alone parses to nothing, the folder and file together parse
+  as the whole season, and the import refuses it.
+- `parse_path` now also reads it when the folder parses as one season's
+  whole pack (one season, no episodes, not partial, extra or special):
+  the file is `{folder's series title} S{season}E{episode}` and its
+  title. Its own reader of the name needs the leading `E` and lets the
+  title start with digits (`E03.4-5-1.mkv`), which upstream's
+  `SimpleEpisodeNumberRegex` refuses even in a season folder; `E04E05`
+  and `E04-05` are two episodes. Upstream's season folder rule is kept
+  as it is and runs first; a several seasons' pack reads as before.
+- Tests: the pack's season, title and episodes; a title starting with
+  digits; two episodes; a `Season 3` folder as upstream; a several
+  seasons' pack unchanged; upstream's path cases all still pass.
