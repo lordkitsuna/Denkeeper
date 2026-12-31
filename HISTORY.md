@@ -4052,3 +4052,8 @@ Settings > Import Lists showed only the shows' lists; the movies' and
 the music's were on pages of their own. It now has a TV, a Movies and a
 Music section, and the old pages forward to theirs. Settings > Import,
 the database imports, is in the sidebar too.
+
+## 2026-12-30: The movie index's Posters view (D252)
+
+Movies has a View menu with Table and Posters, like the series index;
+the choice is kept for the next visit.

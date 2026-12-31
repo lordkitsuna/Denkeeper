@@ -7,6 +7,12 @@
   {% if select %}<a class="tool-button" href="{{ select_all_href }}">Select All</a>{% endif %}
   <span class="toolbar-gap"></span>
   <details class="row-menu">
+    <summary class="tool-button">View</summary>
+    <div class="popover menu-list">
+      {% for item in views %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
+  <details class="row-menu">
     <summary class="tool-button">Sort</summary>
     <div class="popover menu-list">
       {% for item in sorts %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
@@ -37,6 +43,21 @@
   {% if rows.is_empty() %}
   <div class="empty"><p>{% if frame.search.is_empty() %}No movies match the filter.{% else %}No movies match &ldquo;{{ frame.search }}&rdquo;.{% endif %}</p></div>
   {% endif %}
+  {% if view == "posters" %}
+  <div class="poster-grid">
+    {% for row in rows %}
+    <{% if select %}label{% else %}a href="{{ frame.base }}/movies/{{ row.slug }}"{% endif %} class="poster-card{% if !row.monitored %} unmonitored{% endif %}" data-title="{{ row.search_text }}">
+      {% if select %}<input class="select-box" type="checkbox" name="ids" value="{{ row.id }}" form="movie-select" aria-label="Select {{ row.title }}"{% if select_all %} checked{% endif %}>{% endif %}
+      <div class="poster-frame">
+        {% if let Some(poster) = row.poster %}<img src="{{ poster }}" alt="" loading="lazy" width="170" height="250">{% else %}<span class="poster-missing">{{ row.title }}</span>{% endif %}
+        <span class="status-dot status-{{ row.status_class }}" title="{{ row.status }}"></span>
+      </div>
+      <div class="poster-title">{{ row.title }}</div>
+      <div class="poster-detail">{{ row.year }} <span class="episode-state {{ row.file_state.1 }}">{{ row.file_state.0 }}</span></div>
+    </{% if select %}label{% else %}a{% endif %}>
+    {% endfor %}
+  </div>
+  {% else %}
   <div class="table-scroll">
   <table class="list" id="movie-table">
     <thead>
@@ -62,6 +83,7 @@
     </tbody>
   </table>
   </div>
+  {% endif %}
   {% if select %}
   <form id="movie-select" class="select-footer" action="{{ frame.base }}/movies/select" method="post">
     <span class="muted">Check movies, then:</span>

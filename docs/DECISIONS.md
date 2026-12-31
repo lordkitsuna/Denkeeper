@@ -277,6 +277,7 @@ Decisions:
 - D249. A group of specials alone doesn't compete in matching (2026-12-30)
 - D250. Simple buttons act in place (2026-12-30)
 - D251. One import lists page for the three libraries (2026-12-30)
+- D252. The movie index's Posters view (2026-12-30)
 
 ## Gotchas
 
@@ -9215,3 +9216,20 @@ pixels wide, in a sandboxed copy of a real library without network.
 - Tests: the old pages forward to their sections, which hold what the
   pages held; the TV section keeps a movie list out; the sidebar links
   Import.
+
+## D252. The movie index's Posters view (2026-12-30)
+
+- Found by the owner: the movie index had only its table, where the
+  series index has Table, Posters and Overview (Radarr's has posters
+  too).
+- A View menu offers Table and Posters. A poster card shows TMDB's small
+  poster (as the details page does), the release status dot, the title,
+  the year and the file state, faded when unmonitored; select mode puts
+  a checkbox on each card. `?view=` picks one and is kept for a year in
+  the `denkeeper-movie-index-view` cookie, as the series index keeps its
+  options; while Posters is shown the page's sort, filter and select
+  links carry `view=posters`, and the Table choice names `view=table` to
+  replace a kept Posters.
+- Tests: the table is the default; Posters shows the cards, sets the
+  cookie, which a later visit follows with its links keeping the view;
+  Table goes back over it.

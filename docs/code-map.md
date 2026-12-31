@@ -362,7 +362,7 @@ file updates its line here. Decision numbers (`D186`) point into
     `music_organize_page.rs` (the artist's Preview Rename and Preview
     Retag; D177),
     `music_profile_pages.rs` (Settings > Music's metadata profiles;
-    D177), `movie_pages.rs` (Movies: index with sorting, filters and custom filters (D189), details, add, edit,
+    D177), `movie_pages.rs` (Movies: index as a table or posters (D252) with sorting, filters and custom filters (D189), details, add, edit,
     delete, Settings > Movies; D102; the movie's file and commands,
     D152), `movie_select_pages.rs` (the Movies list's select mode; D185;
     Rename Files with its preview, D191),

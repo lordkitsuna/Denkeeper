@@ -165,7 +165,18 @@ struct MovieIndexPage {
     select_toggle: String,
     select_all_href: String,
     notice: Option<&'static str>,
+    /// `table` or `posters` (D252).
+    view: &'static str,
+    /// The View menu.
+    views: Vec<MenuLink>,
 }
+
+/// The index's last chosen view (D252), as the series index keeps its
+/// options.
+const VIEW_COOKIE: &str = "denkeeper-movie-index-view";
+
+/// The index's views: (key, label).
+const MOVIE_VIEWS: [(&str, &str); 2] = [("table", "Table"), ("posters", "Posters")];
 
 /// A column heading; an empty `href` isn't sortable.
 struct SortHeader {
@@ -223,6 +234,8 @@ struct MovieRowView {
     /// `episode-state` class, as Radarr's index colours a movie.
     file_state: (&'static str, &'static str),
     size: String,
+    /// TMDB's small poster, for the Posters view.
+    poster: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -234,9 +247,20 @@ pub struct IndexQuery {
     select: Option<String>,
     all: Option<String>,
     notice: Option<String>,
+    /// `table` or `posters` (D252); without it, the last chosen.
+    view: Option<String>,
 }
 
 impl IndexQuery {
+    /// The asked view's key, when it names one.
+    fn asked_view(&self) -> Option<&'static str> {
+        let asked = self.view.as_deref()?;
+        MOVIE_VIEWS
+            .iter()
+            .find(|(key, _)| *key == asked)
+            .map(|(key, _)| *key)
+    }
+
     fn sort_key(&self) -> &'static str {
         let asked = self.sort.as_deref().unwrap_or("title");
         MOVIE_SORTS
@@ -283,6 +307,11 @@ impl IndexQuery {
         }
         if select {
             pairs.push(("select", "1".to_owned()));
+        }
+        // The table is the default, so only the Table link names it, to
+        // replace a remembered Posters.
+        if let Some(view) = self.view.as_deref() {
+            pairs.push(("view", view.to_owned()));
         }
         let query: String = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(pairs)
@@ -331,12 +360,27 @@ fn index_notice(key: Option<&str>) -> Option<&'static str> {
 }
 
 /// `GET /movies`: sorted (`sort`, `dir`), filtered (`filter`, and `q`
-/// for titles containing it), with select mode (`select=1`).
+/// for titles containing it), with select mode (`select=1`), as a table
+/// or posters (`view`; without it, the last chosen, D252).
 pub async fn index(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
-    Query(query): Query<IndexQuery>,
+    Extension(client): Extension<ClientInfo>,
+    headers: axum::http::HeaderMap,
+    Query(mut query): Query<IndexQuery>,
 ) -> Response {
+    let asked_view = query.asked_view();
+    let view = asked_view
+        .or_else(|| {
+            let remembered = ui_access::cookie(&headers, VIEW_COOKIE)?;
+            MOVIE_VIEWS
+                .iter()
+                .find(|(key, _)| *key == remembered)
+                .map(|(key, _)| *key)
+        })
+        .unwrap_or("table");
+    // The page's links keep the posters; the table needs no naming.
+    query.view = (view == "posters").then(|| view.to_owned());
     // Without the covers on disk, which the index doesn't show: one file
     // check less per movie (the audit's P1).
     let raw: Vec<Value> = match ui.api().get("/api/v3/movie?excludeLocalCovers=true").await {
@@ -484,6 +528,21 @@ pub async fn index(
             } else {
                 String::new()
             },
+            poster: series_summary::small_poster(movie.remote_poster.as_deref()),
+        })
+        .collect();
+    let views = MOVIE_VIEWS
+        .iter()
+        .map(|(key, label)| {
+            let chosen = IndexQuery {
+                view: Some((*key).to_owned()),
+                ..query.clone()
+            };
+            MenuLink {
+                label,
+                href: chosen.href(&base, sort, descending, filter, select),
+                active: *key == view,
+            }
         })
         .collect();
     let mut frame = PageFrame::new(&ui, &viewer, "Movies", "/movies");
@@ -505,8 +564,34 @@ pub async fn index(
             query.href(&base, sort, descending, filter, true)
         ),
         notice: index_notice(query.notice.as_deref()),
+        view,
+        views,
     };
-    page_frame::render(&page, StatusCode::OK)
+    let mut response = page_frame::render(&page, StatusCode::OK);
+    if let Some(asked) = asked_view
+        && let Ok(value) = axum::http::HeaderValue::from_str(&view_cookie(&ui, &client, asked))
+    {
+        response
+            .headers_mut()
+            .append(axum::http::header::SET_COOKIE, value);
+    }
+    response
+}
+
+/// `Set-Cookie` keeping the chosen view for a year, on the URL base's
+/// path.
+fn view_cookie(ui: &UiState, client: &ClientInfo, view: &str) -> String {
+    let path = if ui.url_base.is_empty() {
+        "/"
+    } else {
+        &ui.url_base
+    };
+    let secure = if client.scheme == "https" {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!("{VIEW_COOKIE}={view}; Path={path}; Max-Age=31536000; HttpOnly; SameSite=Lax{secure}")
 }
 
 // ---- Details ----

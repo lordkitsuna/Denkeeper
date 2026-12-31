@@ -798,6 +798,58 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         "the year heading sorts the other way next: {}",
         sorted.body
     );
+    // The Posters view (D252): picked from the View menu, it is kept for
+    // the next visit, the page's links keep it, and Table goes back.
+    let table = signed_in(&app, "GET", "/movies", &cookie, None).await;
+    assert!(
+        html::has_link(&table.body, "/movies?view=posters")
+            && table.body.contains("movie-table")
+            && !table.body.contains("poster-card"),
+        "the table is the default, with a Posters choice: {}",
+        table.body
+    );
+    let posters = signed_in(&app, "GET", "/movies?view=posters", &cookie, None).await;
+    assert!(
+        posters.body.contains("poster-card")
+            && posters.body.contains("Possible Heist")
+            && !posters.body.contains("movie-table"),
+        "the movies as posters: {}",
+        posters.body
+    );
+    let kept = posters
+        .set_cookie
+        .iter()
+        .find(|value| value.starts_with("denkeeper-movie-index-view="))
+        .and_then(|value| value.split(';').next())
+        .map(str::to_owned);
+    assert_eq!(
+        kept.as_deref(),
+        Some("denkeeper-movie-index-view=posters"),
+        "the choice is kept"
+    );
+    let kept = kept.unwrap_or_default();
+    let again = signed_in(&app, "GET", "/movies", &format!("{cookie}; {kept}"), None).await;
+    assert!(
+        again.body.contains("poster-card")
+            && html::has_link(&again.body, "/movies?sort=year&view=posters")
+            && html::has_link(&again.body, "/movies?view=table"),
+        "the kept view, its links keeping it, and the way back: {}",
+        again.body
+    );
+    assert!(again.set_cookie.is_empty(), "nothing new to keep");
+    let back = signed_in(
+        &app,
+        "GET",
+        "/movies?view=table",
+        &format!("{cookie}; {kept}"),
+        None,
+    )
+    .await;
+    assert!(
+        back.body.contains("movie-table") && !back.body.contains("poster-card"),
+        "Table goes back over the kept view: {}",
+        back.body
+    );
     let selecting = signed_in(&app, "GET", "/movies?select=1", &cookie, None).await;
     assert!(
         html::elements(&selecting.body, "input")
