@@ -46,6 +46,8 @@ struct SeriesDetailsPage {
     /// Extra versions (D186), and the profiles their forms offer.
     versions: Vec<crate::ui::series_version_pages::SeriesVersionItem>,
     profile_choices: Vec<(i32, String)>,
+    /// The series' Manual Import: its folder's files, stored or not.
+    import_link: String,
 }
 
 struct SeasonBlock {
@@ -265,6 +267,7 @@ pub async fn show(
     let frame = PageFrame::new(&ui, &viewer, &series.title, &format!("/series/{slug}"));
     let page = SeriesDetailsPage {
         here: format!("{}/series/{}", ui.url_base, series.title_slug),
+        import_link: format!("{}/wanted/import?seriesId={}", ui.url_base, series.id),
         poster: series_summary::local_poster(&series.images)
             .or_else(|| series_summary::small_poster(series.remote_poster.as_deref())),
         status: series_summary::status_label(&series.status),

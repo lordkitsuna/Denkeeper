@@ -388,7 +388,7 @@ file updates its line here. Decision numbers (`D186`) point into
     three libraries' Wanted pages: a `WantedKind` each, one search and
     selection, `templates/wanted_base.html`; D200), `movie_wanted_pages.rs`
     (the movies' Wanted lists; D175), `music_wanted_pages.rs` (the
-    music's; D177), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
+    music's; D177), `manual_import_page.rs` (Wanted > Manual Import, and a series' files by `seriesId`; D64, D244), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients, connections and import lists, forms from field lists;
     one entry per linked provider, a checkbox per library, D132; the

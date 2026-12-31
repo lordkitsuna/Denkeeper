@@ -1573,3 +1573,109 @@ async fn a_new_numbering_moves_the_files_an_earlier_one_linked(pool: PgPool) {
             .unwrap();
     assert_eq!(scans, i64::try_from(queued.len()).unwrap(), "no new scan");
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_series_page_opens_manual_import_on_its_files(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    denkeeper_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    let added = signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let id = i32::try_from(
+        api_json(&app, "/api/v5/series").await[0]["id"]
+            .as_i64()
+            .unwrap(),
+    )
+    .unwrap();
+    denkeeper_metadata::refresh_series(&pool, &tmdb, id)
+        .await
+        .unwrap();
+    let first: i32 =
+        sqlx::query_scalar("SELECT id FROM episodes WHERE series_id = $1 AND title = 'Mission 1'")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // One file stored, one the scans left out.
+    let season = std::path::Path::new(&root)
+        .join("Possible Agents")
+        .join("Season 01");
+    std::fs::create_dir_all(&season).unwrap();
+    for name in [
+        "Possible Agents - S01E01.mkv",
+        "Possible Agents - S01E02.mkv",
+    ] {
+        std::fs::write(season.join(name), vec![7_u8; 1024]).unwrap();
+    }
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::library::replace_episode_files(
+        &mut connection,
+        &[],
+        &denkeeper_db::library::ImportedFile {
+            series_id: id,
+            relative_path: "Season 01/Possible Agents - S01E01.mkv".to_owned(),
+            size: 1024,
+            scene_name: None,
+            release_group: None,
+            original_file_path: None,
+            release_type: "unknown".to_owned(),
+            indexer_flags: 0,
+            indexer: None,
+            quality: json!({"quality": {"id": 4}, "revision": {"version": 1}}),
+            languages: json!([]),
+            media_info: None,
+            coverage: vec![denkeeper_db::library::Coverage {
+                episode_id: first,
+                part: 0,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    drop(connection);
+
+    let details = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
+    assert_eq!(details.status, StatusCode::OK, "{}", details.body);
+    let link = format!("/wanted/import?seriesId={id}");
+    assert!(
+        html::has_link(&details.body, &link),
+        "the series page links its Manual Import: {}",
+        details.body
+    );
+    let page = signed_in(&app, "GET", &link, &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        box_checked(&page.body, "Import Season 01/Possible Agents - S01E02.mkv"),
+        "the file left out is offered, checked: {}",
+        page.body
+    );
+    let stored = html::elements(&page.body, "input")
+        .into_iter()
+        .find(|input| {
+            input.attribute("aria-label") == Some("Import Season 01/Possible Agents - S01E01.mkv")
+        });
+    assert!(
+        stored.is_some_and(|input| !input.has_attribute("checked")),
+        "the stored file is listed, unchecked: {}",
+        page.body
+    );
+    assert!(
+        page.body
+            .contains(&format!(r#"name="seriesId" value="{id}""#)),
+        "Recheck and Import keep the series: {}",
+        page.body
+    );
+}

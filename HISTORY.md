@@ -3998,3 +3998,9 @@ After choosing an Episode Numbering, files matched before the change
 stayed on the episodes the old numbering read them as. Changing the
 numbering now scans the series, and a scan moves such files to the
 episodes the chosen numbering reads their names as.
+
+## 2026-12-30: Manual Import from the series page (D244)
+
+Series pages had no Manual Import, though movies and music do. The
+toolbar now opens one on the series' files: those left out are checked,
+those already stored unchecked.

@@ -269,6 +269,7 @@ Decisions:
 - D241. Media info from ffprobe, when installed (2026-12-30)
 - D242. Library Import's adds wait out a busy MusicBrainz (2026-12-30)
 - D243. Scans move files an earlier numbering linked (2026-12-30)
+- D244. Manual Import from the series page (2026-12-30)
 
 ## Gotchas
 
@@ -9031,3 +9032,19 @@ pixels wide, in a sandboxed copy of a real library without network.
   story order is chosen, one placed by hand stays, a scan under the
   aired order moves nothing, and saving the same numbering queues no
   scan.
+
+## D244. Manual Import from the series page (2026-12-30)
+
+- Found by a user: a series whose files TMDB's orderings read
+  differently (an OVA a story-order group puts between episodes 4 and 5)
+  had 05 to 13 left unmatched, as D14 and D239 mean, but the series page
+  had no Manual Import to settle them; movies and music have one.
+- The series toolbar gets **Manual Import**, opening
+  `/wanted/import?seriesId=`: v5's `seriesId` listing, the series'
+  stored files and the folder's others. As on the movie page, a file
+  already stored starts unchecked; one left out starts checked when
+  nothing rejects it. Recheck and Import keep the series.
+- Not done: picking the aired order on the Edit page still isn't a
+  choice (D239), so it doesn't settle such files; offered to the owner.
+- Tests: the series page links it, the listing offers the file left out
+  checked and the stored one unchecked, and the form keeps `seriesId`.

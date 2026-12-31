@@ -465,7 +465,9 @@ When two numberings read a file name differently (`S03E01` is episode
 49 in one group and 25 in another), a numbering you picked here, other
 than the aired order, decides it, and scans and imports link the file.
 With the aired order shown, such a file is left alone instead of
-guessed: scans leave it unmatched.
+guessed: scans leave it unmatched. To link it, open Manual Import on the
+series page: it lists the series folder's files, those left out checked
+and those already stored unchecked, and you pick their episodes.
 
 Changing the numbering scans the series. Files linked to the episodes
 another numbering reads their names as move to the episodes the new one

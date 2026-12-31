@@ -32,6 +32,8 @@ const PATH: &str = "/wanted/import";
 pub struct ImportQuery {
     folder: Option<String>,
     download_id: Option<String>,
+    /// A series' files, stored or not (upstream's `seriesId` listing).
+    series_id: Option<i32>,
 }
 
 /// One file's row; `index` names its form fields.
@@ -74,6 +76,7 @@ struct ImportPage {
     here: String,
     folder: String,
     download_id: String,
+    series_id: i32,
     error: Option<String>,
     rows: Vec<ImportRow>,
     series: Vec<Choice>,
@@ -134,7 +137,9 @@ fn row_of(index: usize, item: &Value) -> ImportRow {
         folder_name: text("folderName"),
         download_id: text("downloadId"),
         size: format_bytes(item["size"].as_i64().unwrap_or_default()),
-        checked: rejections.is_empty() && item["series"]["id"].is_i64(),
+        checked: rejections.is_empty()
+            && item["series"]["id"].is_i64()
+            && !item["episodeFileId"].is_i64(),
         series_id: item["series"]["id"].as_i64().unwrap_or_default(),
         episodes: episode_codes(item),
         quality_id: item["quality"]["quality"]["id"]
@@ -220,6 +225,7 @@ async fn render(
         here: format!("{}{PATH}", ui.url_base),
         folder: query.folder.clone().unwrap_or_default(),
         download_id: query.download_id.clone().unwrap_or_default(),
+        series_id: query.series_id.unwrap_or_default(),
         folder_missing: folder_missing(query.folder.as_deref().unwrap_or_default()).await,
         error,
         rows,
@@ -238,8 +244,8 @@ async fn render(
     page_frame::render(&page, StatusCode::OK)
 }
 
-/// `GET /wanted/import`: the folder form, and with `folder` or
-/// `downloadId`, its files.
+/// `GET /wanted/import`: the folder form, and with `folder`, `downloadId`
+/// or `seriesId`, its files.
 pub async fn page(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
@@ -251,13 +257,15 @@ pub async fn page(
             .folder
             .as_deref()
             .filter(|folder| !folder.trim().is_empty()),
+        query.series_id.filter(|id| *id > 0),
     ) {
-        (Some(id), _) => Some(format!("/api/v5/manualimport?downloadIds={}", encode(id))),
-        (None, Some(folder)) => Some(format!(
+        (Some(id), _, _) => Some(format!("/api/v5/manualimport?downloadIds={}", encode(id))),
+        (None, Some(folder), _) => Some(format!(
             "/api/v5/manualimport?folder={}&filterExistingFiles=true",
             encode(folder.trim())
         )),
-        (None, None) => None,
+        (None, None, Some(series_id)) => Some(format!("/api/v5/manualimport?seriesId={series_id}")),
+        (None, None, None) => None,
     };
     let items: Vec<Value> = match path {
         Some(path) => match ui.api().get(&path).await {
@@ -466,6 +474,7 @@ pub async fn submit(
     let query = ImportQuery {
         folder: value("folder"),
         download_id: value("downloadId"),
+        series_id: value("seriesId").and_then(|id| id.parse().ok()),
     };
     let mode = match value("importMode").as_deref() {
         Some("move") => "move",
