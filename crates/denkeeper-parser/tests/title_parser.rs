@@ -624,6 +624,12 @@ fn episode_only_files_in_a_season_packs_folder_are_its_episodes() {
         Some(("Possible Agents".to_owned(), vec![3], vec![1], false)),
         "the pack's season and title, the file's episode"
     );
+    let pack = parse_path(&format!("{folder}/E05.Signs.mkv")).unwrap();
+    assert_eq!(
+        (pack.quality.quality, pack.release_group.as_deref()),
+        (Quality::BLURAY_2160P_REMUX, Some("GROUP")),
+        "the pack folder's quality and group, not the extension's guess"
+    );
     assert_eq!(
         read(&format!("{folder}/E03.4-5-1.mkv")),
         Some(("Possible Agents".to_owned(), vec![3], vec![3], false)),

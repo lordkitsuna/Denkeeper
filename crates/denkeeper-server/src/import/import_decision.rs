@@ -10,7 +10,8 @@ use chrono::{DateTime, Utc};
 
 use denkeeper_db::library::SeriesType;
 use denkeeper_db::library::{EpisodeView, StoredFile};
-use denkeeper_matching::episode_match::{MatchedEpisode, match_episodes};
+use denkeeper_matching::episode_match::{Decision, MatchedEpisode, match_episodes};
+use denkeeper_matching::file_match::match_file;
 use denkeeper_matching::library::SeriesLibrary;
 use denkeeper_parser::language::IsoLanguage;
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
@@ -249,6 +250,16 @@ fn ambiguity_reason(
                 },
             )
     };
+    if matched.decided_by == Decision::TitleDisagrees {
+        let named = matched
+            .alternatives
+            .first()
+            .map_or_else(String::new, |reading| numbers(&reading.episodes));
+        return format!(
+            "The file's number reads {}, but its title names {named}; check the episodes, then import.",
+            numbers(&matched.episodes)
+        );
+    }
     let readings: Vec<String> = std::iter::once((matched.ordering_id, &matched.episodes))
         .chain(
             matched
@@ -288,8 +299,23 @@ pub fn decide_file_with(
     let Some(library) = judge.library.as_ref() else {
         return reject(file, own, "Series has no episodes yet");
     };
+    let file_name = file
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let mut chosen = own.clone();
-    let mut matched = own.as_ref().map(|parsed| match_episodes(library, parsed));
+    let mut matched = own
+        .as_ref()
+        .map(|parsed| match_file(library, parsed, &file_name));
+    // A name read as the whole season whose title names one episode of it
+    // is that episode (D254).
+    if let (Some(parsed), Some(found)) = (chosen.as_mut(), matched.as_ref())
+        && parsed.full_season
+        && found.episodes.len() == 1
+    {
+        parsed.full_season = false;
+    }
     if matched
         .as_ref()
         .is_none_or(|found| found.episodes.is_empty())

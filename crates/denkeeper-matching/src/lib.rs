@@ -6,6 +6,7 @@
 //! identification of files (distances, the track mapping).
 
 pub mod episode_match;
+pub mod file_match;
 pub mod find_movie;
 pub mod find_music;
 pub mod find_series;

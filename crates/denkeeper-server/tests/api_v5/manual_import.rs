@@ -963,3 +963,80 @@ async fn recheck_judges_a_row_against_its_version(pool: PgPool) {
         "{unknown:?}"
     );
 }
+
+/// D254: in a season pack, a file named only by its episode title is that
+/// episode, and one whose number and title name different episodes is
+/// left to be checked, its number's reading shown.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_files_episode_title_finds_or_questions_its_episode(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    // Titles without digits, which would read as episode numbers.
+    let mut connection = pool.acquire().await.unwrap();
+    let by_tmdb =
+        denkeeper_db::library::episodes_by_external_id(&mut connection, show.series, "tmdb")
+            .await
+            .unwrap();
+    for (tmdb, title) in [("1201", "Fresh Paint"), ("1202", "We'll Never Have Lisbon")] {
+        sqlx::query("UPDATE episodes SET title = $1 WHERE id = $2")
+            .bind(title)
+            .bind(by_tmdb[tmdb])
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let pack = "Possible.Agents.S02.720p.HDTV.x264-GRP";
+    std::fs::create_dir_all(format!("{root}/{pack}")).unwrap();
+    std::fs::write(
+        format!("{root}/{pack}/Well.Never.Have.Lisbon.mkv"),
+        b"video",
+    )
+    .unwrap();
+    std::fs::write(
+        format!("{root}/{pack}/E01.Well.Never.Have.Lisbon.mkv"),
+        b"video",
+    )
+    .unwrap();
+
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/api/v5/manualimport?folder={root}"),
+        None,
+    )
+    .await;
+    let items = listed.body.as_array().unwrap();
+    let row = |name: &str| {
+        items
+            .iter()
+            .find(|item| item["relativePath"] == format!("{pack}/{name}"))
+            .unwrap_or_else(|| panic!("{name} listed: {}", listed.body))
+    };
+    let titled = row("Well.Never.Have.Lisbon.mkv");
+    assert_eq!(titled["rejections"], json!([]), "{titled}");
+    let numbers: Vec<(i64, i64)> = titled["episodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["seasonNumber"].as_i64().unwrap(),
+                e["episodeNumber"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(numbers, vec![(2, 2)], "the title's episode: {titled}");
+
+    let questioned = row("E01.Well.Never.Have.Lisbon.mkv");
+    assert_eq!(
+        questioned["rejections"][0]["message"],
+        "The file's number reads 2x01, but its title names 2x02; check the episodes, then import.",
+        "{questioned}"
+    );
+    assert_eq!(
+        questioned["episodes"][0]["episodeNumber"], 1,
+        "the number's reading is shown to be checked: {questioned}"
+    );
+}

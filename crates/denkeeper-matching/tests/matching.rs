@@ -465,3 +465,127 @@ fn a_group_of_specials_alone_doesnt_compete_unless_displayed() {
         "displayed, the group reads as the user picked it: {picked:?}"
     );
 }
+
+/// One season, aired order only, with titles as file names spell them
+/// differently (an apostrophe), one title inside another, and an episode
+/// titled as the series.
+fn titled_season() -> SeriesLibrary {
+    SeriesLibrary {
+        series_id: 1,
+        kind: SeriesKind::Standard,
+        episodes: vec![
+            episode(1, "Smells Like Fresh Paint", None),
+            episode(2, "We'll Never Have Lisbon", None),
+            episode(3, "Big Week", None),
+            episode(4, "Big Week Ahead", None),
+            episode(5, "Signs", None),
+            episode(6, "Possible Agents", None),
+        ],
+        orderings: vec![ordering(
+            10,
+            "official",
+            true,
+            (1..=6).map(|n| entry(n, 3, n)).collect(),
+        )],
+    }
+}
+
+fn file_matched(path: &str, library: &SeriesLibrary) -> EpisodeMatch {
+    let parsed = denkeeper_parser::title_parser::parse_path(path)
+        .unwrap_or_else(|| panic!("{path} doesn't parse"));
+    let name = path.rsplit('/').next().unwrap();
+    denkeeper_matching::file_match::match_file(library, &parsed, name)
+}
+
+/// D254: a file read as the whole season is the episode its title names;
+/// one whose title names another episode than its number is left to be
+/// checked; a title the library spells otherwise changes nothing.
+#[test]
+fn a_files_episode_title_finds_or_checks_its_episode() {
+    let library = titled_season();
+    let pack = "/downloads/Possible.Agents.S03.1080p.WEB-GROUP";
+
+    let found = file_matched(&format!("{pack}/Well.Never.Have.Lisbon.mkv"), &library);
+    assert_eq!(
+        (ids(&found), found.decided_by),
+        (vec![2], Decision::EpisodeTitle),
+        "the title, apostrophe dropped, names the episode: {found:?}"
+    );
+    let found = file_matched(&format!("{pack}/Big.Week.Ahead.mkv"), &library);
+    assert_eq!(ids(&found), vec![4], "the longer title wins: {found:?}");
+    let found = file_matched(&format!("{pack}/Behind.The.Scenes.mkv"), &library);
+    assert_eq!(
+        ids(&found),
+        vec![1, 2, 3, 4, 5, 6],
+        "no title: the whole season, refused later as before"
+    );
+
+    let agreed = file_matched(&format!("{pack}/E05.Signs.mkv"), &library);
+    assert_eq!(
+        (ids(&agreed), agreed.decided_by),
+        (vec![5], Decision::Agreement)
+    );
+    let several = file_matched(&format!("{pack}/E01.Well.Never.Have.Lisbon.mkv"), &library);
+    assert_eq!(
+        (
+            several.decided_by,
+            several.alternatives.first().map(|reading| reading
+                .episodes
+                .iter()
+                .map(|e| e.episode_id)
+                .collect::<Vec<_>>())
+        ),
+        (Decision::TitleDisagrees, Some(vec![2])),
+        "a dotted title of several words, its last one kept: {several:?}"
+    );
+    let disagrees = file_matched(&format!("{pack}/E01.Signs.mkv"), &library);
+    assert_eq!(ids(&disagrees), vec![1], "the number's reading stays shown");
+    assert_eq!(disagrees.decided_by, Decision::TitleDisagrees);
+    assert!(disagrees.is_ambiguous(), "left for Manual Import");
+    assert_eq!(
+        disagrees.alternatives[0].episodes[0].episode_id, 5,
+        "the title's episode is the alternative"
+    );
+    let part = file_matched(&format!("{pack}/E04.Big.Week.mkv"), &library);
+    assert!(
+        !part.is_ambiguous(),
+        "a title that is part of the file's own isn't another's: {part:?}"
+    );
+    let other_spelling = file_matched(&format!("{pack}/E02.Never.Lisbon.mkv"), &library);
+    assert_eq!(
+        (ids(&other_spelling), other_spelling.is_ambiguous()),
+        (vec![2], false),
+        "a title spelled otherwise: the number, as before"
+    );
+    let designs = file_matched(&format!("{pack}/E01.Designs.mkv"), &library);
+    assert!(
+        !designs.is_ambiguous(),
+        "titles match whole words: {designs:?}"
+    );
+
+    // Found in a real library's downloads: the series' name before the
+    // numbers, and a phrase inside the file's longer title, name no other
+    // episode.
+    let named = file_matched(
+        "/downloads/Possible.Agents.S03E02.Lisbon.Again.1080p.WEB-DL-GROUP.mkv",
+        &library,
+    );
+    assert!(
+        !named.is_ambiguous(),
+        "an episode titled as the series isn't named by the series' name: {named:?}"
+    );
+    let inside = file_matched(&format!("{pack}/E02.Waiting.For.Signs.mkv"), &library);
+    assert!(
+        !inside.is_ambiguous(),
+        "a title inside the file's own longer one names nothing: {inside:?}"
+    );
+    let found = file_matched(
+        "/downloads/Possible.Agents.S03.1080p-GROUP/Possible.Agents.Behind.The.Scenes.mkv",
+        &library,
+    );
+    assert_eq!(
+        found.episodes.len(),
+        6,
+        "the series' name finds no episode of a whole season: {found:?}"
+    );
+}

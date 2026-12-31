@@ -4063,3 +4063,13 @@ the choice is kept for the next visit.
 Files named only `E01.Title.mkv` inside a season pack's folder
 (`Show.S03.2160p-GROUP`) read as that season's episodes instead of the
 whole season, which the import refused.
+
+## 2026-12-30: A file's episode title finds or questions its episode (D254)
+
+Files on disk are also matched by the episode title in their name: one
+read as the whole season is the episode its title names, and one whose
+number and title name different episodes is left for Manual Import with
+both shown. Titles the library spells otherwise change nothing. An audit
+on a real library's file names found no regression from the matching
+changes since D239; it fixed the title check's false alarms and the
+season pack files' quality (D253).

@@ -44,6 +44,9 @@ pub enum Decision {
     AiredOrder,
     /// Readings differ and neither default ordering reads it.
     FirstOrdering,
+    /// A file's number reads one episode and its title names another of
+    /// the season, the alternative (D254).
+    TitleDisagrees,
 }
 
 /// One ordering's reading of the release.
@@ -81,7 +84,10 @@ impl EpisodeMatch {
         !self.alternatives.is_empty()
             && matches!(
                 self.decided_by,
-                Decision::DisplayOrdering | Decision::AiredOrder | Decision::FirstOrdering
+                Decision::DisplayOrdering
+                    | Decision::AiredOrder
+                    | Decision::FirstOrdering
+                    | Decision::TitleDisagrees
             )
     }
 

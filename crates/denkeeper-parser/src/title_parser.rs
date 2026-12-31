@@ -11,7 +11,7 @@ use chrono::{Datelike, NaiveDate, TimeDelta, Utc};
 use crate::language_parser::parse_languages;
 use crate::parsed_episode_info::{ParsedEpisodeInfo, SeriesTitleInfo};
 use crate::patterns;
-use crate::quality::Quality;
+use crate::quality::{DetectionSource, Quality, QualityModel};
 use crate::quality_parser::{parse_quality, parse_quality_name};
 use crate::release_group_parser::{parse_release_group, remove_file_extension};
 use crate::text::{
@@ -394,11 +394,12 @@ fn release_hash(found: &Captures<'_>) -> String {
 }
 
 /// A folder named as one season's release (`Show.S03.2160p-GROUP`): its
-/// series title, followed by a space when there is one, and the season.
+/// series title, followed by a space when there is one, the season, and
+/// the folder's own reading (for its quality and group).
 /// Upstream reads episode-only file names (`E01.Title.mkv`) only in
 /// folders named for the season (`Season 3`); in a season pack's folder
 /// it reads them as the whole season and refuses them (D253).
-fn season_pack_folder(directory: &str) -> Option<(String, String)> {
+fn season_pack_folder(directory: &str) -> Option<(String, String, ParsedEpisodeInfo)> {
     let folder = parse_title(directory)?;
     let [season] = folder.season_numbers.as_slice() else {
         return None;
@@ -415,7 +416,7 @@ fn season_pack_folder(directory: &str) -> Option<(String, String)> {
         } else {
             format!("{} ", folder.series_title)
         };
-        (title, season.to_string())
+        (title, season.to_string(), folder.clone())
     })
 }
 
@@ -497,7 +498,7 @@ pub fn parse_path(path: &str) -> Option<ParsedEpisodeInfo> {
         .as_ref()
         .is_none_or(|r| r.is_mini_series || !r.absolute_episode_numbers.is_empty())
         && let Some((low, high, rest)) = episode_only_name(&file_name)
-        && let Some((title, season)) = season_pack_folder(directory)
+        && let Some((title, season, folder)) = season_pack_folder(directory)
     {
         let mut path_title = format!("{title}S{season}E{low:02}");
         if low != high {
@@ -507,7 +508,21 @@ pub fn parse_path(path: &str) -> Option<ParsedEpisodeInfo> {
             path_title.push(' ');
             path_title.push_str(rest);
         }
-        return parse_title(&path_title);
+        // The name has no quality but its extension's; the pack's folder
+        // names it, and its group.
+        return parse_title(&path_title).map(|mut parsed| {
+            let named = |quality: &QualityModel| {
+                quality.source_detection_source == DetectionSource::Name
+                    || quality.resolution_detection_source == DetectionSource::Name
+            };
+            if !named(&parsed.quality) && named(&folder.quality) {
+                parsed.quality = folder.quality;
+            }
+            if folder.release_group.is_some() {
+                parsed.release_group = folder.release_group;
+            }
+            parsed
+        });
     }
     if result.is_none() {
         let stem = file_name

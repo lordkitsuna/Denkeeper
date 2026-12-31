@@ -279,6 +279,7 @@ Decisions:
 - D251. One import lists page for the three libraries (2026-12-30)
 - D252. The movie index's Posters view (2026-12-30)
 - D253. Episode-only file names in a season pack's folder (2026-12-30)
+- D254. A file's episode title finds or questions its episode (2026-12-30)
 
 ## Gotchas
 
@@ -9253,6 +9254,58 @@ pixels wide, in a sandboxed copy of a real library without network.
   `SimpleEpisodeNumberRegex` refuses even in a season folder; `E04E05`
   and `E04-05` are two episodes. Upstream's season folder rule is kept
   as it is and runs first; a several seasons' pack reads as before.
+- The file takes the pack folder's quality when its own comes only from
+  its extension (a `.mkv` reads as HDTV-720p), and the folder's release
+  group (found by the D254 audit).
 - Tests: the pack's season, title and episodes; a title starting with
   digits; two episodes; a `Season 3` folder as upstream; a several
   seasons' pack unchanged; upstream's path cases all still pass.
+
+## D254. A file's episode title finds or questions its episode (2026-12-30)
+
+- Asked by the owner after D253: a pack whose every file names its
+  episode's title shows the reading is right, unless the titles in the
+  library disagree. Upstream reads episode titles only for specials
+  (`FindEpisodeByTitle`), and Denkeeper also to choose between
+  orderings (D246).
+- `file_match::match_file` matches files on disk (imports, Manual
+  Import, the disk scan and its relinking): `match_episodes`, then the
+  titles of the episodes the file's season holds in any ordering,
+  looked for as whole words in the file's own name (not its folder's,
+  so the series' name names nothing). Titles are compared as upstream
+  normalizes them, apostrophes dropped first since file names drop them;
+  titles under four characters are ignored, and a title inside another
+  found one gives way to it.
+  - A file read as the whole season (and so refused, upstream's
+    `FullSeasonSpecification`) whose name holds exactly one episode's
+    title is that episode.
+  - A file whose numbers read episodes none of whose titles are in its
+    name, while exactly one other episode's title of the season is
+    (not one part of the read episode's own title, as "Big Week" of
+    "Big Week (2)"), is `TitleDisagrees`: ambiguous, so neither import
+    nor scan links it, and Manual Import shows the numbers' reading with
+    "The file's number reads 3x03, but its title names 3x05; check the
+    episodes, then import."
+  - Titles the library spells otherwise find nothing, and the numbers
+    decide as before. Releases (grabbing) are matched by numbers alone:
+    a season pack release stays a season pack.
+- Another episode's title counts against the numbers only when it
+  starts the text after them (upstream's release tokens), and the whole
+  season's fallback skips episodes titled as the series: release names
+  carry the series' name before the numbers, and short titles ("Return")
+  sit inside longer ones.
+- Audited against the owner's real trees (about 27,000 TV and movie
+  paths, kept out of the repository) and a copy of the real library,
+  before D239 and after: nothing that matched stopped matching. 60 files
+  are now held whose number and title name different episodes (series
+  TMDB numbers otherwise than the releases: a season off by one, two
+  episodes swapped, double-segment episodes), which imported to the
+  wrong episode before; one is held because the library's title lacks a
+  word. The first version held about 130 more for an episode titled as
+  the series, fixed as above.
+- Tests: the title finds the episode (apostrophe dropped, the longer
+  title winning); no title keeps the whole season; agreement; a
+  disagreement and its alternative; a part's title isn't another's;
+  another spelling and a word inside another word change nothing; the
+  series' name and a phrase inside a longer title name nothing; through
+  Manual Import, both rows and the reason.

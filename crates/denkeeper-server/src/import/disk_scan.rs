@@ -7,7 +7,7 @@ use std::path::Path;
 use denkeeper_db::history::{HistoryEventType, NewHistory};
 use denkeeper_db::library::{self, Coverage, EpisodeFileRow, ImportedFile, StoredFile};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
-use denkeeper_matching::episode_match::match_episodes;
+use denkeeper_matching::file_match::match_file;
 use denkeeper_matching::library::SeriesLibrary;
 use denkeeper_parser::language::Language;
 use denkeeper_parser::title_parser::parse_path;
@@ -290,7 +290,7 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
             result.unmatched += 1;
             continue;
         };
-        let matched = match_episodes(&series_library, &parsed);
+        let matched = match_file(&series_library, &parsed, &file_name_of(&file.relative_path));
         let ids = matched.episode_ids();
         let taken = match for_version {
             None => ids.iter().any(|id| held.contains(id)),
@@ -392,7 +392,7 @@ fn relinks(
         let Some(parsed) = parse_path(&folder.join(&file.relative_path).to_string_lossy()) else {
             continue;
         };
-        let matched = match_episodes(library, &parsed);
+        let matched = match_file(library, &parsed, &file_name_of(&file.relative_path));
         let target = sorted(matched.episode_ids());
         let current = sorted(file.episode_ids.clone());
         if target.is_empty() || matched.is_ambiguous() || target == current {
@@ -520,4 +520,12 @@ fn missing_file_history(folder: &Path, row: &EpisodeFileRow) -> NewHistory {
         download_id: None,
         data: Value::Object(data),
     }
+}
+
+/// A file's own name, for matching its episode title (D254).
+fn file_name_of(relative_path: &str) -> String {
+    Path::new(relative_path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
