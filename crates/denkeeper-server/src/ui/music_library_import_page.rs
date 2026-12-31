@@ -123,6 +123,10 @@ struct RootView {
 
 struct AlbumRow {
     id: i64,
+    /// The row above's id, `0` for the first: an action on this row comes
+    /// back scrolled to it, which stays put when this one leaves the
+    /// filter.
+    previous: i64,
     name: String,
     /// `12 files, FLAC`.
     files: String,
@@ -285,7 +289,12 @@ fn candidate_label(candidate: &AlbumCandidate) -> String {
     }
 }
 
-fn album_row(ui: &UiState, album: &MusicFolderAlbum, links: &[AddedAlbumLink]) -> AlbumRow {
+fn album_row(
+    ui: &UiState,
+    album: &MusicFolderAlbum,
+    previous: i64,
+    links: &[AddedAlbumLink],
+) -> AlbumRow {
     let candidates = album_identity::candidates_of(&album.candidates);
     let chosen = album.chosen.as_deref();
     let mut choices: Vec<CandidateChoice> = candidates
@@ -314,6 +323,7 @@ fn album_row(ui: &UiState, album: &MusicFolderAlbum, links: &[AddedAlbumLink]) -
     };
     AlbumRow {
         id: album.id,
+        previous,
         name: album.name.clone(),
         files: files_text(&album.files),
         tags: tags_text(album),
@@ -463,7 +473,11 @@ async fn root_view(
         show: show.to_owned(),
         filters,
         page,
-        albums: rows.iter().map(|row| album_row(ui, row, &links)).collect(),
+        albums: rows
+            .iter()
+            .zip(std::iter::once(0).chain(rows.iter().map(|row| row.id)))
+            .map(|(row, previous)| album_row(ui, row, previous, &links))
+            .collect(),
     };
     Ok((view, Pager::new(page, total_shown, link)))
 }
@@ -639,11 +653,31 @@ pub async fn submit(
             if let Some(count) = done.count {
                 link = format!("{link}&count={count}");
             }
+            // Back where the album acted on was, not the top of the page.
+            if let Some(anchor) = row_anchor(&fields) {
+                link = format!("{link}#{anchor}");
+            }
             Redirect::to(&link).into_response()
         }
         Err(Refusal::Said(message)) => render(&ui, &viewer, &query, Some(message)).await,
         Err(Refusal::Broken(error)) => page_frame::server_error(&error),
     }
+}
+
+/// Where an album's action comes back to: the row above it (`album-<id>`),
+/// or the table's top for the first row; `None` for a root folder's
+/// action.
+fn row_anchor(fields: &[(String, String)]) -> Option<String> {
+    let action = field(fields, "action")?;
+    let (_, id) = action.split_once(':')?;
+    let id: i64 = id.parse().ok()?;
+    let previous = field(fields, &format!("previous_{id}"))
+        .and_then(|previous| previous.parse::<i64>().ok())
+        .filter(|previous| *previous > 0);
+    Some(previous.map_or_else(
+        || "albums".to_owned(),
+        |previous| format!("album-{previous}"),
+    ))
 }
 
 async fn act(

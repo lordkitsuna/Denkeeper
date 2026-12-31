@@ -1180,13 +1180,58 @@ async fn the_music_library_import_page_reviews_albums_before_adding(pool: PgPool
         confirmed.body
     );
     assert!(
-        confirmed
-            .location
-            .as_deref()
-            .is_some_and(|to| to.contains("show=check&page=1&notice=confirmed")),
-        "{:?}",
+        confirmed.location.as_deref().is_some_and(|to| to
+            .contains("show=check&page=1&notice=confirmed")
+            && to.ends_with("#albums")),
+        "the first row's action comes back to the table: {:?}",
         confirmed.location
     );
+    // A later row's comes back to the row above it, which stays listed.
+    let listed = html::elements(&shown.body, "input");
+    let previous = listed
+        .iter()
+        .find(|input| input.attribute("name") == Some(&format!("previous_{}", id(5))))
+        .and_then(|input| input.attribute("value"))
+        .map(str::to_owned);
+    let above = previous
+        .as_deref()
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value > 0);
+    assert!(above.is_some(), "album 5 has a row above: {previous:?}");
+    let above = above.unwrap_or_default();
+    assert!(
+        shown.body.contains(&format!(r#"<tr id="album-{above}">"#)),
+        "the row above has its anchor: {}",
+        shown.body
+    );
+    let skipped = signed_in(
+        &app,
+        "POST",
+        "/music/libraryimport",
+        &cookie,
+        Some(&format!(
+            "root={root_id}&action=skip%3A{id}&previous_{id}={above}",
+            id = id(5)
+        )),
+    )
+    .await;
+    assert!(
+        skipped
+            .location
+            .as_deref()
+            .is_some_and(|to| to.ends_with(&format!("#album-{above}"))),
+        "{:?}",
+        skipped.location
+    );
+    let included = signed_in(
+        &app,
+        "POST",
+        "/music/libraryimport",
+        &cookie,
+        Some(&format!("root={root_id}&action=include%3A{}", id(5))),
+    )
+    .await;
+    assert_eq!(included.status, StatusCode::SEE_OTHER, "{}", included.body);
     for form in [
         format!("root={root_id}&action=local%3A{}", id(5)),
         format!("root={root_id}&action=skip%3A{}", id(6)),

@@ -4004,3 +4004,9 @@ episodes the chosen numbering reads their names as.
 Series pages had no Manual Import, though movies and music do. The
 toolbar now opens one on the series' files: those left out are checked,
 those already stored unchecked.
+
+## 2026-12-30: Library Import's actions come back to the row (D245)
+
+Confirm and the other album actions on Music > Library Import came back
+at the top of the page. They now come back to the row above the album,
+so the next one to review is in view.

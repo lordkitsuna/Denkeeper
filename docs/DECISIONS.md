@@ -270,6 +270,7 @@ Decisions:
 - D242. Library Import's adds wait out a busy MusicBrainz (2026-12-30)
 - D243. Scans move files an earlier numbering linked (2026-12-30)
 - D244. Manual Import from the series page (2026-12-30)
+- D245. Library Import's actions come back to the row (2026-12-30)
 
 ## Gotchas
 
@@ -9048,3 +9049,16 @@ pixels wide, in a sandboxed copy of a real library without network.
   choice (D239), so it doesn't settle such files; offered to the owner.
 - Tests: the series page links it, the listing offers the file left out
   checked and the stored one unchecked, and the form keeps `seriesId`.
+
+## D245. Library Import's actions come back to the row (2026-12-30)
+
+- Found by the owner: every Confirm on Music > Library Import came back
+  at the top of the page. Each action is a form post answered with a
+  redirect (no JavaScript, D29), which had no fragment.
+- Each album row now has an anchor (`album-<id>`) and carries the id of
+  the row above it. An album's action redirects to that row, which is
+  still listed when the album acted on leaves the filter, so the next
+  album to review is just below; the first row's goes to the table
+  (`#albums`). Root folder actions still come back to the top.
+- Tests: the first row's Confirm comes back to the table, a later row's
+  Leave out to the row above, which has its anchor.

@@ -54,12 +54,13 @@
       {% if !root.identifying %}<div class="empty"><h2>No albums to review</h2><p>{% if root.total == 0 %}Every album here is in the library, or Denkeeper hasn't looked yet.{% else %}None has this status.{% endif %}</p></div>{% endif %}
       {% else %}
       <div class="table-scroll">
-      <table class="list">
+      <table class="list" id="albums">
         <thead><tr><th>Folder</th><th>Album</th><th>Status</th><th></th></tr></thead>
         <tbody>
           {% for album in root.albums %}
-          <tr>
+          <tr id="album-{{ album.id }}">
             <td>{{ album.name }}
+              <input type="hidden" name="previous_{{ album.id }}" value="{{ album.previous }}">
               <div class="row-message">{{ album.files }}{% if !album.tags.is_empty() %} &middot; {{ album.tags }}{% endif %}</div>
               {% if !album.found_by.is_empty() %}<div class="row-message">Found {{ album.found_by }}{% if !album.term.is_empty() %}: {{ album.term }}{% endif %}</div>{% endif %}
               {% if let Some(message) = album.message %}<div class="row-message">{{ message }}</div>{% endif %}
