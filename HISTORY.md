@@ -4018,3 +4018,9 @@ when the aired order was what the user wanted, and their rows there had
 empty Episodes boxes. Episode Numbering now offers Not picked and the
 aired order as a pick, which settles such files; Manual Import rows show
 the aired order's reading and each numbering's.
+
+## 2026-12-30: Library Import's album actions act in place (D247)
+
+Confirm and the other album buttons on Music > Library Import reloaded
+the page, which flashed and jumped. With script they now post in the
+background and swap in the updated list; the bulk buttons still reload.

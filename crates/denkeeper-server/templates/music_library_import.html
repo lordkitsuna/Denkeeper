@@ -2,8 +2,10 @@
 {% block content %}
 <div class="toolbar"><h1>Library Import</h1></div>
 <div class="content">
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  </div>
   {% if paused_lists > 0 %}
   <form class="alert warning" role="status" method="post" action="{{ here }}">
     {% if let Some(root_id) = root_id %}<input type="hidden" name="root" value="{{ root_id }}">{% endif %}
@@ -15,7 +17,7 @@
   <p><a href="{{ here }}">All music root folders</a> &middot; <strong>{{ root.name }}</strong> <span class="muted">{{ root.path }}</span></p>
   <section data-live="musicfolders"{% if root.running %} data-live-every="10"{% endif %}>
     <form method="post" action="{{ here }}">
-      <button type="submit" name="action" value="search" hidden tabindex="-1" aria-hidden="true"></button>
+      <button type="submit" name="action" value="search" hidden tabindex="-1" aria-hidden="true" data-inline></button>
       <input type="hidden" name="root" value="{{ root.id }}">
       <input type="hidden" name="show" value="{{ root.show }}">
       <input type="hidden" name="page" value="{{ root.page }}">
@@ -78,13 +80,13 @@
             <td><span class="badge {{ album.badge }}">{{ album.status }}</span></td>
             <td class="nowrap">
               {% if album.open %}
-              <button class="button" type="submit" name="action" value="confirm:{{ album.id }}">Confirm</button>
-              <button class="button" type="submit" name="action" value="local:{{ album.id }}">Add as a local album</button>
-              <button class="button" type="submit" name="action" value="skip:{{ album.id }}">Leave out</button>
+              <button class="button" type="submit" name="action" value="confirm:{{ album.id }}" data-inline>Confirm</button>
+              <button class="button" type="submit" name="action" value="local:{{ album.id }}" data-inline>Add as a local album</button>
+              <button class="button" type="submit" name="action" value="skip:{{ album.id }}" data-inline>Leave out</button>
               <input type="text" name="term_{{ album.id }}" placeholder="Search MusicBrainz" aria-label="Search for the release of {{ album.name }}">
-              <button class="button" type="submit" name="action" value="search:{{ album.id }}">Search</button>
+              <button class="button" type="submit" name="action" value="search:{{ album.id }}" data-inline>Search</button>
               {% else if album.skipped %}
-              <button class="button" type="submit" name="action" value="include:{{ album.id }}">Include again</button>
+              <button class="button" type="submit" name="action" value="include:{{ album.id }}" data-inline>Include again</button>
               {% endif %}
             </td>
           </tr>

@@ -270,8 +270,9 @@ Decisions:
 - D242. Library Import's adds wait out a busy MusicBrainz (2026-12-30)
 - D243. Scans move files an earlier numbering linked (2026-12-30)
 - D244. Manual Import from the series page (2026-12-30)
-- D245. Library Import's actions come back to the row (2026-12-30)
+- D245. Library Import's actions come back to the row (2026-12-30), amended by D247
 - D246. The aired order can be picked; ambiguous rows keep their reading (2026-12-30)
+- D247. Library Import's album actions act in place (2026-12-30)
 
 ## Gotchas
 
@@ -9091,3 +9092,24 @@ pixels wide, in a sandboxed copy of a real library without network.
   file left unmatched with its reading shown on Manual Import, through
   picking the aired order (stored, a scan queued, the file linked), to
   Not picked again leaving the link.
+
+## D247. Library Import's album actions act in place (2026-12-30)
+
+- Found by the owner: after D245 each Confirm still reloaded the page,
+  which flashed and jumped back to its row.
+- A submit button marked `data-inline` inside a live section (D29's live
+  refresh) posts its form with `fetch` instead: the server answers as
+  before (a 303 to the page, or the page with an error), and the script
+  swaps in the answer's live section and its `data-inline-messages`
+  block (notice and error), as the live refresh swaps the section. Fields
+  the user changed but didn't send keep their values, other than the
+  acted-on row's; the address takes the answer's, without the fragment.
+  On a failure the page reloads. No WebSocket or new endpoint: the same
+  form post, so without script it works as D245 says.
+- Library Import's album buttons (Confirm, Add as a local album, Leave
+  out, Include again, Search, and Enter in a search field) are marked;
+  the root folder's (Look again, the bulk confirms, Add) reload.
+- Tests: the markup (which buttons are marked, the messages block). The
+  script was checked in headless Chromium against a stand-in server: one
+  POST with the action, no reload, the row and notice updated, another
+  row's unsent choice kept. No browser test runs in the suites.

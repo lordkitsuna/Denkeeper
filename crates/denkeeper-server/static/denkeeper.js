@@ -166,6 +166,88 @@
       tick();
     }
 
+    // In-place actions (D247): a button marked `data-inline` in a live
+    // section posts its form in the background, and the section and the
+    // page's messages (`data-inline-messages`) are swapped for the answer's,
+    // so the page doesn't reload and jump. Fields the user changed but
+    // didn't send keep their values. Without script the form posts as usual.
+    if (live && window.fetch && window.FormData) {
+      const changed = function () {
+        const kept = [];
+        live.querySelectorAll("select[name], input[type=text][name]").forEach(function (field) {
+          if (field.tagName === "SELECT") {
+            const chosen = field.selectedOptions[0];
+            if (chosen && !chosen.defaultSelected) {
+              kept.push([field.name, field.value]);
+            }
+          } else if (field.value !== field.defaultValue) {
+            kept.push([field.name, field.value]);
+          }
+        });
+        return kept;
+      };
+      let sending = false;
+      live.addEventListener("submit", function (event) {
+        const button = event.submitter;
+        const form = event.target;
+        if (!button || !button.hasAttribute("data-inline") || !form.action) {
+          return;
+        }
+        event.preventDefault();
+        if (sending) {
+          return;
+        }
+        sending = true;
+        // The acted-on row's own fields show what the server now says.
+        const acted = button.value.split(":")[1];
+        const kept = changed().filter(function (pair) {
+          return !acted || !pair[0].endsWith("_" + acted);
+        });
+        const data = new FormData(form);
+        data.append(button.name, button.value);
+        const body = new URLSearchParams(data);
+        fetch(form.action, { method: "POST", body: body, credentials: "same-origin" })
+          .then(function (response) {
+            return response.text().then(function (html) {
+              return { ok: response.ok, url: response.url, html: html };
+            });
+          })
+          .then(function (answer) {
+            const page = new DOMParser().parseFromString(answer.html, "text/html");
+            const next = page.querySelector('[data-live="' + live.dataset.live + '"]');
+            const messages = page.querySelector("[data-inline-messages]");
+            if (!next) {
+              window.location.reload();
+              return;
+            }
+            live.innerHTML = next.innerHTML;
+            const here = document.querySelector("[data-inline-messages]");
+            if (here && messages) {
+              here.innerHTML = messages.innerHTML;
+            }
+            kept.forEach(function (pair) {
+              const field = live.querySelector('[name="' + CSS.escape(pair[0]) + '"]');
+              if (field && Array.prototype.some.call(field.options || [true], function (option) {
+                return option === true || option.value === pair[1];
+              })) {
+                field.value = pair[1];
+              }
+            });
+            if (answer.ok && answer.url) {
+              const url = new URL(answer.url);
+              url.hash = "";
+              history.replaceState(null, "", url.pathname + url.search);
+            }
+          })
+          .catch(function () {
+            window.location.reload();
+          })
+          .then(function () {
+            sending = false;
+          });
+      });
+    }
+
     // The sidebar's running commands (D219): fetched again from
     // /system/activity when the queue changes, at most once a second:
     // every command's change of status announces it, housekeeping's too,

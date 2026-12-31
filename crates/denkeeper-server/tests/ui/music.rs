@@ -1121,6 +1121,30 @@ async fn the_music_library_import_page_reviews_albums_before_adding(pool: PgPool
         "50 a page: {}",
         shown.body
     );
+    // An album's buttons act in place; the root folder's reload (D247).
+    let buttons = html::elements(&shown.body, "button");
+    let inline = |value: &str| {
+        buttons
+            .iter()
+            .find(|button| button.attribute("value") == Some(value))
+            .map(|button| button.has_attribute("data-inline"))
+    };
+    for (value, expected) in [
+        (format!("confirm:{}", id(2)), true),
+        (format!("local:{}", id(2)), true),
+        (format!("skip:{}", id(2)), true),
+        (format!("search:{}", id(2)), true),
+        ("search".to_owned(), true),
+        ("confirmSure".to_owned(), false),
+        ("identify".to_owned(), false),
+    ] {
+        assert_eq!(inline(&value), Some(expected), "{value}: {}", shown.body);
+    }
+    assert!(
+        shown.body.contains("<div data-inline-messages>"),
+        "the messages swapped with the section: {}",
+        shown.body
+    );
     let second = signed_in(
         &app,
         "GET",
