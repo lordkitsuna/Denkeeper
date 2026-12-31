@@ -2,11 +2,11 @@
 {% block content %}
 <div class="toolbar">
   <form action="{{ here }}/refresh" method="post">
-    <button class="tool-button" type="submit">Refresh</button>
+    <button class="tool-button" type="submit" data-inline="messages">Refresh</button>
   </form>
   {% if !local %}
   <form action="{{ here }}/search" method="post">
-    <button class="tool-button" type="submit">Search Monitored</button>
+    <button class="tool-button" type="submit" data-inline="messages">Search Monitored</button>
   </form>
   {% endif %}
   <a class="tool-button" href="{{ import_link }}">Manual Import</a>
@@ -23,17 +23,19 @@
   <a class="tool-button" href="{{ here }}/delete">Delete</a>
 </div>
 <div class="content">
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
-  <section class="series-header">
+  </div>
+  <section class="series-header" id="artist-header" data-inline-region>
     {% if let Some(poster) = poster %}
     <img class="poster" src="{{ poster }}" alt="" width="140" height="140">
     {% endif %}
     <div class="series-info">
       <div class="series-title-line">
         <form action="{{ here }}/monitor" method="post">
-          <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor artist{% else %}Monitor artist{% endif %}"></button>
+          <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor artist{% else %}Monitor artist{% endif %}" data-inline></button>
         </form>
         <h1>{{ name }}{% if !disambiguation.is_empty() %} <span class="muted">({{ disambiguation }})</span>{% endif %}{% if local %} <span class="badge muted" title="Not from MusicBrainz: made from the files' own tags">Local</span>{% endif %}</h1>
       </div>
@@ -59,12 +61,13 @@
   {% endif %}
   {% endif %}
   {% for group in groups %}
-  <section class="settings-section">
+  <section class="settings-section" id="albums-{{ group.album_type|lower }}" data-inline-region>
     <h2>{{ group.album_type }} <span class="count">{{ group.albums.len() }}</span></h2>
     <form class="inline-form" action="{{ here }}/albums/monitor" method="post">
       <input type="hidden" name="albumType" value="{{ group.album_type }}">
-      <button class="button" type="submit" name="monitored" value="true">Monitor All</button>
-      <button class="button" type="submit" name="monitored" value="false">Unmonitor All</button>
+      {% if with_files %}<input type="hidden" name="albums" value="withFiles">{% endif %}
+      <button class="button" type="submit" name="monitored" value="true" data-inline>Monitor All</button>
+      <button class="button" type="submit" name="monitored" value="false" data-inline>Unmonitor All</button>
     </form>
     <div class="table-scroll">
     <table class="list">
@@ -75,7 +78,8 @@
           <td class="narrow">
             <form action="{{ here }}/album/{{ album.id }}/monitor" method="post">
               <input type="hidden" name="monitored" value="{% if album.monitored %}false{% else %}true{% endif %}">
-              <button class="monitor-toggle{% if album.monitored %} on{% endif %}" type="submit" title="{% if album.monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if album.monitored %}Unmonitor {{ album.title }}{% else %}Monitor {{ album.title }}{% endif %}"></button>
+              {% if with_files %}<input type="hidden" name="albums" value="withFiles">{% endif %}
+              <button class="monitor-toggle{% if album.monitored %} on{% endif %}" type="submit" title="{% if album.monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if album.monitored %}Unmonitor {{ album.title }}{% else %}Monitor {{ album.title }}{% endif %}" data-inline></button>
             </form>
           </td>
           <td><a href="{{ album.link }}">{{ album.title }}</a></td>

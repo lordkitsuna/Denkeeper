@@ -740,6 +740,8 @@ pub async fn monitor(
 #[derive(Debug, Deserialize)]
 pub struct AlbumMonitorForm {
     monitored: String,
+    /// The artist page's album filter, kept on the way back.
+    albums: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -747,6 +749,27 @@ pub struct AlbumMonitorForm {
 pub struct TypeMonitorForm {
     album_type: String,
     monitored: String,
+    /// The artist page's album filter, kept on the way back.
+    albums: Option<String>,
+}
+
+/// Back to the artist page after an album's monitoring changed, showing
+/// the albums it showed (`?albums=withFiles`), so the page answered is
+/// the one acted on, swapped in place or not (D250).
+fn back_to_albums(
+    ui: &UiState,
+    mbid: &str,
+    sent: Result<Value, ApiCallError>,
+    albums: Option<&str>,
+) -> Response {
+    if sent.is_ok() && only_with_files(albums) {
+        return Redirect::to(&format!(
+            "{}/music/{mbid}?notice=monitor&albums=withFiles",
+            ui.url_base
+        ))
+        .into_response();
+    }
+    back(ui, mbid, sent, "monitor")
 }
 
 /// `POST /music/{mbid}/albums/monitor`: monitors or unmonitors every one
@@ -776,7 +799,7 @@ pub async fn monitor_album_type(
         .filter_map(|album| album["id"].as_i64())
         .collect();
     if ids.is_empty() {
-        return back(&ui, &mbid, Ok(Value::Null), "monitor");
+        return back_to_albums(&ui, &mbid, Ok(Value::Null), form.albums.as_deref());
     }
     let body = json!({"albumIds": ids, "monitored": form.monitored == "true"});
     let sent = ui
@@ -788,7 +811,7 @@ pub async fn monitor_album_type(
             Some(&client),
         )
         .await;
-    back(&ui, &mbid, sent, "monitor")
+    back_to_albums(&ui, &mbid, sent, form.albums.as_deref())
 }
 
 /// `POST /music/{mbid}/album/{id}/monitor`: sets one of the artist's
@@ -823,7 +846,7 @@ pub async fn monitor_album(
             Some(&client),
         )
         .await;
-    back(&ui, &mbid, sent, "monitor")
+    back_to_albums(&ui, &mbid, sent, form.albums.as_deref())
 }
 
 /// `POST /music/{mbid}/refresh`: `RefreshArtist` for this artist.

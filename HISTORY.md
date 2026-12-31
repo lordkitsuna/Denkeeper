@@ -4036,3 +4036,12 @@ episode. As upstream, such a number now reads nothing in that ordering.
 A TMDB group holding only a show's OADs, numbered as its own season 1,
 made `S01E01` to `S01E05` ambiguous. Such a group now reads releases only
 when picked as the series' Episode Numbering.
+
+## 2026-12-30: Simple buttons act in place (D250)
+
+Monitor toggles and one-click commands reloaded the page, jumping to the
+top and collapsing the series page's seasons. With script they now post
+in the background and swap only the part they change (a header, a
+season, an album type, the tasks or health list, or just the notice);
+open seasons, unsent fields and the scroll position are kept. Without
+script they post and reload as before.

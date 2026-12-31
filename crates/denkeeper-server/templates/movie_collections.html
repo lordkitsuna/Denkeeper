@@ -5,13 +5,15 @@
   <span class="count">{{ collections.len() }}</span>
   <span class="toolbar-gap"></span>
   <form action="{{ frame.base }}/movies/collections/refresh" method="post">
-    <button class="tool-button" type="submit">Refresh Collections</button>
+    <button class="tool-button" type="submit" data-inline="messages">Refresh Collections</button>
   </form>
 </div>
 <div class="content">
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
+  </div>
   {% if collections.is_empty() %}
   <div class="empty">
     <h2>No collections yet</h2>

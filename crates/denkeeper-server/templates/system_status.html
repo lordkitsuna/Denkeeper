@@ -2,7 +2,7 @@
 {% block content %}
 <div class="toolbar"><h1>Status</h1></div>
 <div class="content">
-  <section class="settings-section">
+  <section class="settings-section" id="health" data-inline-region>
     <h2>Health</h2>
     {% if health.is_empty() %}
     <p class="muted">No issues with your configuration.</p>
@@ -24,7 +24,7 @@
               <option value="week">Snooze a week</option>
               <option value="forever">Dismiss</option>
             </select>
-            <button class="tool-button" type="submit">Hide</button>
+            <button class="tool-button" type="submit" data-inline>Hide</button>
           </form>
         </td>
       </tr>{% endfor %}</tbody>
@@ -32,7 +32,7 @@
     </div>
     {% endif %}
     {% if !dismissed.is_empty() %}
-    <details>
+    <details id="hidden-issues">
       <summary>Hidden issues ({{ dismissed.len() }})</summary>
       <p class="muted">Hidden here, in the API and from connections' health notices until restored, or until the snooze runs out. A dismissed issue whose message changes shows again.</p>
       <div class="table-scroll">
@@ -41,7 +41,7 @@
           <td class="narrow">{{ row.library_label }}</td>
           <td class="wide-text">{{ row.message }}</td>
           <td class="narrow">{{ row.state }}</td>
-          <td class="narrow"><form action="{{ action }}/{{ row.id }}/restore" method="post"><button class="tool-button" type="submit">Restore</button></form></td>
+          <td class="narrow"><form action="{{ action }}/{{ row.id }}/restore" method="post"><button class="tool-button" type="submit" data-inline>Restore</button></form></td>
         </tr>{% endfor %}</tbody>
       </table>
       </div>

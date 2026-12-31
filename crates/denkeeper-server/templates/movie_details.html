@@ -3,20 +3,20 @@
 <div class="toolbar">
   <form action="{{ here }}/command" method="post">
     <input type="hidden" name="name" value="RefreshMovie">
-    <button class="tool-button" type="submit">Refresh</button>
+    <button class="tool-button" type="submit" data-inline="messages">Refresh</button>
   </form>
   <form action="{{ here }}/command" method="post">
     <input type="hidden" name="name" value="RescanMovie">
-    <button class="tool-button" type="submit">Rescan</button>
+    <button class="tool-button" type="submit" data-inline="messages">Rescan</button>
   </form>
   <form action="{{ here }}/command" method="post">
     <input type="hidden" name="name" value="MoviesSearch">
-    <button class="tool-button" type="submit">Search</button>
+    <button class="tool-button" type="submit" data-inline="messages">Search</button>
   </form>
   <a class="tool-button" href="{{ here }}/search">Interactive Search</a>
   <form action="{{ here }}/command" method="post">
     <input type="hidden" name="name" value="RenameMovie">
-    <button class="tool-button" type="submit">Rename</button>
+    <button class="tool-button" type="submit" data-inline="messages">Rename</button>
   </form>
   <a class="tool-button" href="{{ import_link }}">Manual Import</a>
   <span class="toolbar-gap"></span>
@@ -24,17 +24,19 @@
   <a class="tool-button" href="{{ here }}/delete">Delete</a>
 </div>
 <div class="content">
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
-  <section class="series-header">
+  </div>
+  <section class="series-header" id="movie-header" data-inline-region>
     {% if let Some(poster) = poster %}
     <img class="poster" src="{{ poster }}" alt="" width="140" height="210">
     {% endif %}
     <div class="series-info">
       <div class="series-title-line">
         <form action="{{ here }}/monitor" method="post">
-          <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor movie{% else %}Monitor movie{% endif %}"></button>
+          <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor movie{% else %}Monitor movie{% endif %}" data-inline></button>
         </form>
         <h1>{{ title }}</h1>
       </div>
@@ -111,7 +113,7 @@
           <td>{% if let Some((file_path, file_quality, file_size)) = version.file %}<span class="episode-state downloaded">{{ file_quality }}</span> <span class="release-title">{{ file_path }}</span> <span class="muted nowrap">{{ file_size }}</span>
             <form class="inline" action="{{ here }}/versions/{{ version.id }}/file/delete" method="post"><button class="icon-button" type="submit" title="Delete file" aria-label="Delete {{ file_path }}">&#10005;</button></form>{% else %}<span class="episode-state missing">Missing</span>{% endif %}</td>
           <td class="narrow nowrap">
-            <form class="inline" action="{{ here }}/versions/{{ version.id }}/search" method="post"><button class="tool-button" type="submit">Search</button></form>
+            <form class="inline" action="{{ here }}/versions/{{ version.id }}/search" method="post"><button class="tool-button" type="submit" data-inline="messages">Search</button></form>
             <a class="tool-button" href="{{ here }}/versions/{{ version.id }}/search">Interactive</a>
             <details class="row-menu">
               <summary class="tool-button">Edit</summary>

@@ -5,11 +5,11 @@
   <span class="count">{{ rows.len() }}</span>
   <form action="{{ frame.base }}/series/command" method="post">
     <input type="hidden" name="name" value="RefreshSeries">
-    <button class="tool-button" type="submit">Update All</button>
+    <button class="tool-button" type="submit" data-inline="messages">Update All</button>
   </form>
   <form action="{{ frame.base }}/series/command" method="post">
     <input type="hidden" name="name" value="RssSync">
-    <button class="tool-button" type="submit">RSS Sync</button>
+    <button class="tool-button" type="submit" data-inline="messages">RSS Sync</button>
   </form>
   <a class="tool-button{% if select %} filtered{% endif %}" href="{{ select_toggle }}">{% if select %}Stop Selecting{% else %}Select Series{% endif %}</a>
   {% if select %}<a class="tool-button" href="{{ select_all_href }}">Select All</a>{% endif %}
@@ -53,9 +53,11 @@
   </details>
 </div>
 <div class="content">
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
+  </div>
   {% if total == 0 %}
   <div class="empty">
     <h2>No series yet</h2>

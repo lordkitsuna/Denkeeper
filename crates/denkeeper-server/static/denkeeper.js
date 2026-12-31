@@ -166,47 +166,229 @@
       tick();
     }
 
-    // In-place actions (D247): a button marked `data-inline` in a live
-    // section posts its form in the background, and the section and the
-    // page's messages (`data-inline-messages`) are swapped for the answer's,
-    // so the page doesn't reload and jump. Fields the user changed but
-    // didn't send keep their values. Without script the form posts as usual.
-    if (live && window.fetch && window.FormData) {
-      const changed = function () {
+    // In-place actions (D247, D250): a submit button, or a form, marked
+    // `data-inline` posts its form in the background and swaps in the
+    // answered page's copy of what the action changed, so the page
+    // neither reloads nor jumps. What is swapped:
+    // - the form's nearest `data-inline-region` (found in the answer by its
+    //   id), and the regions `data-inline-also` names (ids, space-separated);
+    // - else the page's live section; else the page simply reloads;
+    // - with `data-inline="messages"`, only the messages: for a button that
+    //   just queues something, the page itself staying as it is;
+    // - and in every case the page's messages (`data-inline-messages`).
+    // A swapped region keeps which of its `<details>` are open (by id, else
+    // by place; the menu the action came from closes), the fields the user
+    // changed but didn't send, the focus and the scroll position. A notice
+    // that lands out of sight shows for a while in a corner as well. A
+    // failed action shows its error; an answer without the region (a
+    // sign-in page) reloads. Without script the form posts as usual.
+    if (window.fetch && window.FormData && window.DOMParser && window.URLSearchParams) {
+      const controls = "button, a[href], input, select, textarea, summary";
+      // A field by its form's action and its name (and a box by its value).
+      const fieldKey = function (field) {
+        const box = field.type === "radio" || field.type === "checkbox";
+        return (field.form ? field.form.getAttribute("action") : "") + "\n" + field.name +
+          (box ? "\n" + field.value : "");
+      };
+      // How many fields under `root` go by each key: a field whose key
+      // isn't its own can't be told from its twins after a swap, and is
+      // left as the answer has it.
+      const keyCounts = function (root) {
+        const counts = new Map();
+        root.querySelectorAll("select[name], textarea[name], input[name]").forEach(function (field) {
+          const key = fieldKey(field);
+          counts.set(key, (counts.get(key) || 0) + 1);
+        });
+        return counts;
+      };
+      // The fields under `root` the user changed, less those `skip` says
+      // the server's answer is for.
+      const changedFields = function (root, skip) {
         const kept = [];
-        live.querySelectorAll("select[name], input[type=text][name]").forEach(function (field) {
+        const counts = keyCounts(root);
+        root.querySelectorAll("select[name], textarea[name], input[name]").forEach(function (field) {
+          if (skip(field) || field.disabled || counts.get(fieldKey(field)) > 1) {
+            return;
+          }
           if (field.tagName === "SELECT") {
-            const chosen = field.selectedOptions[0];
-            if (chosen && !chosen.defaultSelected) {
-              kept.push([field.name, field.value]);
+            if (field.multiple) {
+              return;
             }
-          } else if (field.value !== field.defaultValue) {
-            kept.push([field.name, field.value]);
+            const preset = Array.prototype.findIndex.call(field.options, function (option) {
+              return option.defaultSelected;
+            });
+            if (field.selectedIndex !== Math.max(0, preset)) {
+              kept.push({ key: fieldKey(field), value: field.value });
+            }
+          } else if (field.type === "checkbox" || field.type === "radio") {
+            if (field.checked !== field.defaultChecked) {
+              kept.push({ key: fieldKey(field), value: field.value, checked: field.checked });
+            }
+          } else if (["hidden", "submit", "button", "reset", "file", "image"].indexOf(field.type) < 0 &&
+            field.value !== field.defaultValue) {
+            kept.push({ key: fieldKey(field), value: field.value });
           }
         });
         return kept;
       };
-      let sending = false;
-      live.addEventListener("submit", function (event) {
-        const button = event.submitter;
-        const form = event.target;
-        if (!button || !button.hasAttribute("data-inline") || !form.action) {
+      const restoreFields = function (root, kept) {
+        if (kept.length === 0) {
           return;
+        }
+        const counts = keyCounts(root);
+        const wanted = new Map(kept.map(function (pair) {
+          return [pair.key, pair];
+        }));
+        root.querySelectorAll("select[name], textarea[name], input[name]").forEach(function (field) {
+          const key = fieldKey(field);
+          const pair = wanted.get(key);
+          if (!pair || counts.get(key) > 1) {
+            return;
+          }
+          if (field.type === "checkbox" || field.type === "radio") {
+            field.checked = pair.checked;
+          } else if (field.tagName === "SELECT") {
+            if (Array.prototype.some.call(field.options, function (option) {
+              return option.value === pair.value;
+            })) {
+              field.value = pair.value;
+            }
+          } else {
+            field.value = pair.value;
+          }
+        });
+      };
+      const openStates = function (root) {
+        const byId = new Map();
+        const byPlace = [];
+        root.querySelectorAll("details").forEach(function (details) {
+          if (details.id) {
+            byId.set(details.id, details.open);
+          } else {
+            byPlace.push(details.open);
+          }
+        });
+        return { byId: byId, byPlace: byPlace };
+      };
+      const restoreOpen = function (root, states) {
+        let place = 0;
+        root.querySelectorAll("details").forEach(function (details) {
+          if (details.id) {
+            if (states.byId.has(details.id)) {
+              details.open = states.byId.get(details.id);
+            }
+          } else {
+            if (place < states.byPlace.length) {
+              details.open = states.byPlace[place];
+            }
+            place += 1;
+          }
+        });
+      };
+      // A corner copy of the messages, for when the page's own are scrolled
+      // out of sight; it goes after a few seconds. `quiet` when the page's
+      // own copy is there for screen readers already.
+      let toast = null;
+      let toastTimer = null;
+      const showToast = function (nodes, quiet) {
+        if (toast !== null) {
+          toast.remove();
+          clearTimeout(toastTimer);
+        }
+        toast = document.createElement("div");
+        toast.className = "inline-toast";
+        if (quiet) {
+          toast.setAttribute("aria-hidden", "true");
+        }
+        nodes.forEach(function (node) {
+          const item = document.createElement("div");
+          item.appendChild(node);
+          toast.appendChild(item);
+        });
+        document.body.appendChild(toast);
+        toastTimer = setTimeout(function () {
+          if (toast !== null) {
+            toast.remove();
+            toast = null;
+          }
+        }, 6000);
+      };
+      const failure = function (text) {
+        const alert = document.createElement("div");
+        alert.className = "alert danger";
+        alert.setAttribute("role", "alert");
+        alert.textContent = text;
+        return alert;
+      };
+      const busy = new Set();
+      document.addEventListener("submit", function (event) {
+        const form = event.target;
+        const button = event.submitter || null;
+        const marked = button && button.hasAttribute("data-inline")
+          ? button
+          : form.hasAttribute("data-inline") ? form : null;
+        if (marked === null || event.defaultPrevented) {
+          return;
+        }
+        const method = ((button && button.getAttribute("formmethod")) ||
+          form.getAttribute("method") || "get").toLowerCase();
+        if (method !== "post" || form.enctype === "multipart/form-data") {
+          return;
+        }
+        const messagesOnly = marked.getAttribute("data-inline") === "messages";
+        // The regions to swap, found in the answer by their ids (the live
+        // section by its topic).
+        const regions = [];
+        if (!messagesOnly) {
+          const nearest = (button || form).closest("[data-inline-region][id]");
+          if (nearest) {
+            regions.push(nearest);
+          }
+          (marked.getAttribute("data-inline-also") || "").split(/\s+/).forEach(function (id) {
+            const also = id ? document.getElementById(id) : null;
+            if (also && also.hasAttribute("data-inline-region") && regions.indexOf(also) < 0) {
+              regions.push(also);
+            }
+          });
+          if (regions.length === 0 && live) {
+            regions.push(live);
+          }
+          if (regions.length === 0) {
+            return;
+          }
         }
         event.preventDefault();
-        if (sending) {
+        const keys = regions.length > 0 ? regions : [form];
+        if (keys.some(function (key) {
+          return busy.has(key);
+        })) {
           return;
         }
-        sending = true;
-        // The acted-on row's own fields show what the server now says.
-        const acted = button.value.split(":")[1];
-        const kept = changed().filter(function (pair) {
-          return !acted || !pair[0].endsWith("_" + acted);
+        keys.forEach(function (key) {
+          busy.add(key);
+          key.setAttribute("aria-busy", "true");
         });
+        // Which fields the answer is for, so they show what it says. In a
+        // live section (Library Import, D247), whose one form holds every
+        // row, an `action:id` button's row only; elsewhere the posted form.
+        const acted = button && button.value.indexOf(":") > 0 ? button.value.split(":")[1] : null;
+        const inLive = live !== null && regions.indexOf(live) >= 0;
+        const skip = function (field) {
+          if (inLive) {
+            return acted !== null && field.name.endsWith("_" + acted);
+          }
+          return field.form === form;
+        };
         const data = new FormData(form);
-        data.append(button.name, button.value);
-        const body = new URLSearchParams(data);
-        fetch(form.action, { method: "POST", body: body, credentials: "same-origin" })
+        if (button && button.name) {
+          data.append(button.name, button.value);
+        }
+        const action = button && button.hasAttribute("formaction") ? button.formAction : form.action;
+        fetch(action, {
+          method: "POST",
+          body: new URLSearchParams(data),
+          credentials: "same-origin",
+        })
           .then(function (response) {
             return response.text().then(function (html) {
               return { ok: response.ok, url: response.url, html: html };
@@ -214,36 +396,110 @@
           })
           .then(function (answer) {
             const page = new DOMParser().parseFromString(answer.html, "text/html");
-            const next = page.querySelector('[data-live="' + live.dataset.live + '"]');
+            const select = function (region) {
+              return region === live
+                ? page.querySelector('[data-live="' + live.dataset.live + '"]')
+                : page.getElementById(region.id);
+            };
+            const nexts = regions.map(select);
             const messages = page.querySelector("[data-inline-messages]");
-            if (!next) {
+            const here = document.querySelector("[data-inline-messages]");
+            if (!answer.ok && (nexts.indexOf(null) >= 0 || nexts.length === 0)) {
+              // An error page: say so, and leave the page as it was.
+              const said = page.querySelector(".alert.danger") || page.querySelector("main") || page.body;
+              const text = (said ? said.textContent : answer.html).trim().slice(0, 300);
+              const alert = failure(text || "The action failed; reload to try again");
+              if (here) {
+                here.replaceChildren(alert);
+              }
+              showToast([alert.cloneNode(true)], Boolean(here));
+              return;
+            }
+            if (nexts.indexOf(null) >= 0 || (messagesOnly && !(here && messages))) {
               window.location.reload();
               return;
             }
-            live.innerHTML = next.innerHTML;
-            const here = document.querySelector("[data-inline-messages]");
-            if (here && messages) {
+            const anchor = regions.length > 0 ? regions[0] : (button || form);
+            const before = anchor.getBoundingClientRect().top;
+            // The browser's own scroll anchoring stands aside while the
+            // page keeps the anchor in place itself.
+            const root = document.documentElement;
+            root.style.overflowAnchor = "none";
+            requestAnimationFrame(function () {
+              requestAnimationFrame(function () {
+                root.style.overflowAnchor = "";
+              });
+            });
+            const messagesInRegion = here !== null && regions.some(function (region) {
+              return region.contains(here);
+            });
+            const focused = document.activeElement;
+            let focusAt = null;
+            regions.forEach(function (region, index) {
+              const states = openStates(region);
+              const kept = changedFields(region, skip);
+              if (focused && region.contains(focused)) {
+                focusAt = { region: region, place: Array.prototype.indexOf.call(region.querySelectorAll(controls), focused) };
+              }
+              const menu = form.closest("details");
+              let menuPlace = -1;
+              if (menu && region.contains(menu) && menu !== region && !menu.id) {
+                menuPlace = Array.prototype.filter.call(region.querySelectorAll("details"), function (details) {
+                  return !details.id;
+                }).indexOf(menu);
+              }
+              region.innerHTML = nexts[index].innerHTML;
+              if (menuPlace >= 0 && menuPlace < states.byPlace.length) {
+                states.byPlace[menuPlace] = false;
+              } else if (menu && menu.id && states.byId.has(menu.id) && menu !== region) {
+                states.byId.set(menu.id, false);
+              }
+              restoreOpen(region, states);
+              restoreFields(region, kept);
+            });
+            if (here && messages && !messagesInRegion) {
               here.innerHTML = messages.innerHTML;
             }
-            kept.forEach(function (pair) {
-              const field = live.querySelector('[name="' + CSS.escape(pair[0]) + '"]');
-              if (field && Array.prototype.some.call(field.options || [true], function (option) {
-                return option === true || option.value === pair[1];
-              })) {
-                field.value = pair[1];
+            // Keep what was acted on where it was on the screen.
+            if (anchor.isConnected) {
+              const moved = anchor.getBoundingClientRect().top - before;
+              if (moved !== 0) {
+                window.scrollBy(0, moved);
               }
-            });
-            if (answer.ok && answer.url) {
+            }
+            if (focusAt !== null && focusAt.place >= 0) {
+              const again = focusAt.region.querySelectorAll(controls)[focusAt.place];
+              if (again) {
+                again.focus({ preventScroll: true });
+              }
+            }
+            const shown = document.querySelector("[data-inline-messages]");
+            if (shown && shown.children.length > 0) {
+              const box = shown.getBoundingClientRect();
+              const header = document.querySelector(".page-header, header");
+              const top = header ? header.getBoundingClientRect().bottom : 0;
+              if (box.bottom <= top || box.top >= window.innerHeight) {
+                showToast(Array.prototype.map.call(shown.children, function (child) {
+                  return child.cloneNode(true);
+                }), true);
+              }
+            }
+            if (!messagesOnly && answer.url) {
               const url = new URL(answer.url);
-              url.hash = "";
-              history.replaceState(null, "", url.pathname + url.search);
+              if (url.pathname === window.location.pathname) {
+                url.hash = "";
+                history.replaceState(null, "", url.pathname + url.search);
+              }
             }
           })
           .catch(function () {
             window.location.reload();
           })
           .then(function () {
-            sending = false;
+            keys.forEach(function (key) {
+              busy.delete(key);
+              key.removeAttribute("aria-busy");
+            });
           });
       });
     }

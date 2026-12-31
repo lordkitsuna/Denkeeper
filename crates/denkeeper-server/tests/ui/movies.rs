@@ -175,6 +175,28 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         refreshed.location,
         Some(format!("/movies/{slug}?notice=RefreshMovie"))
     );
+    // The page's simple buttons act in place (D250): the monitor toggle
+    // swaps the header, the commands only the messages.
+    let page = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
+    let header = crate::inline_region(&page.body, "section", "movie-header")
+        .unwrap_or_else(|| panic!("the header is a region: {}", page.body));
+    assert_eq!(
+        crate::inline_of(header, "Monitor movie").as_deref(),
+        Some("")
+    );
+    for label in ["Refresh", "Rescan", "Search", "Rename"] {
+        assert_eq!(
+            crate::inline_of(&page.body, label).as_deref(),
+            Some("messages"),
+            "{label}: {}",
+            page.body
+        );
+    }
+    assert!(
+        page.body.contains("<div data-inline-messages>"),
+        "the messages swapped with the header: {}",
+        page.body
+    );
     let edit = signed_in(&app, "GET", &format!("/movies/{slug}/edit"), &cookie, None).await;
     assert!(
         edit.body.contains("Minimum Availability"),

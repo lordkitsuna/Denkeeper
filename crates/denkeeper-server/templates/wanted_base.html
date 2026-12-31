@@ -21,9 +21,11 @@
   <a class="tool-button{% if !view.monitored %} filtered{% endif %}" href="{{ view.monitored_href }}">{% if view.monitored %}Show Unmonitored{% else %}Show Monitored{% endif %}</a>
 </div>
 <div class="content">
+  <div data-inline-messages>
   {% if let Some(notice) = view.notice %}
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
+  </div>
   {% if !view.monitored %}
   <div class="alert info">{{ view.kind.unmonitored_note }}</div>
   {% endif %}
@@ -50,7 +52,7 @@
             <input type="hidden" name="{{ view.kind.id_field }}" value="{{ row.id }}">
             <input type="hidden" name="from" value="{{ view.path }}">
             <input type="hidden" name="monitored" value="{{ view.monitored }}">
-            <button class="icon-button" type="submit" title="Automatic search" aria-label="Search {{ row.label() }}">&#8981;</button>
+            <button class="icon-button" type="submit" title="Automatic search" aria-label="Search {{ row.label() }}" data-inline="messages">&#8981;</button>
           </form>
         </td>
       </tr>

@@ -38,6 +38,7 @@ use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::ui::ui_state::UiState;
 use denkeeper_test_support::app::TestApp;
 use denkeeper_test_support::fixtures::SHOW;
+use denkeeper_test_support::html;
 use denkeeper_test_support::page::{Call, PASSWORD, Reply, send};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -250,4 +251,31 @@ pub(crate) async fn api_post(app: &Router, uri: &str, body: &Value) -> (StatusCo
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
+}
+
+/// How the button labelled `label` (its `aria-label`, else its text) in
+/// `markup` acts (D250): its `data-inline` value, `Some("")` in place,
+/// `Some("messages")` swapping only the messages, `None` for a button
+/// that posts and reloads the page, or that isn't there.
+pub(crate) fn inline_of(markup: &str, label: &str) -> Option<String> {
+    html::elements(markup, "button")
+        .iter()
+        .find(|button| {
+            button
+                .attribute("aria-label")
+                .map_or_else(|| button.text() == label, |own| own == label)
+        })
+        .and_then(|button| button.attribute("data-inline"))
+        .map(str::to_owned)
+}
+
+/// The markup inside `markup`'s `tag` element with the id `id`, when it
+/// is a region an in-place action swaps (D250); `None` when it isn't one,
+/// or isn't there.
+pub(crate) fn inline_region<'a>(markup: &'a str, tag: &str, id: &str) -> Option<&'a str> {
+    html::elements(markup, tag)
+        .into_iter()
+        .find(|element| element.attribute("id") == Some(id))
+        .filter(|element| element.has_attribute("data-inline-region"))
+        .map(|element| element.inner_html())
 }

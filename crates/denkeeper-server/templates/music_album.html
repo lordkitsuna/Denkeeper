@@ -3,7 +3,7 @@
 <div class="toolbar">
   {% if !local %}
   <form action="{{ here }}/search" method="post">
-    <button class="tool-button" type="submit">Search</button>
+    <button class="tool-button" type="submit" data-inline="messages">Search</button>
   </form>
   <a class="tool-button" href="{{ here }}/search">Interactive Search</a>
   {% endif %}
@@ -12,17 +12,19 @@
   <a class="tool-button" href="{{ artist_link }}">{{ artist_name }}</a>
 </div>
 <div class="content">
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
-  <section class="series-header">
+  </div>
+  <section class="series-header" id="album-header" data-inline-region>
     {% if let Some(cover) = cover %}
     <img class="poster" src="{{ cover }}" alt="" width="140" height="140">
     {% endif %}
     <div class="series-info">
       <div class="series-title-line">
         <form action="{{ here }}/monitor" method="post">
-          <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor album{% else %}Monitor album{% endif %}"></button>
+          <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor album{% else %}Monitor album{% endif %}" data-inline></button>
         </form>
         <h1>{{ title }}{% if !disambiguation.is_empty() %} <span class="muted">({{ disambiguation }})</span>{% endif %}{% if local %} <span class="badge muted" title="Not from MusicBrainz: made from the files' own tags">Local</span>{% endif %}</h1>
       </div>

@@ -4,16 +4,18 @@
   <h1>Queue</h1><span class="count">{{ pager.total }}</span>
   <form action="{{ action }}/refresh" method="post">
     <input type="hidden" name="back" value="{{ back }}">
-    <button class="tool-button" type="submit">Refresh</button>
+    <button class="tool-button" type="submit" data-inline>Refresh</button>
   </form>
   <a class="tool-button{% if select %} filtered{% endif %}" href="{{ select_href }}">{% if select %}Stop Selecting{% else %}Select{% endif %}</a>
   <span class="toolbar-gap"></span>
   <a class="tool-button{% if !unknown %} filtered{% endif %}" href="{{ unknown_href }}">{% if unknown %}Hide Unknown Series{% else %}Show Unknown Series{% endif %}</a>
 </div>
 <div class="content" data-live="queue">
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
+  </div>
   {% if !waiting.is_empty() %}
   <section class="settings-section" id="waiting">
     <h2>Waiting for removal</h2>
@@ -115,7 +117,7 @@
         <td class="hide-small">{{ row.time_left }}</td>
         <td class="narrow">
           {% if let Some(href) = row.import_href %}<a class="icon-button" href="{{ href }}" title="Manual import" aria-label="Manual import of {{ row.title }}">&#8682;</a>{% endif %}
-          {% if row.held %}<form class="inline" action="{{ action }}/{{ row.id }}/grab" method="post"><button class="icon-button" type="submit" title="Grab now" aria-label="Grab {{ row.title }} now">&#8681;</button></form>{% endif %}
+          {% if row.held %}<form class="inline" action="{{ action }}/{{ row.id }}/grab" method="post"><button class="icon-button" type="submit" title="Grab now" aria-label="Grab {{ row.title }} now" data-inline>&#8681;</button></form>{% endif %}
           <details class="row-menu">
             <summary class="icon-button" title="Remove" aria-label="Remove {{ row.title }}">&#10005;</summary>
             <form action="{{ action }}/{{ row.id }}/remove" method="post" class="popover">

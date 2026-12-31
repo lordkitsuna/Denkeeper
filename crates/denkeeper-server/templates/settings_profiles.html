@@ -2,8 +2,10 @@
 {% block content %}
 <div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/new">Add Profile</a></div>
 <div class="content">
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  </div>
   {% if music %}<p class="help">Which albums an artist gets is its metadata profile's: <a href="{{ here }}/metadata">Metadata Profiles</a>.</p>{% endif %}
   <div class="table-scroll">
   <table class="list">
@@ -25,7 +27,7 @@
   </table>
   </div>
 
-  <section class="settings-section">
+  <section class="settings-section" id="delay-profiles" data-inline-region>
     <div class="toolbar"><h2>Delay Profiles</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/delay/new">Add Delay Profile</a></div>
     <p class="help">The first profile whose tags a {% if shows %}series{% else if music %}artist{% else %}movie{% endif %} has applies; the default applies to the rest.</p>
     <div class="table-scroll">
@@ -40,8 +42,8 @@
           <td>{% if row.bypass.is_empty() %}<span class="muted">None</span>{% else %}{{ row.bypass }}{% endif %}</td>
           <td>{% if row.is_default %}<span class="muted">Default</span>{% else %}{% for tag in row.tags %}<span class="badge info">{{ tag }}</span> {% endfor %}{% endif %}</td>
           <td class="narrow">
-            {% if row.can_move_up %}<form class="inline" action="{{ here }}/delay/{{ row.id }}/up" method="post"><button class="icon-button" type="submit" title="Move up" aria-label="Move up">&#9650;</button></form>{% endif %}
-            {% if row.can_move_down %}<form class="inline" action="{{ here }}/delay/{{ row.id }}/down" method="post"><button class="icon-button" type="submit" title="Move down" aria-label="Move down">&#9660;</button></form>{% endif %}
+            {% if row.can_move_up %}<form class="inline" action="{{ here }}/delay/{{ row.id }}/up" method="post"><button class="icon-button" type="submit" title="Move up" aria-label="Move up" data-inline>&#9650;</button></form>{% endif %}
+            {% if row.can_move_down %}<form class="inline" action="{{ here }}/delay/{{ row.id }}/down" method="post"><button class="icon-button" type="submit" title="Move down" aria-label="Move down" data-inline>&#9660;</button></form>{% endif %}
             {% if !row.is_default %}<form class="inline" action="{{ here }}/delay/{{ row.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove delay profile">&#10005;</button></form>{% endif %}
           </td>
         </tr>

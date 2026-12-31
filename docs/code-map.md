@@ -438,7 +438,8 @@ file updates its line here. Decision numbers (`D186`) point into
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
     the stylesheet (Foxden's Ember tokens, D86, light and dark, D125),
-    script (with `data-inline` buttons that post in place, D247) and logo.
+    script (with `data-inline` buttons that post in place and swap their
+    `data-inline-region`, D247, D250) and logo.
   - `src/logs/`: log files and `archive.log.zst` (D33): `zstd_frames.rs`,
     `log_archive.rs`, `log_files.rs` (list, read, `ArchiveLogFiles`);
     `database_log.rs`, the database log's `tracing` layer and writer (D124).

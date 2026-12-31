@@ -1,17 +1,19 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>Tasks</h1>
+<div class="toolbar" id="tasks-toolbar" data-inline-region><h1>Tasks</h1>
   <span class="toolbar-gap"></span>
   {% if paused %}
-  <form action="{{ here }}/resume" method="post"><button class="button primary" type="submit">Resume Tasks</button></form>
+  <form action="{{ here }}/resume" method="post"><button class="button primary" type="submit" data-inline data-inline-also="tasks">Resume Tasks</button></form>
   {% else %}
-  <form action="{{ here }}/pause" method="post"><button class="button" type="submit" title="No command starts until resumed; running ones finish">Pause Tasks</button></form>
+  <form action="{{ here }}/pause" method="post"><button class="button" type="submit" data-inline data-inline-also="tasks" title="No command starts until resumed; running ones finish">Pause Tasks</button></form>
   {% endif %}
-  <form action="{{ here }}/cancel" method="post"><button class="button danger" type="submit"{% if queued == 0 %} disabled{% endif %}>Cancel Queued ({{ queued }})</button></form>
+  <form action="{{ here }}/cancel" method="post"><button class="button danger" type="submit" data-inline data-inline-also="tasks"{% if queued == 0 %} disabled{% endif %}>Cancel Queued ({{ queued }})</button></form>
 </div>
-<div class="content">
+<div class="content" id="tasks" data-inline-region>
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if paused %}<div class="alert warning" role="status">Tasks are paused: scheduled and manual commands wait in the queue until resumed.</div>{% endif %}
+  </div>
   <section class="settings-section">
     <h2>Scheduled</h2>
     <div class="table-scroll">
@@ -28,7 +30,7 @@
           <td class="narrow">
             <form action="{{ action }}" method="post">
               <input type="hidden" name="taskName" value="{{ task.task_name }}">
-              <button class="icon-button" type="submit" title="Run now" aria-label="Run {{ task.name }} now">&#9654;</button>
+              <button class="icon-button" type="submit" title="Run now" aria-label="Run {{ task.name }} now" data-inline data-inline-also="tasks-toolbar">&#9654;</button>
             </form>
           </td>
         </tr>

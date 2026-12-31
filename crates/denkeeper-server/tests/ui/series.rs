@@ -1066,6 +1066,57 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     assert_eq!(series["monitored"], false);
     assert_eq!(series["seasons"][0]["monitored"], false);
 
+    // Its simple buttons act in place (D250): the monitor toggles swap
+    // the header or the season they change, which answer the same page;
+    // the commands only the messages.
+    let reply = signed_in(
+        &app,
+        "POST",
+        &format!("/series/possible-agents/episode/{first}/monitor"),
+        &cookie,
+        Some("monitored=false"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series/possible-agents?notice=saved"),
+        "back to the page acted on"
+    );
+    let page = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
+    let header = crate::inline_region(&page.body, "section", "series-header")
+        .unwrap_or_else(|| panic!("the header is a region: {}", page.body));
+    assert_eq!(
+        crate::inline_of(header, "Monitor series").as_deref(),
+        Some("")
+    );
+    let season = crate::inline_region(&page.body, "details", "season-1")
+        .unwrap_or_else(|| panic!("season 1 is a region: {}", page.body));
+    for (label, expected) in [
+        ("Monitor Season 1", ""),
+        ("Monitor episode 1", ""),
+        ("Search Season", "messages"),
+        ("Search episode 1", "messages"),
+    ] {
+        assert_eq!(
+            crate::inline_of(season, label).as_deref(),
+            Some(expected),
+            "{label}: {season}"
+        );
+    }
+    for label in ["Refresh & Scan", "Search Monitored"] {
+        assert_eq!(
+            crate::inline_of(&page.body, label).as_deref(),
+            Some("messages"),
+            "{label}: {}",
+            page.body
+        );
+    }
+    assert!(
+        page.body.contains("<div data-inline-messages>"),
+        "the messages swapped with the regions: {}",
+        page.body
+    );
+
     // Buttons queue the API's commands.
     let reply = signed_in(
         &app,

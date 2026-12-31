@@ -310,6 +310,54 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
             .await
             .unwrap();
     assert_eq!(monitored_titles, ["Long Player"]);
+    // The page's simple buttons act in place (D250): an album's toggle
+    // and its type's swap that type's albums, the artist's the header,
+    // the commands only the messages; the album filter stays on the way
+    // back, so the answer is the page acted on.
+    let page = signed_in(&app, "GET", &format!("/music/{ARTIST}"), &cookie, None).await;
+    let eps = crate::inline_region(&page.body, "section", "albums-ep")
+        .unwrap_or_else(|| panic!("the EPs are a region: {}", page.body));
+    for label in ["Monitor All", "Unmonitor All", "Monitor Made Up Album"] {
+        assert_eq!(
+            crate::inline_of(eps, label).as_deref(),
+            Some(""),
+            "{label}: {eps}"
+        );
+    }
+    let header = crate::inline_region(&page.body, "section", "artist-header")
+        .unwrap_or_else(|| panic!("the header is a region: {}", page.body));
+    assert_eq!(
+        crate::inline_of(header, "Unmonitor artist")
+            .or_else(|| crate::inline_of(header, "Monitor artist"))
+            .as_deref(),
+        Some(""),
+        "{header}"
+    );
+    for label in ["Refresh", "Search Monitored"] {
+        assert_eq!(
+            crate::inline_of(&page.body, label).as_deref(),
+            Some("messages"),
+            "{label}: {}",
+            page.body
+        );
+    }
+    assert!(
+        page.body.contains("<div data-inline-messages>"),
+        "the messages swapped with the regions: {}",
+        page.body
+    );
+    let filtered = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/albums/monitor"),
+        &cookie,
+        Some("albumType=EP&monitored=false&albums=withFiles"),
+    )
+    .await;
+    assert_eq!(
+        filtered.location,
+        Some(format!("/music/{ARTIST}?notice=monitor&albums=withFiles"))
+    );
     denkeeper_db::sqlx::query("DELETE FROM albums WHERE foreign_album_id IN ('a2', 'a3')")
         .execute(&pool)
         .await

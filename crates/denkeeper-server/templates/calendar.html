@@ -9,7 +9,7 @@
     <input type="hidden" name="view" value="{{ view }}">
     <input type="hidden" name="date" value="{{ date }}">
     <input type="hidden" name="unmonitored" value="{{ unmonitored }}">
-    <button class="tool-button" type="submit"{% if missing == 0 %} disabled{% endif %}>Search for Missing{% if missing > 0 %} ({{ missing }}){% endif %}</button>
+    <button class="tool-button" type="submit"{% if missing == 0 %} disabled{% endif %} data-inline="messages">Search for Missing{% if missing > 0 %} ({{ missing }}){% endif %}</button>
   </form>
   <span class="toolbar-gap"></span>
   <details class="row-menu">
@@ -29,9 +29,11 @@
   </details>
 </div>
 <div class="content">
+  <div data-inline-messages>
   {% if let Some(notice) = notice %}
   <div class="alert info" role="status">{{ notice }}</div>
   {% endif %}
+  </div>
   {% if grid %}
   <div class="calendar-grid {{ view }}">
     {% for weekday in weekdays %}<div class="calendar-weekday">{{ weekday }}</div>{% endfor %}

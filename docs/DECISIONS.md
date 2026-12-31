@@ -272,9 +272,10 @@ Decisions:
 - D244. Manual Import from the series page (2026-12-30)
 - D245. Library Import's actions come back to the row (2026-12-30), amended by D247
 - D246. The aired order can be picked; ambiguous rows keep their reading (2026-12-30)
-- D247. Library Import's album actions act in place (2026-12-30)
+- D247. Library Import's album actions act in place (2026-12-30), generalised by D250
 - D248. An absolute number several episodes hold reads nothing (2026-12-30)
 - D249. A group of specials alone doesn't compete in matching (2026-12-30)
+- D250. Simple buttons act in place (2026-12-30)
 
 ## Gotchas
 
@@ -9151,3 +9152,43 @@ pixels wide, in a sandboxed copy of a real library without network.
   order placing an OVA among them) still competes as before.
 - Test: an OAD group leaves `S01E01` to the aired order, agreed; picked,
   it reads it as its OAD.
+
+## D250. Simple buttons act in place (2026-12-30)
+
+- Found by the owner: clicking an episode's monitor toggle reloaded the
+  page, which jumped to the top and collapsed the season (the seasons'
+  `<details>` are rendered by the server). The owner: buttons for simple
+  tasks should not reload the page.
+- Such a button keeps its plain form POST and the handler's 303 back to
+  the same page, so it works without script. It is marked `data-inline`,
+  and `denkeeper.js` posts it with `fetch` and swaps in the answered
+  page's copy of the form's nearest `data-inline-region` (found by id);
+  `data-inline-also` names further regions; with none, the page's live
+  section (D247); `data-inline="messages"` swaps only the
+  `data-inline-messages` block, for a command that only queues
+  something. A swap keeps open `<details>` (by id, else by place; the
+  menu the action came from closes), fields changed but not sent, focus
+  and the acted-on region's place on screen; a notice out of sight shows
+  briefly in a corner; an error answer shows its message; a second click
+  while one is pending is ignored; an answer without the region (a
+  sign-in page) or a network failure reloads.
+- Converted: monitor toggles for series, seasons, episodes, movies,
+  artists and albums, Monitor All / Unmonitor All; the series, movie,
+  artist and album command buttons; Update All and RSS Sync; the
+  calendar, Collections and Wanted searches; the queue's Refresh and
+  Grab now; import list Sync; delay profile reordering; System > Tasks'
+  run, pause, resume and cancel; Status's health Hide and Restore.
+  Actions that navigate elsewhere, delete or change files, or replace
+  the page still reload (deletes, add and edit pages, Manual Import,
+  bulk selections, backups, restores, library reset), as do the edit
+  forms that stay on their page (versions, settings forms), for now.
+- The artist page's album monitor forms carry its "Albums with files"
+  filter, so the page answered (and the one reloaded without script) is
+  the one acted on. The queue's Grab now answers page 1.
+- Tests: the markers and regions on the series, movie and artist pages,
+  and the artist redirect keeping its filter. The script was checked in
+  headless Chromium on the series page as rendered (captured from a UI
+  test), against a stand-in server: one POST, no reload, the episode's
+  toggle and the notice updated, a season the user opened (rendered
+  collapsed) still open, the toggle kept in place on screen. No browser
+  test runs in the suites.

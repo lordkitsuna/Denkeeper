@@ -2,7 +2,7 @@
 {% block content %}
 <div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span>{% if let Some(options) = options %}<span class="toolbar-gap"></span><a class="tool-button" href="{{ options }}">Options</a>{% endif %}</div>
 <div class="content">
-  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  <div data-inline-messages>{% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}</div>
   {% if rows.is_empty() %}
   <p class="muted">None yet.</p>
   {% else %}
@@ -67,7 +67,7 @@
   {% if let Some(sync) = list_sync %}
   <section class="settings-section">
     <div class="toolbar"><h2>Options</h2><span class="toolbar-gap"></span>
-      <form class="inline" action="{{ here }}/sync/run" method="post"><button class="tool-button" type="submit">Sync Now</button></form>
+      <form class="inline" action="{{ here }}/sync/run" method="post"><button class="tool-button" type="submit" data-inline="messages">Sync Now</button></form>
     </div>
     <form action="{{ here }}/sync/save" method="post">
       <div class="form-page">
@@ -117,7 +117,7 @@
   {% if let Some(movie_lists) = movie_lists %}
   <section class="settings-section">
     <div class="toolbar"><h2>Options</h2><span class="toolbar-gap"></span>
-      <form class="inline" action="{{ here }}/sync/run" method="post"><button class="tool-button" type="submit">Sync Lists</button></form>
+      <form class="inline" action="{{ here }}/sync/run" method="post"><button class="tool-button" type="submit" data-inline="messages">Sync Lists</button></form>
     </div>
     <form action="{{ here }}/sync/save" method="post">
       <div class="form-page">
