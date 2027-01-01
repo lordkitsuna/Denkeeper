@@ -55,6 +55,17 @@ pub async fn delete_files_of(
     // Waits for an import, rename or move in progress, which may be
     // replacing this very file (D181; the audit's J4).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+    // The main files read again under the lock (D262): an import may have
+    // replaced one meanwhile, a new row at the same path.
+    let fresh;
+    let files = match version {
+        None => {
+            let ids: Vec<i32> = files.iter().map(|file| file.id).collect();
+            fresh = movies::movie_files(pool, None, Some(&ids)).await?;
+            fresh.as_slice()
+        }
+        Some(_) => files,
+    };
     let media = crate::media_settings::media_management(pool).await?;
     for file in files {
         let Some(movie) = movies::movie(pool, file.movie_id).await? else {

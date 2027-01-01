@@ -382,6 +382,31 @@ fn specials_by_title_and_daily_rules() {
         (daily.decided_by, ids(&daily)),
         (Decision::AirDate, vec![11])
     );
+
+    // D262, upstream's `FindOneByAirDate`: a special the same day is left
+    // out; parts go by season and episode, not by id.
+    library.episodes.push(episode(12, "Live Extra", Some(date)));
+    library.orderings[0].entries.push(entry(12, 0, 2));
+    let with_special = matched("Possible.Agents.2024.03.05.720p.HDTV-GRP", &library);
+    assert_eq!(
+        (with_special.decided_by, ids(&with_special)),
+        (Decision::AirDate, vec![11])
+    );
+    let later = NaiveDate::from_ymd_opt(2024, 3, 6).unwrap();
+    library
+        .episodes
+        .push(episode(13, "Second Half", Some(later)));
+    library
+        .episodes
+        .push(episode(14, "First Half", Some(later)));
+    library.orderings[0].entries.push(entry(13, 2, 1));
+    library.orderings[0].entries.push(entry(14, 1, 5));
+    let part = matched("Possible.Agents.2024.03.06.Part.1.720p.HDTV-GRP", &library);
+    assert_eq!(
+        (part.decided_by, ids(&part)),
+        (Decision::AirDate, vec![14]),
+        "{part:?}"
+    );
 }
 
 #[test]
@@ -703,6 +728,41 @@ fn an_episode_title_inside_a_longer_word_decides_nothing() {
         (ids(&found), found.decided_by),
         (vec![2], Decision::ChosenOrdering),
         "the ordering picked decides: {found:?}"
+    );
+    // D262: a one-word title only right after the numbers, where a name
+    // puts it; a tag or the group further on, or nothing after the
+    // numbers (the whole name then), decides nothing.
+    for name in [
+        "Possible.Agents.S02E08.1080p.WEB-DL.Rem-GRP",
+        "Possible.Agents.S02E08.1080p.WEB-DL-REM",
+        "Rem.S02E08",
+    ] {
+        let found = matched(name, &library);
+        assert_eq!(
+            (ids(&found), found.decided_by),
+            (vec![2], Decision::ChosenOrdering),
+            "{name}: {found:?}"
+        );
+    }
+    // A longer title further on still counts; two readings' titles in
+    // one name leave the choice to the orderings.
+    let later = matched(
+        "Possible.Agents.S02E08.Part.Two.-.The.Value.of.Life.1080p-GRP",
+        &library,
+    );
+    let both = matched(
+        "Possible.Agents.S02E08.Rem.-.The.Value.of.Life.1080p-GRP",
+        &library,
+    );
+    assert_eq!(
+        (ids(&later), later.decided_by, ids(&both), both.decided_by),
+        (
+            vec![2],
+            Decision::EpisodeTitle,
+            vec![2],
+            Decision::ChosenOrdering
+        ),
+        "{later:?} {both:?}"
     );
     let titled = matched("Possible.Agents.S02E08.Rem.1080p.WEB-DL-GRP", &library);
     assert_eq!(

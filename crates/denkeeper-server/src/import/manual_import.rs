@@ -953,6 +953,14 @@ impl ManualImport<'_> {
             return Ok(Err("No episodes chosen".to_owned()));
         }
         let path = PathBuf::from(&file.path);
+        // `..` would pass the folder checks below by its components while
+        // naming a file elsewhere (D262).
+        if path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return Ok(Err(format!("Not a plain path: {}", file.path)));
+        }
         let size = {
             let path = path.clone();
             tokio::task::spawn_blocking(move || std::fs::metadata(path).map(|meta| meta.len()))
@@ -1317,9 +1325,36 @@ pub async fn run_downloaded_episodes_scan(
         .map_err(database_error)?;
     let mut files = Vec::new();
     let mut rejected = Vec::new();
+    // Upstream's `ImportApprovedEpisodes`: the files holding the most
+    // episodes first, then the largest, and none for an episode another
+    // file of the scan already takes (D262); each is judged against the
+    // library as it was, so two for one episode would replace each other.
+    let mut items = items;
+    items.sort_by(|a, b| {
+        b.episode_ids
+            .len()
+            .cmp(&a.episode_ids.len())
+            .then(b.size.cmp(&a.size))
+            .then(a.relative_path.cmp(&b.relative_path))
+    });
+    let mut taken: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
     for item in items {
+        if let Some(series_id) = item.series_id
+            && item.rejections.is_empty()
+            && item
+                .episode_ids
+                .iter()
+                .any(|id| taken.contains(&(series_id, *id)))
+        {
+            rejected.push(format!(
+                "{}: Episode already imported from another file of this download",
+                item.relative_path
+            ));
+            continue;
+        }
         match item.series_id {
             Some(series_id) if item.rejections.is_empty() && !item.episode_ids.is_empty() => {
+                taken.extend(item.episode_ids.iter().map(|id| (series_id, *id)));
                 files.push(ImportFile {
                     path: item.path.to_string_lossy().into_owned(),
                     folder_name: item.folder_name,

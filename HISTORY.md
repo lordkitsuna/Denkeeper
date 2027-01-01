@@ -4133,3 +4133,11 @@ is never removed; "remove later at the seed goal" works with Remove
 Completed off; rTorrent's missing finish time isn't seed time; Sonarr
 v3 clients can remove queue items; a worker slot is kept for the
 download poll.
+
+## 2027-01-01: Audit round 3, matching and import (D262)
+
+Episode titles decide between readings only where a name puts them, with
+apostrophes dropped: tags and release groups no longer pass for titles.
+Daily parts follow upstream. DownloadedEpisodesScan imports one file per
+episode, the best first. A file delete reads its row again under the
+disk lock. Manual Import refuses `..` paths.

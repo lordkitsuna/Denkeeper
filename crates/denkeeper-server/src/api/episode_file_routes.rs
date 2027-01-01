@@ -364,6 +364,11 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
     // Waits for an import, rename or move in progress, which may be
     // replacing this very file (D181; the audit's J4).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+    // Read again under the lock (D262): an import may have replaced the
+    // file meanwhile, its row gone and a new one at the same path, which
+    // must not be recycled as the old.
+    let ids: Vec<i32> = rows.iter().map(|row| row.id).collect();
+    let rows = &library::episode_file_rows(pool, None, Some(&ids)).await?;
     let media = crate::media_settings::media_management(pool).await?;
     let mut series: HashMap<i32, SeriesView> = HashMap::new();
     for row in rows {

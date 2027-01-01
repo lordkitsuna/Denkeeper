@@ -6,6 +6,8 @@ use chrono::NaiveDate;
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::title_parser::{clean_series_title, normalize_episode_title};
 
+use crate::file_match::title_key;
+
 use crate::library::{Entry, OrderingData, SeriesKind, SeriesLibrary};
 use crate::season_parts::{part_entries, season_entries};
 use crate::title_season::title_season;
@@ -307,8 +309,9 @@ fn at_absolute(ordering: &OrderingData, number: i32) -> Vec<Entry> {
     found
 }
 
-/// Upstream's daily lookup: the episode that aired that day; `daily_part`
-/// picks among several (1-based), as upstream's `FindEpisode(date, part)`.
+/// Upstream's daily lookup: the episode that aired that day; among
+/// several, the only one not a special, or `daily_part`'s (1-based) in
+/// season and episode order, as upstream's `FindEpisode(date, part)`.
 fn by_air_date(library: &SeriesLibrary, parsed: &ParsedEpisodeInfo) -> EpisodeMatch {
     let Some(date) = parsed
         .air_date
@@ -324,12 +327,34 @@ fn by_air_date(library: &SeriesLibrary, parsed: &ParsedEpisodeInfo) -> EpisodeMa
         .map(|e| e.id)
         .collect();
     on_date.sort_unstable();
+    // Several that day: upstream's `FindOneByAirDate` leaves out the
+    // specials, then takes the only one left, or the part's place in
+    // season and episode order (the aired order's, D262).
+    let aired = library.orderings.iter().find(|o| o.is_aired_order());
+    let place = |id: i32| {
+        aired.and_then(|ordering| {
+            ordering
+                .entries
+                .iter()
+                .find(|entry| entry.episode_id == id)
+                .map(|entry| (entry.season, entry.episode))
+        })
+    };
+    let mut regular: Vec<i32> = on_date
+        .iter()
+        .copied()
+        .filter(|id| place(*id).is_none_or(|(season, _)| season > 0))
+        .collect();
+    regular.sort_by_key(|id| (place(*id).unwrap_or((i32::MAX, i32::MAX)), *id));
     let chosen = match (on_date.as_slice(), parsed.daily_part) {
         ([only], _) => Some(*only),
-        (many, Some(part)) if many.len() > 1 => usize::try_from(part - 1)
+        (_, None) => match regular.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        },
+        (_, Some(part)) => usize::try_from(part - 1)
             .ok()
-            .and_then(|index| many.get(index).copied()),
-        _ => None,
+            .and_then(|index| regular.get(index).copied()),
     };
     match chosen {
         Some(episode_id) => EpisodeMatch {
@@ -399,8 +424,8 @@ fn special_by_title(library: &SeriesLibrary, release_title: &str) -> Option<Epis
     })
 }
 
-/// The fewest characters of an episode title found at a word's start
-/// without ending a word (D259).
+/// The fewest characters of an episode title found without ending a
+/// word (D259).
 const RUN_ON_TITLE: usize = 6;
 
 /// Chooses among readings by D21's evidence.
@@ -469,23 +494,32 @@ fn choose(
         return finish(0, Decision::Agreement);
     }
 
-    // An episode title in the release that only one reading holds, from
-    // a word's start (`_` joins the titles of a multi-episode file). A
-    // short title is a whole word ("Rem" isn't in "Remux"); a longer one
-    // may run on ("Mirror" in "Mirrors", a title glued to the quality).
-    let release = format!(
-        " {} ",
-        normalize_episode_title(
-            &parsed
-                .release_tokens
-                .as_deref()
-                .unwrap_or(&parsed.release_title)
-                .replace('_', " "),
-        )
-    );
+    // An episode title in the text after the numbers held by only one
+    // reading (D262). None when nothing follows the numbers (the parser
+    // then gives the whole name, the series' included). A one-word title
+    // counts only right after the numbers, where a name puts it: further
+    // on, a tag or the group ("Hybrid", "-FLUX") would pass for it. Titles
+    // are compared as the file check compares them, apostrophes dropped
+    // (D254), `_` joining a multi-episode file's titles; a short one is a
+    // whole word ("Rem" isn't "Remux"), a longer one may run on ("Mirror"
+    // in "Mirrors", a title glued to the quality, D259).
+    let after = parsed
+        .release_tokens
+        .as_deref()
+        .filter(|tokens| *tokens != parsed.release_title)
+        .map(|tokens| format!(" {} ", title_key(&tokens.replace('_', " "))));
     let holds = |title: &str| {
-        release.contains(&format!(" {title} "))
-            || (title.len() >= RUN_ON_TITLE && release.contains(&format!(" {title}")))
+        after.as_deref().is_some_and(|after| {
+            let found_at = |text: &str| {
+                text.starts_with(&format!(" {title} "))
+                    || (title.len() >= RUN_ON_TITLE && text.starts_with(&format!(" {title}")))
+            };
+            found_at(after)
+                || (title.contains(' ')
+                    && after
+                        .match_indices(' ')
+                        .any(|(at, _)| found_at(&after[at..])))
+        })
     };
     let titled: Vec<usize> = groups
         .iter()
@@ -496,7 +530,7 @@ fn choose(
                     .episode(e.episode_id)
                     .and_then(|e| e.title.as_deref())
                     .is_some_and(|title| {
-                        let title = normalize_episode_title(title);
+                        let title = title_key(title);
                         title.len() >= 3 && holds(&title)
                     })
             })

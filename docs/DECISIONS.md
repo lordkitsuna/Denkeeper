@@ -287,6 +287,7 @@ Decisions:
 - D259. An episode title decides between readings from a word's start (2027-01-01)
 - D260. Season pack fill audit: goals, fit, settling, one move per season (2027-01-01)
 - D261. Background work and removal audit (2027-01-01)
+- D262. Matching and import audit: title evidence, daily parts, one file per episode (2027-01-01)
 
 ## Gotchas
 
@@ -9576,3 +9577,68 @@ list; the report counting a dry run and naming 20 failures; the
 blackhole read-only rule; rTorrent's missing finish time and the goal
 without Remove Completed; Transmission's goal shown with files kept;
 the v3 queue query; the kept slot taking only high-priority commands.
+
+## D262. Matching and import audit: title evidence, daily parts, one file per episode (2027-01-01)
+
+Round 3 of the 2027-01-01 audit: matching (`episode_match`,
+`file_match`) and the import, scan and delete paths, by two reviewers
+reading the code, each finding checked; matching changes run through
+the match audit on the owner's real names.
+
+- **Title evidence between readings** (`choose()`, D21; amends D259). It
+  searched the whole text after the numbers, tags and group included,
+  so a reading whose episode is titled "Hybrid", "Vision" or "Flux"
+  won over the user's chosen ordering, unheld, from
+  `...Remux.DV.Hybrid.HEVC-FLUX`; with nothing after the numbers the
+  parser gives the whole name, so the series' name was read as a title;
+  and apostrophes were kept ("we ll"), unlike the file check. Now:
+  - no title evidence when nothing follows the numbers;
+  - a one-word title counts only right after the numbers; a longer one
+    anywhere after them (anime names put "Session #2-" first);
+  - titles are keyed as D254's (`title_key`, apostrophes dropped);
+  - as before, only a title one reading alone holds decides: a name
+    naming two readings' titles ("The Responsible - The DVD") is left
+    to the orderings.
+  Audit, against D261: of about 27,000 paths, 26 changed; two now go to
+  the episode their title names (Futurama, Helluva Boss, apostrophes),
+  21 held files are settled rightly (titles with apostrophes), three
+  are held whose one-word title isn't right after the numbers or
+  matched by accident ("Who's That" for "Who?"). No file goes to a
+  different episode wrongly. A first version, title only right after
+  the numbers, settled two-segment files to one segment unheld and held
+  25 anime files; the rule above replaced it.
+- **Daily parts** (`by_air_date`): several episodes on one date were
+  chosen among by id, specials included. Now as upstream's
+  `FindOneByAirDate`: specials left out, then the only one left, or the
+  part's place in season and episode order (the aired order's).
+- **DownloadedEpisodesScan imported every approved file**, each judged
+  against the library as it was, so two files of one episode replaced
+  each other in path order (the better one recycled, or a multi-episode
+  file replaced by a single, its other episode left without a file).
+  Now as upstream's `ImportApprovedEpisodes`: most episodes first, then
+  the largest, and a file for an episode another already takes is
+  skipped ("Episode already imported from another file of this
+  download").
+- **Deleting a file read its row before the disk lock**: an import
+  replacing it meanwhile left a new row at the same path, which the
+  delete then recycled. Series files, and movies' main files, are read
+  again under the lock.
+- **Manual Import paths with `..`** passed the series-folder checks by
+  their components; they are refused.
+
+Not changed, for the owner: XEM scene numbering loses to the chosen or
+aired ordering unless a title or only it reads the name; a name the
+chosen ordering can't read, read alike by the others, is Agreement
+(unheld); a scan moves a file Manual Import placed back when it matches
+another ordering's reading (D243: nothing records a hand placement);
+part packs titled "Part N" match part N of any season; the D254 title
+check barely runs for absolute and daily names; the disk scan links the
+first file in path order; Organize moves before it records (a crash
+between leaves the next scan to re-add it); a crash between naming and
+commit leaves the old file in `.replaced~`.
+
+Tests: tags, the group and a bare name deciding nothing; a longer title
+further on deciding; two readings' titles left to the orderings; daily
+specials left out and parts by season and episode; a scan importing the
+larger of two files of one episode (failing without the fix); a `..`
+path refused.

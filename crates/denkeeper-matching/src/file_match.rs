@@ -141,7 +141,7 @@ fn most_specific(found: &[(i32, String)]) -> Vec<(i32, String)> {
 
 /// A title as compared: upstream's normalized episode title, apostrophes
 /// dropped first, since file names drop them ("Well.Never.Have.Paris").
-fn title_key(title: &str) -> String {
+pub(crate) fn title_key(title: &str) -> String {
     normalize_episode_title(&title.replace(['\'', '\u{2019}'], ""))
 }
 

@@ -891,3 +891,112 @@ async fn a_shared_downloads_folder_stays_after_a_scan(pool: PgPool) {
         "the client's own folder stays, with what else is in it"
     );
 }
+
+/// D262, upstream's `ImportApprovedEpisodes`: two files of one episode in
+/// a scanned folder; the larger is imported, the other skipped, not one
+/// replacing the other in path order.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_scan_imports_one_file_per_episode(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    use denkeeper_server::import::manual_import::run_downloaded_episodes_scan;
+    let show = library_with_show(&pool).await;
+    let app = app_with_folders(pool.clone(), None, &server_folders);
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(&library_folder).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let source = format!("{root}/downloads/Possible.Agents.S01E03.720p.HDTV.x264-GRP");
+    std::fs::create_dir_all(&source).unwrap();
+    // The larger sorts first by path: path order would let the smaller
+    // replace it.
+    std::fs::write(
+        format!("{source}/Possible.Agents.S01E03.720p.HDTV.x264-AAA.mkv"),
+        vec![b'x'; 50],
+    )
+    .unwrap();
+    std::fs::write(
+        format!("{source}/Possible.Agents.S01E03.720p.HDTV.x264-BBB.mkv"),
+        b"video",
+    )
+    .unwrap();
+    let message = run_downloaded_episodes_scan(
+        &pool,
+        &server_folders,
+        &command(
+            "DownloadedEpisodesScan",
+            json!({"path": source, "importMode": "copy"}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        message.starts_with("Manually imported 1 files")
+            && message
+                .contains("BBB.mkv: Episode already imported from another file of this download"),
+        "{message}"
+    );
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let imported: Vec<&serde_json::Value> = files
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|file| file["size"] == 50)
+        .collect();
+    assert_eq!(imported.len(), 1, "the larger stays: {}", files.body);
+}
+
+/// D262: a posted path with `..` is refused, though its components would
+/// pass for a file in the series' folder.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn manual_import_refuses_a_path_through_a_parent(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    use denkeeper_server::import::manual_import::run_manual_import;
+    let show = library_with_show(&pool).await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(&library_folder).unwrap();
+    std::fs::create_dir_all(format!("{root}/tv/Other")).unwrap();
+    std::fs::write(format!("{root}/tv/Other/e.mkv"), b"video").unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let episode: i32 = sqlx::query_scalar("SELECT id FROM episodes WHERE series_id = $1 LIMIT 1")
+        .bind(show.series)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let outcome = run_manual_import(
+        &pool,
+        &server_folders,
+        &command(
+            "ManualImport",
+            json!({"importMode": "move", "files": [{
+                "path": format!("{library_folder}/../Other/e.mkv"),
+                "seriesId": show.series,
+                "episodeIds": [episode],
+            }]}),
+        ),
+    )
+    .await;
+    assert!(
+        format!("{outcome:?}").contains("Not a plain path"),
+        "{outcome:?}"
+    );
+    assert!(std::path::Path::new(&format!("{root}/tv/Other/e.mkv")).exists());
+}
