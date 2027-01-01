@@ -29,6 +29,10 @@ and works through that list of requests.
   folders, profiles, custom formats, naming rules and import lists.
 - **Indexers, download clients and connections set up once**, with a
   checkbox for each library they serve.
+- **One settings page per topic.** Media Management, Profiles, Quality,
+  Custom Formats and Import Lists each have a tab for Series, Movies and
+  Music, and Media Management an All tab for the options the three
+  share.
 - **All three programs' APIs on one port and one API key**: Sonarr's v5
   at `/api/v5` and its v3 at `/sonarr/api/v3`, Radarr's v3 at `/api/v3`
   and Lidarr's v1 at `/api/v1`. Each is also under its program's prefix
@@ -63,9 +67,14 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
   order) and XEM's scene numbering. You pick which one the pages show.
   Changing it renames your files; it never re-matches them.
 - **Releases and files are read in every ordering.** When the orderings
-  disagree, an episode title in the name decides, then the ordering you
-  show, then the aired order. A file named `S02E05` in DVD order lands on
-  the right episode when its title says which one it is.
+  disagree, an episode title in the name decides, then the numbering you
+  picked on the series' Edit page. XEM's scene numbering can confirm the
+  aired order's reading. A file named `S02E05` in DVD order lands on the
+  right episode when its title says which one it is.
+- **Episode titles in file names are checked.** A file whose number
+  points at one episode while its name carries another's title waits
+  for you instead of importing over the wrong one. Sonarr reads titles
+  only for specials.
 - **It doesn't guess with your files.** If two orderings read a file
   differently and nothing settles it, the import waits for you in Manual
   Import instead of overwriting the wrong episode.
@@ -115,13 +124,23 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
   hardlinks into the library and for reflinks, including ones another
   tool made (on Btrfs, XFS and bcachefs). The list is paged and
   filtered by reason, and you pick what goes, a page at a time or all
-  at once.
+  at once. A large cleanup runs in the background with a progress bar,
+  and carries on after a restart.
 - **Reflinks before hardlinks** (Btrfs, XFS, bcachefs, ZFS). A reflink
   takes no extra space, as a hardlink doesn't, but the library's copy is
   a file of its own, so retagging or rewriting it never touches the copy
   your client seeds. It's off by default, and one task turns the
   library's existing hardlinks into reflinks. Upstream has nothing like
   it.
+- **Season packs replace a season's singles.** Trackers such as BTN merge
+  a finished season's episodes into one pack, so a season that missed
+  one single never completes. Optionally, once the season has aired and
+  the wait you choose has passed (some hours, until the singles have
+  seeded, or none), Denkeeper grabs the pack, never at a lower quality
+  or custom format score, and imports it over the singles. The single
+  downloads are removed only after they have seeded their goal plus a
+  margin. A season's menu also has Replace with Season
+  Pack, which shows where each single's seeding stands first.
 - **Hardlinks Only:** an import fails rather than copying when a hardlink
   isn't possible ([Sonarr#6260](https://github.com/Sonarr/Sonarr/issues/6260)).
 
@@ -165,6 +184,9 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
   ([Sonarr#4987](https://github.com/Sonarr/Sonarr/issues/4987)).
 - **A movie's alternate or original title** for display, file names and
   new folders ([Radarr#1447](https://github.com/Radarr/Radarr/issues/1447)).
+- **Media info from ffprobe**, when it's installed: a file's quality and
+  language come from its video and audio streams as well as its name, as
+  in Sonarr and Radarr. Without ffprobe nothing changes.
 - **Health warnings you can dismiss or snooze**
   ([Radarr#7570](https://github.com/Radarr/Radarr/issues/7570)), and
   indexer warnings that say why the indexer is resting.
@@ -207,13 +229,15 @@ aired. Denkeeper treats an episode as content and the numbers as labels:
 - **State lives in the database.** Downloads, commands, imports and their
   outcomes are written before anything acts on them. After a restart or a
   crash it still knows every download and queued job.
-- **A server-rendered web UI** with very little JavaScript. It works at
+- **A server-rendered web UI** with very little JavaScript. Simple
+  buttons act in place, without reloading the page. It works at
   phone, tablet and desktop widths, in light and dark themes.
 - **Built for a reverse proxy:** it listens on a Unix socket behind nginx,
   with TCP as the fallback. Sign-in uses argon2id passwords with a
   lockout, or is left to your proxy ("External", trusted only from the
   proxy).
 - **Pure Rust**, with no .NET runtime and no C libraries: one binary.
+  ffprobe, for media info, is an optional outside program.
 - **A limited API key** that can read the library and queue searches,
   and nothing else, for a media server checking for gaps before it
   plays the next episode.

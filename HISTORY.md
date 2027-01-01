@@ -4192,3 +4192,11 @@ A code review and a browser pass over every settings page. A refused
 metadata save comes back on Metadata; a library's Options refused for a
 shared setting names it and the All tab; old pointers and series-only
 help texts updated.
+
+## 2027-01-01: README features brought up to date
+
+The README now lists season pack replacement (D257, D258), media info
+from ffprobe (D241), the settings tabs (D269), episode titles checked
+against file numbers (D254), background cleanups (D256) and in-place
+buttons (D250), and says how picked numberings and XEM settle readings
+(D246, D268).
