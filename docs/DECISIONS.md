@@ -284,6 +284,7 @@ Decisions:
 - D256. A large cleanup runs in the background, its progress shown (2026-12-31)
 - D257. A season missing an episode moves onto its season pack (2026-12-31)
 - D258. Replace with Season Pack on a season's menu (2026-12-31)
+- D259. An episode title decides between readings from a word's start (2027-01-01)
 
 ## Gotchas
 
@@ -9434,3 +9435,24 @@ pixels wide, in a sandboxed copy of a real library without network.
   any search, the script's list (the HDTV pack, not the SDTV one), an
   unconfirmed post refused, a stale pick sent back, and the grab with its
   manual replacement shown.
+
+## D259. An episode title decides between readings from a word's start (2027-01-01)
+
+- Reported from a user's library: a season's files named
+  `Show.S02E08.1080p.BluRay.Remux...` went to another season's episode
+  in Manual Import, though the series followed the ordering the user
+  picked. A TMDB story-arc group read `S02E08` as an episode titled
+  "Rem", and `choose()`'s title evidence (D21), which comes before the
+  chosen ordering, found "rem" inside "remux".
+- Titles are now found from a word's start in the normalized release
+  name. A title under six characters must be a whole word; a longer one
+  may run on at its end (a plural, a title glued to the quality, as
+  real names do). `_` separates words, since multi-episode names join
+  their titles with it (`The.Kids_The.Fan`). The file title check of
+  D254 is unchanged.
+- Audit: a whole-word rule alone held 24 of the owner's files the title
+  had settled rightly (22 joined by `_`, one glued, one plural); with
+  the rule above, none of about 27,000 paths changes.
+- Test: the reported shape (the chosen ordering decides), the whole
+  title still deciding, a short title not running on, a long one glued
+  to the quality, and titles joined by `_`.

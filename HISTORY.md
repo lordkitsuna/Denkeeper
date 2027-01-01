@@ -4109,3 +4109,9 @@ A season's menu offers Replace with Season Pack: a page with each of the
 season's downloads, its seed time against its goal plus the margin and
 the shortest seed time so far, the packs that lose nothing against the
 season's files, and the grab that moves the season onto the one picked.
+
+## 2027-01-01: Episode titles in release names from a word's start (D259)
+
+An episode titled "Rem" no longer matches "Remux" in a file name, which
+had read a season's file as another season's episode over the ordering
+the user picked.

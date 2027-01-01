@@ -661,3 +661,84 @@ fn the_reading_most_orderings_share_comes_first_when_no_default_reads_it() {
     assert!(found.is_ambiguous(), "still left to be checked");
     assert_eq!(found.alternatives.len(), 1, "the other reading is offered");
 }
+
+/// Reported from a user's library: a story-arc group reads `S02E08` as an
+/// episode titled "Rem", found inside "Remux" in the file's name, which
+/// beat the ordering the user picked. Titles are whole words.
+#[test]
+fn an_episode_title_inside_a_longer_word_decides_nothing() {
+    let library = SeriesLibrary {
+        series_id: 1,
+        kind: SeriesKind::Standard,
+        episodes: vec![
+            episode(1, "Rem", None),
+            episode(2, "The Value of Life", None),
+        ],
+        orderings: vec![
+            ordering(
+                10,
+                "official",
+                false,
+                vec![entry(1, 1, 11), entry(2, 1, 33)],
+            ),
+            ordering(
+                20,
+                "production",
+                true,
+                vec![entry(1, 1, 11), entry(2, 2, 8)],
+            ),
+            ordering(
+                30,
+                "story arc",
+                false,
+                vec![entry(1, 2, 8), entry(2, 3, 20)],
+            ),
+        ],
+    };
+    let found = matched(
+        "Possible.Agents.S02E08.1080p.BluRay.Remux.AVC.FLAC.2.0-GRP",
+        &library,
+    );
+    assert_eq!(
+        (ids(&found), found.decided_by),
+        (vec![2], Decision::ChosenOrdering),
+        "the ordering picked decides: {found:?}"
+    );
+    let titled = matched("Possible.Agents.S02E08.Rem.1080p.WEB-DL-GRP", &library);
+    assert_eq!(
+        (ids(&titled), titled.decided_by),
+        (vec![1], Decision::EpisodeTitle),
+        "the whole title still decides: {titled:?}"
+    );
+    // Found by the audit: a longer title may run on, and `_` joins the
+    // titles of a multi-episode file.
+    let plural = matched(
+        "Possible.Agents.S02E08.Rems.Values.Of.Lifes.1080p-GRP",
+        &library,
+    );
+    assert_eq!(
+        (ids(&plural), plural.decided_by),
+        (vec![2], Decision::ChosenOrdering),
+        "a short title doesn't run on: {plural:?}"
+    );
+    let glued = matched(
+        "Possible.Agents.S02E08.The.Value.of.LifeBluRay.1080p-GRP",
+        &library,
+    );
+    let joined = matched("Possible.Agents.S02E08.Rem_The.Fan.1080p-GRP", &library);
+    assert_eq!(
+        (
+            ids(&glued),
+            glued.decided_by,
+            ids(&joined),
+            joined.decided_by
+        ),
+        (
+            vec![2],
+            Decision::EpisodeTitle,
+            vec![1],
+            Decision::EpisodeTitle
+        ),
+        "{glued:?} {joined:?}"
+    );
+}

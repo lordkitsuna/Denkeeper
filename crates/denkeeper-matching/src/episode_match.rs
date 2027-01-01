@@ -399,6 +399,10 @@ fn special_by_title(library: &SeriesLibrary, release_title: &str) -> Option<Epis
     })
 }
 
+/// The fewest characters of an episode title found at a word's start
+/// without ending a word (D259).
+const RUN_ON_TITLE: usize = 6;
+
 /// Chooses among readings by D21's evidence.
 fn choose(
     library: &SeriesLibrary,
@@ -465,13 +469,24 @@ fn choose(
         return finish(0, Decision::Agreement);
     }
 
-    // An episode title in the release that only one reading holds.
-    let release = normalize_episode_title(
-        parsed
-            .release_tokens
-            .as_deref()
-            .unwrap_or(&parsed.release_title),
+    // An episode title in the release that only one reading holds, from
+    // a word's start (`_` joins the titles of a multi-episode file). A
+    // short title is a whole word ("Rem" isn't in "Remux"); a longer one
+    // may run on ("Mirror" in "Mirrors", a title glued to the quality).
+    let release = format!(
+        " {} ",
+        normalize_episode_title(
+            &parsed
+                .release_tokens
+                .as_deref()
+                .unwrap_or(&parsed.release_title)
+                .replace('_', " "),
+        )
     );
+    let holds = |title: &str| {
+        release.contains(&format!(" {title} "))
+            || (title.len() >= RUN_ON_TITLE && release.contains(&format!(" {title}")))
+    };
     let titled: Vec<usize> = groups
         .iter()
         .enumerate()
@@ -482,7 +497,7 @@ fn choose(
                     .and_then(|e| e.title.as_deref())
                     .is_some_and(|title| {
                         let title = normalize_episode_title(title);
-                        title.len() >= 3 && release.contains(&title)
+                        title.len() >= 3 && holds(&title)
                     })
             })
         })
