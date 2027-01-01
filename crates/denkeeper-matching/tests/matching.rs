@@ -352,6 +352,31 @@ fn a_part_two_pack_is_the_block_after_the_break() {
         by_title.is_ambiguous(),
         "the display ordering is only a default here: {by_title:?}"
     );
+
+    // D266: titles naming only a part ("Part 2") in two seasons fit any
+    // season's part 2, so neither decides: the season's own blocks do.
+    let mut untitled = library.clone();
+    untitled.orderings[0].seasons = vec![
+        (1, Some("Part 1".to_owned())),
+        (2, Some("Part 2".to_owned())),
+        (3, Some("Part 1".to_owned())),
+        (4, Some("Part 2".to_owned())),
+    ];
+    untitled.orderings[0].entries = (1..=24)
+        .map(|n| entry(n, 1, n))
+        .chain((25..=30).map(|n| entry(n, 2, n - 24)))
+        .chain((31..=36).map(|n| entry(n, 4, n - 30)))
+        .collect();
+    let blocks = matched("Fictional.Anime.S01.Part.2.1080p.WEB-DL-GRP", &untitled);
+    assert_eq!(
+        ids(&blocks),
+        (13..=24).collect::<Vec<_>>(),
+        "season 1's second block, not season 2 or 4: {blocks:?}"
+    );
+    // The ordering's one "Part 2" still names it.
+    untitled.orderings[0].seasons.truncate(2);
+    let one = matched("Fictional.Anime.S01.Part.2.1080p.WEB-DL-GRP", &untitled);
+    assert_eq!(ids(&one), (25..=30).collect::<Vec<_>>(), "{one:?}");
 }
 
 #[test]

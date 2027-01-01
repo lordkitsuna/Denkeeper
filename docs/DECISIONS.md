@@ -291,6 +291,7 @@ Decisions:
 - D263. Security audit: feed entities, response sizes, guarded previews (2027-01-01)
 - D264. Performance audit: locks kept short, unchanged rows not rewritten (2027-01-01)
 - D265. Manual Import placements kept by scans (2027-01-01)
+- D266. A part title naming no season decides only when it is the only one (2027-01-01)
 
 ## Gotchas
 
@@ -9743,3 +9744,22 @@ the placement.
 Test: in the D243 test, a file placed by hand on the aired reading
 stays through a scan (it moves back without the mark), and is unmarked
 once placed where its name puts it.
+
+## D266. A part title naming no season decides only when it is the only one (2027-01-01)
+
+A partial season pack (`S01 Part 2`, D14) goes to the season of an
+ordering titled as that part, else to the season's blocks between
+air-date gaps. A title naming a part but no season ("Part 2") fitted a
+`Part 2` pack of any season, so with an episode group titled "Part 1",
+"Part 2", "Part 1", "Part 2" an `S03 Part 2` pack took the first "Part
+2" season. The D262 audit found it; the owner chose to let such a title
+decide only when unambiguous.
+
+- A title naming this season as well ("Season 3 Part 2") wins.
+- A title naming no season counts only when it is the ordering's one
+  season titled as that part; otherwise the pack's season's blocks
+  decide, as for untitled seasons.
+
+Match audit on the owner's names: no change. Test: two "Part 2" seasons
+leave `S01 Part 2` to season 1's second block (it went to season 2
+before); one "Part 2" still names it.

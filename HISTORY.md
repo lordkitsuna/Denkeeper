@@ -4159,3 +4159,8 @@ history and leftovers indexes.
 
 A file placed in Manual Import on episodes its name doesn't read as is
 marked, and scans no longer move it back to another numbering's reading.
+
+## 2027-01-01: Part titles naming no season (D266)
+
+A season titled only "Part N" decides a part pack only when no other
+season is titled as the same part.

@@ -51,7 +51,8 @@ pub(crate) fn part_entries(
 }
 
 /// An ordering season whose title names part `part` (`Part 2`, `Cour 2`,
-/// `2nd Cour`, `Vol. 2`) and, when it names a season too, `season`.
+/// `2nd Cour`, `Vol. 2`) and, when it names a season too, `season`; one
+/// naming no season only when it is the ordering's one such title.
 fn titled_part(ordering: &OrderingData, season: i32, part: i32) -> Option<i32> {
     let names_part = |title: &str| {
         let lower = title.to_lowercase();
@@ -78,15 +79,33 @@ fn titled_part(ordering: &OrderingData, season: i32, part: i32) -> Option<i32> {
             .windows(2)
             .any(|pair| pair[0] == "season" && pair[1].parse::<i32>().is_ok_and(|n| n != season))
     };
-    ordering
+    let names_season = |title: &str| {
+        let lower = title.to_lowercase();
+        let words: Vec<&str> = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        words
+            .windows(2)
+            .any(|pair| pair[0] == "season" && pair[1].parse::<i32>().is_ok())
+    };
+    let titled: Vec<(i32, &str)> = ordering
         .seasons
         .iter()
-        .find(|(_, title)| {
-            title
-                .as_deref()
-                .is_some_and(|t| names_part(t) && !names_other_season(t))
-        })
-        .map(|(number, _)| *number)
+        .filter_map(|(number, title)| Some((*number, title.as_deref()?)))
+        .filter(|(_, title)| names_part(title) && !names_other_season(title))
+        .collect();
+    // A title naming this season wins. One naming no season ("Part 2")
+    // fits any season's part, so it counts only when no other season of
+    // the ordering is titled as the same part (D266); else the season's
+    // blocks decide.
+    if let Some((number, _)) = titled.iter().find(|(_, title)| names_season(title)) {
+        return Some(*number);
+    }
+    match titled.as_slice() {
+        [(number, _)] => Some(*number),
+        _ => None,
+    }
 }
 
 fn ordinal_suffix(number: i32) -> &'static str {
