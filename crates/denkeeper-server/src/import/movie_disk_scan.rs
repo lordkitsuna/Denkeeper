@@ -7,10 +7,13 @@ use std::path::{Path, PathBuf};
 
 use denkeeper_db::movies::{self, NewMovieFile};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
+use denkeeper_parser::movie_title_parser::{parse_movie_path, parse_movie_title};
+use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
 
 use crate::folders::Folders;
 use crate::import::file_attributes;
 use crate::import::import_decision::Outcome;
+use crate::import::import_download::cleaned_folder_name;
 use crate::import::media_files::{self, FoundFile, LibraryListing};
 use crate::import::movie_extras;
 use crate::import::movie_import_decision::{
@@ -25,6 +28,9 @@ use crate::movie_search::movie_release_search::{MovieShared, load_movie, load_ve
 pub struct MovieScanResult {
     pub added: usize,
     pub removed: usize,
+    /// Video files the scan refused (not those skipped as fine, D8), as
+    /// `relative path (reasons)`.
+    pub refused: Vec<String>,
 }
 
 /// Why a movie's folder isn't read: the folder above it is missing or
@@ -282,11 +288,49 @@ pub async fn scan_movie(
             quality_titles: &quality_titles,
             media_info: &media_info,
         };
-        let mut approved: Vec<MovieFileDecision> = unmapped
-            .into_iter()
-            .map(|file| decide_movie_file(&context, file))
-            .filter(|decision| decision.outcome == Outcome::Approved)
-            .collect();
+        // The folder's only video file is the movie's even when its own
+        // name reads as no movie (no year): the folder's name reads it, or
+        // else the movie's title and year. Radarr refuses it ("Unable to
+        // parse file"), leaving only Manual Import to find it.
+        let standing_in = (!context.other_video_files)
+            .then(|| folder_reading(&folder, &loaded.row.title, loaded.row.year))
+            .flatten();
+        let stand_in_context = MovieImportContext {
+            folder: standing_in.as_ref(),
+            ..context
+        };
+        let mut approved: Vec<MovieFileDecision> = Vec::new();
+        for file in unmapped {
+            let own_name_reads = parse_movie_path(&file.path.to_string_lossy()).is_some();
+            let decision = if own_name_reads {
+                decide_movie_file(&context, file)
+            } else {
+                decide_movie_file(&stand_in_context, file)
+            };
+            if let Outcome::Skipped(reasons) = &decision.outcome {
+                // Fine that way (D8): a sample, a copy no better.
+                tracing::debug!(
+                    movie_id,
+                    file = %decision.file.relative_path,
+                    reasons = %reasons.join("; "),
+                    "movie scan skipped a video file"
+                );
+            } else if let Outcome::Rejected(reasons) = &decision.outcome {
+                tracing::info!(
+                    movie_id,
+                    file = %decision.file.relative_path,
+                    reasons = %reasons.join("; "),
+                    "movie scan didn't take a video file"
+                );
+                result.refused.push(format!(
+                    "{} ({})",
+                    decision.file.relative_path,
+                    reasons.join("; ")
+                ));
+            } else {
+                approved.push(decision);
+            }
+        }
         // Radarr's `ImportApprovedMovie`: the biggest file, then the
         // better quality; one per movie.
         let profile = &loaded.judge.profile;
@@ -353,6 +397,17 @@ pub async fn scan_movie(
         "movie scanned"
     );
     Ok(result)
+}
+
+/// What a movie folder's name reads, as Manual Import reads it, or else
+/// the movie's own title and year: the reading a file whose own name
+/// reads nothing stands on.
+fn folder_reading(folder: &Path, title: &str, year: i32) -> Option<ParsedMovieInfo> {
+    folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| parse_movie_title(&cleaned_folder_name(name), true))
+        .or_else(|| parse_movie_title(&format!("{title} ({year})"), false))
 }
 
 /// Whether a found file is one of the movie's versions': recorded as

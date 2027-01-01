@@ -4207,3 +4207,10 @@ A user's report: Opus files named `.ogg` lost every tag (read by
 extension as Vorbis) and a `0001-01-01` tag date showed as year 1 over
 the folder's year. Tags are now read by content, and tag years outside
 1860 to next year count as none.
+
+## 2027-01-01: A movie folder's only file found without a year (D271)
+
+A user's report: RescanMovie passed over a movie's only video file when
+its name and folder carried no year, saying nothing. Such a file is now
+the movie's, read by the folder's name or the movie's title and year; a
+file a rescan refuses is logged and named in the command's message.

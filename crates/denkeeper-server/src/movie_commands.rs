@@ -294,6 +294,7 @@ async fn rescan_movies(pool: &PgPool, folders: &Folders, command: &Command) -> H
             .collect(),
     };
     let (mut added, mut removed) = (0, 0);
+    let mut refused: Vec<String> = Vec::new();
     // One movie failing doesn't stop the others; the command fails at the
     // end if any did, naming them.
     let mut failures = Vec::new();
@@ -304,6 +305,7 @@ async fn rescan_movies(pool: &PgPool, folders: &Folders, command: &Command) -> H
             Ok(result) => {
                 added += result.added;
                 removed += result.removed;
+                refused.extend(result.refused);
             }
             Err(error) => {
                 tracing::warn!(movie_id = id, %error, "movie rescan failed");
@@ -317,7 +319,28 @@ async fn rescan_movies(pool: &PgPool, folders: &Folders, command: &Command) -> H
             failures.join("; ")
         )));
     }
-    Ok(Some(format!("{added} file(s) found, {removed} removed")))
+    Ok(Some(rescan_message(added, removed, &refused)))
+}
+
+/// How many files a rescan found and removed, and the first few it
+/// didn't take with why, so "0 file(s) found" says what was passed over.
+fn rescan_message(added: usize, removed: usize, refused: &[String]) -> String {
+    const NAMED: usize = 3;
+    let mut message = format!("{added} file(s) found, {removed} removed");
+    if !refused.is_empty() {
+        message.push_str(&format!(
+            "; {} not taken: {}",
+            refused.len(),
+            refused[..refused.len().min(NAMED)].join(", ")
+        ));
+        if refused.len() > NAMED {
+            message.push_str(&format!(
+                " and {} more (see the log)",
+                refused.len() - NAMED
+            ));
+        }
+    }
+    message
 }
 
 /// `RenameMovieCommand`'s arguments.
@@ -371,6 +394,23 @@ mod tests {
         assert!(
             !search_for_movie(&json!(null)),
             "a body without the flag asks for none"
+        );
+    }
+    #[test]
+    fn a_rescan_names_what_it_did_not_take() {
+        assert_eq!(rescan_message(1, 0, &[]), "1 file(s) found, 0 removed");
+        let refused: Vec<String> = (1..=5)
+            .map(|index| format!("Reel {index}.mkv (Unable to parse file)"))
+            .collect();
+        assert_eq!(
+            rescan_message(0, 0, &refused[..1]),
+            "0 file(s) found, 0 removed; 1 not taken: Reel 1.mkv (Unable to parse file)"
+        );
+        assert_eq!(
+            rescan_message(0, 0, &refused),
+            "0 file(s) found, 0 removed; 5 not taken: Reel 1.mkv (Unable to parse file), \
+             Reel 2.mkv (Unable to parse file), Reel 3.mkv (Unable to parse file) \
+             and 2 more (see the log)"
         );
     }
 }

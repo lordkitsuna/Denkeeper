@@ -296,6 +296,7 @@ Decisions:
 - D268. XEM confirms the display ordering's reading (2027-01-01)
 - D269. Settings categories with a tab per library (2027-01-01)
 - D270. Tags read by content; implausible tag years ignored (2027-01-01)
+- D271. A movie folder's only file is its movie's; a rescan says what it refused (2027-01-01)
 
 ## Gotchas
 
@@ -9895,3 +9896,34 @@ Import.
   (failing before the fix); a FLAC with `DATE=0001-01-01` and
   `ORIGINALDATE=1980-01-01` reads no year or date and original year
   1980; `parse_date`'s bound.
+
+## D271. A movie folder's only file is its movie's; a rescan says what it refused (2027-01-01)
+
+Reported by a user, with their own agent's analysis: a movie whose folder
+held one video file named without a year (`Some Movie [BD] [AV1]
+[Group].mkv`, in a `[tmdbid-…]` folder) was never found by RescanMovie,
+which reported "0 file(s) found, 0 removed" and logged nothing.
+
+- The rescan judged each file with no folder or download reading, as
+  Radarr's `DiskScanService` does, so a path `parse_movie_path` reads as
+  no movie (every pattern wants a year; its folder fallbacks failed too)
+  was refused "Unable to parse file". Radarr does the same. The refusal
+  was then dropped unseen, and Manual Import, unjudged as Radarr's, showed
+  none.
+- The rescan already knows the movie. When a file's own path reads
+  nothing and it is the folder's only video file (not a sample), it is
+  judged on a stand-in reading: the folder's name, cleaned and read as
+  Manual Import reads it, or else the movie's `Title (Year)`. Beside
+  other video files nothing stands in: which one is the movie isn't
+  known, and an extra named without a year must not become the movie.
+- A file the scan refuses is logged (`movie scan didn't take a video
+  file`, with its path and reasons), and RescanMovie's message names the
+  first three refused and counts the rest ("0 file(s) found, 0 removed;
+  1 not taken: … (Unable to parse file)"). Files skipped as fine (D8: a
+  sample, a copy no better) are logged at debug only, since the daily
+  rescan would repeat them.
+- Not changed: Manual Import's listing of a movie's folder stays unjudged,
+  as Radarr's.
+- Tests: two such files in a folder without a year are both refused and
+  named; the one left is taken under its own name (failing without the
+  stand-in); the message's wording and cut-off.

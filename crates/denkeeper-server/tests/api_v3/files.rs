@@ -868,6 +868,86 @@ async fn a_movie_scan_keeps_a_file_behind_a_broken_link(pool: PgPool) {
     assert_eq!(kept, 1, "the record is still there");
 }
 
+/// A movie folder's only video file whose name reads no movie (no
+/// year), in a folder whose name doesn't either, is the movie's, read by
+/// the movie's title and year; beside another such file neither is
+/// taken, and the scan says why (D271).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_scan_takes_the_folders_only_file_without_a_year(pool: PgPool) {
+    let server_folders = TestFolders::new();
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app_with_folders(pool.clone(), Some(tmdb_client(&tmdb)), &server_folders);
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            // A folder name without a year, which reads no movie either.
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "path": format!("{movies_path}/Possible Heist [tmdbid-{MOVIE}]"),
+                    "monitored": true,
+                    "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = i32::try_from(added.body["id"].as_i64().unwrap()).unwrap();
+    let movie_folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    std::fs::create_dir_all(&movie_folder).unwrap();
+    let scan = || async {
+        denkeeper_server::import::movie_disk_scan::scan_movie(&pool, &server_folders, movie_id)
+            .await
+            .unwrap()
+    };
+
+    // Two such files: neither is known to be the movie.
+    let name = "Possible Heist [BD] [AV1] [MadeUpGroup].mkv";
+    std::fs::write(movie_folder.join(name), vec![7_u8; 2048]).unwrap();
+    std::fs::write(movie_folder.join("Bonus Reel.mkv"), vec![7_u8; 1024]).unwrap();
+    let scanned = scan().await;
+    assert_eq!(
+        scanned.added, 0,
+        "two unreadable files: neither taken: {scanned:?}"
+    );
+    assert_eq!(
+        scanned.refused,
+        [
+            "Bonus Reel.mkv (Unable to parse file)".to_owned(),
+            format!("{name} (Unable to parse file)")
+        ],
+        "the scan says what it passed over and why"
+    );
+
+    // The only one: the movie's.
+    std::fs::remove_file(movie_folder.join("Bonus Reel.mkv")).unwrap();
+    let scanned = scan().await;
+    assert_eq!(
+        (scanned.added, scanned.refused.len()),
+        (1, 0),
+        "the folder's only video file is the movie's: {:?}",
+        scanned.refused
+    );
+    let files: Vec<String> =
+        sqlx::query_scalar("SELECT relative_path FROM movie_files WHERE movie_id = $1")
+            .bind(movie_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(files, [name], "recorded under its own name");
+}
+
 /// A movie PUT with `moveFiles` (D145): the path changes once `MoveMovie`
 /// has moved the folder; a second move waits for the first.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
