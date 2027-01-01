@@ -36,7 +36,7 @@
             <select name="rootFolderPath">
               {% for choice in root_folders %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
             </select>
-            {% if root_folders.is_empty() %}<span class="help">No music root folders yet: add one in <a href="{{ settings }}">Settings &gt; Music</a>.</span>{% endif %}
+            {% if root_folders.is_empty() %}<span class="help">No music root folders yet: add one in <a href="{{ settings }}">Settings &gt; Media Management &gt; Music</a>.</span>{% endif %}
           </div>
           <div class="field">
             <label>Monitor</label>

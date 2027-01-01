@@ -55,7 +55,7 @@ const FILTERS: [(&str, &str, &[&str]); 8] = [
 struct LibraryImportPage {
     frame: PageFrame,
     here: String,
-    /// Settings > Music, where music root folders are added.
+    /// Media Management's Music tab, where music root folders are added.
     settings: String,
     notice: Option<String>,
     error: Option<String>,

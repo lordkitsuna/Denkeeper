@@ -17,7 +17,7 @@ use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::field_form::{self, FormField, Posted};
 use crate::ui::other_pages;
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PageFrame, SettingsTabs, Tab};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -26,24 +26,28 @@ pub struct Library {
     api: &'static str,
     page: &'static str,
     title: &'static str,
+    tab: Tab,
 }
 
 pub const SHOWS: Library = Library {
     api: "/api/v5",
     page: "/settings/customformats",
     title: "Custom Formats",
+    tab: Tab::Series,
 };
 
 pub const MOVIES: Library = Library {
     api: "/api/v3",
     page: "/settings/movies/customformats",
     title: "Movie Custom Formats",
+    tab: Tab::Movies,
 };
 
 pub const MUSIC: Library = Library {
     api: "/api/v1",
     page: "/settings/music/customformats",
     title: "Music Custom Formats",
+    tab: Tab::Music,
 };
 
 fn notice(key: Option<&str>) -> Option<&'static str> {
@@ -119,7 +123,8 @@ async fn list_page(
         StatusCode::OK
     };
     let page = CustomFormatsPage {
-        frame: PageFrame::new(ui, viewer, library.title, library.page),
+        frame: PageFrame::new(ui, viewer, library.title, library.page)
+            .with_tabs(SettingsTabs::CustomFormats, library.tab),
         here: format!("{}{}", ui.url_base, library.page),
         notice,
         error,

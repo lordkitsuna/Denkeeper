@@ -23,7 +23,7 @@
   <div class="empty">
     {% if total == 0 %}
     <h2>Nothing to discover yet</h2>
-    <p>Movies appear here from TMDB's trending and popular movies and from the enabled lists in <a href="{{ settings }}/importlists">Settings &gt; Movies &gt; Import Lists</a>, once they have synced.</p>
+    <p>Movies appear here from TMDB's trending and popular movies and from the enabled lists in <a href="{{ settings }}/importlists">Settings &gt; Import Lists &gt; Movies</a>, once they have synced.</p>
     {% else %}
     <h2>No movies match the filter</h2>
     {% endif %}
@@ -64,7 +64,7 @@
     <label class="checkbox"><input type="checkbox" name="searchOnAdd" value="on"> Search on Add</label>
     <button class="button primary" type="submit" name="intent" value="add">Add Movies</button>
     <button class="button" type="submit" name="intent" value="exclude">Add Exclusion</button>
-    {% if root_folders.is_empty() %}<span class="help">No movie root folders yet: add one in <a href="{{ settings }}">Settings &gt; Movies</a>.</span>{% endif %}
+    {% if root_folders.is_empty() %}<span class="help">No movie root folders yet: add one in <a href="{{ settings }}">Settings &gt; Media Management &gt; Movies</a>.</span>{% endif %}
   </form>
   {% endif %}
 </div>

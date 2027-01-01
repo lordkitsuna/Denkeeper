@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>Movies</h1><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/movies/profiles">Profiles</a><a class="tool-button" href="{{ frame.base }}/settings/movies/quality">Quality Sizes</a><a class="tool-button" href="{{ frame.base }}/settings/movies/customformats">Custom Formats</a><a class="tool-button" href="{{ frame.base }}/settings/movies/naming">Naming</a><a class="tool-button" href="{{ frame.base }}/settings/importlists#movies">Import Lists</a></div>
+<div class="toolbar"><h1>Media Management</h1><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/movies/naming">Naming</a><a class="tool-button" href="{{ frame.base }}/settings/movies/options">Options</a></div>
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
@@ -37,23 +37,6 @@
       <button class="button primary" type="submit">Add</button>
     </form>
     <p class="help">Removing a root folder leaves its movies and files alone.</p>
-  </section>
-  <section class="settings-section">
-    <h2>Movie Metadata</h2>
-    <form class="inline-form" action="{{ frame.base }}/settings/movies/metadata" method="post">
-      <div class="field">
-        <label for="certificationCountry">Certification Country</label>
-        <select id="certificationCountry" name="certificationCountry">
-          {% for choice in countries %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
-        </select>
-      </div>
-      <button class="button primary" type="submit">Save</button>
-    </form>
-    <p class="help">The country whose certification and release dates movies show, after their next refresh.</p>
-  </section>
-  <section class="settings-section">
-    <h2>Movie Quality</h2>
-    <p class="muted">Separate from the series profiles: {{ profiles.join(", ") }}.</p>
   </section>
 </div>
 {% endblock %}

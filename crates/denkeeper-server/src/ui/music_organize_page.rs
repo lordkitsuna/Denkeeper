@@ -92,7 +92,7 @@ async fn show(ui: &UiState, viewer: &Viewer, mbid: &str, preview: Preview) -> Re
     };
     let (setting_path, settings) = match preview {
         Preview::Rename => ("/api/v1/config/naming", "/settings/music/naming"),
-        Preview::Retag => ("/api/v1/config/metadataprovider", "/settings/music"),
+        Preview::Retag => ("/api/v1/config/metadataprovider", "/settings/metadata"),
     };
     let setting: Value = match api.get(setting_path).await {
         Ok(setting) => setting,

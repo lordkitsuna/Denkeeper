@@ -9,6 +9,7 @@ use crate::ui::music_list_pages;
 use crate::ui::music_naming_page;
 use crate::ui::music_pages;
 use crate::ui::music_profile_pages;
+use crate::ui::options_pages;
 use crate::ui::profile_pages;
 use crate::ui::provider_pages;
 use crate::ui::release_profile_pages;
@@ -27,6 +28,11 @@ pub(super) fn routes() -> Router<UiState> {
 fn library() -> Router<UiState> {
     Router::new()
         .route("/settings/music", routing::get(music_pages::settings))
+        .route(
+            "/settings/music/options",
+            routing::get(options_pages::music_media_options)
+                .post(options_pages::save_music_media_options),
+        )
         .route(
             "/settings/music/naming",
             routing::get(music_naming_page::page).post(music_naming_page::save),

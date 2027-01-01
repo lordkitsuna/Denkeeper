@@ -1,6 +1,7 @@
 //! The Settings section's shared and series pages (`/settings`).
 
 use axum::Router;
+use axum::response::Redirect;
 use axum::routing;
 
 use crate::ui::auto_tag_pages;
@@ -64,9 +65,11 @@ fn general() -> Router<UiState> {
 /// Media Management: naming, root folders and options.
 fn media_management() -> Router<UiState> {
     Router::new()
+        // The settings every library shares are the page's All tab
+        // (D269); the old address still saves, and opens it.
         .route(
             "/settings/mediamanagement/options",
-            routing::get(options_pages::media_management_options)
+            routing::get(|| async { Redirect::permanent("../mediamanagement") })
                 .post(options_pages::save_media_management_options),
         )
         .route(
@@ -75,7 +78,17 @@ fn media_management() -> Router<UiState> {
         )
         .route(
             "/settings/mediamanagement",
+            routing::get(options_pages::media_management_options)
+                .post(options_pages::save_media_management_options),
+        )
+        .route(
+            "/settings/mediamanagement/series",
             routing::get(settings_pages::media_management),
+        )
+        .route(
+            "/settings/mediamanagement/series/options",
+            routing::get(options_pages::series_media_options)
+                .post(options_pages::save_series_media_options),
         )
         .route(
             "/settings/mediamanagement/naming",

@@ -45,6 +45,7 @@
     <div class="sidebar-scrim" id="sidebar-scrim" hidden></div>
     <main class="page-content">
       {% if let Some(dry_run) = frame.dry_run %}<div class="alert warning dry-run-banner" role="status"><strong>Dry run mode:</strong> <span class="hide-small">nothing on disk changes; what would have is on </span><a href="{{ frame.base }}/system/dryrun">System &gt; Dry Run</a><span class="hide-small">. {{ dry_run }}</span></div>{% endif %}
+      {% if !frame.tabs.is_empty() %}<nav class="library-tabs" aria-label="Library">{% for tab in frame.tabs %}<a href="{{ tab.href }}"{% if tab.active %} class="active" aria-current="page"{% endif %}>{{ tab.label }}</a>{% endfor %}</nav>{% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>

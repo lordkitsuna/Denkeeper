@@ -1,7 +1,7 @@
 //! The Movies pages (D98, D102): the index, a movie's details with its
 //! monitoring, commands, file and extras (D152), edit and delete, Add New
-//! from TMDB, and Settings > Movies (movie root folders, the movie quality
-//! profiles).
+//! from TMDB, and Media Management's Movies tab (movie root folders;
+//! D269).
 //! Every change goes through Radarr's `/api/v3` in process (D30).
 
 use askama::Template;
@@ -18,7 +18,7 @@ use crate::api::movie_routes::MovieTitleChoice;
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::format::format_bytes;
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PageFrame, SettingsTabs, Tab};
 use crate::ui::series_custom_filter;
 use crate::ui::series_edit_page::{self, Choice};
 use crate::ui::series_summary::{self, NamedItem};
@@ -1302,7 +1302,7 @@ pub async fn add(
     }
 }
 
-// ---- Settings > Movies ----
+// ---- Settings > Media Management > Movies (D269) ----
 
 #[derive(Template)]
 #[template(path = "settings_movies.html")]
@@ -1313,13 +1313,10 @@ struct MovieSettingsPage {
     error: Option<String>,
     path: String,
     folders: Vec<FolderRow>,
-    profiles: Vec<String>,
-    /// Radarr's certification countries, the saved one selected (D155).
-    countries: Vec<Choice>,
 }
 
 /// Radarr's `TMDbCountryCode` names with the countries' names.
-const COUNTRIES: &[(&str, &str)] = &[
+pub(crate) const COUNTRIES: &[(&str, &str)] = &[
     ("au", "Australia"),
     ("br", "Brazil"),
     ("ca", "Canada"),
@@ -1368,7 +1365,6 @@ pub async fn settings(
     let notice = match query.notice.as_deref() {
         Some("added") => Some("Root folder added."),
         Some("deleted") => Some("Root folder removed."),
-        Some("metadata") => Some("Certification country saved."),
         _ => None,
     };
     settings_page(&ui, &viewer, notice, None, String::new()).await
@@ -1385,21 +1381,14 @@ async fn settings_page(
         Ok(folders) => folders,
         Err(error) => return page_frame::server_error(&error),
     };
-    let profiles = match movie_profiles(ui).await {
-        Ok(profiles) => profiles,
-        Err(error) => return page_frame::server_error(&error),
-    };
-    let metadata: Value = match ui.api().get("/api/v3/config/metadata").await {
-        Ok(metadata) => metadata,
-        Err(error) => return page_frame::server_error(&error),
-    };
     let status = if error.is_some() {
         StatusCode::BAD_REQUEST
     } else {
         StatusCode::OK
     };
     let page = MovieSettingsPage {
-        frame: PageFrame::new(ui, viewer, "Movies", "/settings/movies"),
+        frame: PageFrame::new(ui, viewer, "Media Management", "/settings/movies")
+            .with_tabs(SettingsTabs::MediaManagement, Tab::Movies),
         action: format!("{}/settings/movies/rootfolder", ui.url_base),
         notice,
         error,
@@ -1417,11 +1406,6 @@ async fn settings_page(
                 path: folder.path,
             })
             .collect(),
-        profiles: profiles.into_iter().map(|profile| profile.name).collect(),
-        countries: series_edit_page::choices(
-            COUNTRIES,
-            metadata["certificationCountry"].as_str().unwrap_or("us"),
-        ),
     };
     page_frame::render(&page, status)
 }
@@ -1450,7 +1434,7 @@ pub async fn save_metadata(
         )
         .await
     {
-        Ok(_) => Redirect::to(&format!("{}/settings/movies?notice=metadata", ui.url_base))
+        Ok(_) => Redirect::to(&format!("{}/settings/metadata?notice=movies", ui.url_base))
             .into_response(),
         Err(error) => settings_page(&ui, &viewer, None, Some(error.summary()), String::new()).await,
     }

@@ -4176,3 +4176,12 @@ settings once; the music import picker reads one slim query.
 A held file whose XEM scene numbering reads it as the displayed
 numbering does is settled; XEM against the display decides nothing.
 186 of the owner's held files are settled, none moved.
+
+## 2027-01-01: Settings categories with a tab per library (D269)
+
+Settings > Movies and Settings > Music are gone from the sidebar: Media
+Management (All, Series, Movies, Music), Profiles, Quality, Custom
+Formats and Import Lists show their libraries as tabs. The shared file
+handling options are on the All tab, each library's own options on its
+tab's Options page; the movies' certification country and the music's
+tag writing are on Metadata.

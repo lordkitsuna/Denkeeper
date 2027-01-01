@@ -294,6 +294,7 @@ Decisions:
 - D266. A part title naming no season decides only when it is the only one (2027-01-01)
 - D267. Rescans lock per item; RSS judging off the runtime (2027-01-01)
 - D268. XEM confirms the display ordering's reading (2027-01-01)
+- D269. Settings categories with a tab per library (2027-01-01)
 
 ## Gotchas
 
@@ -9814,3 +9815,43 @@ right on inspection, and 7 on another, all wrong (a franchise's later
 arcs numbered 13–15 read as another arc; the display was wrong too).
 Confirming only: 186 settled, none moved. Test: confirming settles;
 against the display stays held; a chosen ordering stands.
+
+## D269. Settings categories with a tab per library (2027-01-01)
+
+The settings had grown a page per library in places and one shared page
+in others: Settings > Movies and Settings > Music held root folders,
+links to their profiles, quality, formats, naming and lists, and a
+metadata option each, while Media Management mixed the shows' options
+with the shared ones and the other two libraries'. The owner asked for
+one entry per category, its libraries as tabs.
+
+- The sidebar and the settings index lose Movies and Music. Media
+  Management, Profiles, Quality, Custom Formats and Import Lists show a
+  tab bar over the page, one tab per library (`PageFrame::with_tabs`);
+  each tab keeps its address (`/settings/movies/profiles`), and the
+  sidebar marks the category for any of them (`sidebar_path`).
+- Media Management's tabs are All, Series, Movies and Music (the owner's
+  choice): All (`/settings/mediamanagement`) holds the options every
+  library acts on (each option's readers checked: Delete Empty Folders,
+  importing, hardlinks and reflinks, propers, analysing video files,
+  rescan after refresh, the recycle bin, rejected extensions,
+  permissions). Each library's tab holds its root folders, its naming
+  and an Options page with its own options (`/settings/mediamanagement/
+  series/options`, `/settings/movies/options`, `/settings/music/options`).
+  `/settings/mediamanagement/options` forwards to the All tab and still
+  saves.
+- The series' options share Sonarr's resource with the All tab's, and
+  each page saves only the options it shows, so a save on one leaves the
+  other's; Denkeeper's own Hardlinks Only and Use Reflinks go with the
+  part that shows them, the season pack options (D257) with the series'.
+- Import Lists shows one library per tab (D251's single page is split);
+  the old forwards to its sections are gone.
+- The movies' certification country (D155) and the music's audio tag
+  writing (D181) move to Settings > Metadata, beside the metadata files;
+  their forms post where they did and come back there.
+- Metadata stays one page (D229): its consumers are one row each with a
+  box per library already.
+
+Test: each category's pages mark their sidebar entry and tab; each
+options tab shows its own options only; a save on the All tab keeps the
+series' options and the reverse; the old options address forwards.

@@ -19,7 +19,7 @@ use crate::credentials;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::format::format_bytes;
 use crate::ui::naming_form::{self, NamingForm};
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PageFrame, SettingsTabs, Tab};
 use crate::ui::series_edit_page::{Choice, choices};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
@@ -58,17 +58,7 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
         (
             "Media Management",
             "/settings/mediamanagement",
-            "Root folders, naming and file handling",
-        ),
-        (
-            "Movies",
-            "/settings/movies",
-            "Movie root folders and quality profiles",
-        ),
-        (
-            "Music",
-            "/settings/music",
-            "Music root folders and their add defaults",
+            "Root folders, naming and file handling, for each library",
         ),
         ("Profiles", "/settings/profiles", "Quality profiles"),
         ("Quality", "/settings/quality", "Quality sizes"),
@@ -136,8 +126,6 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
 struct MediaManagementPage {
     frame: PageFrame,
     action: String,
-    /// Media Management > Options (D92).
-    options: String,
     notice: Option<&'static str>,
     error: Option<String>,
     path: String,
@@ -206,9 +194,9 @@ async fn media_management_render(
     };
     let page = MediaManagementPage {
         naming,
-        frame: PageFrame::new(ui, viewer, "Media Management", "/settings/mediamanagement"),
+        frame: PageFrame::new(ui, viewer, "Media Management", "/settings/mediamanagement")
+            .with_tabs(SettingsTabs::MediaManagement, Tab::Series),
         action: format!("{}/settings/mediamanagement/rootfolder", ui.url_base),
-        options: format!("{}/settings/mediamanagement/options", ui.url_base),
         notice,
         error,
         path,
@@ -266,7 +254,7 @@ pub async fn add_root_folder(
         .await
     {
         Ok(_) => Redirect::to(&format!(
-            "{}/settings/mediamanagement?notice=added",
+            "{}/settings/mediamanagement/series?notice=added",
             ui.url_base
         ))
         .into_response(),
@@ -291,7 +279,7 @@ pub async fn delete_root_folder(
         .await
     {
         Ok(_) => Redirect::to(&format!(
-            "{}/settings/mediamanagement?notice=deleted",
+            "{}/settings/mediamanagement/series?notice=deleted",
             ui.url_base
         ))
         .into_response(),

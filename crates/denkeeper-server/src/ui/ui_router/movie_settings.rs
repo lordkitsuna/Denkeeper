@@ -8,6 +8,7 @@ use crate::ui::delay_profile_pages;
 use crate::ui::movie_list_pages;
 use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
+use crate::ui::options_pages;
 use crate::ui::profile_pages;
 use crate::ui::provider_pages;
 use crate::ui::release_profile_pages;
@@ -26,6 +27,11 @@ pub(super) fn routes() -> Router<UiState> {
 fn library() -> Router<UiState> {
     Router::new()
         .route("/settings/movies", routing::get(movie_pages::settings))
+        .route(
+            "/settings/movies/options",
+            routing::get(options_pages::movie_media_options)
+                .post(options_pages::save_movie_media_options),
+        )
         .route(
             "/settings/movies/metadata",
             routing::post(movie_pages::save_metadata),

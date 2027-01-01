@@ -201,7 +201,7 @@ pub async fn save_naming(
     {
         Ok(_) => {
             return Redirect::to(&format!(
-                "{}/settings/mediamanagement?notice=naming",
+                "{}/settings/mediamanagement/series?notice=naming",
                 ui.url_base
             ))
             .into_response();

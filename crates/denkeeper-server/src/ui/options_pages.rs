@@ -21,7 +21,7 @@ use crate::client_info::ClientInfo;
 use crate::season_packs;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::form::{field, posted};
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PageFrame, SettingsTabs, Tab};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -265,9 +265,23 @@ const USE_REFLINKS: &str = "useReflinks";
 /// Where Use Reflinks' button sends ([`convert_hardlinks`]).
 const CONVERT_HARDLINKS: &str = "/settings/mediamanagement/reflinks";
 
-/// Whether `part` holds [`HARDLINKS_ONLY`] and [`USE_REFLINKS`].
+/// Whether `part` shows `name`.
+fn shows(part: &Part, name: &str) -> bool {
+    part.groups
+        .iter()
+        .flat_map(|group| group.settings)
+        .any(|setting| setting.name == name)
+}
+
+/// Whether `part` holds [`HARDLINKS_ONLY`] and [`USE_REFLINKS`]: the All
+/// tab, where Sonarr's resource's other half is the series' own (D269).
 fn holds_hardlinks_only(part: &Part) -> bool {
-    part.api == MEDIA_MANAGEMENT_OPTIONS.api
+    shows(part, HARDLINKS_ONLY)
+}
+
+/// Whether `part` holds the season pack options (D257): the series'.
+fn holds_season_packs(part: &Part) -> bool {
+    shows(part, season_packs::fill_settings::FILL)
 }
 
 /// The season pack options (D257) stored in `stored`, with their
@@ -380,61 +394,27 @@ const SEASON_PACK_UPGRADE: &[(&str, &str)] = &[
     ("any", "Any episode"),
 ];
 
+/// Media Management's All tab (D269): the options every library acts
+/// on, in Sonarr's resource, which Radarr's and Lidarr's share them
+/// from.
 const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
-    title: "Media Management Options",
-    page: "/settings/mediamanagement/options",
+    title: "Media Management",
+    page: "/settings/mediamanagement",
     parent: "/settings/mediamanagement",
     api: "/api/v5/settings/mediamanagement",
     groups: &[
         Group {
             title: "Folders",
-            settings: &[
-                setting(
-                    "createEmptySeriesFolders",
-                    "Create Empty Series Folders",
-                    "Create missing series folders during disk scan",
-                    Kind::Toggle,
-                ),
-                setting(
-                    "deleteEmptyFolders",
-                    "Delete Empty Folders",
-                    "Delete empty series and season folders during disk scan and when episode files are deleted",
-                    Kind::Toggle,
-                ),
-            ],
-        },
-        Group {
-            title: "Season Packs",
-            settings: &[
-                setting(
-                    season_packs::fill_settings::FILL,
-                    "Replace a Season Missing Episodes",
-                    "When a season has every episode but some the tracker now only has in its season pack (the singles merged into it), grab the pack and move the season onto it: the pack replaces the season's files, and the single downloads are removed from their client once each has seeded its indexer's seed time and the margin below. Off still leaves Replace with Season Pack on the season's menu.",
-                    Kind::Select(SEASON_PACK_FILL),
-                ),
-                setting(
-                    season_packs::fill_settings::FILL_HOURS,
-                    "Wait Before Replacing",
-                    "With After the wait below: how long after the missing episode aired the pack is grabbed, giving the single time to turn up",
-                    Kind::Number("hours"),
-                ),
-                setting(
-                    season_packs::fill_settings::SEED_MARGIN_DAYS,
-                    "Extra Seed Time",
-                    "Seed time beyond the indexer's seed time before a replaced single is removed, or counts as seeded. Trackers' counts can lag the client's; a download whose indexer sets no seed time, or whose client doesn't report seed time, is never removed on its own.",
-                    Kind::Number("days"),
-                ),
-            ],
+            settings: &[setting(
+                "deleteEmptyFolders",
+                "Delete Empty Folders",
+                "Delete empty series and season folders during disk scan and when episode files are deleted",
+                Kind::Toggle,
+            )],
         },
         Group {
             title: "Importing",
             settings: &[
-                setting(
-                    "episodeTitleRequired",
-                    "Episode Title Required",
-                    "Prevent importing for up to 48 hours if the episode title is in the naming format and the episode title is TBA",
-                    Kind::Select(EPISODE_TITLE_REQUIRED),
-                ),
                 setting(
                     "skipFreeSpaceCheckWhenImporting",
                     "Skip Free Space Check",
@@ -480,7 +460,7 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
                 setting(
                     "importExtraFiles",
                     "Import Extra Files",
-                    "Import matching extra files (subtitles, nfo, etc) after importing an episode file",
+                    "Import matching extra files (subtitles, nfo, etc) after importing an episode, movie or track file",
                     Kind::Toggle,
                 ),
                 setting(
@@ -495,12 +475,6 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
             title: "File Management",
             settings: &[
                 setting(
-                    "autoUnmonitorPreviouslyDownloadedEpisodes",
-                    "Unmonitor Deleted Episodes",
-                    "Episodes deleted from disk are automatically unmonitored",
-                    Kind::Toggle,
-                ),
-                setting(
                     "downloadPropersAndRepacks",
                     "Propers and Repacks",
                     "Whether to automatically upgrade to Propers/Repacks",
@@ -514,15 +488,9 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
                 ),
                 setting(
                     "rescanAfterRefresh",
-                    "Rescan Series Folder after Refresh",
-                    "Rescan the series folder after refreshing the series",
+                    "Rescan Folder after Refresh",
+                    "Rescan the series', movie's or artist's folder after refreshing it",
                     Kind::Select(RESCAN_AFTER_REFRESH),
-                ),
-                setting(
-                    "fileDate",
-                    "Change File Date",
-                    "Change file date on import/rescan",
-                    Kind::Select(FILE_DATE),
                 ),
                 setting(
                     "recycleBin",
@@ -547,18 +515,6 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
                     "Skip Free Space Check When Grabbing",
                     "Grab releases without checking that the root folder has room for them",
                     Kind::Toggle,
-                ),
-                setting(
-                    "seasonPackUpgrade",
-                    "Season Pack Upgrade",
-                    "When a season pack may replace the files already there",
-                    Kind::Select(SEASON_PACK_UPGRADE),
-                ),
-                setting(
-                    "seasonPackUpgradeThreshold",
-                    "Season Pack Upgrade Threshold",
-                    "With \"Threshold percentage\": the share of the season's episodes the pack must upgrade",
-                    Kind::Decimal("%"),
                 ),
             ],
         },
@@ -586,7 +542,88 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
             ],
         },
     ],
-    also: MEDIA_MANAGEMENT_ALSO,
+    also: &[],
+};
+
+/// The series' own options (D269), in the same resource.
+const SERIES_MEDIA_OPTIONS: Section = Section {
+    title: "Series Options",
+    page: "/settings/mediamanagement/series/options",
+    parent: "/settings/mediamanagement/series",
+    api: "/api/v5/settings/mediamanagement",
+    groups: &[
+        Group {
+            title: "Folders",
+            settings: &[setting(
+                "createEmptySeriesFolders",
+                "Create Empty Series Folders",
+                "Create missing series folders during disk scan",
+                Kind::Toggle,
+            )],
+        },
+        Group {
+            title: "Importing",
+            settings: &[setting(
+                "episodeTitleRequired",
+                "Episode Title Required",
+                "Prevent importing for up to 48 hours if the episode title is in the naming format and the episode title is TBA",
+                Kind::Select(EPISODE_TITLE_REQUIRED),
+            )],
+        },
+        Group {
+            title: "File Management",
+            settings: &[
+                setting(
+                    "autoUnmonitorPreviouslyDownloadedEpisodes",
+                    "Unmonitor Deleted Episodes",
+                    "Episodes deleted from disk are automatically unmonitored",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "fileDate",
+                    "Change File Date",
+                    "Change file date on import/rescan",
+                    Kind::Select(FILE_DATE),
+                ),
+                setting(
+                    "seasonPackUpgrade",
+                    "Season Pack Upgrade",
+                    "When a season pack may replace the files already there",
+                    Kind::Select(SEASON_PACK_UPGRADE),
+                ),
+                setting(
+                    "seasonPackUpgradeThreshold",
+                    "Season Pack Upgrade Threshold",
+                    "With \"Threshold percentage\": the share of the season's episodes the pack must upgrade",
+                    Kind::Decimal("%"),
+                ),
+            ],
+        },
+        Group {
+            title: "Season Packs",
+            settings: &[
+                setting(
+                    season_packs::fill_settings::FILL,
+                    "Replace a Season Missing Episodes",
+                    "When a season has every episode but some the tracker now only has in its season pack (the singles merged into it), grab the pack and move the season onto it: the pack replaces the season's files, and the single downloads are removed from their client once each has seeded its indexer's seed time and the margin below. Off still leaves Replace with Season Pack on the season's menu.",
+                    Kind::Select(SEASON_PACK_FILL),
+                ),
+                setting(
+                    season_packs::fill_settings::FILL_HOURS,
+                    "Wait Before Replacing",
+                    "With After the wait below: how long after the missing episode aired the pack is grabbed, giving the single time to turn up",
+                    Kind::Number("hours"),
+                ),
+                setting(
+                    season_packs::fill_settings::SEED_MARGIN_DAYS,
+                    "Extra Seed Time",
+                    "Seed time beyond the indexer's seed time before a replaced single is removed, or counts as seeded. Trackers' counts can lag the client's; a download whose indexer sets no seed time, or whose client doesn't report seed time, is never removed on its own.",
+                    Kind::Number("days"),
+                ),
+            ],
+        },
+    ],
+    also: &[],
 };
 
 const ALLOW_FINGERPRINTING: &[(&str, &str)] = &[
@@ -597,69 +634,75 @@ const ALLOW_FINGERPRINTING: &[(&str, &str)] = &[
 const MUSIC_FILE_DATE: &[(&str, &str)] =
     &[("none", "None"), ("albumReleaseDate", "Album Release Date")];
 
-/// The movies' and the music's own media management options (D171,
-/// D177), through Radarr's and Lidarr's resources, which store them
-/// beside the shows'. Only those Denkeeper acts on: Radarr's
-/// `fileDate`, `autoRenameFolders` and `pathsDefaultStatic` and
-/// Lidarr's `watchLibraryForChanges` are stored only, so they stay off
-/// the page (and keep what the APIs saved).
-const MEDIA_MANAGEMENT_ALSO: &[Part] = &[
-    Part {
-        api: "/api/v3/config/mediamanagement",
-        prefix: "movies.",
-        groups: &[Group {
-            title: "Movies",
-            settings: &[
-                setting(
-                    "createEmptyMovieFolders",
-                    "Create Empty Movie Folders",
-                    "Create missing movie folders during disk scan",
-                    Kind::Toggle,
-                ),
-                setting(
-                    "autoUnmonitorPreviouslyDownloadedMovies",
-                    "Unmonitor Deleted Movies",
-                    "Movies deleted from disk are automatically unmonitored",
-                    Kind::Toggle,
-                ),
-            ],
-        }],
-    },
-    Part {
-        api: "/api/v1/config/mediamanagement",
-        prefix: "music.",
-        groups: &[Group {
-            title: "Music",
-            settings: &[
-                setting(
-                    "createEmptyArtistFolders",
-                    "Create Empty Artist Folders",
-                    "Create missing artist folders during disk scan",
-                    Kind::Toggle,
-                ),
-                // In Lidarr's resource but not on its page.
-                setting(
-                    "autoUnmonitorPreviouslyDownloadedTracks",
-                    "Unmonitor Deleted Tracks",
-                    "RSS sync passes over releases of an album whose track files are missing from disk, as Lidarr does with this option on",
-                    Kind::Toggle,
-                ),
-                setting(
-                    "allowFingerprinting",
-                    "Allow Fingerprinting",
-                    "Use fingerprinting to improve accuracy of track matching. Needs an AcoustID key; reads parts of each file, which slows imports and may cause high disk or network activity.",
-                    Kind::Select(ALLOW_FINGERPRINTING),
-                ),
-                setting(
-                    "fileDate",
-                    "Change File Date",
-                    "Change file date on import/rescan",
-                    Kind::Select(MUSIC_FILE_DATE),
-                ),
-            ],
-        }],
-    },
-];
+/// The movies' own options (D171, D269), through Radarr's resource.
+/// Only those Denkeeper acts on: Radarr's `fileDate`,
+/// `autoRenameFolders` and `pathsDefaultStatic` are stored only, so they
+/// stay off the page (and keep what the API saved).
+const MOVIE_MEDIA_OPTIONS: Section = Section {
+    title: "Movie Options",
+    page: "/settings/movies/options",
+    parent: "/settings/movies",
+    api: "/api/v3/config/mediamanagement",
+    groups: &[Group {
+        title: "Movies",
+        settings: &[
+            setting(
+                "createEmptyMovieFolders",
+                "Create Empty Movie Folders",
+                "Create missing movie folders during disk scan",
+                Kind::Toggle,
+            ),
+            setting(
+                "autoUnmonitorPreviouslyDownloadedMovies",
+                "Unmonitor Deleted Movies",
+                "Movies deleted from disk are automatically unmonitored",
+                Kind::Toggle,
+            ),
+        ],
+    }],
+    also: &[],
+};
+
+/// The music's own options (D177, D269), through Lidarr's resource.
+/// Lidarr's `watchLibraryForChanges` is stored only, so it stays off the
+/// page.
+const MUSIC_MEDIA_OPTIONS: Section = Section {
+    title: "Music Options",
+    page: "/settings/music/options",
+    parent: "/settings/music",
+    api: "/api/v1/config/mediamanagement",
+    groups: &[Group {
+        title: "Music",
+        settings: &[
+            setting(
+                "createEmptyArtistFolders",
+                "Create Empty Artist Folders",
+                "Create missing artist folders during disk scan",
+                Kind::Toggle,
+            ),
+            // In Lidarr's resource but not on its page.
+            setting(
+                "autoUnmonitorPreviouslyDownloadedTracks",
+                "Unmonitor Deleted Tracks",
+                "RSS sync passes over releases of an album whose track files are missing from disk, as Lidarr does with this option on",
+                Kind::Toggle,
+            ),
+            setting(
+                "allowFingerprinting",
+                "Allow Fingerprinting",
+                "Use fingerprinting to improve accuracy of track matching. Needs an AcoustID key; reads parts of each file, which slows imports and may cause high disk or network activity.",
+                Kind::Select(ALLOW_FINGERPRINTING),
+            ),
+            setting(
+                "fileDate",
+                "Change File Date",
+                "Change file date on import/rescan",
+                Kind::Select(MUSIC_FILE_DATE),
+            ),
+        ],
+    }],
+    also: &[],
+};
 
 const FIRST_DAY: &[(i64, &str)] = &[(0, "Sunday"), (1, "Monday")];
 const WEEK_COLUMN: &[(&str, &str)] = &[
@@ -902,15 +945,28 @@ async fn render(
     errors: &[(String, String)],
     unplaced: Option<String>,
 ) -> Response {
+    let frame = PageFrame::new(ui, viewer, section.title, section.parent);
+    // Media Management's options are on its tabs (D269).
+    let tab = match section.parent {
+        "/settings/mediamanagement" => Some(Tab::All),
+        "/settings/mediamanagement/series" => Some(Tab::Series),
+        "/settings/movies" => Some(Tab::Movies),
+        "/settings/music" => Some(Tab::Music),
+        _ => None,
+    };
+    let frame = match tab {
+        Some(tab) => frame.with_tabs(SettingsTabs::MediaManagement, tab),
+        None => frame,
+    };
     let page = OptionsPage {
-        frame: PageFrame::new(ui, viewer, section.title, section.parent),
+        frame,
         action: format!("{}{}", ui.url_base, section.page),
         back: (section.page != section.parent)
             .then(|| format!("{}{}", ui.url_base, section.parent)),
         notice,
         error: unplaced,
         groups: shown(section, values, errors),
-        convert_hardlinks: (section.api == MEDIA_MANAGEMENT_OPTIONS.api
+        convert_hardlinks: (section.page == MEDIA_MANAGEMENT_OPTIONS.page
             && values
                 .first()
                 .is_some_and(|saved| saved[USE_REFLINKS].as_bool() == Some(true)))
@@ -954,6 +1010,8 @@ async fn show(ui: &UiState, viewer: &Viewer, section: &Section, query: &OptionsQ
                 Ok(on) => saved[USE_REFLINKS] = json!(on),
                 Err(error) => return page_frame::server_error(&error),
             }
+        }
+        if holds_season_packs(&part) {
             match denkeeper_db::client_settings::media_management_settings(&ui.pool).await {
                 Ok(stored) => season_pack_values(&stored, &mut saved),
                 Err(error) => return page_frame::server_error(&error),
@@ -1064,7 +1122,7 @@ async fn save_part(
         serde_json::Map::new()
     };
     let mut own_media = own_media;
-    if holds_hardlinks_only(part) {
+    if holds_season_packs(part) {
         match season_pack_posted(&mut sent) {
             Ok(values) => own_media.extend(values),
             Err(errors) => return Some(refused(ui, viewer, section, posted, &errors, None).await),
@@ -1243,7 +1301,25 @@ options_routes!(
     media_management_options,
     save_media_management_options,
     MEDIA_MANAGEMENT_OPTIONS,
-    "/settings/mediamanagement/options"
+    "/settings/mediamanagement"
+);
+options_routes!(
+    series_media_options,
+    save_series_media_options,
+    SERIES_MEDIA_OPTIONS,
+    "/settings/mediamanagement/series/options"
+);
+options_routes!(
+    movie_media_options,
+    save_movie_media_options,
+    MOVIE_MEDIA_OPTIONS,
+    "/settings/movies/options"
+);
+options_routes!(
+    music_media_options,
+    save_music_media_options,
+    MUSIC_MEDIA_OPTIONS,
+    "/settings/music/options"
 );
 options_routes!(ui_settings, save_ui_settings, UI_SETTINGS, "/settings/ui");
 
@@ -1306,7 +1382,22 @@ mod tests {
 
     #[test]
     fn other_resources_settings_have_their_own_form_names() {
-        let movies = MEDIA_MANAGEMENT_OPTIONS.also[0];
+        // No page combines resources since D269; a form that does keeps
+        // each one's names apart.
+        const MOVIES: Part = Part {
+            api: MOVIE_MEDIA_OPTIONS.api,
+            prefix: "movies.",
+            groups: MOVIE_MEDIA_OPTIONS.groups,
+        };
+        const COMBINED: Section = Section {
+            also: &[Part {
+                api: MUSIC_MEDIA_OPTIONS.api,
+                prefix: "music.",
+                groups: MUSIC_MEDIA_OPTIONS.groups,
+            }],
+            ..SERIES_MEDIA_OPTIONS
+        };
+        let movies = MOVIES;
         let form = Bytes::from_static(b"fileDate=utcAirDate&movies.createEmptyMovieFolders=on");
         let changed = merged(
             &movies,
@@ -1322,9 +1413,9 @@ mod tests {
 
         let shows = json!({"fileDate": "utcAirDate"});
         let music = json!({"fileDate": "albumReleaseDate"});
-        let values = [shows, json!({}), music];
+        let values = [shows, music];
         let errors = [("music.fileDate".to_owned(), "Invalid".to_owned())];
-        let groups = shown(&MEDIA_MANAGEMENT_OPTIONS, &values, &errors);
+        let groups = shown(&COMBINED, &values, &errors);
         let music_date = groups
             .iter()
             .flat_map(|group| &group.settings)

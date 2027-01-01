@@ -353,7 +353,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `shared.rs` for live events, posters and sign-out), `ui_access.rs` (sessions, local addresses and allowed hosts,
     external sign-in through a trusted proxy, same-origin POSTs, cookies; D180), `login_lockout.rs`,
     `sign_in_pages.rs` (`/login`, `/logout`), `page_frame.rs` (layout data,
-    sidebar, rendering with security headers), `sidebar_activity.rs` (the
+    sidebar, a settings category's library tabs, D269, rendering with
+    security headers), `sidebar_activity.rs` (the
     running commands at the sidebar's foot, read with the viewer, and
     `GET /system/activity`, the block alone for the live refresh; D219), `assets.rs` (compiled-in
     static files), `api_client.rs` (the API v5 router in process, D30),
@@ -367,29 +368,29 @@ file updates its line here. Decision numbers (`D186`) point into
     `templates/interactive_search_results.html` renders, D220), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `music_pages.rs` (Music: index, Add New (artists and
-    albums), the artist's and album's pages with their searches, edit, delete, Settings > Music; D177, D183;
+    albums), the artist's and album's pages with their searches, edit, delete, Media Management's Music tab; D177, D183, D269;
     the Albums view with `templates/music_albums.html` and the artist
     page's albums filter, D198),
     `music_organize_page.rs` (the artist's Preview Rename and Preview
     Retag; D177),
-    `music_profile_pages.rs` (Settings > Music's metadata profiles;
+    `music_profile_pages.rs` (the music's metadata profiles;
     D177), `movie_pages.rs` (Movies: index as a table or posters (D252) with sorting, filters and custom filters (D189), details, add, edit,
-    delete, Settings > Movies; D102; the movie's file and commands,
+    delete, Media Management's Movies tab, D269; D102; the movie's file and commands,
     D152), `movie_select_pages.rs` (the Movies list's select mode; D185;
     Rename Files with its preview, D191),
     `movie_version_pages.rs` (a movie's extra versions on its page; D186),
     `series_version_pages.rs` (a series' on its; D186), `movie_import_page.rs` (Movies > Manual Import; D152),
-    `movie_naming_page.rs` (Settings > Movies > Naming; D152),
-    `music_naming_page.rs` (Settings > Music > Naming; D177),
+    `movie_naming_page.rs` (the movies' naming; D152),
+    `music_naming_page.rs` (the music's naming; D177),
     `music_import_page.rs` (Music > Manual Import; D177),
     `music_library_import_page.rs` with `templates/music_library_import.html`
     (Music > Library Import at `/music/libraryimport`: the albums'
     review, paged and filtered; D198),
     `movie_collection_page.rs` (Movies > Collections; D158),
     `movie_discover_page.rs` (Movies > Discover; D164),
-    `music_list_pages.rs` (Settings > Music > Import Lists' exclusions;
+    `music_list_pages.rs` (the music's import list exclusions;
     the lists themselves through `provider_pages.rs`; D177),
-    `movie_list_pages.rs` (Settings > Movies > Import Lists' options and
+    `movie_list_pages.rs` (the movies' import list options and
     exclusions; the lists themselves through `provider_pages.rs`; D163),
     `activity_pages.rs`
     (queue with sorting and bulk actions, D118; history with filters,
@@ -399,14 +400,15 @@ file updates its line here. Decision numbers (`D186`) point into
     three libraries' Wanted pages: a `WantedKind` each, one search and
     selection, `templates/wanted_base.html`; D200), `movie_wanted_pages.rs`
     (the movies' Wanted lists; D175), `music_wanted_pages.rs` (the
-    music's; D177), `manual_import_page.rs` (Wanted > Manual Import, and a series' files by `seriesId`; D64, D244), `settings_pages.rs` (settings index, media management root
-    folders, general: sign-in, account, API key), `provider_pages.rs`
+    music's; D177), `manual_import_page.rs` (Wanted > Manual Import, and a series' files by `seriesId`; D64, D244), `settings_pages.rs` (settings index, the series' root
+    folders and naming on Media Management's Series tab, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients, connections and import lists, forms from field lists;
-    the import lists page holds the three libraries' sections, D251;
+    each library's import lists a tab of Import Lists, D269;
     one entry per linked provider, a checkbox per library, D132; the
     music's too, D177), `metadata_pages.rs` (Settings > Metadata: one
     row and one form per kind of consumer, a box and a section per
-    library, D72, D229),
+    library, D72, D229; the movies' certification country and the
+    music's audio tag writing, D269),
     `profile_pages.rs` (quality profiles, quality titles; the shows',
     the movies' or the music's by `Library`, D103, D177),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
@@ -416,7 +418,8 @@ file updates its line here. Decision numbers (`D186`) point into
     (import list exclusions; D46), `list_sync_pages.rs` (the list sync
     options and Sync Now; D47), `options_pages.rs` (the indexer, download
     client and media management options and the UI page, each section's
-    parts saved through its library's API; D92, D202), `naming_form.rs`
+    parts saved through its library's API; D92, D202; Media Management's
+    All tab and each library's options, D269), `naming_form.rs`
     (the Episode Naming section; D42), `season_pack_page.rs` (Replace with
     Season Pack on a season's menu: its downloads' seed time, the packs
     that lose nothing, fetched by the script with `?list=1`, and the grab

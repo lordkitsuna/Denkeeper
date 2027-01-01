@@ -445,7 +445,8 @@ async fn movie_profiles_and_quality_sizes_save_through_the_api(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
+    // A tab of Profiles (D269).
+    let settings = signed_in(&app, "GET", "/settings/profiles", &cookie, None).await;
     assert!(
         html::has_link(&settings.body, "/settings/movies/profiles"),
         "{}",
@@ -599,17 +600,25 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
+    // Tabs of Profiles and Quality (D269); the metadata profiles from the
+    // music's profiles.
+    let settings = signed_in(&app, "GET", "/settings/profiles", &cookie, None).await;
     assert!(
-        html::has_link(&settings.body, "/settings/music/profiles")
-            && html::has_link(&settings.body, "/settings/music/profiles/metadata"),
+        html::has_link(&settings.body, "/settings/music/profiles"),
         "{}",
         settings.body
     );
+    let music = signed_in(&app, "GET", "/settings/music/profiles", &cookie, None).await;
     assert!(
-        html::has_link(&settings.body, "/settings/music/quality"),
+        html::has_link(&music.body, "/settings/music/profiles/metadata"),
         "{}",
-        settings.body
+        music.body
+    );
+    let quality = signed_in(&app, "GET", "/settings/quality", &cookie, None).await;
+    assert!(
+        html::has_link(&quality.body, "/settings/music/quality"),
+        "{}",
+        quality.body
     );
 
     // Quality profiles: Lidarr's, without delay or release profiles yet.
@@ -937,7 +946,8 @@ async fn music_custom_formats_have_their_own_pages(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
+    // A tab of Custom Formats (D269).
+    let settings = signed_in(&app, "GET", "/settings/customformats", &cookie, None).await;
     assert!(
         html::has_link(&settings.body, "/settings/music/customformats"),
         "{}",
@@ -1008,7 +1018,8 @@ async fn movie_custom_formats_have_their_own_pages(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
+    // A tab of Custom Formats (D269).
+    let settings = signed_in(&app, "GET", "/settings/customformats", &cookie, None).await;
     assert!(
         settings.body.contains("/settings/movies/customformats"),
         "{}",

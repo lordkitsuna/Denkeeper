@@ -8,14 +8,14 @@ checkbox per library. Installing it: [install.md](install.md).
 
 ## First steps
 
-1. **Root folders.** Settings > Media Management (series),
-   Settings > Movies, Settings > Music: the folders the library lives in.
+1. **Root folders.** Settings > Media Management, on its Series, Movies
+   and Music tabs: the folders the library lives in.
    Denkeeper's user must be able to write them. Each library's folders
    are its own: a series, movie or artist can't be moved into another
-   library's folders, and the recycle bin (Settings > Media Management)
+   library's folders, and the recycle bin (Media Management's All tab)
    can't be a library folder or a download client's folder, or hold one.
-2. **Quality.** Settings > Profiles (and the Movies and Music pages'
-   Profiles) hold the quality profiles; the defaults are upstream's.
+2. **Quality.** Settings > Profiles, with a tab per library, holds the
+   quality profiles; the defaults are upstream's.
    Custom formats and scores, delay profiles and release profiles are next
    to them.
 3. **Indexers.** Settings > Indexers: Newznab and Torznab. Tick the
@@ -279,8 +279,9 @@ the season ends. If one single was missed (Denkeeper was off, or it
 never showed in the feed), the episode can then only come in the pack,
 which Sonarr refuses: an episode search turns packs down, and the pack
 upgrades too few of the season's files. Settings > Media Management >
-Options > Season Packs > Replace a Season Missing Episodes moves such a
-season onto its pack, searching each season at most once a day:
+Series > Options > Season Packs > Replace a Season Missing Episodes
+moves such a season onto its pack, searching each season at most once
+a day:
 
 - **After the wait below**: once the missing episode aired Wait Before
   Replacing hours ago (24 by default), giving the single time to turn
@@ -348,11 +349,15 @@ are only planned.
 
 ## Media management options
 
-Settings > Media Management > Options holds the file handling of all
-three libraries in one form. Its first sections hold the shows' options
-and those the libraries share (importing, hardlinks, the recycle bin,
-permissions); the last two hold the movies' and the music's own, as
-Radarr and Lidarr keep them:
+Settings > Media Management has a tab per library and an All tab. The
+All tab holds the options the libraries share: importing, hardlinks and
+reflinks, propers, analysing video files, the recycle bin and
+permissions. Each library's tab has its root folders, a Naming button
+(the series' naming is on the tab itself) and an Options button for its
+own options:
+- **Series:** Create Empty Series Folders, Episode Title Required,
+  Unmonitor Deleted Episodes, Change File Date, the season pack upgrade
+  and Season Packs.
 - **Movies:** Create Empty Movie Folders (a disk scan makes the missing
   movie folders) and Unmonitor Deleted Movies.
 - **Music:** Create Empty Artist Folders, Unmonitor Deleted Tracks (RSS
@@ -360,6 +365,11 @@ Radarr and Lidarr keep them:
   Allow Fingerprinting (always, for new imports only or never; it needs
   an AcoustID key) and Change File Date (none, or the album's release
   date).
+
+Profiles, Quality, Custom Formats and Import Lists have a tab per
+library in the same way. The movies' certification country and the
+music's audio tag writing are on Settings > Metadata, beside the
+metadata files.
 
 **Analyse video files** needs `ffprobe` installed (System > Status
 says whether Denkeeper found it). With it, a video's own resolution
@@ -428,7 +438,7 @@ so that page load takes longer.
 
 ## Recycle bin
 
-With a recycle bin set (Settings > Media Management > Options), deleted
+With a recycle bin set (Media Management's All tab), deleted
 and replaced files wait there. System > Recycle Bin lists them: Restore
 puts a file back in its series', movie's or artist's folder and rescans
 it, Delete removes one for good, and Empty Recycle Bin removes them all.
@@ -688,7 +698,7 @@ takes it away, both at once.
   with the rest). A download whose
   import hit a database error shows "Import failed" and is tried again
   at the next poll.
-- Writing tags into music files (Settings > Music) writes a copy and puts
+- Writing tags into music files (Settings > Metadata) writes a copy and puts
   it in place of the file: a track hardlinked to a download stops sharing
   it, so the copy the client seeds is never changed.
 - "Database not reachable" at start: Denkeeper keeps retrying; check

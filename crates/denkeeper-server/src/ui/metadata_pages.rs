@@ -17,6 +17,7 @@ use crate::ui::api_client::ApiCallError;
 use crate::ui::field_form::{self, FormField, Posted};
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::series_edit_page::{self, Choice};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -86,6 +87,14 @@ struct MetadataPage {
     here: String,
     notice: Option<&'static str>,
     rows: Vec<MetadataRow>,
+    /// The movies' own metadata option (D155), here since D269: Radarr's
+    /// certification countries, the saved one selected.
+    countries: Vec<Choice>,
+    /// The music's: whether and how tags are written into audio files
+    /// (D181), here since D269.
+    write_tags: Vec<Choice>,
+    embed_cover_art: bool,
+    scrub_audio_tags: bool,
 }
 
 /// One kind of consumer, all libraries' together.
@@ -140,11 +149,33 @@ pub async fn metadata(
             }
         }
     }
+    let (movies, tags): (Value, Value) = match (
+        ui.api().get("/api/v3/config/metadata").await,
+        ui.api().get("/api/v1/config/metadataprovider").await,
+    ) {
+        (Ok(movies), Ok(tags)) => (movies, tags),
+        (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
+    };
     let page = MetadataPage {
         frame: PageFrame::new(&ui, &viewer, "Metadata", PAGE),
         here: format!("{}{PAGE}", ui.url_base),
-        notice: (query.notice.as_deref() == Some("saved")).then_some("Saved."),
+        notice: match query.notice.as_deref() {
+            Some("saved") => Some("Saved."),
+            Some("movies") => Some("Certification country saved."),
+            Some("music") => Some("Audio tag settings saved."),
+            _ => None,
+        },
         rows: rows.into_iter().map(|(_, row)| row).collect(),
+        countries: series_edit_page::choices(
+            crate::ui::movie_pages::COUNTRIES,
+            movies["certificationCountry"].as_str().unwrap_or("us"),
+        ),
+        write_tags: series_edit_page::choices(
+            crate::ui::music_pages::WRITE_AUDIO_TAGS,
+            tags["writeAudioTags"].as_str().unwrap_or("no"),
+        ),
+        embed_cover_art: tags["embedCoverArt"] == true,
+        scrub_audio_tags: tags["scrubAudioTags"] == true,
     };
     page_frame::render(&page, StatusCode::OK)
 }

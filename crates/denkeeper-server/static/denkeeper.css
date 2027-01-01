@@ -261,6 +261,11 @@ a:hover { color: var(--linkHoverColor); text-decoration: underline; }
 }
 
 /* Toolbar and content */
+/* A settings category's libraries as tabs over its page (D269). */
+.library-tabs { display: flex; gap: 4px; padding: 8px 20px 0; background: var(--toolbarBackgroundColor); border-bottom: 1px solid var(--hairline); overflow-x: auto; }
+.library-tabs a { padding: 8px 14px; border-bottom: 2px solid transparent; color: var(--inkMuted); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.library-tabs a:hover { color: var(--ink); }
+.library-tabs a.active { color: var(--ink); border-bottom-color: var(--accent); }
 .toolbar {
   display: flex;
   align-items: center;

@@ -1,4 +1,4 @@
-//! Settings > Movies > Naming (Radarr's `Settings/MediaManagement/Naming`
+//! Settings > Media Management > Movies > Naming (Radarr's `Settings/MediaManagement/Naming`
 //! for movies; D152): renaming, colon replacement and the movie file and
 //! folder formats with Radarr's examples, through `/api/v3/config/naming`
 //! (D141).
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::form::{field, posted};
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PageFrame, SettingsTabs, Tab};
 use crate::ui::series_edit_page::{Choice, choices};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
@@ -107,7 +107,8 @@ async fn render(
         example: examples[example].as_str().map(str::to_owned),
     };
     let page = NamingPage {
-        frame: PageFrame::new(ui, viewer, "Movie Naming", "/settings/movies"),
+        frame: PageFrame::new(ui, viewer, "Movie Naming", "/settings/movies")
+            .with_tabs(SettingsTabs::MediaManagement, Tab::Movies),
         action: format!("{}{PATH}", ui.url_base),
         notice,
         errors,

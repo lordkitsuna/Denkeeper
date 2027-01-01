@@ -1,4 +1,4 @@
-//! Settings > Music > Import Lists' own part (D177): Lidarr's import
+//! Settings > Import Lists > Music's own part (D177): Lidarr's import
 //! list exclusions, through `/api/v1/importlistexclusion`. Lidarr:
 //! `frontend/src/Settings/ImportLists/ImportListExclusions`.
 

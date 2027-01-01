@@ -20,7 +20,7 @@ use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::field_form::{self, FormField, Posted, number};
 use crate::ui::other_pages;
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PageFrame, SettingsTabs, Tab};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -403,17 +403,23 @@ struct ProviderRow {
 }
 
 async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuery) -> Response {
-    // The shows', the movies' and the music's import lists, on one page.
-    let parts: &[(ProviderKind, Option<&'static str>, &'static str)] =
-        if kind == ProviderKind::ImportLists {
-            &[
-                (ProviderKind::ImportLists, Some("TV"), "tv"),
-                (ProviderKind::MovieImportLists, Some("Movies"), "movies"),
-                (ProviderKind::MusicImportLists, Some("Music"), "music"),
-            ]
-        } else {
-            &[(kind, None, "providers")]
-        };
+    // Each library's import lists are a tab of Import Lists (D269).
+    let tab = match kind {
+        ProviderKind::ImportLists => Some(Tab::Series),
+        ProviderKind::MovieImportLists => Some(Tab::Movies),
+        ProviderKind::MusicImportLists => Some(Tab::Music),
+        _ => None,
+    };
+    let parts: &[(ProviderKind, Option<&'static str>, &'static str)] = match kind {
+        ProviderKind::ImportLists => &[(ProviderKind::ImportLists, Some("TV"), "tv")],
+        ProviderKind::MovieImportLists => {
+            &[(ProviderKind::MovieImportLists, Some("Movies"), "movies")]
+        }
+        ProviderKind::MusicImportLists => {
+            &[(ProviderKind::MusicImportLists, Some("Music"), "music")]
+        }
+        _ => &[(kind, None, "providers")],
+    };
     let mut sections = Vec::with_capacity(parts.len());
     for &(part, heading, anchor) in parts {
         match section(ui, part, heading, anchor).await {
@@ -424,30 +430,16 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     let page = ProvidersPage {
         options: matches!(kind, ProviderKind::Indexers | ProviderKind::DownloadClients)
             .then(|| format!("{}{}/options", ui.url_base, kind.page())),
-        frame: PageFrame::new(ui, viewer, kind.title(), kind.page()),
+        frame: match tab {
+            Some(tab) => PageFrame::new(ui, viewer, "Import Lists", kind.page())
+                .with_tabs(SettingsTabs::ImportLists, tab),
+            None => PageFrame::new(ui, viewer, kind.title(), kind.page()),
+        },
         notice: notice(query.notice.as_deref()),
         total: sections.iter().map(|section| section.rows.len()).sum(),
         sections,
     };
     page_frame::render(&page, StatusCode::OK)
-}
-
-/// A movie or music import list page's address: their section of the
-/// import lists page (D251), with its notice.
-fn import_lists_section(ui: &UiState, query: &ListQuery, anchor: &str) -> Response {
-    let notice = query
-        .notice
-        .as_deref()
-        .map(|notice| {
-            let encoded: String = url::form_urlencoded::byte_serialize(notice.as_bytes()).collect();
-            format!("?notice={encoded}")
-        })
-        .unwrap_or_default();
-    Redirect::to(&format!(
-        "{}/settings/importlists{notice}#{anchor}",
-        ui.url_base
-    ))
-    .into_response()
 }
 
 /// One kind's section. A failure comes back as the error page.
@@ -660,9 +652,10 @@ pub async fn delete_import_list(
 /// (D251).
 pub async fn movie_import_lists(
     State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    import_lists_section(&ui, &query, "movies")
+    list(&ui, &viewer, ProviderKind::MovieImportLists, query).await
 }
 
 pub async fn new_movie_import_list(
@@ -703,9 +696,10 @@ pub async fn delete_movie_import_list(
 /// (D251).
 pub async fn music_import_lists(
     State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    import_lists_section(&ui, &query, "music")
+    list(&ui, &viewer, ProviderKind::MusicImportLists, query).await
 }
 
 pub async fn new_music_import_list(

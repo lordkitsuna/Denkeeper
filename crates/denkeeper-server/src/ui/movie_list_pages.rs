@@ -1,4 +1,4 @@
-//! Settings > Movies > Import Lists' own parts (D163): Radarr's list
+//! Settings > Import Lists > Movies' own parts (D163): Radarr's list
 //! sync level, "Sync Lists" and the movie exclusions, through
 //! `/api/v3/config/importlist`, `/api/v3/command` and
 //! `/api/v3/exclusions`. Radarr: `frontend/src/Settings/ImportLists/

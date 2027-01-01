@@ -1,4 +1,4 @@
-//! Settings > Music > Profiles > Metadata Profiles (D177): which albums
+//! Settings > Profiles > Music > Metadata Profiles (D177): which albums
 //! an artist gets, by primary and secondary type and release status,
 //! through Lidarr's `/api/v1/metadataprofile`. Lidarr's None profile is
 //! listed but not edited. Upstream: `frontend/src/Settings/Profiles/Metadata`.
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::other_pages;
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PageFrame, SettingsTabs, Tab};
 use crate::ui::profile_pages::NoticeQuery;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
@@ -105,7 +105,8 @@ async fn list_page(
         StatusCode::OK
     };
     let page = MetadataProfilesPage {
-        frame: PageFrame::new(ui, viewer, "Metadata Profiles", PAGE),
+        frame: PageFrame::new(ui, viewer, "Metadata Profiles", PAGE)
+            .with_tabs(SettingsTabs::Profiles, Tab::Music),
         here: format!("{}{PAGE}", ui.url_base),
         notice,
         error,

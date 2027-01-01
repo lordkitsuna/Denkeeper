@@ -9,22 +9,21 @@ use serde_json::json;
 
 use crate::{api_json, api_post, app, app_with_tmdb, setup, signed_in};
 
-/// A library's section of the import lists page (D251), after checking
-/// its old page forwards there; `body` is the section's markup.
+/// A library's tab of Import Lists (D269; one page for all three was
+/// D251): `body` is its section's markup.
 struct Section {
     body: String,
 }
 
-async fn lists_section(app: &axum::Router, cookie: &str, old: &str, anchor: &str) -> Section {
-    let forwarded = signed_in(app, "GET", old, cookie, None).await;
-    assert_eq!(
-        forwarded.location,
-        Some(format!("/settings/importlists#{anchor}")),
-        "{old} forwards to its section: {}",
-        forwarded.body
-    );
-    let page = signed_in(app, "GET", "/settings/importlists", cookie, None).await;
+async fn lists_section(app: &axum::Router, cookie: &str, tab: &str, anchor: &str) -> Section {
+    let page = signed_in(app, "GET", tab, cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert_eq!(
+        crate::settings::current_tab(&page.body).as_deref(),
+        Some(tab),
+        "{tab} is its own tab: {}",
+        page.body
+    );
     let body = html::elements(&page.body, "section")
         .into_iter()
         .find(|section| section.attribute("id") == Some(anchor))
@@ -33,6 +32,14 @@ async fn lists_section(app: &axum::Router, cookie: &str, old: &str, anchor: &str
         body.is_some(),
         "the page has a {anchor} section: {}",
         page.body
+    );
+    let series = signed_in(app, "GET", "/settings/importlists", cookie, None).await;
+    assert!(
+        !html::elements(&series.body, "section")
+            .iter()
+            .any(|section| section.attribute("id") == Some(anchor)),
+        "the series tab leaves the {anchor} lists to theirs: {}",
+        series.body
     );
     Section {
         body: body.unwrap_or_default(),
@@ -292,15 +299,15 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
     ] {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
-    let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
+    let settings = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
     assert!(
         html::has_link(&settings.body, "/settings/import"),
         "the sidebar links Settings > Import: {}",
         settings.body
     );
     assert!(
-        html::has_link(&settings.body, "/settings/importlists#movies"),
-        "the movies' settings link their lists: {}",
+        html::has_link(&settings.body, "/settings/movies/importlists"),
+        "Import Lists has a movies tab: {}",
         settings.body
     );
 
@@ -385,9 +392,15 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
         page.body
     );
     assert!(
-        page.body.contains("Heist Feed"),
-        "the movie list is on the same page: {}",
+        !page.body.contains("Heist Feed"),
+        "the movie list is on its own tab (D269): {}",
         page.body
+    );
+    let tab = signed_in(&app, "GET", here, &cookie, None).await;
+    assert!(
+        tab.body.contains("Heist Feed"),
+        "the movies' tab lists it: {}",
+        tab.body
     );
 
     let level = signed_in(
@@ -486,10 +499,10 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
     ] {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
-    let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
+    let settings = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
     assert!(
-        html::has_link(&settings.body, "/settings/importlists#music"),
-        "the music settings link their lists: {}",
+        html::has_link(&settings.body, "/settings/music/importlists"),
+        "Import Lists has a music tab: {}",
         settings.body
     );
 

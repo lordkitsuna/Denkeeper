@@ -21,7 +21,7 @@
       <input type="hidden" name="root" value="{{ root.id }}">
       <input type="hidden" name="show" value="{{ root.show }}">
       <input type="hidden" name="page" value="{{ root.page }}">
-      <p class="muted">Each album is added with its files moved into its artist's folder, renamed and tagged by Settings &gt; Music &gt; Naming; an album MusicBrainz doesn't know is added as a local album, from its own tags and names. A copy of a track the library already has in a better copy stays where it is, listed on Activity &gt; Cleanup. New artists come with this root folder's settings: {{ root.defaults }}. Nothing is added until you confirm it.</p>
+      <p class="muted">Each album is added with its files moved into its artist's folder, renamed and tagged by Settings &gt; Media Management &gt; Music &gt; Naming; an album MusicBrainz doesn't know is added as a local album, from its own tags and names. A copy of a track the library already has in a better copy stays where it is, listed on Activity &gt; Cleanup. New artists come with this root folder's settings: {{ root.defaults }}. Nothing is added until you confirm it.</p>
       {% if root.total > 0 %}
       <div class="progress" title="{{ root.identified }} of {{ root.total }} albums identified">
         <span class="bar primary" style="width: {{ root.percent }}%"></span>
@@ -101,7 +101,7 @@
   {% else %}
   <p class="help">Add the albums already in a music root folder, as they are. Pick one: Denkeeper looks through its folders for albums (a folder of tracks, or of disc folders), reads their tags and asks MusicBrainz which release each is. You review every match, and only what you confirm is added.</p>
   {% if roots.is_empty() %}
-  <div class="empty"><h2>No music root folders</h2><p>Add one in <a href="{{ settings }}">Settings &gt; Music</a>.</p></div>
+  <div class="empty"><h2>No music root folders</h2><p>Add one in <a href="{{ settings }}">Settings &gt; Media Management &gt; Music</a>.</p></div>
   {% else %}
   <div class="table-scroll">
   <table class="list">

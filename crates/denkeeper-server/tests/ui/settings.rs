@@ -12,6 +12,134 @@ use tower::ServiceExt;
 
 use crate::{LOCAL, api_json, app, setup, signed_in};
 
+/// The tab a settings page marks as its own (D269), if it has tabs.
+pub fn current_tab(body: &str) -> Option<String> {
+    let tabs = html::elements(body, "nav")
+        .into_iter()
+        .find(|nav| nav.attribute("class") == Some("library-tabs"))?;
+    html::elements(tabs.inner_html(), "a")
+        .into_iter()
+        .find(|link| link.attribute("aria-current") == Some("page"))
+        .and_then(|link| link.attribute("href").map(str::to_owned))
+}
+
+/// The sidebar entry a page marks as its own.
+fn current_entry(body: &str) -> Option<String> {
+    let sidebar = html::elements(body, "nav")
+        .into_iter()
+        .find(|nav| nav.attribute("class") == Some("sidebar"))?;
+    html::elements(sidebar.inner_html(), "a")
+        .into_iter()
+        .find(|link| link.attribute("aria-current") == Some("page"))
+        .and_then(|link| link.attribute("href").map(str::to_owned))
+}
+
+/// Each settings category is one sidebar entry, its libraries tabs of it
+/// (D269).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_category_shows_each_library_as_a_tab(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let index = signed_in(&app, "GET", "/settings", &cookie, None).await;
+    for gone in [r#"href="/settings/movies""#, r#"href="/settings/music""#] {
+        assert!(
+            !index.body.contains(gone),
+            "no own entry for a library: {gone}: {}",
+            index.body
+        );
+    }
+    for (page, entry, tab) in [
+        (
+            "/settings/mediamanagement",
+            "/settings/mediamanagement",
+            Some("/settings/mediamanagement"),
+        ),
+        (
+            "/settings/mediamanagement/series",
+            "/settings/mediamanagement",
+            Some("/settings/mediamanagement/series"),
+        ),
+        (
+            "/settings/movies",
+            "/settings/mediamanagement",
+            Some("/settings/movies"),
+        ),
+        (
+            "/settings/music/naming",
+            "/settings/mediamanagement",
+            Some("/settings/music"),
+        ),
+        (
+            "/settings/movies/profiles",
+            "/settings/profiles",
+            Some("/settings/movies/profiles"),
+        ),
+        (
+            "/settings/music/profiles/metadata",
+            "/settings/profiles",
+            Some("/settings/music/profiles"),
+        ),
+        (
+            "/settings/music/quality",
+            "/settings/quality",
+            Some("/settings/music/quality"),
+        ),
+        (
+            "/settings/movies/customformats",
+            "/settings/customformats",
+            Some("/settings/movies/customformats"),
+        ),
+        (
+            "/settings/importlists",
+            "/settings/importlists",
+            Some("/settings/importlists"),
+        ),
+        (
+            "/settings/music/importlists",
+            "/settings/importlists",
+            Some("/settings/music/importlists"),
+        ),
+        ("/settings/metadata", "/settings/metadata", None),
+    ] {
+        let shown = signed_in(&app, "GET", page, &cookie, None).await;
+        assert_eq!(shown.status, StatusCode::OK, "{page}: {}", shown.body);
+        assert_eq!(
+            current_entry(&shown.body).as_deref(),
+            Some(entry),
+            "{page} is under {entry}: {}",
+            shown.body
+        );
+        assert_eq!(
+            current_tab(&shown.body).as_deref(),
+            tab,
+            "{page}'s tab: {}",
+            shown.body
+        );
+    }
+    let old = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(
+        old.location.as_deref(),
+        Some("../mediamanagement"),
+        "the old options address opens the All tab"
+    );
+    let metadata = signed_in(&app, "GET", "/settings/metadata", &cookie, None).await;
+    for moved in [r#"name="certificationCountry""#, r#"name="writeAudioTags""#] {
+        assert!(
+            metadata.body.contains(moved),
+            "the libraries' own metadata options are Metadata's: {moved}: {}",
+            metadata.body
+        );
+    }
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn media_management_adds_and_removes_root_folders(pool: PgPool) {
     setup(&pool).await;
@@ -53,12 +181,12 @@ async fn media_management_adds_and_removes_root_folders(pool: PgPool) {
     .await;
     assert_eq!(
         added.location.as_deref(),
-        Some("/settings/mediamanagement?notice=added")
+        Some("/settings/mediamanagement/series?notice=added")
     );
     let page = signed_in(
         &app,
         "GET",
-        "/settings/mediamanagement?notice=added",
+        "/settings/mediamanagement/series?notice=added",
         &cookie,
         None,
     )
@@ -84,7 +212,7 @@ async fn media_management_adds_and_removes_root_folders(pool: PgPool) {
     .await;
     assert_eq!(
         removed.location.as_deref(),
-        Some("/settings/mediamanagement?notice=deleted")
+        Some("/settings/mediamanagement/series?notice=deleted")
     );
     assert_eq!(api_json(&app, "/api/v5/rootfolder").await, json!([]));
 }
@@ -333,7 +461,14 @@ async fn naming_settings_are_shown_with_examples_and_saved(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let page = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/series",
+        &cookie,
+        None,
+    )
+    .await;
     assert!(
         page.body.contains("Episode Naming") && page.body.contains("Season 1</code>"),
         "{}",
@@ -370,7 +505,7 @@ async fn naming_settings_are_shown_with_examples_and_saved(pool: PgPool) {
     .await;
     assert_eq!(
         saved.location.as_deref(),
-        Some("/settings/mediamanagement?notice=naming"),
+        Some("/settings/mediamanagement/series?notice=naming"),
         "{}",
         saved.body
     );
@@ -381,7 +516,14 @@ async fn naming_settings_are_shown_with_examples_and_saved(pool: PgPool) {
             .unwrap();
     assert!(rename, "saving the naming form turns episode renaming on");
     assert_eq!(format, "{Series.Title}.S{season:00}E{episode:00}");
-    let page = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/series",
+        &cookie,
+        None,
+    )
+    .await;
     assert!(
         page.body.contains("The.Series.Title&#39;s!.S01E01")
             || page.body.contains("The.Series.Title's!.S01E01"),
@@ -708,23 +850,16 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
         "unchanged"
     );
 
-    let media = signed_in(
-        &app,
-        "GET",
-        "/settings/mediamanagement/options",
-        &cookie,
-        None,
-    )
-    .await;
+    let media = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
     assert!(
-        media.body.contains("Rescan Series Folder after Refresh"),
+        media.body.contains("Rescan Folder after Refresh"),
         "{}",
         media.body
     );
     let refused = signed_in(
         &app,
         "POST",
-        "/settings/mediamanagement/options",
+        "/settings/mediamanagement",
         &cookie,
         Some(
             "recycleBin=%2Fnowhere%2Fbin&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100",
@@ -742,7 +877,7 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     let refused = signed_in(
         &app,
         "POST",
-        "/settings/mediamanagement/options",
+        "/settings/mediamanagement",
         &cookie,
         Some("chmodFolder=75x&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100"),
     )
@@ -761,7 +896,7 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     let saved = signed_in(
         &app,
         "POST",
-        "/settings/mediamanagement/options",
+        "/settings/mediamanagement",
         &cookie,
         Some("copyUsingHardlinks=on&hardlinksOnly=on&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100"),
     )
@@ -779,14 +914,7 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
         "not in Sonarr's resource"
     );
     assert_eq!(stored["copyUsingHardlinks"], true);
-    let shown = signed_in(
-        &app,
-        "GET",
-        "/settings/mediamanagement/options",
-        &cookie,
-        None,
-    )
-    .await;
+    let shown = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
     assert!(shown.body.contains("Hardlinks Only"), "{}", shown.body);
 
     let ui = signed_in(&app, "GET", "/settings/ui", &cookie, None).await;
@@ -905,48 +1033,120 @@ async fn media_management_options_save_the_movies_and_the_musics_own(pool: PgPoo
     .await
     .unwrap();
 
-    let page = signed_in(
-        &app,
-        "GET",
-        "/settings/mediamanagement/options",
-        &cookie,
-        None,
-    )
-    .await;
-    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    for shown in [
-        "Create Empty Movie Folders",
-        "Unmonitor Deleted Movies",
-        "Create Empty Artist Folders",
-        "Allow Fingerprinting",
-        r#"name="movies.createEmptyMovieFolders""#,
-        r#"name="music.fileDate""#,
+    // Each tab shows its own options, and only those (D269).
+    for (page, own, others) in [
+        (
+            "/settings/mediamanagement",
+            &[
+                r#"name="recycleBin""#,
+                r#"name="hardlinksOnly""#,
+                r#"name="rescanAfterRefresh""#,
+            ][..],
+            &[
+                r#"name="createEmptySeriesFolders""#,
+                r#"name="createEmptyMovieFolders""#,
+                r#"name="allowFingerprinting""#,
+            ][..],
+        ),
+        (
+            "/settings/mediamanagement/series/options",
+            &[
+                r#"name="createEmptySeriesFolders""#,
+                r#"name="fileDate""#,
+                r#"name="seasonPackFill""#,
+            ][..],
+            &[r#"name="recycleBin""#, r#"name="hardlinksOnly""#][..],
+        ),
+        (
+            "/settings/movies/options",
+            &[
+                r#"name="createEmptyMovieFolders""#,
+                r#"name="autoUnmonitorPreviouslyDownloadedMovies""#,
+            ][..],
+            &[r#"name="recycleBin""#, r#"name="createEmptySeriesFolders""#][..],
+        ),
+        (
+            "/settings/music/options",
+            &[
+                r#"name="createEmptyArtistFolders""#,
+                r#"name="allowFingerprinting""#,
+                r#"name="fileDate""#,
+            ][..],
+            &[r#"name="recycleBin""#, r#"name="createEmptyMovieFolders""#][..],
+        ),
     ] {
-        assert!(page.body.contains(shown), "{shown} shown: {}", page.body);
+        let shown = signed_in(&app, "GET", page, &cookie, None).await;
+        assert_eq!(shown.status, StatusCode::OK, "{page}: {}", shown.body);
+        for name in own {
+            assert!(
+                shown.body.contains(name),
+                "{page} shows {name}: {}",
+                shown.body
+            );
+        }
+        for name in others {
+            assert!(
+                !shown.body.contains(name),
+                "{page} leaves {name} to its tab: {}",
+                shown.body
+            );
+        }
     }
 
-    let saved = signed_in(
-        &app,
-        "POST",
-        "/settings/mediamanagement/options",
-        &cookie,
-        Some(
-            "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&fileDate=utcAirDate\
-             &movies.createEmptyMovieFolders=on\
-             &music.createEmptyArtistFolders=on&music.autoUnmonitorPreviouslyDownloadedTracks=on\
-             &music.allowFingerprinting=never&music.fileDate=albumReleaseDate",
+    let save = async |page: &str, form: &str| {
+        let saved = signed_in(&app, "POST", page, &cookie, Some(form)).await;
+        assert_eq!(
+            saved.location,
+            Some(format!("{page}?notice=saved")),
+            "{page} saved: {}",
+            saved.body
+        );
+    };
+    save(
+        "/settings/mediamanagement/series/options",
+        "createEmptySeriesFolders=on&fileDate=utcAirDate&seasonPackFill=off&seasonPackFillHours=24&seedMarginDays=7",
+    )
+    .await;
+    save(
+        "/settings/mediamanagement",
+        "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&copyUsingHardlinks=on&hardlinksOnly=on",
+    )
+    .await;
+    let shows = api_json(&app, "/api/v5/settings/mediamanagement").await;
+    assert_eq!(
+        (
+            shows["fileDate"].clone(),
+            shows["createEmptySeriesFolders"].clone()
         ),
+        (json!("utcAirDate"), json!(true)),
+        "the series' options, not undone by the All tab's save after them"
+    );
+    save(
+        "/settings/mediamanagement/series/options",
+        "fileDate=localAirDate&seasonPackFill=off&seasonPackFillHours=24&seedMarginDays=7",
+    )
+    .await;
+    assert!(
+        denkeeper_server::media_settings::hardlinks_only(&pool)
+            .await
+            .unwrap(),
+        "the series' save leaves the All tab's Hardlinks Only on"
+    );
+    assert_eq!(
+        api_json(&app, "/api/v5/settings/mediamanagement").await["copyUsingHardlinks"],
+        true,
+        "and its hardlinks"
+    );
+    save("/settings/movies/options", "createEmptyMovieFolders=on").await;
+    save(
+        "/settings/music/options",
+        "createEmptyArtistFolders=on&autoUnmonitorPreviouslyDownloadedTracks=on\
+         &allowFingerprinting=never&fileDate=albumReleaseDate",
     )
     .await;
     assert_eq!(
-        saved.location.as_deref(),
-        Some("/settings/mediamanagement/options?notice=saved"),
-        "{}",
-        saved.body
-    );
-    let shows = api_json(&app, "/api/v5/settings/mediamanagement").await;
-    assert_eq!(
-        shows["fileDate"], "utcAirDate",
+        api_json(&app, "/api/v5/settings/mediamanagement").await["fileDate"],
+        "localAirDate",
         "the shows' file date, not undone by the movies' and the music's saves after it"
     );
     let movies = api_json(&app, "/api/v3/config/mediamanagement").await;
@@ -996,36 +1196,25 @@ async fn media_management_options_save_the_movies_and_the_musics_own(pool: PgPoo
         "as the music reads them: {read:?}"
     );
 
-    let shown = signed_in(
-        &app,
-        "GET",
-        "/settings/mediamanagement/options",
-        &cookie,
-        None,
-    )
-    .await;
+    let movie_page = signed_in(&app, "GET", "/settings/movies/options", &cookie, None).await;
+    let music_page = signed_in(&app, "GET", "/settings/music/options", &cookie, None).await;
     assert!(
-        html::input_value(&shown.body, "movies.createEmptyMovieFolders").as_deref() == Some("on")
-            && html::checkbox_checked(&shown.body, "movies.createEmptyMovieFolders") == Some(true)
-            && html::selected_option(&shown.body, "music.fileDate")
+        html::input_value(&movie_page.body, "createEmptyMovieFolders").as_deref() == Some("on")
+            && html::checkbox_checked(&movie_page.body, "createEmptyMovieFolders") == Some(true)
+            && html::selected_option(&music_page.body, "fileDate")
                 .is_some_and(|(value, _)| value == "albumReleaseDate"),
-        "the saved values shown: {}",
-        shown.body
+        "the saved values shown: {} {}",
+        movie_page.body,
+        music_page.body
     );
 
     // Unticked, a movie option is off again; the music's choice changes.
-    let saved = signed_in(
-        &app,
-        "POST",
-        "/settings/mediamanagement/options",
-        &cookie,
-        Some(
-            "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&fileDate=utcAirDate\
-             &music.allowFingerprinting=allFiles&music.fileDate=albumReleaseDate",
-        ),
+    save("/settings/movies/options", "").await;
+    save(
+        "/settings/music/options",
+        "allowFingerprinting=allFiles&fileDate=albumReleaseDate",
     )
     .await;
-    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
     let movies = api_json(&app, "/api/v3/config/mediamanagement").await;
     assert_eq!(movies["createEmptyMovieFolders"], false, "unticked");
     let music = api_json(&app, "/api/v1/config/mediamanagement").await;
@@ -1035,12 +1224,9 @@ async fn media_management_options_save_the_movies_and_the_musics_own(pool: PgPoo
     let refused = signed_in(
         &app,
         "POST",
-        "/settings/mediamanagement/options",
+        "/settings/music/options",
         &cookie,
-        Some(
-            "recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100&fileDate=utcAirDate\
-             &music.allowFingerprinting=allFiles&music.fileDate=localAirDate",
-        ),
+        Some("allowFingerprinting=allFiles&fileDate=localAirDate"),
     )
     .await;
     assert!(
@@ -1138,7 +1324,7 @@ async fn use_reflinks_is_a_setting_kept_beside_sonarrs_resource(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let page = "/settings/mediamanagement/options";
+    let page = "/settings/mediamanagement";
     let shown = signed_in(&app, "GET", page, &cookie, None).await;
     assert!(shown.body.contains("Use Reflinks"), "{}", shown.body);
     assert!(
@@ -1215,7 +1401,7 @@ async fn the_reflink_button_converts_hardlinked_library_files(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");
     let cookie = sign_in(&app, false).await;
-    let page = "/settings/mediamanagement/options";
+    let page = "/settings/mediamanagement";
     let shown = signed_in(&app, "GET", page, &cookie, None).await;
     assert!(
         !shown.body.contains(BUTTON),

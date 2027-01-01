@@ -49,8 +49,8 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         "Series, Movies, Calendar"
     );
 
-    // Settings > Movies holds the movie root folders.
-    let settings = signed_in(&app, "GET", "/settings", &cookie, None).await;
+    // Media Management's Movies tab holds the movie root folders (D269).
+    let settings = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
     assert!(
         html::has_link(&settings.body, "/settings/movies"),
         "{}",
@@ -72,8 +72,16 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     );
     let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
     assert!(settings.body.contains(&root), "{}", settings.body);
-    assert!(settings.body.contains("HD-1080p"), "the movie profiles");
-    let shows = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
+    let profiles = signed_in(&app, "GET", "/settings/movies/profiles", &cookie, None).await;
+    assert!(profiles.body.contains("HD-1080p"), "the movie profiles");
+    let shows = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/series",
+        &cookie,
+        None,
+    )
+    .await;
     assert!(!shows.body.contains(&root), "not a series root folder");
 
     // Look up, then add.
@@ -1555,18 +1563,20 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     assert_eq!(status, StatusCode::CREATED, "{added}");
     let slug = format!("possible-heist-{MOVIE}");
 
-    // Settings > Movies > Naming, with Radarr's examples.
+    // Media Management's Movies tab > Naming, with Radarr's examples;
+    // the certification country on Metadata (D269).
     let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
     assert!(
         html::has_link(&settings.body, "/settings/movies/naming"),
         "{}",
         settings.body
     );
+    let metadata = signed_in(&app, "GET", "/settings/metadata", &cookie, None).await;
     assert_eq!(
-        html::selected_option(&settings.body, "certificationCountry"),
+        html::selected_option(&metadata.body, "certificationCountry"),
         Some(("us".to_owned(), "United States".to_owned())),
         "{}",
-        settings.body
+        metadata.body
     );
     let country = signed_in(
         &app,
@@ -1578,7 +1588,7 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     .await;
     assert_eq!(
         country.location.as_deref(),
-        Some("/settings/movies?notice=metadata"),
+        Some("/settings/metadata?notice=movies"),
         "{}",
         country.body
     );

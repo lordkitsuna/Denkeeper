@@ -1,8 +1,8 @@
 //! `/settings/profiles` and `/settings/quality`: quality profiles (allowed
 //! qualities and their order, sizes, cutoff, format scores) and quality
 //! titles, through `/api/v5/qualityprofile` and `/api/v5/qualitydefinition`
-//! (step 8e3); the movies' through `/api/v3` under Settings > Movies (D103),
-//! the music's through `/api/v1` under Settings > Music (D177).
+//! (step 8e3); the movies' through `/api/v3` on the Movies tab (D103,
+//! D269), the music's through `/api/v1` on the Music tab (D177).
 //! Upstream: `frontend/src/Settings/{Profiles/Quality,Quality}`.
 
 use askama::Template;
@@ -19,13 +19,13 @@ use denkeeper_profiles::Library as Kind;
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::other_pages;
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PageFrame, SettingsTabs, Tab};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
 /// Which library's profiles a page edits: the shows' through `/api/v5`,
-/// the movies' through `/api/v3` under Settings > Movies (D103), or the
-/// music's through `/api/v1` under Settings > Music (D177).
+/// the movies' through `/api/v3` (D103), or the music's through `/api/v1`
+/// (D177); each is a tab of its page (D269).
 #[derive(Debug, Clone, Copy)]
 pub struct Library {
     pub(crate) api: &'static str,
@@ -222,7 +222,8 @@ async fn profiles_page(
     let page = ProfilesPage {
         delay_rows,
         release_rows,
-        frame: PageFrame::new(ui, viewer, title, library.profiles),
+        frame: PageFrame::new(ui, viewer, title, library.profiles)
+            .with_tabs(SettingsTabs::Profiles, Tab::of(library.kind)),
         here: format!("{}{}", ui.url_base, library.profiles),
         shows: library.shows(),
         music: library.music(),
@@ -728,7 +729,8 @@ async fn quality_page(
                 Kind::Music => "Music Quality",
             },
             library.quality,
-        ),
+        )
+        .with_tabs(SettingsTabs::Quality, Tab::of(library.kind)),
         action: format!("{}{}", ui.url_base, library.quality),
         sizes: library.sizes_on_definitions(),
         size_help: if library.kind == Kind::Music {

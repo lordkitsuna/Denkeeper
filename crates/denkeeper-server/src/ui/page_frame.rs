@@ -76,8 +76,6 @@ const NAV: &[NavSection] = &[
         path: "/settings",
         children: &[
             ("Media Management", "/settings/mediamanagement"),
-            ("Movies", "/settings/movies"),
-            ("Music", "/settings/music"),
             ("Profiles", "/settings/profiles"),
             ("Quality", "/settings/quality"),
             ("Custom Formats", "/settings/customformats"),
@@ -143,11 +141,115 @@ pub struct PageFrame {
     pub dry_run: Option<String>,
     /// The running commands at the foot of the sidebar (D219).
     pub activity: SidebarActivity,
+    /// A settings category's tabs, one per library (D269); empty
+    /// elsewhere.
+    pub tabs: Vec<LibraryTab>,
+}
+
+/// One tab of a settings category.
+#[derive(Debug, Clone)]
+pub struct LibraryTab {
+    pub label: &'static str,
+    /// With the URL base.
+    pub href: String,
+    pub active: bool,
+}
+
+/// The settings categories with a page per library, shown as tabs of
+/// one sidebar entry (D269).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTabs {
+    MediaManagement,
+    Profiles,
+    Quality,
+    CustomFormats,
+    ImportLists,
+}
+
+/// The tab a library's page is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    /// Media Management's settings every library shares.
+    All,
+    Series,
+    Movies,
+    Music,
+}
+
+impl Tab {
+    /// A library's tab.
+    #[must_use]
+    pub fn of(library: denkeeper_profiles::Library) -> Self {
+        match library {
+            denkeeper_profiles::Library::Series => Self::Series,
+            denkeeper_profiles::Library::Movies => Self::Movies,
+            denkeeper_profiles::Library::Music => Self::Music,
+        }
+    }
+}
+
+impl SettingsTabs {
+    /// Each tab's label and page, in order.
+    fn tabs(self) -> &'static [(Tab, &'static str, &'static str)] {
+        match self {
+            Self::MediaManagement => &[
+                (Tab::All, "All", "/settings/mediamanagement"),
+                (Tab::Series, "Series", "/settings/mediamanagement/series"),
+                (Tab::Movies, "Movies", "/settings/movies"),
+                (Tab::Music, "Music", "/settings/music"),
+            ],
+            Self::Profiles => &[
+                (Tab::Series, "Series", "/settings/profiles"),
+                (Tab::Movies, "Movies", "/settings/movies/profiles"),
+                (Tab::Music, "Music", "/settings/music/profiles"),
+            ],
+            Self::Quality => &[
+                (Tab::Series, "Series", "/settings/quality"),
+                (Tab::Movies, "Movies", "/settings/movies/quality"),
+                (Tab::Music, "Music", "/settings/music/quality"),
+            ],
+            Self::CustomFormats => &[
+                (Tab::Series, "Series", "/settings/customformats"),
+                (Tab::Movies, "Movies", "/settings/movies/customformats"),
+                (Tab::Music, "Music", "/settings/music/customformats"),
+            ],
+            Self::ImportLists => &[
+                (Tab::Series, "Series", "/settings/importlists"),
+                (Tab::Movies, "Movies", "/settings/movies/importlists"),
+                (Tab::Music, "Music", "/settings/music/importlists"),
+            ],
+        }
+    }
+}
+
+/// The sidebar entry a settings page is under (D269): a movie or music
+/// page of a category is the category's (`/settings/movies/profiles` is
+/// Profiles'); root folders, naming and options are Media Management's, the
+/// movies' metadata and the music's tags Metadata's.
+fn sidebar_path(path: &str) -> String {
+    let Some(rest) = path
+        .strip_prefix("/settings/movies")
+        .or_else(|| path.strip_prefix("/settings/music"))
+    else {
+        return path.to_owned();
+    };
+    let first = rest
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    match first {
+        "" | "rootfolder" | "naming" | "options" => "/settings/mediamanagement".to_owned(),
+        "metadata" | "tags" => "/settings/metadata".to_owned(),
+        _ => format!("/settings{rest}"),
+    }
 }
 
 impl PageFrame {
     /// The frame for a page titled `title` at `path` (without the URL base).
     pub fn new(ui: &UiState, viewer: &Viewer, title: &str, path: &str) -> Self {
+        let path = sidebar_path(path);
+        let path = path.as_str();
         let mut nav = Vec::with_capacity(NAV.len());
         for section in NAV {
             let children: Vec<NavEntry> = section
@@ -156,7 +258,13 @@ impl PageFrame {
                 .map(|(title, child)| NavEntry {
                     title,
                     path: child,
-                    active: *child == path,
+                    // A settings page's own pages (a profile's form) are
+                    // under its entry.
+                    active: *child == path
+                        || (child.starts_with("/settings/")
+                            && path
+                                .strip_prefix(*child)
+                                .is_some_and(|rest| rest.starts_with('/'))),
                     children: Vec::new(),
                 })
                 .collect();
@@ -184,7 +292,23 @@ impl PageFrame {
             appearance: viewer.appearance,
             dry_run: crate::dry_run::enforcement().map(crate::dry_run::Enforcement::describe),
             activity: SidebarActivity::new(&ui.url_base, &viewer.activity),
+            tabs: Vec::new(),
         }
+    }
+
+    /// With `category`'s tabs, `active` the page's own.
+    #[must_use]
+    pub fn with_tabs(mut self, category: SettingsTabs, active: Tab) -> Self {
+        self.tabs = category
+            .tabs()
+            .iter()
+            .map(|(tab, label, page)| LibraryTab {
+                label,
+                href: format!("{}{page}", self.base),
+                active: *tab == active,
+            })
+            .collect();
+        self
     }
 }
 

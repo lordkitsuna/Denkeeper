@@ -4,9 +4,9 @@
 <div class="content">
   {% if !enabled %}
   {% if retag %}
-  <div class="alert info" role="status">Writing audio tags is off: only these previews and retags by hand write them. Turn it on in <a href="{{ settings }}">Settings &gt; Music</a>.</div>
+  <div class="alert info" role="status">Writing audio tags is off: only these previews and retags by hand write them. Turn it on in <a href="{{ settings }}">Settings &gt; Metadata</a>.</div>
   {% else %}
-  <div class="alert info" role="status">Renaming is off: files would keep their own names. Turn it on in <a href="{{ settings }}">Settings &gt; Music &gt; Naming</a>.</div>
+  <div class="alert info" role="status">Renaming is off: files would keep their own names. Turn it on in <a href="{{ settings }}">Settings &gt; Media Management &gt; Music &gt; Naming</a>.</div>
   {% endif %}
   {% endif %}
   {% if rows.is_empty() %}

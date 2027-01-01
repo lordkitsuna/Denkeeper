@@ -78,8 +78,9 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         index.body
     );
 
-    // Settings > Music holds the music root folders and their defaults.
-    let settings = signed_in(&app, "GET", "/settings", &cookie, None).await;
+    // Media Management's Music tab holds the music root folders and their
+    // defaults (D269).
+    let settings = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
     assert!(
         html::has_link(&settings.body, "/settings/music"),
         "{}",
@@ -125,12 +126,14 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     let movies = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
     assert!(!movies.body.contains(&root), "not a movie root folder");
 
-    // D181: writing audio tags is set here, as the retag page says.
+    // D181: writing audio tags is set on Metadata (D269), as the retag
+    // page says.
+    let tags_page = signed_in(&app, "GET", "/settings/metadata", &cookie, None).await;
     assert_eq!(
-        html::selected_option(&settings.body, "writeAudioTags"),
+        html::selected_option(&tags_page.body, "writeAudioTags"),
         Some(("no".to_owned(), "Never".to_owned())),
         "{}",
-        settings.body
+        tags_page.body
     );
     let saved = signed_in(
         &app,
@@ -142,7 +145,7 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     .await;
     assert_eq!(
         saved.location.as_deref(),
-        Some("/settings/music?notice=tags")
+        Some("/settings/metadata?notice=music")
     );
     let provider = api_json(&app, "/api/v1/config/metadataprovider").await;
     assert_eq!(provider["writeAudioTags"], "sync");

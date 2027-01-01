@@ -1,6 +1,6 @@
 //! The Music pages (D177): the index's Artists and Albums views (D198),
-//! Add New from MusicBrainz and Settings > Music (music root folders with
-//! Lidarr's add defaults, the music profiles). Every change goes through
+//! Add New from MusicBrainz and Media Management's Music tab (music root
+//! folders with Lidarr's add defaults; D269). Every change goes through
 //! Lidarr's `/api/v1` in process (D30); the Albums view, which has no API
 //! shape, reads the database.
 
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
-use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::page_frame::{self, PageFrame, SettingsTabs, Tab};
 use crate::ui::series_edit_page::{self, Choice};
 use crate::ui::series_summary::NamedItem;
 use crate::ui::ui_access::{self, Viewer};
@@ -1892,7 +1892,7 @@ pub async fn add(
     }
 }
 
-// ---- Settings > Music ----
+// ---- Settings > Media Management > Music (D269) ----
 
 #[derive(Template)]
 #[template(path = "settings_music.html")]
@@ -1907,17 +1907,10 @@ struct MusicSettingsPage {
     monitor_new: Vec<Choice>,
     qualities: Vec<Choice>,
     metadatas: Vec<Choice>,
-    quality_names: Vec<String>,
-    metadata_names: Vec<String>,
-    /// Lidarr's metadata provider settings: whether and how tags are
-    /// written into audio files (D181).
-    write_tags: Vec<Choice>,
-    embed_cover_art: bool,
-    scrub_audio_tags: bool,
 }
 
 /// Lidarr's `writeAudioTagOptions`, in its order.
-const WRITE_AUDIO_TAGS: &[(&str, &str)] = &[
+pub(crate) const WRITE_AUDIO_TAGS: &[(&str, &str)] = &[
     ("sync", "All files; keep in sync with MusicBrainz"),
     ("allFiles", "All files; initial import only"),
     ("newFiles", "For new downloads only"),
@@ -1972,7 +1965,6 @@ pub async fn settings(
     let notice = match query.notice.as_deref() {
         Some("added") => Some("Root folder added."),
         Some("deleted") => Some("Root folder removed."),
-        Some("tags") => Some("Audio tag settings saved."),
         _ => None,
     };
     settings_page(&ui, &viewer, notice, None, FolderForm::default()).await
@@ -1992,10 +1984,6 @@ async fn settings_page(
     let (qualities, metadatas) = match (quality_profiles(ui).await, metadata_profiles(ui).await) {
         (Ok(qualities), Ok(metadatas)) => (qualities, metadatas),
         (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
-    };
-    let tags: Value = match ui.api().get("/api/v1/config/metadataprovider").await {
-        Ok(tags) => tags,
-        Err(error) => return page_frame::server_error(&error),
     };
     let status = if error.is_some() {
         StatusCode::BAD_REQUEST
@@ -2019,7 +2007,8 @@ async fn settings_page(
         })
         .collect();
     let page = MusicSettingsPage {
-        frame: PageFrame::new(ui, viewer, "Music", "/settings/music"),
+        frame: PageFrame::new(ui, viewer, "Media Management", "/settings/music")
+            .with_tabs(SettingsTabs::MediaManagement, Tab::Music),
         action: format!("{}/settings/music/rootfolder", ui.url_base),
         notice,
         error,
@@ -2040,23 +2029,9 @@ async fn settings_page(
                 &form.default_new_item_monitor_option
             },
         ),
-        quality_names: qualities
-            .iter()
-            .map(|profile| profile.name.clone())
-            .collect(),
-        metadata_names: metadatas
-            .iter()
-            .map(|profile| profile.name.clone())
-            .collect(),
         qualities: series_edit_page::profile_choices(qualities, form.default_quality_profile_id),
         metadatas: series_edit_page::profile_choices(metadatas, form.default_metadata_profile_id),
         form,
-        write_tags: series_edit_page::choices(
-            WRITE_AUDIO_TAGS,
-            tags["writeAudioTags"].as_str().unwrap_or("no"),
-        ),
-        embed_cover_art: tags["embedCoverArt"] == true,
-        scrub_audio_tags: tags["scrubAudioTags"] == true,
     };
     page_frame::render(&page, status)
 }
@@ -2098,7 +2073,7 @@ pub async fn save_tags(
         .await
     {
         Ok(_) => {
-            Redirect::to(&format!("{}/settings/music?notice=tags", ui.url_base)).into_response()
+            Redirect::to(&format!("{}/settings/metadata?notice=music", ui.url_base)).into_response()
         }
         Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
             settings_page(
