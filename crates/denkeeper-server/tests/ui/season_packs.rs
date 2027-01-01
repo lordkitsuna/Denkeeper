@@ -137,6 +137,15 @@ async fn a_season_is_replaced_by_the_pack_picked(pool: PgPool) {
         !html::has_link(&details.body, "/series/possible-agents/season/2/pack"),
         "not for a season without files"
     );
+    let specials = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents/season/0/pack",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(specials.status, StatusCode::NOT_FOUND, "never the specials");
     let page = signed_in(&app, "GET", PAGE, &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     for text in [

@@ -132,10 +132,7 @@ pub async fn season_seeds(
             .iter()
             .find(|client| client.id == download.download_client_id);
         let client_name = client.map_or_else(String::new, |client| client.definition.name.clone());
-        let goal = download
-            .indexer
-            .as_ref()
-            .and_then(|name| goals.get(name).copied().flatten());
+        let goal = goals.of(download.indexer.as_deref(), &download.title);
         let mut row = SeedRow {
             tracked_download_id: download.tracked_download_id,
             download_client_id: download.download_client_id,
@@ -188,26 +185,65 @@ pub async fn season_seeds(
     Ok(seeds)
 }
 
-/// Each series indexer's seed time by name: `None` when it sets none.
-pub(crate) async fn seed_goals(
-    pool: &PgPool,
-) -> Result<BTreeMap<String, Option<Duration>>, sqlx::Error> {
+/// An indexer's seed times: an episode's and a season pack's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct IndexerGoal {
+    single: Option<Duration>,
+    /// Set only when the indexer sets one for packs.
+    pack: Option<Duration>,
+}
+
+/// The series indexers' seed times, by indexer name.
+#[derive(Debug, Default)]
+pub(crate) struct SeedGoals(BTreeMap<String, IndexerGoal>);
+
+impl SeedGoals {
+    /// The seed time the download `title` grabbed from `indexer` must
+    /// reach. A season pack's is the longer of the indexer's pack and
+    /// episode seed times (D260): the tracker's rule for packs may be the
+    /// longer one whichever the grab told the client. `None` when its
+    /// indexer is unknown or sets none.
+    pub(crate) fn of(&self, indexer: Option<&str>, title: &str) -> Option<Duration> {
+        let goal = self.0.get(indexer?)?;
+        let full_season = denkeeper_parser::title_parser::parse_title(title)
+            .is_some_and(|parsed| parsed.full_season);
+        if full_season {
+            goal.single.max(goal.pack)
+        } else {
+            goal.single
+        }
+    }
+}
+
+/// Minutes as set on an indexer: `None` for none or zero.
+fn minutes(value: Option<i32>) -> Option<Duration> {
+    value
+        .and_then(|minutes| u64::try_from(minutes).ok())
+        .filter(|minutes| *minutes > 0)
+        .map(|minutes| Duration::from_secs(minutes * 60))
+}
+
+/// Each series indexer's seed times by name.
+pub(crate) async fn seed_goals(pool: &PgPool) -> Result<SeedGoals, sqlx::Error> {
     let mut goals = BTreeMap::new();
     for row in indexers::indexers(pool, Library::Series).await? {
-        let minutes = crate::client_cache::indexer(
+        let goal = crate::client_cache::indexer(
             row.id,
             &row.definition.implementation,
             &row.definition.settings,
         )
         .ok()
-        .and_then(|indexer| indexer.settings().seed_time);
-        let goal = minutes
-            .and_then(|minutes| u64::try_from(minutes).ok())
-            .filter(|minutes| *minutes > 0)
-            .map(|minutes| Duration::from_secs(minutes * 60));
+        .map(|indexer| {
+            let settings = indexer.settings();
+            IndexerGoal {
+                single: minutes(settings.seed_time),
+                pack: minutes(settings.season_pack_seed_time),
+            }
+        })
+        .unwrap_or_default();
         goals.insert(row.definition.name, goal);
     }
-    Ok(goals)
+    Ok(SeedGoals(goals))
 }
 
 #[cfg(test)]
@@ -216,6 +252,32 @@ mod tests {
 
     const HOUR: Duration = Duration::from_secs(3600);
     const DAY: Duration = Duration::from_secs(86_400);
+
+    #[test]
+    fn a_pack_waits_for_the_longer_of_its_indexers_seed_times() {
+        let goals = SeedGoals(BTreeMap::from([(
+            "Tracker".to_owned(),
+            IndexerGoal {
+                single: Some(DAY),
+                pack: Some(14 * DAY),
+            },
+        )]));
+        assert_eq!(
+            goals.of(Some("Tracker"), "Possible.Agents.S01.720p.HDTV.x264-GRP"),
+            Some(14 * DAY),
+            "a season pack"
+        );
+        assert_eq!(
+            goals.of(Some("Tracker"), "Possible.Agents.S01E02.720p.HDTV.x264-GRP"),
+            Some(DAY),
+            "an episode"
+        );
+        assert_eq!(
+            goals.of(Some("Other"), "Possible.Agents.S01.720p-GRP"),
+            None
+        );
+        assert_eq!(goals.of(None, "Possible.Agents.S01.720p-GRP"), None);
+    }
 
     #[test]
     fn only_seed_time_past_the_goal_and_margin_counts() {

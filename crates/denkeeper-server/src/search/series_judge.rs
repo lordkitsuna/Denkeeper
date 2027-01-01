@@ -49,6 +49,8 @@ pub struct SeriesJudge {
     /// Every custom format (D27).
     pub formats: Vec<CustomFormat>,
     file_scores: HashMap<i32, i32>,
+    /// Each file's languages, when known (D260).
+    file_languages: HashMap<i32, Vec<Language>>,
     /// The delay profile for the series' tags (D38).
     pub delay_profile: profiles::DelayProfile,
     /// The series' pending releases (D38).
@@ -82,15 +84,18 @@ pub struct EpisodeTitleRule {
 }
 
 impl SeriesJudge {
-    /// Whether a release of `quality` scoring `score` loses nothing
-    /// against the files of `episode_ids` (D257): for each, its quality
-    /// is not lower in the profile and its custom format score not lower.
-    /// A file whose quality isn't known counts as a loss.
+    /// Whether a release of `quality` scoring `score` in `languages` loses
+    /// nothing against the files of `episode_ids` (D257, D260): for each,
+    /// its quality and revision (a repack) not lower in the profile, its
+    /// custom format score not lower, and every language the file is
+    /// known to have among the release's. A file whose quality isn't known
+    /// counts as a loss.
     #[must_use]
     pub fn replaces_without_loss(
         &self,
         quality: &QualityModel,
         score: i32,
+        languages: &[Language],
         episode_ids: &[i32],
     ) -> bool {
         episode_ids
@@ -98,10 +103,11 @@ impl SeriesJudge {
             .filter_map(|id| self.episodes.get(id)?.episode_file_id)
             .all(|file| {
                 self.file_qualities.get(&file).is_some_and(|current| {
-                    self.profile
-                        .compare_qualities(quality.quality.id, current.quality.id, false)
-                        != std::cmp::Ordering::Less
+                    self.profile.compare_models(quality, current) != std::cmp::Ordering::Less
                         && score >= self.file_scores.get(&file).copied().unwrap_or(0)
+                        && self.file_languages.get(&file).is_none_or(|had| {
+                            had.iter().all(|language| languages.contains(language))
+                        })
                 })
             })
     }
@@ -206,6 +212,7 @@ impl SeriesJudge {
         let mut file_qualities = HashMap::new();
         let mut file_release_groups = HashMap::new();
         let mut file_scores = HashMap::new();
+        let mut file_languages = HashMap::new();
         let mut file_dates = HashMap::new();
         let mut paths = Vec::new();
         for file in files {
@@ -213,6 +220,10 @@ impl SeriesJudge {
             let quality = profile_specs::file_quality(&file.quality);
             let (_, score) = file_formats(&profile, &formats, &file, quality.as_ref(), original);
             file_scores.insert(file.id, score);
+            let languages = stored_languages(&file.languages);
+            if !languages.is_empty() {
+                file_languages.insert(file.id, languages);
+            }
             if let Some(quality) = quality {
                 file_qualities.insert(file.id, quality);
             }
@@ -359,6 +370,7 @@ impl SeriesJudge {
             profile,
             episodes,
             file_qualities,
+            file_languages,
             file_release_groups,
             file_dates,
             queued,

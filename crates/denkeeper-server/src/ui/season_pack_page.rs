@@ -174,6 +174,8 @@ pub async fn show(
 ) -> Response {
     let here = format!("/series/{slug}/season/{season}/pack");
     let series = match series_summary::series_by_slug(&ui, &slug).await {
+        // Never the specials (D258, D260).
+        Ok(Some(_)) if season < 1 => return other_pages::not_found_page(&ui, &viewer, &here),
         Ok(Some((series, _))) => series,
         Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
         Err(error) => return page_frame::server_error(&error),
@@ -332,6 +334,13 @@ pub async fn replace(
         ))
         .into_response()
     };
+    if season < 1 {
+        return (
+            StatusCode::NOT_FOUND,
+            "The specials aren't replaced by a pack",
+        )
+            .into_response();
+    }
     if field(&posted, "confirm") != Some("yes") {
         return (StatusCode::BAD_REQUEST, "The replacement wasn't confirmed").into_response();
     }

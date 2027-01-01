@@ -155,6 +155,39 @@ pub async fn grabbed_season_replacement(
     .await
 }
 
+/// A grabbed replacement and where its pack's download stands.
+#[derive(Debug, Clone)]
+pub struct GrabbedPack {
+    pub replacement_id: i32,
+    /// The pack's tracked download's state, `None` when none is tracked.
+    pub state: Option<String>,
+    pub gone: bool,
+    /// When the replacement was grabbed.
+    pub grabbed_at: DateTime<Utc>,
+}
+
+/// Every grabbed replacement with its pack's tracked downloads (one row
+/// per client tracking it, or one without when none does).
+///
+/// # Errors
+/// The database's.
+pub async fn grabbed_packs(pool: &PgPool) -> Result<Vec<GrabbedPack>, sqlx::Error> {
+    sqlx::query_as!(
+        GrabbedPack,
+        r#"
+        SELECT r.id AS replacement_id, t.state AS "state?",
+               (t.gone_at IS NOT NULL) AS "gone!", r.updated_at AS grabbed_at
+        FROM season_replacements r
+        LEFT JOIN tracked_downloads t
+               ON t.series_id = r.series_id AND upper(t.download_id) = upper(r.download_id)
+        WHERE r.state = 'grabbed'
+        ORDER BY r.id
+        "#,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// The pack replaced the season's files.
 ///
 /// # Errors
@@ -215,7 +248,9 @@ pub async fn stale_season_replacements(
 }
 
 /// The single downloads of client `download_client_id` that imported
-/// replacements still wait to remove.
+/// replacements still wait to remove: not the pack itself, and none a
+/// library file still comes from (a file the pack didn't replace keeps
+/// its single, D260).
 ///
 /// # Errors
 /// The database's.
@@ -232,6 +267,11 @@ pub async fn replaced_singles_of_client(
         JOIN season_replacements r ON r.id = d.replacement_id
         JOIN tracked_downloads t ON t.id = d.tracked_download_id
         WHERE r.state = 'imported' AND d.removed_at IS NULL AND t.download_client_id = $1
+          AND upper(t.download_id) IS DISTINCT FROM upper(r.download_id)
+          AND NOT EXISTS (
+                SELECT 1 FROM download_files f
+                WHERE f.tracked_download_id = t.id
+                  AND (f.episode_file_id IS NOT NULL OR f.episode_version_file_id IS NOT NULL))
         ORDER BY d.replacement_id, d.tracked_download_id
         "#,
         download_client_id,
@@ -302,7 +342,9 @@ pub struct SeasonGap {
 /// The seasons of monitored series, monitored themselves, whose every
 /// episode has aired, with at least one file and at least one monitored
 /// episode without: none of the missing episodes in the queue, no
-/// replacement under way or failed in the last day, and not searched
+/// replacement under way, imported (a season is moved once: a pack that
+/// left an episode missing isn't grabbed again, D260) or failed in the
+/// last day, and not searched
 /// for a pack since `searched_before`.
 ///
 /// # Errors
@@ -337,7 +379,7 @@ pub async fn season_gaps(
         WHERE NOT EXISTS (
                 SELECT 1 FROM season_replacements r
                 WHERE r.series_id = g.series_id AND r.season_number = g.season_number
-                  AND (r.state IN ('grabbing', 'grabbed')
+                  AND (r.state IN ('grabbing', 'grabbed', 'imported')
                        OR (r.state = 'failed' AND r.updated_at > now() - interval '1 day')))
           AND NOT EXISTS (
                 SELECT 1 FROM tracked_download_episodes te

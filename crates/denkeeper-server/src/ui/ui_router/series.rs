@@ -145,7 +145,10 @@ fn details() -> Router<UiState> {
         )
         .route(
             "/series/{slug}/season/{number}/pack",
-            routing::get(season_pack_page::show).post(season_pack_page::replace),
+            routing::get(season_pack_page::show)
+                .post(season_pack_page::replace)
+                // Its list searches the indexers (D192, D260).
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/series/{slug}/organize",

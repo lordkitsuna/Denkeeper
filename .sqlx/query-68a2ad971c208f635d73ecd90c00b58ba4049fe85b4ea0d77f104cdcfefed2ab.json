@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH gaps AS (\n            SELECT e.series_id, e.display_season_number AS season_number,\n                   array_agg(e.id ORDER BY e.display_episode_number)\n                       FILTER (WHERE e.episode_file_id IS NULL AND e.monitored) AS missing,\n                   max(e.aired_at)\n                       FILTER (WHERE e.episode_file_id IS NULL AND e.monitored) AS last_missing_aired\n            FROM episodes e\n            JOIN series s ON s.id = e.series_id AND s.monitored\n            JOIN orderings o ON o.series_id = e.series_id AND o.is_display\n            JOIN ordering_seasons os ON os.ordering_id = o.id\n                 AND os.season_number = e.display_season_number AND os.monitored\n            WHERE e.display_season_number > 0\n            GROUP BY e.series_id, e.display_season_number\n            HAVING count(*) FILTER (WHERE e.episode_file_id IS NULL AND e.monitored) > 0\n               AND count(*) FILTER (WHERE e.episode_file_id IS NOT NULL) > 0\n               AND bool_and(e.aired_at IS NOT NULL AND e.aired_at <= now())\n        )\n        SELECT g.series_id AS \"series_id!\", g.season_number AS \"season_number!\",\n               g.missing AS \"missing!\", g.last_missing_aired AS \"last_missing_aired!\"\n        FROM gaps g\n        WHERE NOT EXISTS (\n                SELECT 1 FROM season_replacements r\n                WHERE r.series_id = g.series_id AND r.season_number = g.season_number\n                  AND (r.state IN ('grabbing', 'grabbed', 'imported')\n                       OR (r.state = 'failed' AND r.updated_at > now() - interval '1 day')))\n          AND NOT EXISTS (\n                SELECT 1 FROM tracked_download_episodes te\n                JOIN tracked_downloads t ON t.id = te.tracked_download_id\n                WHERE te.episode_id = ANY (g.missing) AND t.gone_at IS NULL\n                  AND t.state NOT IN ('imported', 'failed', 'ignored'))\n          AND NOT EXISTS (\n                SELECT 1 FROM season_pack_searches p\n                WHERE p.series_id = g.series_id AND p.season_number = g.season_number\n                  AND p.searched_at >= $1)\n        ORDER BY g.series_id, g.season_number\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "series_id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "season_number!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "display_season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "missing!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "last_missing_aired!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "68a2ad971c208f635d73ecd90c00b58ba4049fe85b4ea0d77f104cdcfefed2ab"
+}

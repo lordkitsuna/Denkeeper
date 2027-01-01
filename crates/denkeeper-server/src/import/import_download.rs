@@ -218,10 +218,10 @@ pub async fn import_download(
     folders: &Folders,
     tracked: &TrackedDownload,
 ) -> Result<bool, sqlx::Error> {
-    // A season pack replacing its season imports over equal files (D257).
-    let (upgrades, replacement) =
-        crate::season_packs::replacement::import_upgrades(pool, tracked).await?;
-    let done = import_download_with(pool, folders, tracked, upgrades).await?;
+    // A season pack replacing its season imports as any download does,
+    // equal files replaced (D257, D260).
+    let replacement = crate::season_packs::replacement::replacement_of(pool, tracked).await?;
+    let done = import_download_with(pool, folders, tracked, UpgradeCheck::Required).await?;
     if done && let Some(replacement) = replacement {
         denkeeper_db::downloads::set_season_replacement_imported(pool, replacement).await?;
     }

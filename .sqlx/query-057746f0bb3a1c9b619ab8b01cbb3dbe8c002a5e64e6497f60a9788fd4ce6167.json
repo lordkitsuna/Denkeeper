@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT d.replacement_id, d.tracked_download_id, t.download_id, t.title, t.indexer,\n               (t.gone_at IS NOT NULL) AS \"gone!\"\n        FROM season_replacement_downloads d\n        JOIN season_replacements r ON r.id = d.replacement_id\n        JOIN tracked_downloads t ON t.id = d.tracked_download_id\n        WHERE r.state = 'imported' AND d.removed_at IS NULL AND t.download_client_id = $1\n        ORDER BY d.replacement_id, d.tracked_download_id\n        ",
+  "query": "\n        SELECT d.replacement_id, d.tracked_download_id, t.download_id, t.title, t.indexer,\n               (t.gone_at IS NOT NULL) AS \"gone!\"\n        FROM season_replacement_downloads d\n        JOIN season_replacements r ON r.id = d.replacement_id\n        JOIN tracked_downloads t ON t.id = d.tracked_download_id\n        WHERE r.state = 'imported' AND d.removed_at IS NULL AND t.download_client_id = $1\n          AND upper(t.download_id) IS DISTINCT FROM upper(r.download_id)\n          AND NOT EXISTS (\n                SELECT 1 FROM download_files f\n                WHERE f.tracked_download_id = t.id\n                  AND (f.episode_file_id IS NOT NULL OR f.episode_version_file_id IS NOT NULL))\n        ORDER BY d.replacement_id, d.tracked_download_id\n        ",
   "describe": {
     "columns": [
       {
@@ -79,5 +79,5 @@
       null
     ]
   },
-  "hash": "8c93e94ef60699fc7049e33ae6cfdc882f5b64ec7341746b3ed38782d60859a2"
+  "hash": "057746f0bb3a1c9b619ab8b01cbb3dbe8c002a5e64e6497f60a9788fd4ce6167"
 }

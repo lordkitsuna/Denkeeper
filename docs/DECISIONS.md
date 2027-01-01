@@ -285,6 +285,7 @@ Decisions:
 - D257. A season missing an episode moves onto its season pack (2026-12-31)
 - D258. Replace with Season Pack on a season's menu (2026-12-31)
 - D259. An episode title decides between readings from a word's start (2027-01-01)
+- D260. Season pack fill audit: goals, fit, settling, one move per season (2027-01-01)
 
 ## Gotchas
 
@@ -9456,3 +9457,61 @@ pixels wide, in a sandboxed copy of a real library without network.
 - Test: the reported shape (the chosen ordering decides), the whole
   title still deciding, a short title not running on, a long one glued
   to the quality, and titles joined by `_`.
+
+## D260. Season pack fill audit: goals, fit, settling, one move per season (2027-01-01)
+
+Round 1 of the 2027-01-01 audit, on D257 and D258, by two reviewers
+reading the code, each finding checked against it. Fixed:
+
+- **A single that was a season pack** waited for the indexer's episode
+  seed time, though the grab may have told the client its season pack
+  seed time, and a tracker's pack rule can be the longer. Now a download
+  whose title parses as a full season waits for the longer of the two
+  (`SeedGoals::of`), on the page, in the `seed` wait and for removal.
+- **The same season was grabbed again every day** when the pack left an
+  episode missing (one TMDB lists that releases fold into another): the
+  full-season match holds every episode whatever the files. A season
+  with an imported replacement is no longer a gap; the manual page still
+  works.
+- **Extras and parts**: `S01.EXTRAS` parses as a full season; `moves_season`
+  now refuses `is_season_extra` and `is_partial_season`, and requires the
+  pack's episodes to be every episode of the displayed season (an
+  ordering could read it as a part).
+- **Loses nothing** now compares the revision (`compare_models`: a repack
+  isn't traded for the original) and languages: every language a file is
+  known to have must be among the release's.
+- **No override at import**: the pack imported with the not-an-upgrade
+  checks passed over, trusting the judgement made at the grab (a proper
+  imported meanwhile, a pack's files of another quality than its title).
+  Those checks refuse only a worse file (as upstream's), so the pack now
+  imports as any download: equal files replaced, a worse one skipped,
+  judged at import. `import_upgrades` became `replacement_of`.
+- **A replacement stuck in `grabbed`** blocked its season for ever (the
+  unique index, the gaps). `settle_grabbed`, at each FillSeasonPacks
+  run, reads the pack's tracked download: imported by any path (poll,
+  Manual Import, Import Anyway) makes it imported; failed, ignored, gone,
+  waiting for removal, or untracked a day after the grab, failed.
+- **Which singles go**: not the pack itself (the same hash picked again),
+  and none a library file still comes from (`download_files` still
+  linked): an episode the pack didn't replace keeps its single. So a
+  partly imported pack removes only what it replaced.
+- **Cross-seeds**: a single whose `output_path` another listed torrent
+  shares is removed without its data. The client lists only its
+  category, so a twin elsewhere isn't seen (usage says so).
+- **At most five season searches a run** (hourly), the rest left for
+  the next; the message says how many.
+- **The pack list searches on a GET**: its route now has the
+  `same_origin_navigation` layer of the other search pages (D192). The
+  page and its POST refuse the specials.
+
+Not changed: a post-import category hides singles from the listing, so
+they are left alone (documented); dry run plans the same removal at each
+poll (harmless); the grab answered after the 15-minute sweep imports as
+an ordinary download, now the same import.
+
+Tests: a pack's goal for a pack single; a season moved once; extras and
+an original refused against a repack, a repack refused for a language,
+then grabbed (each refusal checked to fail without its rule); settling
+by failure, absence after a day, and another path's import; a
+cross-seeded single removed without data; a single still behind a file
+kept; the specials page not found.

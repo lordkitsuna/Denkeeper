@@ -288,16 +288,32 @@ season onto its pack, searching each season at most once a day:
   season's files came from has seeded its goal (below).
 - **As soon as the pack is found**.
 
-The pack must be at least as good as every file it replaces (quality and
-custom format score). Before it is grabbed, the season's single
-downloads are noted; its import then replaces the season's files though
-they are of the same quality, the old ones going to the recycle bin as
-with any upgrade. Each single stays in its client until it has seeded
-its indexer's seed time plus Extra Seed Time (7 days by default, as a
-tracker's count can lag the client's), and is then removed with its
-data. A single whose indexer sets no seed time, or whose client doesn't
-report seed time (Deluge, rTorrent), is never removed on its own: it
-shows on Activity > Cleanup once nothing in the library links to it.
+The pack must be the whole season (not its extras or a part) and at
+least as good as every file it replaces: quality and revision (a repack
+isn't traded for the original), custom format score, and every language
+the file is known to have. A season is searched once a day, at most five
+seasons an hour, and moved once: a pack that left an episode missing
+isn't followed by another. Before it is grabbed, the season's single
+downloads are noted; its import then replaces the season's files of the
+same quality or better, the old ones going to the recycle bin as with
+any upgrade (a file worse than the season's, judged at import, is
+skipped and its episode keeps its file). A replacement whose pack fails,
+leaves its client, imports nothing or never shows up in the client
+within a day ends, its singles left alone.
+
+Each single stays in its client until it has seeded its indexer's seed
+time plus Extra Seed Time (7 days by default, as a tracker's count can
+lag the client's), and is then removed with its data. A single that was
+itself a season pack waits for the longer of the indexer's seed time and
+its season pack seed time. A single a library file still comes from (an
+episode the pack didn't replace) stays. A single whose files another
+torrent in the same category shares (a cross-seed) is removed without
+its data; Denkeeper sees only its own category, so a cross-seed in
+another category isn't seen, and the same goes for a client's post-import
+category: singles moved there are left alone. A single whose indexer
+sets no seed time, or whose client doesn't report seed time (Deluge,
+rTorrent), is never removed on its own: it shows on Activity > Cleanup
+once nothing in the library links to it.
 
 A season's menu on the series page also has **Replace with Season Pack**,
 whatever the option says, for any season with files. Its page lists

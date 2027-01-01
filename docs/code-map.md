@@ -80,7 +80,8 @@ file updates its line here. Decision numbers (`D186`) point into
     management ones), `seed_status.rs` (the season's downloads' seed time
     against their indexer's goal and the margin, read from the clients),
     `replacement.rs` (the replacement written before the grab, the pack's
-    import over equal files, the singles removed once seeded by the poll).
+    replacement found at its import, grabbed replacements settled by their
+    pack's download, the singles removed once seeded by the poll; D260).
   - `src/outbound_proxy.rs`: the general settings' proxy put in use (D97).
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.

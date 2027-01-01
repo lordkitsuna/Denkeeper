@@ -35,6 +35,11 @@ const GRAB_ANSWERS_WITHIN: chrono::Duration = chrono::Duration::minutes(15);
 /// A season is searched for its pack at most this often.
 const SEARCH_EVERY: chrono::Duration = chrono::Duration::days(1);
 
+/// The most seasons one run searches (D260): the trackers' limits, when
+/// the option is first turned on in a library with many gaps. The rest
+/// wait for the next hourly run.
+const SEARCHES_PER_RUN: usize = 5;
+
 /// Whether `decision` may move `season` of `judge`'s series onto itself:
 /// a pack of that season holding every episode in `missing`, all its
 /// episodes of that season (displayed numbering), rejected for nothing
@@ -52,6 +57,8 @@ pub fn moves_season(
     };
     decision.series_id == Some(judge.info.id)
         && parsed.full_season
+        && !parsed.is_season_extra
+        && !parsed.is_partial_season
         && !decision.episode_ids.is_empty()
         && decision.episode_ids.iter().all(|id| {
             judge
@@ -59,6 +66,12 @@ pub fn moves_season(
                 .get(id)
                 .is_some_and(|episode| episode.season_number == season)
         })
+        // The whole season, not the part one ordering reads it as.
+        && judge
+            .episodes
+            .values()
+            .filter(|episode| episode.season_number == season)
+            .all(|episode| decision.episode_ids.contains(&episode.id))
         && missing.iter().all(|id| decision.episode_ids.contains(id))
         && decision
             .rejections
@@ -67,6 +80,7 @@ pub fn moves_season(
         && judge.replaces_without_loss(
             &parsed.quality,
             decision.custom_format_score,
+            &decision.languages,
             &decision.episode_ids,
         )
 }
@@ -178,6 +192,7 @@ async fn wait_over(
 pub async fn fill_season_packs(pool: &PgPool, _command: &Command) -> HandlerResult {
     let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let now = Utc::now();
+    replacement::settle_grabbed(pool).await.map_err(database)?;
     for id in downloads::stale_season_replacements(pool, now - GRAB_ANSWERS_WITHIN)
         .await
         .map_err(database)?
@@ -207,7 +222,12 @@ pub async fn fill_season_packs(pool: &PgPool, _command: &Command) -> HandlerResu
     let mut waiting = 0;
     let mut replaced = 0;
     let mut searched: HashMap<(i32, i32), usize> = HashMap::new();
+    let (mut left, mut searches) = (0, 0);
     for gap in gaps {
+        if searches >= SEARCHES_PER_RUN {
+            left += 1;
+            continue;
+        }
         if !wait_over(pool, &settings, &gap, now)
             .await
             .map_err(database)?
@@ -218,6 +238,7 @@ pub async fn fill_season_packs(pool: &PgPool, _command: &Command) -> HandlerResu
         downloads::record_season_pack_search(pool, gap.series_id, gap.season_number)
             .await
             .map_err(database)?;
+        searches += 1;
         let Some(choices) = pack_choices(
             pool,
             &identities,
@@ -250,8 +271,12 @@ pub async fn fill_season_packs(pool: &PgPool, _command: &Command) -> HandlerResu
             ),
         }
     }
-    Ok(Some(format!(
+    let mut message = format!(
         "{replaced} season(s) moved onto their pack; {} searched, {waiting} waiting",
         searched.len()
-    )))
+    );
+    if left > 0 {
+        message.push_str(&format!("; {left} left for the next run"));
+    }
+    Ok(Some(message))
 }

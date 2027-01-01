@@ -4115,3 +4115,12 @@ season's files, and the grab that moves the season onto the one picked.
 An episode titled "Rem" no longer matches "Remux" in a file name, which
 had read a season's file as another season's episode over the ordering
 the user picked.
+
+## 2027-01-01: Audit round 1, season pack fill (D260)
+
+Two reviewers read D257 and D258. Fixed: a pack single's goal (the
+season pack seed time), a season grabbed again daily, extras and parts
+taken as the season, repacks and languages lost, the import trusting the
+grab's judgement, replacements stuck for ever, singles removed while a
+file still comes from them or shared by a cross-seed, unbounded searches,
+and the pack list's GET open to other sites.
