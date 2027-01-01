@@ -1040,6 +1040,15 @@ async fn write_release(
             track_number = EXCLUDED.track_number,
             absolute_track_number = EXCLUDED.absolute_track_number, title = EXCLUDED.title,
             duration = EXCLUDED.duration, medium_number = EXCLUDED.medium_number
+        -- An unchanged track isn't rewritten (D264): a daily refresh would
+        -- otherwise make a new row version of every track.
+        WHERE (tracks.album_release_id, tracks.foreign_recording_id,
+               tracks.artist_metadata_id, tracks.track_number, tracks.absolute_track_number,
+               tracks.title, tracks.duration, tracks.medium_number)
+          IS DISTINCT FROM
+              (EXCLUDED.album_release_id, EXCLUDED.foreign_recording_id,
+               EXCLUDED.artist_metadata_id, EXCLUDED.track_number, EXCLUDED.absolute_track_number,
+               EXCLUDED.title, EXCLUDED.duration, EXCLUDED.medium_number)
         "#,
         release_id,
         &ids,

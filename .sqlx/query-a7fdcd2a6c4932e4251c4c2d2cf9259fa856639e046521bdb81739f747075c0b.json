@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO tracks (album_release_id, foreign_track_id, foreign_recording_id,\n            artist_metadata_id, track_number, absolute_track_number, title, duration,\n            medium_number)\n        SELECT $1, * FROM unnest($2::text[], $3::text[], $4::int4[], $5::text[], $6::int4[],\n                                 $7::text[], $8::int8[], $9::int4[])\n        ON CONFLICT (foreign_track_id) DO UPDATE SET\n            album_release_id = EXCLUDED.album_release_id,\n            foreign_recording_id = EXCLUDED.foreign_recording_id,\n            artist_metadata_id = EXCLUDED.artist_metadata_id,\n            track_number = EXCLUDED.track_number,\n            absolute_track_number = EXCLUDED.absolute_track_number, title = EXCLUDED.title,\n            duration = EXCLUDED.duration, medium_number = EXCLUDED.medium_number\n        -- An unchanged track isn't rewritten (D264): a daily refresh would\n        -- otherwise make a new row version of every track.\n        WHERE (tracks.album_release_id, tracks.foreign_recording_id,\n               tracks.artist_metadata_id, tracks.track_number, tracks.absolute_track_number,\n               tracks.title, tracks.duration, tracks.medium_number)\n          IS DISTINCT FROM\n              (EXCLUDED.album_release_id, EXCLUDED.foreign_recording_id,\n               EXCLUDED.artist_metadata_id, EXCLUDED.track_number, EXCLUDED.absolute_track_number,\n               EXCLUDED.title, EXCLUDED.duration, EXCLUDED.medium_number)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray",
+        "TextArray",
+        "Int4Array",
+        "TextArray",
+        "Int4Array",
+        "TextArray",
+        "Int8Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a7fdcd2a6c4932e4251c4c2d2cf9259fa856639e046521bdb81739f747075c0b"
+}

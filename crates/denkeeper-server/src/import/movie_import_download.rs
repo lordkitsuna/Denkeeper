@@ -53,7 +53,22 @@ pub async fn process_movie_imports(
     client_id: i32,
 ) -> Result<usize, sqlx::Error> {
     // Not beside a move, rename or manual import of the same files (D181).
-    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+    // Waited for a while only: a rescan or move may hold it for an hour,
+    // and waiting would stop the whole poll, every client's queue,
+    // failures and removals with it; the downloads stay pending for the
+    // next (D264).
+    let Ok(_disk) = tokio::time::timeout(
+        crate::import::import_download::DISK_WAIT,
+        denkeeper_db::commands::DISK_ACCESS.lock(),
+    )
+    .await
+    else {
+        tracing::debug!(
+            client_id,
+            "disk work in progress: imports wait for the next poll"
+        );
+        return Ok(0);
+    };
     let mut imported = 0;
     for tracked in
         downloads::tracked_downloads_in_state(pool, client_id, TrackedState::ImportPending).await?

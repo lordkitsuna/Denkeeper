@@ -289,6 +289,7 @@ Decisions:
 - D261. Background work and removal audit (2027-01-01)
 - D262. Matching and import audit: title evidence, daily parts, one file per episode (2027-01-01)
 - D263. Security audit: feed entities, response sizes, guarded previews (2027-01-01)
+- D264. Performance audit: locks kept short, unchanged rows not rewritten (2027-01-01)
 
 ## Gotchas
 
@@ -9674,3 +9675,45 @@ download clients' replies) are still read whole; release download links
 and fanart.tv image addresses are fetched wherever they point, as
 upstream; `sqlite3 -safe` for the upstream import (needs sqlite 3.37,
 and the file is the admin's choice).
+
+## D264. Performance audit: locks kept short, unchanged rows not rewritten (2027-01-01)
+
+Round 5 of the 2027-01-01 audit, for a large library (500 series,
+27,000 episode files, 3,000 movies, 50,000 tracks): SQL, and blocking,
+CPU and locking. Two reviewers read the code; each finding was checked.
+
+- **The download poll no longer waits on long disk work.** Its imports
+  took `DISK_ACCESS`, held for a whole daily music rescan or a rescan of
+  every series: the poll, one at a time for every client, stopped, and
+  queue state, failures, stall checks and removals with it. A poll's
+  imports now wait at most 30 s (`DISK_WAIT`), then leave the downloads
+  pending for the next poll and the rest of the poll runs. Not a bare
+  try: the lock is one per process, and tests running side by side
+  would skip each other's imports.
+- **The held-release lock is taken after the feeds arrive.** An RSS
+  sync held it across every indexer fetch of every library (minutes
+  with slow indexers), so a grab of a held release from the queue
+  waited; it now covers judging and processing only, per library.
+- **Unchanged rows aren't rewritten.** A refresh's episode update and a
+  music refresh's track upsert skip rows whose fields are the same
+  (`IS DISTINCT FROM`): every refresh made a new row version of every
+  episode and track.
+- **Music grouping by folder and by key uses maps**: each folder filtered
+  every track (5,000 folders × 50,000 tracks on a first scan).
+- **Movie adds read only the movies' folders** for the path checks, not
+  every whole movie row, twice per movie of an import.
+- **Indexes**: movie and music history by event type and date (the
+  pages' common filter walked the table), and the music leftovers by
+  album (an album's delete scanned them for its foreign key).
+
+Not changed, larger work for later: a series refresh still replaces the
+official ordering's entries whole (its display triggers clear and reset
+every episode's numbers); the poll writes each client item in its own
+statement and rematches unmatched items every minute; RSS judges reload
+the shared settings per series, and parsing, matching and custom-format
+scoring run on the runtime's threads; music inexact artist matching is
+done twice per release; the movie Wanted lists and the movie and music
+history counts are computed over every row; the music rename preview
+reads each file's release one by one; the music import picker loads the
+whole library; rescans of every series hold the disk lock for the whole
+run.

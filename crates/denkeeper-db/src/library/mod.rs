@@ -60,8 +60,8 @@ pub use pending_add::{
 };
 pub use root_folder::{
     AddRootFolderError, RootFolder, delete_movie_root_folder, delete_root_folder,
-    insert_movie_root_folder, insert_root_folder, item_folders, movie_paths, movie_root_folder,
-    movie_root_folders, root_folder, root_folders, series_paths,
+    insert_movie_root_folder, insert_root_folder, item_folders, movie_folders, movie_paths,
+    movie_root_folder, movie_root_folders, root_folder, root_folders, series_paths,
 };
 pub use scene_numbering::{
     OrderingNumber, SceneEntry, SceneSource, SceneTitle, ordering_numbers, replace_scene_entries,

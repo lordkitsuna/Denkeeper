@@ -170,10 +170,10 @@ pub(crate) async fn resolve_movie(
                     .into_iter()
                     .map(|root| root.path),
             );
-            let paths: Vec<String> = movies::movies(pool)
+            let paths: Vec<String> = library::movie_paths(pool)
                 .await?
                 .iter()
-                .map(|movie| disk::clean_path(&movie.path))
+                .map(|path| disk::clean_path(path))
                 .collect();
             if let Some((code, message)) = movie_path_failure(&built, &roots, &paths) {
                 return Err(MovieAddError::Path(code, message, built));

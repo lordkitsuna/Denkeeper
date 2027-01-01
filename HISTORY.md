@@ -4147,3 +4147,10 @@ disk lock. Manual Import refuses `..` paths.
 Feeds that declare XML entities are refused; indexer feeds and NZBs have
 size caps; Discover and the rename and retag previews refuse cross-site
 navigation; the External sign-in docs say what TCP access lets in.
+
+## 2027-01-01: Audit round 5, performance (D264)
+
+The download poll waits at most 30 s for disk work; RSS syncs lock held
+releases only after the feeds arrive; refreshes skip unchanged episode
+and track rows; music grouping uses maps; movie adds read folders only;
+history and leftovers indexes.

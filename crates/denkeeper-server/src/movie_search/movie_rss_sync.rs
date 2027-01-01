@@ -83,9 +83,12 @@ pub async fn movie_rss_sync(pool: &PgPool) -> Result<MovieRssSynced, sqlx::Error
     // Radarr's `FetchAndParseRssService.Fetch`.
     let feeds =
         fetch_library_feeds(pool, Library::Movies, movie_source_of, FeedWording::Rss).await?;
+    // The held releases locked once the feeds are in (D264).
+    let judging = crate::search::rss_sync::pending_lock().lock().await;
     let mut releases = feeds.releases;
     releases.extend(pending_sources(pool).await?);
     let synced = judge_and_process(pool, releases).await?;
+    drop(judging);
     keep_marks(pool, &feeds.marks).await;
     tracing::info!(
         found = synced.found,

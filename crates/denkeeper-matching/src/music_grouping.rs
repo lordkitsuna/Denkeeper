@@ -2,6 +2,8 @@
 //! releases they look like, before identification. Pure.
 
 use std::collections::BTreeSet;
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::path::Path;
 
 use crate::fuzzy::levenshtein_coefficient;
@@ -77,20 +79,23 @@ pub fn group_tracks(tracks: Vec<LocalTrack>) -> Vec<Vec<LocalTrack>> {
     releases
 }
 
-/// LINQ's `GroupBy`: groups in the order their keys first appear.
-fn group_by<K: PartialEq>(
+/// LINQ's `GroupBy`: groups in the order their keys first appear
+/// (found by a map, D264: a scan may group tens of thousands).
+fn group_by<K: Eq + Hash>(
     tracks: Vec<LocalTrack>,
     key: impl Fn(&LocalTrack) -> K,
 ) -> Vec<Vec<LocalTrack>> {
-    let mut groups: Vec<(K, Vec<LocalTrack>)> = Vec::new();
+    let mut places: HashMap<K, usize> = HashMap::new();
+    let mut groups: Vec<Vec<LocalTrack>> = Vec::new();
     for track in tracks {
-        let track_key = key(&track);
-        match groups.iter_mut().find(|(known, _)| *known == track_key) {
-            Some((_, group)) => group.push(track),
-            None => groups.push((track_key, vec![track])),
+        let next = groups.len();
+        let place = *places.entry(key(&track)).or_insert(next);
+        if place == next {
+            groups.push(Vec::new());
         }
+        groups[place].push(track);
     }
-    groups.into_iter().map(|(_, group)| group).collect()
+    groups
 }
 
 /// Values grouped and counted, the most common first (ties in the order
@@ -206,6 +211,15 @@ fn folder(path: &str) -> &str {
 /// folder adds every track whose path starts with it, as upstream.
 fn group_by_directory(tracks: &[LocalTrack]) -> Vec<Vec<LocalTrack>> {
     let folders: BTreeSet<&str> = tracks.iter().map(|track| folder(&track.path)).collect();
+    // Each folder's tracks in their order, found by a map rather than a
+    // pass over every track per folder (D264).
+    let mut in_folder: HashMap<&str, Vec<&LocalTrack>> = HashMap::new();
+    for track in tracks {
+        in_folder
+            .entry(folder(&track.path))
+            .or_default()
+            .push(track);
+    }
     let mut groups = Vec::new();
     let mut output: Vec<LocalTrack> = Vec::new();
     let mut continuing: Option<&str> = None;
@@ -223,10 +237,11 @@ fn group_by_directory(tracks: &[LocalTrack]) -> Vec<Vec<LocalTrack>> {
             groups.push(std::mem::take(&mut output));
         }
         output.extend(
-            tracks
-                .iter()
-                .filter(|track| folder(&track.path) == current)
-                .cloned(),
+            in_folder
+                .get(current)
+                .into_iter()
+                .flatten()
+                .map(|track| (*track).clone()),
         );
         continuing = multi_disc_root(current);
         if continuing.is_none() {

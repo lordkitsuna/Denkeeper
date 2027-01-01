@@ -81,11 +81,14 @@ pub async fn music_rss_sync(pool: &PgPool) -> Result<MusicRssSynced, sqlx::Error
         FeedWording::IndexerFeed,
     )
     .await?;
+    // The held releases locked once the feeds are in (D264).
+    let judging = crate::search::rss_sync::pending_lock().lock().await;
     let mut releases = feeds.releases;
     releases.extend(pending_sources(pool).await?);
     let found = releases.len();
     let decisions = rss_decisions(pool, releases).await?;
     let processed = process_music_decisions(pool, decisions, ReleaseSource::Rss, None).await?;
+    drop(judging);
     keep_marks(pool, &feeds.marks).await;
     tracing::info!(
         found,

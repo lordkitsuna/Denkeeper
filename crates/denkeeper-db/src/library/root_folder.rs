@@ -157,6 +157,17 @@ pub async fn item_folders(pool: &PgPool) -> Result<Vec<(String, i32, String)>, s
         .collect())
 }
 
+/// Every movie's id and folder: the path checks of an add read these
+/// rather than every movie's whole row (D264).
+pub async fn movie_folders(pool: &PgPool) -> Result<Vec<(i32, String)>, sqlx::Error> {
+    Ok(sqlx::query!("SELECT id, path FROM movies ORDER BY id")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row.path))
+        .collect())
+}
+
 /// Every movie folder, for telling movie folders from unmapped ones.
 pub async fn movie_paths(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar!("SELECT path FROM movies ORDER BY path")

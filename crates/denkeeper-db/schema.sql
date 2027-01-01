@@ -6736,6 +6736,13 @@ CREATE INDEX movie_history_download ON public.movie_history USING btree (downloa
 
 
 --
+-- Name: movie_history_event; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX movie_history_event ON public.movie_history USING btree (event_type, date DESC);
+
+
+--
 -- Name: movie_history_movie; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6925,6 +6932,13 @@ CREATE INDEX music_history_download ON public.music_history USING btree (downloa
 
 
 --
+-- Name: music_history_event; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX music_history_event ON public.music_history USING btree (event_type, date DESC);
+
+
+--
 -- Name: music_history_track; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6957,6 +6971,13 @@ CREATE UNIQUE INDEX music_import_lists_name_unique ON public.music_import_lists 
 --
 
 CREATE INDEX music_import_lists_quality_profile ON public.music_import_lists USING btree (quality_profile_id);
+
+
+--
+-- Name: music_library_leftovers_album; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX music_library_leftovers_album ON public.music_library_leftovers USING btree (album_id) WHERE (album_id IS NOT NULL);
 
 
 --

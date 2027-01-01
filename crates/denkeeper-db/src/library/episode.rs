@@ -214,6 +214,10 @@ pub async fn update_episode(
         UPDATE episodes SET title = $2, overview = $3, air_date = $4, air_date_utc = $5,
                             runtime = $6, finale_type = $7, images = $8, ratings = $9
         WHERE id = $1
+          -- Unchanged, not rewritten (D264): a refresh would make a new
+          -- row version of every episode.
+          AND (title, overview, air_date, air_date_utc, runtime, finale_type, images, ratings)
+              IS DISTINCT FROM ($2, $3, $4, $5, $6, $7, $8, $9)
         "#,
         episode_id,
         new.title,

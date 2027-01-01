@@ -146,14 +146,17 @@ fn database(error: denkeeper_db::sqlx::Error) -> CommandError {
 /// Fetches every feed, judges each release against its series and grabs
 /// the approved ones, best first.
 pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
-    let _judging = pending_lock().lock().await;
     let feeds = fetch_library_feeds(pool, Library::Series, Source::of_indexer, FeedWording::Rss)
         .await
         .map_err(database)?;
+    // The held releases locked only once the feeds are in (D264): the
+    // fetch may take minutes, and a grab from the queue waits on it.
+    let judging = pending_lock().lock().await;
     let mut releases = feeds.releases;
     // Upstream: the held releases are judged again with the feeds (D38).
     releases.extend(series_pending(pool).await.map_err(database)?);
     let (mut found, processed) = judge_and_process(pool, releases).await.map_err(database)?;
+    drop(judging);
     keep_marks(pool, &feeds.marks).await;
     tracing::info!(
         found,

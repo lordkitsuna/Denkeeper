@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE episodes SET title = $2, overview = $3, air_date = $4, air_date_utc = $5,\n                            runtime = $6, finale_type = $7, images = $8, ratings = $9\n        WHERE id = $1\n          -- Unchanged, not rewritten (D264): a refresh would make a new\n          -- row version of every episode.\n          AND (title, overview, air_date, air_date_utc, runtime, finale_type, images, ratings)\n              IS DISTINCT FROM ($2, $3, $4, $5, $6, $7, $8, $9)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Date",
+        "Timestamptz",
+        "Int4",
+        "Text",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e04db68cd7cf8e62f175dc9998b3963cc96e1bf7ea490177cb2138b515fcce56"
+}

@@ -551,9 +551,9 @@ async fn all_roots(api: &ApiState) -> Result<(Vec<library::RootFolder>, Vec<Stri
 
 async fn movie_paths(api: &ApiState, except: Option<i32>) -> Result<Vec<String>, ApiError> {
     let mut paths = Vec::new();
-    for row in movies::movies(&api.pool).await? {
-        if Some(row.id) != except {
-            paths.push(disk::clean_path(&row.path));
+    for (id, path) in denkeeper_db::library::movie_folders(&api.pool).await? {
+        if Some(id) != except {
+            paths.push(disk::clean_path(&path));
         }
     }
     Ok(paths)
