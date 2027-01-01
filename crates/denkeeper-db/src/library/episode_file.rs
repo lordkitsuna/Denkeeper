@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use sqlx::PgConnection;
+use sqlx::PgPool;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewEpisodeFile {
@@ -421,4 +422,31 @@ pub async fn update_episode_file(
     .execute(&mut *connection)
     .await?;
     Ok(done.rows_affected() > 0)
+}
+
+/// Marks a file placed by hand or not (D265): a scan doesn't relink a
+/// marked file to the episodes its name reads as.
+pub async fn set_placed_by_hand(
+    pool: &PgPool,
+    file_id: i32,
+    by_hand: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE episode_files SET placed_by_hand = $2 WHERE id = $1 AND placed_by_hand <> $2",
+        file_id,
+        by_hand
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The series' files placed by hand (D265).
+pub async fn placed_by_hand(pool: &PgPool, series_id: i32) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT id FROM episode_files WHERE series_id = $1 AND placed_by_hand ORDER BY id",
+        series_id
+    )
+    .fetch_all(pool)
+    .await
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE episode_files SET placed_by_hand = $2 WHERE id = $1 AND placed_by_hand <> $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "58809b07d53516ae6804d843da24bd275d22b2de996c9414bd2b56d9b8bcded2"
+}

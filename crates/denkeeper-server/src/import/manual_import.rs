@@ -15,7 +15,7 @@ use denkeeper_db::history;
 use denkeeper_db::library::{self, StoredFile};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_matching::find_series::{IndexerIds, SeriesMatch, find_series};
-use denkeeper_matching::library::SeriesIdentity;
+use denkeeper_matching::library::{SeriesIdentity, SeriesLibrary};
 use denkeeper_parser::language::Language;
 use denkeeper_parser::language_parser::parse_languages;
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
@@ -1216,22 +1216,27 @@ pub async fn run_manual_import(
         folders,
         &body.files,
         import_mode(body.import_mode.as_deref()),
+        true,
     )
     .await
 }
 
-/// Imports each file; see [`run_manual_import`].
+/// Imports each file; see [`run_manual_import`]. `by_hand` for the
+/// user's picks (not a scanned folder's): a main file placed on other
+/// episodes than its name reads as is marked so (D265).
 async fn import_files(
     pool: &PgPool,
     folders: &Folders,
     files: &[ImportFile],
     mode: Option<Mode>,
+    by_hand: bool,
 ) -> HandlerResult {
     let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let mut manual = ManualImport::load(pool).await.map_err(database)?;
     let mut imported = 0;
     let mut failures = Vec::new();
     let mut by_download: Vec<DownloadImports> = Vec::new();
+    let mut libraries: HashMap<i32, Option<(SeriesLibrary, String)>> = HashMap::new();
     for file in files {
         let tracked = match file
             .download_id
@@ -1258,6 +1263,17 @@ async fn import_files(
             }) => {
                 imported += 1;
                 tracing::info!(path = %file.path, file_id, ?version_id, "manually imported");
+                if by_hand && version_id.is_none() {
+                    mark_by_hand(
+                        pool,
+                        &mut libraries,
+                        file.series_id,
+                        file_id,
+                        &file.episode_ids,
+                    )
+                    .await
+                    .map_err(database)?;
+                }
                 if let Some(tracked) = tracked {
                     let index = by_download
                         .iter()
@@ -1294,6 +1310,45 @@ async fn import_files(
         }
     }
     import_summary(imported, files.len(), &failures)
+}
+
+/// Marks the imported file placed by hand when a scan would read its
+/// name as other episodes, and unmarks it otherwise (a file placed again
+/// where its name puts it follows the numbering once more; D265).
+async fn mark_by_hand(
+    pool: &PgPool,
+    libraries: &mut HashMap<i32, Option<(SeriesLibrary, String)>>,
+    series_id: i32,
+    file_id: i32,
+    episode_ids: &[i32],
+) -> Result<(), sqlx::Error> {
+    if let std::collections::hash_map::Entry::Vacant(slot) = libraries.entry(series_id) {
+        let loaded = match (
+            library::series_library(pool, series_id).await?,
+            library::series_location(pool, series_id).await?,
+        ) {
+            (Some(series_library), Some((path, _))) => Some((series_library, path)),
+            _ => None,
+        };
+        slot.insert(loaded);
+    }
+    let Some(Some((series_library, path))) = libraries.get(&series_id) else {
+        return Ok(());
+    };
+    let Some(row) = library::episode_file_rows(pool, None, Some(&[file_id]))
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(());
+    };
+    let by_hand = crate::import::disk_scan::reads_otherwise(
+        series_library,
+        Path::new(path),
+        &row.relative_path,
+        episode_ids,
+    );
+    library::set_placed_by_hand(pool, file_id, by_hand).await
 }
 
 /// `DownloadedEpisodesScan` (upstream's `DownloadedEpisodesCommandService`,
@@ -1397,7 +1452,7 @@ pub async fn run_downloaded_episodes_scan(
         }
         _ => ScannedFolder::Unnamed,
     };
-    let message = import_files(pool, folders, &files, scan.mode).await?;
+    let message = import_files(pool, folders, &files, scan.mode, false).await?;
     scan.remove_folder_if_moved(pool, scanned).await?;
     Ok(Some(scan_summary(message, &rejected)))
 }

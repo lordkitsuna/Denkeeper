@@ -233,10 +233,12 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
             original_language(info.original_language.as_deref())
         });
     // Files an earlier numbering linked to other episodes than the one
-    // chosen now reads their names as (D243).
+    // chosen now reads their names as (D243); not those the user placed
+    // in Manual Import (D265).
+    let by_hand = library::placed_by_hand(pool, series_id).await?;
     let kept: Vec<&StoredFile> = stored
         .iter()
-        .filter(|file| !gone.contains(&file.id))
+        .filter(|file| !gone.contains(&file.id) && !by_hand.contains(&file.id))
         .collect();
     let moves = relinks(&series_library, &folder, &kept);
     if !moves.is_empty() {
@@ -372,6 +374,28 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
 
 /// After a scan: empty folders deleted when the settings say so, and each
 /// file's date set from its first episode's air time.
+/// Whether a scan would read the file at `relative_path` as other
+/// episodes than `episode_ids`, without doubt (D265): Manual Import then
+/// marks it placed by hand, so the scan's relink leaves it.
+pub(crate) fn reads_otherwise(
+    library: &SeriesLibrary,
+    folder: &Path,
+    relative_path: &str,
+    episode_ids: &[i32],
+) -> bool {
+    let Some(parsed) = parse_path(&folder.join(relative_path).to_string_lossy()) else {
+        return false;
+    };
+    let matched = match_file(library, &parsed, &file_name_of(relative_path));
+    let mut target = matched.episode_ids();
+    target.sort_unstable();
+    target.dedup();
+    let mut current = episode_ids.to_vec();
+    current.sort_unstable();
+    current.dedup();
+    !target.is_empty() && !matched.is_ambiguous() && target != current
+}
+
 /// The stored files to move, with their new coverage (D243): a file is
 /// moved when its name now matches other episodes without doubt, and
 /// the episodes it holds are another ordering's reading of the same name,

@@ -4154,3 +4154,8 @@ The download poll waits at most 30 s for disk work; RSS syncs lock held
 releases only after the feeds arrive; refreshes skip unchanged episode
 and track rows; music grouping uses maps; movie adds read folders only;
 history and leftovers indexes.
+
+## 2027-01-01: Manual Import placements kept by scans (D265)
+
+A file placed in Manual Import on episodes its name doesn't read as is
+marked, and scans no longer move it back to another numbering's reading.

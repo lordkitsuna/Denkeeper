@@ -290,6 +290,7 @@ Decisions:
 - D262. Matching and import audit: title evidence, daily parts, one file per episode (2027-01-01)
 - D263. Security audit: feed entities, response sizes, guarded previews (2027-01-01)
 - D264. Performance audit: locks kept short, unchanged rows not rewritten (2027-01-01)
+- D265. Manual Import placements kept by scans (2027-01-01)
 
 ## Gotchas
 
@@ -9717,3 +9718,28 @@ history counts are computed over every row; the music rename preview
 reads each file's release one by one; the music import picker loads the
 whole library; rescans of every series hold the disk lock for the whole
 run.
+
+## D265. Manual Import placements kept by scans (2027-01-01)
+
+D243 moves a stored file when the chosen numbering reads its name as
+other episodes and the episodes it holds are another numbering's
+reading: an earlier numbering linked it. A file the user placed on that
+other reading in Manual Import (the release uses aired numbering, story
+order is chosen) looked the same, and every scan, which every refresh
+runs, moved it back. The D262 audit found it; the owner chose to record
+the placement.
+
+- `episode_files.placed_by_hand`: set by the `ManualImport` command (not
+  `DownloadedEpisodesScan`, which is automatic) for a main file placed
+  on other episodes than a scan would read its name as, without doubt
+  (`disk_scan::reads_otherwise`, the check the relink makes). Placed
+  again where its name puts it, the mark is cleared, so it follows the
+  numbering once more. A replaced file is a new row, unmarked.
+- The scan's relink skips marked files.
+- The mark is written after the import commits, under the same disk
+  lock, so no scan comes between; a crash between leaves the file
+  unmarked, as before this decision.
+
+Test: in the D243 test, a file placed by hand on the aired reading
+stays through a scan (it moves back without the mark), and is unmarked
+once placed where its name puts it.

@@ -1628,6 +1628,69 @@ async fn a_new_numbering_moves_the_files_an_earlier_one_linked(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(scans, i64::try_from(queued.len()).unwrap(), "no new scan");
+
+    // D265: the user says S01E02's release is in aired order and places
+    // it on Mission 2 in Manual Import (its other file gone first); later
+    // scans leave it there, until it is placed where its name puts it.
+    std::fs::remove_file(season.join("Possible Agents - S01E01.mkv")).unwrap();
+    denkeeper_server::series_commands::rescan_series(&pool, id)
+        .await
+        .unwrap();
+    let folders = denkeeper_test_support::app::TestFolders::new();
+    let place = |episode: i32| {
+        let pool = pool.clone();
+        let folders = folders.cloned();
+        let file = season
+            .join("Possible Agents - S01E02.mkv")
+            .to_str()
+            .unwrap()
+            .to_owned();
+        async move {
+            denkeeper_server::import::manual_import::run_manual_import(
+                &pool,
+                &folders,
+                &denkeeper_test_support::fixtures::command(
+                    "ManualImport",
+                    json!({"importMode": "move", "files": [{
+                        "path": file, "seriesId": id, "episodeIds": [episode]}]}),
+                ),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let by_hand = || async {
+        sqlx::query_as::<_, (String, bool)>(
+            "SELECT relative_path, placed_by_hand FROM episode_files
+             WHERE series_id = $1 ORDER BY relative_path",
+        )
+        .bind(id)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    place(second).await;
+    let scanned = denkeeper_server::series_commands::rescan_series(&pool, id)
+        .await
+        .unwrap();
+    assert_eq!(scanned.relinked, 0, "a placement by hand stays");
+    let placed = links().await;
+    assert!(
+        placed.iter().any(|(_, episode)| *episode == second)
+            && !placed.iter().any(|(_, episode)| *episode == first),
+        "on Mission 2: {placed:?}"
+    );
+    assert!(
+        by_hand().await.iter().any(|(_, marked)| *marked),
+        "marked: {:?}",
+        by_hand().await
+    );
+    place(first).await;
+    assert!(
+        !by_hand().await.iter().any(|(_, marked)| *marked),
+        "placed where its name puts it, unmarked: {:?}",
+        by_hand().await
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -1642,6 +1642,7 @@ CASE
     ELSE NULL::integer
 END) STORED,
     indexer text,
+    placed_by_hand boolean DEFAULT false NOT NULL,
     CONSTRAINT episode_files_languages_check CHECK ((jsonb_typeof(languages) = 'array'::text)),
     CONSTRAINT episode_files_relative_path_check CHECK ((relative_path <> ''::text)),
     CONSTRAINT episode_files_release_type_check CHECK ((release_type = ANY (ARRAY['unknown'::text, 'singleEpisode'::text, 'multiEpisode'::text, 'seasonPack'::text, 'multiSeasonPack'::text]))),
