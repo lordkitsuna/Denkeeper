@@ -15,6 +15,7 @@ mod music;
 mod profiles;
 mod providers;
 mod search;
+mod season_packs;
 mod series;
 mod settings;
 mod sidebar_activity;

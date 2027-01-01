@@ -4102,3 +4102,10 @@ lacks an episode the tracker merged into it, after a wait, once the
 season's singles have seeded, or at once. The pack replaces the season's
 files, and each single is removed from its client once it has seeded
 its indexer's seed time plus a margin (7 days by default).
+
+## 2026-12-31: Replace with Season Pack (D258)
+
+A season's menu offers Replace with Season Pack: a page with each of the
+season's downloads, its seed time against its goal plus the margin and
+the shortest seed time so far, the packs that lose nothing against the
+season's files, and the grab that moves the season onto the one picked.

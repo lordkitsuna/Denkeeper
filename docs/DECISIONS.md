@@ -283,6 +283,7 @@ Decisions:
 - D255. With no default reading, the one most orderings share (2026-12-31)
 - D256. A large cleanup runs in the background, its progress shown (2026-12-31)
 - D257. A season missing an episode moves onto its season pack (2026-12-31)
+- D258. Replace with Season Pack on a season's menu (2026-12-31)
 
 ## Gotchas
 
@@ -9406,3 +9407,30 @@ pixels wide, in a sandboxed copy of a real library without network.
   replacement and its singles, no second search while one is under way,
   the singles removed one by one as each seeds 5 + 7 days; and the pack's
   import replacing two equal files and filling the gap.
+
+## D258. Replace with Season Pack on a season's menu (2026-12-31)
+
+- The owner's manual half of D257: a season with files (not the
+  specials) offers Replace with Season Pack, whatever the option says,
+  at `/series/{slug}/season/{number}/pack`.
+- The page reads the season's downloads from their clients now
+  (`seed_status`): seed time, the indexer's seed time, and where each
+  stands (seeded the goal and the margin, time to go, no goal set, seed
+  time not reported, gone, usenet), with the shortest seed time so far
+  for the user to judge; and how many files no known download is behind
+  (nothing of theirs is removed). It also shows the last replacement and
+  how many of its singles are gone.
+- Packs are searched only when asked (trackers limit calls): the page
+  opens with `?search=1` and its script fetches `?list=1` (D223's way),
+  which runs D257's `pack_choices` as a user search (no delay) and keeps
+  the decisions in the release cache, as interactive search does. The
+  list is the packs `moves_season` allows, best first.
+- The confirmation posts `indexer id:guid` with `confirm=yes`; the
+  decision is found in the release cache (older than 30 minutes: search
+  again) and judged again against the season now, then
+  `replace_season(Manual)`: the same replacement, import and removal of
+  the singles as D257.
+- Test: the menu link (none for a season without files), the page before
+  any search, the script's list (the HDTV pack, not the SDTV one), an
+  unconfirmed post refused, a stale pick sent back, and the grab with its
+  manual replacement shown.

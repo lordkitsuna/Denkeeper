@@ -416,7 +416,10 @@ file updates its line here. Decision numbers (`D186`) point into
     options and Sync Now; D47), `options_pages.rs` (the indexer, download
     client and media management options and the UI page, each section's
     parts saved through its library's API; D92, D202), `naming_form.rs`
-    (the Episode Naming section; D42), `series_organize_page.rs` (Organize;
+    (the Episode Naming section; D42), `season_pack_page.rs` (Replace with
+    Season Pack on a season's menu: its downloads' seed time, the packs
+    that lose nothing, fetched by the script with `?list=1`, and the grab
+    that starts the replacement; D258), `series_organize_page.rs` (Organize;
     D44),
     `custom_format_pages.rs` (formats and their conditions; the shows',
     the movies' or the music's by `Library`, D104, D177),

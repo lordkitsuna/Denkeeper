@@ -53,6 +53,7 @@ pub mod provider_pages;
 pub mod recycle_bin_page;
 pub mod release_profile_pages;
 pub mod remote_path_pages;
+pub mod season_pack_page;
 pub mod series_custom_filter;
 pub mod series_details_page;
 pub mod series_edit_page;

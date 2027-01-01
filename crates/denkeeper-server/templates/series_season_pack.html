@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ heading }}</h1></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  <p class="muted">The pack's import replaces every file of the season, even where it is of the same quality (the old files go to the recycle bin, as with an upgrade), and adds the episodes missing{% if missing > 0 %} ({{ missing }} now){% endif %}. Each single download stays in its client until it has seeded its indexer's seed time plus {{ margin }} (Settings &gt; Media Management &gt; Options &gt; Season Packs), then goes with its data; one whose goal or seed time isn't known is never removed on its own.</p>
+
+  {% if let Some(replacement) = replacement %}
+  <section class="settings-section">
+    <h2>Last replacement: {{ replacement.state }}</h2>
+    <p>{{ replacement.release }}{% if replacement.singles > 0 %}: {{ replacement.removed }} of {{ replacement.singles }} single(s) removed{% endif %}</p>
+    {% if let Some(message) = replacement.message %}<pre class="log-text">{{ message }}</pre>{% endif %}
+  </section>
+  {% endif %}
+
+  <section class="settings-section">
+    <h2>The season's downloads</h2>
+    {% for problem in problems %}<div class="alert warning" role="alert">{{ problem }}</div>{% endfor %}
+    {% if rows.is_empty() %}
+    <p class="muted">No download Denkeeper knows is behind the season's files.</p>
+    {% else %}
+    {% if let Some(shortest) = shortest %}<p>Shortest seed time so far: <strong>{{ shortest }}</strong>.{% if all_done %} Every download has seeded its goal and the margin.{% endif %}</p>{% endif %}
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Download</th><th>Episodes</th><th class="hide-small">Client</th><th class="nowrap">Seeded</th><th class="nowrap">Goal</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td class="release-title">{{ row.title }}</td>
+          <td>{{ row.episodes }}</td>
+          <td class="hide-small">{{ row.client }}</td>
+          <td class="nowrap">{{ row.seeded }}</td>
+          <td class="nowrap">{{ row.goal }}</td>
+          <td>{% if row.done %}<span class="label success">{{ row.status }}</span>{% else %}{{ row.status }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+    {% if unknown > 0 %}<p class="muted">{{ unknown }} file(s) came from downloads Denkeeper doesn't know (imported from another program, or long gone): nothing of theirs is removed.</p>{% endif %}
+  </section>
+
+  <section class="settings-section">
+    <h2>Season packs</h2>
+    {% if searching %}
+    <div data-search-results="{{ list_url }}" data-failed="The search failed; reload to try again" aria-live="polite" aria-busy="true">
+      <p class="searching"><span class="spinner" aria-hidden="true"></span>Searching the indexers&hellip;</p>
+      <noscript><p>Searching needs the page's script.</p></noscript>
+    </div>
+    {% else %}
+    <p class="muted">Only packs at least as good as every file they replace, in quality and custom format score, are listed.</p>
+    <p><a class="button primary" href="{{ search_url }}">Search for Season Packs</a></p>
+    {% endif %}
+  </section>
+  <p><a class="button" href="{{ back }}">Back</a></p>
+</div>
+{% endblock %}

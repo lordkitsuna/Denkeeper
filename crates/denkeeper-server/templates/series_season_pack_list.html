@@ -1,0 +1,24 @@
+{% if packs.is_empty() %}
+<p class="muted">No season pack found that loses nothing against the season's files.</p>
+{% else %}
+<form action="{{ action }}" method="post">
+  <input type="hidden" name="confirm" value="yes">
+  <div class="table-scroll">
+  <table class="list">
+    <thead><tr><th class="narrow"></th><th>Release</th><th>Quality</th><th class="nowrap">Size</th><th class="hide-small">Indexer</th></tr></thead>
+    <tbody>
+      {% for pack in packs %}
+      <tr>
+        <td class="narrow"><input type="radio" name="pack" value="{{ pack.key }}"{% if loop.first %} checked{% endif %} aria-label="Pick {{ pack.title }}"></td>
+        <td class="release-title">{{ pack.title }}</td>
+        <td>{{ pack.quality }}</td>
+        <td class="nowrap">{{ pack.size }}</td>
+        <td class="hide-small">{{ pack.indexer }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <button class="button danger" type="submit">Replace Season {{ season }}</button>
+</form>
+{% endif %}

@@ -8,6 +8,7 @@ use crate::ui::add_import_page;
 use crate::ui::add_series_page;
 use crate::ui::episode_details_page;
 use crate::ui::interactive_search_page;
+use crate::ui::season_pack_page;
 use crate::ui::series_details_page;
 use crate::ui::series_edit_page;
 use crate::ui::series_filter_pages;
@@ -141,6 +142,10 @@ fn details() -> Router<UiState> {
         .route(
             "/series/{slug}/command",
             routing::post(series_details_page::run_command),
+        )
+        .route(
+            "/series/{slug}/season/{number}/pack",
+            routing::get(season_pack_page::show).post(season_pack_page::replace),
         )
         .route(
             "/series/{slug}/organize",

@@ -76,6 +76,7 @@
       {% if season.with_files > 0 %}<span class="muted">{{ season.size }}</span>{% endif %}
       <a class="tool-button push-right" href="{{ here }}/organize?season={{ season.number }}">Preview Rename</a>
       <a class="tool-button" href="{{ here }}/search?season={{ season.number }}">Interactive Search</a>
+      {% if season.number > 0 && season.with_files > 0 %}<a class="tool-button" href="{{ here }}/season/{{ season.number }}/pack">Replace with Season Pack</a>{% endif %}
       <form action="{{ here }}/command" method="post">
         <input type="hidden" name="name" value="SeasonSearch">
         <input type="hidden" name="seasonNumber" value="{{ season.number }}">

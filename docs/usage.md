@@ -299,6 +299,14 @@ data. A single whose indexer sets no seed time, or whose client doesn't
 report seed time (Deluge, rTorrent), is never removed on its own: it
 shows on Activity > Cleanup once nothing in the library links to it.
 
+A season's menu on the series page also has **Replace with Season Pack**,
+whatever the option says, for any season with files. Its page lists
+each download the season's files came from with its seed time, its
+indexer's goal and whether it has seeded the goal plus the margin, and
+the shortest seed time so far, for a download with no goal set. Search
+for Season Packs lists the packs that lose nothing against the season's
+files; Replace Season grabs the one picked, and the rest goes as above.
+
 ## Custom formats by indexer
 
 Besides upstream's conditions, a series or movie custom format can test
