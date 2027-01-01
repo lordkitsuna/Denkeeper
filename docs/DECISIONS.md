@@ -295,6 +295,7 @@ Decisions:
 - D267. Rescans lock per item; RSS judging off the runtime (2027-01-01)
 - D268. XEM confirms the display ordering's reading (2027-01-01)
 - D269. Settings categories with a tab per library (2027-01-01)
+- D270. Tags read by content; implausible tag years ignored (2027-01-01)
 
 ## Gotchas
 
@@ -9865,3 +9866,32 @@ recycle bin taken away) now names it and the All tab, as each page saves
 its whole resource; the old options address keeps its query; Import
 Lists' tabs drop the section heading that repeated them; help texts and
 pointers that still named the old pages or only the series.
+
+## D270. Tags read by content; implausible tag years ignored (2027-01-01)
+
+Reported by a user, with their own agent's analysis, from Music > Library
+Import.
+
+- **Opus in an `.ogg` file lost every tag.** `read_audio_tag` opened
+  files with lofty's `read_from_path`, which takes the format from the
+  extension: `.ogg` is Vorbis, whose reader refuses an Opus stream
+  ("file missing magic signature"). The album then fell back on its file
+  and folder names. Such files are common: `mkvextract` writes Opus under
+  `.ogg`. TagLib, and so Lidarr, reads the codec from the stream. The
+  reader now probes the content first (`Probe::guess_file_type`), which
+  falls back on the extension; the tag writer already did (D181).
+- **A tag date of `0001-01-01` showed as year 1** and beat the folder's
+  `(1980)`, since a tag's year comes before the name's. Some taggers
+  write that date for none. Lidarr takes it too (TagLib's year), but its
+  ID3 reading of a year alone believes only 1860 to next year
+  (`ReadId3Date`). That bound now applies to every tag's date and year,
+  WMA's included: outside it there is no date or year, so the folder
+  name's year, or nothing, is used. The original date is read on its own,
+  so a good `ORIGINALDATE` is kept.
+- Not changed, as the report also found: untagged `01 - Title` files read
+  as artist "01", and soundtrack folders split by track artist, both as
+  Lidarr does.
+- Tests: an Opus stream saved as `.ogg` reads its tags and duration
+  (failing before the fix); a FLAC with `DATE=0001-01-01` and
+  `ORIGINALDATE=1980-01-01` reads no year or date and original year
+  1980; `parse_date`'s bound.

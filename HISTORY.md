@@ -4200,3 +4200,10 @@ from ffprobe (D241), the settings tabs (D269), episode titles checked
 against file numbers (D254), background cleanups (D256) and in-place
 buttons (D250), and says how picked numberings and XEM settle readings
 (D246, D268).
+
+## 2027-01-01: Music tags read by content, implausible years ignored (D270)
+
+A user's report: Opus files named `.ogg` lost every tag (read by
+extension as Vorbis) and a `0001-01-01` tag date showed as year 1 over
+the folder's year. Tags are now read by content, and tag years outside
+1860 to next year count as none.

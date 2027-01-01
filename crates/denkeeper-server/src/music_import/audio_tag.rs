@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use denkeeper_matching::music_distance::FileTrackInfo;
 use denkeeper_parser::music_quality_parser::{MusicQualityModel, parse_music_quality};
 use denkeeper_parser::music_title_parser::clean_track_title;
@@ -196,7 +196,10 @@ pub fn read_audio_tag(path: &Path) -> AudioTag {
 }
 
 fn read_valid(path: &Path) -> Result<AudioTag, FileParseError> {
-    let file = lofty::read_from_path(path)?;
+    // By content, then extension: an `.ogg` may hold Opus (a Matroska
+    // extract), which the extension's Vorbis reader refuses; TagLib, and
+    // so Lidarr, reads the codec from the stream.
+    let file = lofty::probe::Probe::open(path)?.guess_file_type()?.read()?;
     let tags = Tags::of(&file);
     let properties = file.properties();
     let duration = properties.duration().as_secs_f64();
@@ -231,7 +234,11 @@ fn read_valid(path: &Path) -> Result<AudioTag, FileParseError> {
             .text(ItemKey::OriginalReleaseDate)
             .as_deref()
             .and_then(parse_date),
-        year: tags.number(|tag| tag.date().map(|date| u32::from(date.year))),
+        year: tags.number(|tag| {
+            tag.date()
+                .map(|date| u32::from(date.year))
+                .filter(|year| plausible_year(*year))
+        }),
         original_year: 0,
         publisher: some_or(tags.single(ItemKey::Label), tags.text(ItemKey::Publisher)),
         duration,
@@ -255,9 +262,9 @@ fn read_valid(path: &Path) -> Result<AudioTag, FileParseError> {
         quality: MusicQualityModel::default(),
         media_info: MediaInfo::default(),
     };
-    tag.original_year = tag.original_release_date.map_or(0, |date| {
-        u32::try_from(chrono::Datelike::year(&date)).unwrap_or(0)
-    });
+    tag.original_year = tag
+        .original_release_date
+        .map_or(0, |date| u32::try_from(date.year()).unwrap_or(0));
     let details = format_details(path, file.file_type());
     tag.musicbrainz_album_comment = details.album_comment;
     tag.musicbrainz_release_status = details.release_status;
@@ -337,10 +344,16 @@ fn from_asf(path: &Path, asf: &super::asf_tag::AsfTag) -> AudioTag {
         media: asf.first("WM/Media"),
         date: asf.first("WM/Year").as_deref().and_then(parse_date),
         original_release_date,
-        year: number(asf.first("WM/Year")),
+        year: Some(number(asf.first("WM/Year")))
+            .filter(|year| plausible_year(*year))
+            .unwrap_or(0),
         original_year: original_release_date.map_or_else(
-            || number(original.clone()),
-            |date| u32::try_from(chrono::Datelike::year(&date)).unwrap_or(0),
+            || {
+                Some(number(original.clone()))
+                    .filter(|year| plausible_year(*year))
+                    .unwrap_or(0)
+            },
+            |date| u32::try_from(date.year()).unwrap_or(0),
         ),
         publisher: asf.first("WM/Publisher"),
         duration: asf.duration,
@@ -373,13 +386,27 @@ fn first_of(first: Vec<String>, second: Vec<String>) -> Vec<String> {
 }
 
 /// What .NET's `DateTime.TryParse` reads of a tag's date: a full date,
-/// or a year and month (the first); a year alone is no date.
+/// or a year and month (the first); a year alone is no date. A date
+/// whose year isn't [`plausible_year`] is none.
 fn parse_date(text: &str) -> Option<NaiveDate> {
     let date = text.get(..10).unwrap_or(text);
     NaiveDate::parse_from_str(date, "%Y-%m-%d")
         .or_else(|_| NaiveDate::parse_from_str(date, "%Y/%m/%d"))
         .ok()
         .or_else(|| NaiveDate::parse_from_str(&format!("{}-01", text.get(..7)?), "%Y-%m-%d").ok())
+        .filter(|date| u32::try_from(date.year()).is_ok_and(plausible_year))
+}
+
+/// The earliest year a tag is believed: Lidarr's bound for an ID3 year
+/// alone (`ReadId3Date`).
+const EARLIEST_YEAR: u32 = 1860;
+
+/// A tag's year from 1860 to next year, Lidarr's bound for an ID3 year
+/// alone, here for every tag: taggers write `0001-01-01` for no date,
+/// which would otherwise show as year 1 and beat the folder's year.
+fn plausible_year(year: u32) -> bool {
+    let next = u32::try_from(chrono::Utc::now().year() + 1).unwrap_or(u32::MAX);
+    (EARLIEST_YEAR..=next).contains(&year)
 }
 
 /// Upstream's `EstimateBitrate`: the file's size over its duration, in
@@ -635,6 +662,59 @@ pub(crate) mod test_files {
         }
         std::fs::write(path, bytes).unwrap();
     }
+
+    /// An Ogg Opus stream of `seconds`, stereo: its `OpusHead`, an empty
+    /// `OpusTags` and one audio page whose granule position ends it.
+    pub(crate) fn opus(path: &Path, seconds: u64) {
+        const PRE_SKIP: u16 = 312;
+        let mut head = b"OpusHead".to_vec();
+        head.extend([1, 2]);
+        head.extend(PRE_SKIP.to_le_bytes());
+        head.extend(48_000u32.to_le_bytes());
+        // Output gain, then channel mapping family 0.
+        head.extend([0, 0, 0]);
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend(0u32.to_le_bytes());
+        tags.extend(0u32.to_le_bytes());
+        let end = u64::from(PRE_SKIP) + 48_000 * seconds;
+        // Beginning of stream, then end of stream.
+        let pages = [
+            (2u8, 0u64, head),
+            (0, 0, tags),
+            (4, end, vec![0xfc, 0xff, 0xfe]),
+        ];
+        let mut bytes = Vec::new();
+        for (sequence, (flags, granule, packet)) in (0u32..).zip(pages) {
+            let mut page = b"OggS".to_vec();
+            page.extend([0, flags]);
+            page.extend(granule.to_le_bytes());
+            page.extend(1u32.to_le_bytes());
+            page.extend(sequence.to_le_bytes());
+            page.extend([0; 4]);
+            page.extend([1, u8::try_from(packet.len()).unwrap()]);
+            page.extend(packet);
+            let crc = ogg_crc(&page);
+            page[22..26].copy_from_slice(&crc.to_le_bytes());
+            bytes.extend(page);
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Ogg's page checksum: CRC-32, polynomial 0x04c11db7, unreflected.
+    fn ogg_crc(bytes: &[u8]) -> u32 {
+        let mut crc = 0u32;
+        for byte in bytes {
+            crc ^= u32::from(*byte) << 24;
+            for _ in 0..8 {
+                crc = if crc & 0x8000_0000 == 0 {
+                    crc << 1
+                } else {
+                    (crc << 1) ^ 0x04c1_1db7
+                };
+            }
+        }
+        crc
+    }
 }
 
 #[cfg(test)]
@@ -642,7 +722,7 @@ mod tests {
     use lofty::config::WriteOptions;
     use lofty::tag::{TagExt, TagType};
 
-    use super::test_files::{flac, mp3};
+    use super::test_files::{flac, mp3, opus};
     use super::*;
 
     #[test]
@@ -839,5 +919,53 @@ mod tests {
         );
         assert_eq!(parse_date("2001-03"), NaiveDate::from_ymd_opt(2001, 3, 1));
         assert_eq!(parse_date("2001"), None);
+        // Taggers write the first day of year 1 for no date.
+        assert_eq!(parse_date("0001-01-01"), None);
+        assert_eq!(parse_date("1859-12-31"), None);
+        assert_eq!(
+            parse_date("1860-01-01"),
+            NaiveDate::from_ymd_opt(1860, 1, 1)
+        );
+    }
+
+    #[test]
+    fn opus_in_an_ogg_file_is_read_by_its_content() {
+        let folder = tempfile::tempdir().unwrap();
+        let written = folder.path().join("Made Up Song.opus");
+        opus(&written, 30);
+        tag(TagType::VorbisComments)
+            .save_to_path(&written, WriteOptions::default())
+            .unwrap();
+        // As a Matroska extract names it: Opus under Vorbis's extension.
+        let path = folder.path().join("Made Up Song.ogg");
+        std::fs::rename(&written, &path).unwrap();
+        let read = read_audio_tag(&path);
+        assert!(
+            read.is_valid,
+            "Opus in an .ogg file reads as a valid tag: {read:?}"
+        );
+        assert_eq!(read.album_artists, ["Made Up Band"]);
+        assert_eq!(read.album.as_deref(), Some("First"));
+        assert!((read.duration - 30.0).abs() < 0.01, "{}", read.duration);
+    }
+
+    #[test]
+    fn a_tag_year_before_1860_is_no_year() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("01 - One.flac");
+        flac(&path, 30);
+        let mut comments = VorbisComments::default();
+        comments.push("DATE".to_owned(), "0001-01-01".to_owned());
+        comments.push("ORIGINALDATE".to_owned(), "1980-01-01".to_owned());
+        comments
+            .save_to_path(&path, WriteOptions::default())
+            .unwrap();
+        let read = read_audio_tag(&path);
+        assert!(
+            read.is_valid,
+            "the FLAC file reads as a valid tag: {read:?}"
+        );
+        assert_eq!((read.year, read.date), (0, None));
+        assert_eq!(read.original_year, 1980);
     }
 }
