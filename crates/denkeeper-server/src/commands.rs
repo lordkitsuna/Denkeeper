@@ -260,7 +260,7 @@ fn register_any_library(registry: &mut Registry, context: &CommandContext) {
         },
     );
     // Denkeeper's own (D216): the library's hardlinked files replaced by
-    // reflinks, from Media Management > Options.
+    // reflinks, from Media Management's All tab.
     context.register(
         registry,
         command_names::CONVERT_HARDLINKS_TO_REFLINKS,

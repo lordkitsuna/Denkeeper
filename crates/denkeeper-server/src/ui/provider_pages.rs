@@ -360,12 +360,8 @@ struct ProvidersPage {
 
 /// One kind's providers and what goes with them.
 struct ProviderSection {
-    /// The library's heading where a page holds several (D251).
-    heading: Option<&'static str>,
     /// The section's id, and the prefix of its fields' ids.
     anchor: &'static str,
-    /// The subsections' heading level: `h3` under a heading, else `h2`.
-    sub: &'static str,
     /// Protocol and priority columns.
     has_priority: bool,
     /// The libraries column and the other libraries' add links.
@@ -410,23 +406,17 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
         ProviderKind::MusicImportLists => Some(Tab::Music),
         _ => None,
     };
-    let parts: &[(ProviderKind, Option<&'static str>, &'static str)] = match kind {
-        ProviderKind::ImportLists => &[(ProviderKind::ImportLists, Some("TV"), "tv")],
-        ProviderKind::MovieImportLists => {
-            &[(ProviderKind::MovieImportLists, Some("Movies"), "movies")]
-        }
-        ProviderKind::MusicImportLists => {
-            &[(ProviderKind::MusicImportLists, Some("Music"), "music")]
-        }
-        _ => &[(kind, None, "providers")],
+    // One section: the tab names the library (D269).
+    let anchor = match kind {
+        ProviderKind::ImportLists => "tv",
+        ProviderKind::MovieImportLists => "movies",
+        ProviderKind::MusicImportLists => "music",
+        _ => "providers",
     };
-    let mut sections = Vec::with_capacity(parts.len());
-    for &(part, heading, anchor) in parts {
-        match section(ui, part, heading, anchor).await {
-            Ok(section) => sections.push(section),
-            Err(response) => return response,
-        }
-    }
+    let sections = match section(ui, kind, anchor).await {
+        Ok(section) => vec![section],
+        Err(response) => return response,
+    };
     let page = ProvidersPage {
         options: matches!(kind, ProviderKind::Indexers | ProviderKind::DownloadClients)
             .then(|| format!("{}{}/options", ui.url_base, kind.page())),
@@ -446,7 +436,6 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
 async fn section(
     ui: &UiState,
     kind: ProviderKind,
-    heading: Option<&'static str>,
     anchor: &'static str,
 ) -> Result<ProviderSection, Response> {
     let api = ui.api();
@@ -550,9 +539,7 @@ async fn section(
         None
     };
     Ok(ProviderSection {
-        heading,
         anchor,
-        sub: if heading.is_some() { "h3" } else { "h2" },
         movie_lists,
         music_exclusions,
         list_sync,

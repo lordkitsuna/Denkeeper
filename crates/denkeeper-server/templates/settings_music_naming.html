@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>Music Naming</h1><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/music">Music</a></div>
+<div class="toolbar"><h1>Music Naming</h1><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/music">Back</a></div>
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if !errors.is_empty() %}

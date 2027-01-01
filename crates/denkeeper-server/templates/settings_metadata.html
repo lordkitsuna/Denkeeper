@@ -3,6 +3,9 @@
 <div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span></div>
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  <section class="settings-section">
+    <h2>Metadata Files</h2>
   {% if rows.is_empty() %}
   <p class="muted">None yet.</p>
   {% else %}
@@ -22,6 +25,7 @@
   </div>
   {% endif %}
   <p class="help">Files for media servers, written into series, movie and artist folders when they are refreshed and files imported. Each kind can be turned on for each library that has it.</p>
+  </section>
   <section class="settings-section">
     <h2>Movies: Certification Country</h2>
     <form class="inline-form" action="{{ frame.base }}/settings/movies/metadata" method="post">

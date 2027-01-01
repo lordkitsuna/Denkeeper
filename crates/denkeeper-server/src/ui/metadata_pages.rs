@@ -86,6 +86,7 @@ struct MetadataPage {
     frame: PageFrame,
     here: String,
     notice: Option<&'static str>,
+    error: Option<String>,
     rows: Vec<MetadataRow>,
     /// The movies' own metadata option (D155), here since D269: Radarr's
     /// certification countries, the saved one selected.
@@ -119,7 +120,18 @@ pub async fn metadata(
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let all = match consumers(&ui).await {
+    page(&ui, &viewer, query.notice.as_deref(), None).await
+}
+
+/// The page with `notice`'s message, or with `error` (a refused save of
+/// the movies' or the music's option, D269) and a 400.
+pub async fn page(
+    ui: &UiState,
+    viewer: &Viewer,
+    notice: Option<&str>,
+    error: Option<String>,
+) -> Response {
+    let all = match consumers(ui).await {
         Ok(all) => all,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -157,14 +169,15 @@ pub async fn metadata(
         (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
     };
     let page = MetadataPage {
-        frame: PageFrame::new(&ui, &viewer, "Metadata", PAGE),
+        frame: PageFrame::new(ui, viewer, "Metadata", PAGE),
         here: format!("{}{PAGE}", ui.url_base),
-        notice: match query.notice.as_deref() {
+        notice: match notice {
             Some("saved") => Some("Saved."),
             Some("movies") => Some("Certification country saved."),
             Some("music") => Some("Audio tag settings saved."),
             _ => None,
         },
+        error,
         rows: rows.into_iter().map(|(_, row)| row).collect(),
         countries: series_edit_page::choices(
             crate::ui::movie_pages::COUNTRIES,
@@ -177,7 +190,12 @@ pub async fn metadata(
         embed_cover_art: tags["embedCoverArt"] == true,
         scrub_audio_tags: tags["scrubAudioTags"] == true,
     };
-    page_frame::render(&page, StatusCode::OK)
+    let status = if page.error.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    page_frame::render(&page, status)
 }
 
 // ---- Form ----

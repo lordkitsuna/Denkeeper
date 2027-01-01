@@ -291,12 +291,7 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED);
     let here = "/settings/movies/importlists";
     let page = lists_section(&app, &cookie, here, "movies").await;
-    for text in [
-        "<h2>Movies <span class=\"count\">",
-        "StevenLu Custom",
-        "Remove and Delete",
-        "No exclusions.",
-    ] {
+    for text in ["StevenLu Custom", "Remove and Delete", "No exclusions."] {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
     let settings = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
@@ -491,12 +486,7 @@ async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED);
     let here = "/settings/music/importlists";
     let page = lists_section(&app, &cookie, here, "music").await;
-    for text in [
-        "<h2>Music <span class=\"count\">",
-        "Last.fm User",
-        "MusicBrainz Series",
-        "No exclusions.",
-    ] {
+    for text in ["Last.fm User", "MusicBrainz Series", "No exclusions."] {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
     let settings = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;

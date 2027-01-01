@@ -130,6 +130,19 @@ async fn a_category_shows_each_library_as_a_tab(pool: PgPool) {
         Some("../mediamanagement"),
         "the old options address opens the All tab"
     );
+    let old = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options?notice=saved",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(
+        old.location.as_deref(),
+        Some("../mediamanagement?notice=saved"),
+        "with its notice"
+    );
     let metadata = signed_in(&app, "GET", "/settings/metadata", &cookie, None).await;
     for moved in [r#"name="certificationCountry""#, r#"name="writeAudioTags""#] {
         assert!(
@@ -1236,6 +1249,34 @@ async fn media_management_options_save_the_movies_and_the_musics_own(pool: PgPoo
     );
     let music = api_json(&app, "/api/v1/config/mediamanagement").await;
     assert_eq!(music["fileDate"], "albumReleaseDate", "refused: kept");
+
+    // A shared option gone bad (its recycle bin taken away) stops a
+    // library's save too; the page names it and where it is (D269).
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"recycleBin": "/nowhere/denkeeper-recycle-bin"}),
+    )
+    .await
+    .unwrap();
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/options",
+        &cookie,
+        Some("createEmptyMovieFolders=on"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(
+        refused
+            .body
+            .contains("(Recycling Bin, on Media Management&#39;s All tab)")
+            || refused
+                .body
+                .contains("(Recycling Bin, on Media Management's All tab)"),
+        "{}",
+        refused.body
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -5,7 +5,6 @@
   <div data-inline-messages>{% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}</div>
   {% for section in sections %}
   <section id="{{ section.anchor }}" class="provider-kind">
-  {% if let Some(heading) = section.heading %}<h2>{{ heading }} <span class="count">{{ section.rows.len() }}</span></h2>{% endif %}
     {% if section.rows.is_empty() %}
     <p class="muted">None yet.</p>
     {% else %}
@@ -33,7 +32,7 @@
     </div>
     {% endif %}
     <section class="settings-section add-provider">
-      <{{ section.sub }}>Add {{ section.singular }}</{{ section.sub }}>
+      <h2>Add {{ section.singular }}</h2>
       <ul class="settings-index">
         {% for (implementation, name) in section.implementations %}
         {% if section.add_for.is_empty() %}
@@ -46,7 +45,7 @@
     </section>
     {% if let Some(mappings) = section.mappings %}
     <section class="settings-section">
-      <div class="toolbar"><{{ section.sub }}>Remote Path Mappings</{{ section.sub }}><span class="toolbar-gap"></span><a class="tool-button" href="{{ section.here }}/remotepath/new">Add Mapping</a></div>
+      <div class="toolbar"><h2>Remote Path Mappings</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ section.here }}/remotepath/new">Add Mapping</a></div>
       <p class="help">For a download client on another machine or in a container: where its folders are here.</p>
       <div class="table-scroll">
       <table class="list">
@@ -69,7 +68,7 @@
     {% endif %}
     {% if let Some(sync) = section.list_sync %}
     <section class="settings-section">
-      <div class="toolbar"><{{ section.sub }}>Options</{{ section.sub }}><span class="toolbar-gap"></span>
+      <div class="toolbar"><h2>Options</h2><span class="toolbar-gap"></span>
         <form class="inline" action="{{ section.here }}/sync/run" method="post"><button class="tool-button" type="submit" data-inline="messages">Sync Now</button></form>
       </div>
       <form action="{{ section.here }}/sync/save" method="post">
@@ -96,7 +95,7 @@
     {% endif %}
     {% if let Some(exclusions) = section.exclusions %}
     <section class="settings-section">
-      <div class="toolbar"><{{ section.sub }}>Import List Exclusions</{{ section.sub }}><span class="toolbar-gap"></span><a class="tool-button" href="{{ section.here }}/exclusion/new">Add Exclusion</a></div>
+      <div class="toolbar"><h2>Import List Exclusions</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ section.here }}/exclusion/new">Add Exclusion</a></div>
       <p class="help">Series the lists never add. Deleting a series can add it here.</p>
       <div class="table-scroll">
       <table class="list">
@@ -119,7 +118,7 @@
     {% endif %}
     {% if let Some(movie_lists) = section.movie_lists %}
     <section class="settings-section">
-      <div class="toolbar"><{{ section.sub }}>Options</{{ section.sub }}><span class="toolbar-gap"></span>
+      <div class="toolbar"><h2>Options</h2><span class="toolbar-gap"></span>
         <form class="inline" action="{{ section.here }}/sync/run" method="post"><button class="tool-button" type="submit" data-inline="messages">Sync Lists</button></form>
       </div>
       <form action="{{ section.here }}/sync/save" method="post">
@@ -136,7 +135,7 @@
       </form>
     </section>
     <section class="settings-section">
-      <div class="toolbar"><{{ section.sub }}>Import List Exclusions</{{ section.sub }}></div>
+      <div class="toolbar"><h2>Import List Exclusions</h2></div>
       <p class="help">Movies the lists and collections never add. Deleting a movie can add it here.</p>
       <div class="table-scroll">
       <table class="list">
@@ -167,7 +166,7 @@
     {% endif %}
     {% if let Some(music_exclusions) = section.music_exclusions %}
     <section class="settings-section">
-      <div class="toolbar"><{{ section.sub }}>Import List Exclusions</{{ section.sub }}></div>
+      <div class="toolbar"><h2>Import List Exclusions</h2></div>
       <p class="help">Artists and albums the lists never add. Deleting an artist or an album can add it here.</p>
       <div class="table-scroll">
       <table class="list">

@@ -1596,6 +1596,23 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
         api_json(&app, "/api/v3/config/metadata").await["certificationCountry"],
         "gb"
     );
+    // Refused, it comes back to Metadata with the form (D269).
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/metadata",
+        &cookie,
+        Some("certificationCountry=zz"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(
+        refused.body.contains("Invalid certificationCountry")
+            && refused.body.contains(r#"name="certificationCountry""#)
+            && refused.body.contains("Metadata Files"),
+        "the error on Metadata, beside the form: {}",
+        refused.body
+    );
     let naming = signed_in(&app, "GET", "/settings/movies/naming", &cookie, None).await;
     assert_eq!(naming.status, StatusCode::OK, "{}", naming.body);
     assert!(naming.body.contains("Rename Movies"), "{}", naming.body);

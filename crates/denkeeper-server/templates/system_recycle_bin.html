@@ -10,9 +10,9 @@
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
   {% if unreadable %}
-  <div class="empty"><h2>Recycle bin unknown</h2><p>The media management settings can't be read, so which recycle bin is set is unknown. Nothing is deleted or recycled until they are saved again in Settings &gt; Media Management &gt; Options.</p></div>
+  <div class="empty"><h2>Recycle bin unknown</h2><p>The media management settings can't be read, so which recycle bin is set is unknown. Nothing is deleted or recycled until they are saved again in Settings &gt; Media Management (All).</p></div>
   {% else if bin.is_empty() %}
-  <div class="empty"><h2>No recycle bin</h2><p>Deleted files are removed for good. Set a recycle bin in Settings &gt; Media Management &gt; Options to keep them here.</p></div>
+  <div class="empty"><h2>No recycle bin</h2><p>Deleted files are removed for good. Set a recycle bin in Settings &gt; Media Management (All) to keep them here.</p></div>
   {% else %}
   <p class="help">Deleted and replaced files wait in <code>{{ bin }}</code>. Restore puts a file back in its series', movie's or artist's folder and rescans it; the daily cleanup removes files older than the cleanup days.</p>
   {% if rows.is_empty() %}

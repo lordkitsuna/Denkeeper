@@ -9855,3 +9855,13 @@ one entry per category, its libraries as tabs.
 Test: each category's pages mark their sidebar entry and tab; each
 options tab shows its own options only; a save on the All tab keeps the
 series' options and the reverse; the old options address forwards.
+
+Audit after it (a code review and a headless browser pass through every
+settings page under a URL base): no setting lost or doubled, every link
+answered, saves round-trip. Fixed: a refused certification country or
+tag writing save came back on the old hub's page, now on Metadata with
+its error; a library's Options page refused for a shared setting (a
+recycle bin taken away) now names it and the All tab, as each page saves
+its whole resource; the old options address keeps its query; Import
+Lists' tabs drop the section heading that repeated them; help texts and
+pointers that still named the old pages or only the series.

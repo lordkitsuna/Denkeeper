@@ -4185,3 +4185,10 @@ Formats and Import Lists show their libraries as tabs. The shared file
 handling options are on the All tab, each library's own options on its
 tab's Options page; the movies' certification country and the music's
 tag writing are on Metadata.
+
+## 2027-01-01: Settings tabs audit (D269)
+
+A code review and a browser pass over every settings page. A refused
+metadata save comes back on Metadata; a library's Options refused for a
+shared setting names it and the All tab; old pointers and series-only
+help texts updated.

@@ -2075,15 +2075,9 @@ pub async fn save_tags(
         Ok(_) => {
             Redirect::to(&format!("{}/settings/metadata?notice=music", ui.url_base)).into_response()
         }
+        // Back on Metadata, where the form is (D269).
         Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
-            settings_page(
-                &ui,
-                &viewer,
-                None,
-                Some(error.summary()),
-                FolderForm::default(),
-            )
-            .await
+            crate::ui::metadata_pages::page(&ui, &viewer, None, Some(error.summary())).await
         }
         Err(error) => page_frame::server_error(&error),
     }

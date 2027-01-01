@@ -215,7 +215,7 @@ background:
   monitored and the Everything metadata profile, so their soundtracks,
   compilations, EPs and singles show), and nothing is searched for.
 - Its files are moved into the artist's folder and renamed by Settings
-  > Music > Naming (even when renaming is off there), then tagged, with
+  > Media Management > Music > Naming (even when renaming is off there), then tagged, with
   the cover embedded. Files already at those names (an album organized
   before a reset) are recorded where they are, and tagged.
 - The folder's scans, artwork, logs, cue sheets and notes go with them;

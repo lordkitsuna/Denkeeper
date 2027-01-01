@@ -1,9 +1,10 @@
 //! The options sections of Settings (D92): Indexers > Options, Download
-//! Clients > Options, Media Management > Options and the UI page, each a
-//! form over its `/api/v5/settings/...` resource (Indexers > Options over
-//! Radarr's `/api/v3/config/indexer`, which adds the movies' options;
-//! Media Management > Options also holds the movies' and the music's own
-//! options, saved through Radarr's and Lidarr's resources, D171, D177).
+//! Clients > Options, Media Management's options and the UI page, each a
+//! form over its resource (Indexers > Options over Radarr's
+//! `/api/v3/config/indexer`, which adds the movies' options). Media
+//! Management's All tab and its series' Options share Sonarr's resource;
+//! the movies' and the music's Options are over Radarr's and Lidarr's
+//! (D171, D177, D269).
 //! Upstream:
 //! `frontend/src/Settings/{Indexers,DownloadClients}/Options`,
 //! `Settings/MediaManagement` and `Settings/UI`, with their English labels.
@@ -265,6 +266,22 @@ const USE_REFLINKS: &str = "useReflinks";
 /// Where Use Reflinks' button sends ([`convert_hardlinks`]).
 const CONVERT_HARDLINKS: &str = "/settings/mediamanagement/reflinks";
 
+/// The label of the All tab's setting `property`, when a library's own
+/// options page was refused for it (D269): each page saves its whole
+/// resource, so a shared setting that is no longer valid (a recycle bin
+/// taken away) stops it too, and the page has no field to show it by.
+fn shared_setting(section: &Section, property: &str) -> Option<&'static str> {
+    if section.page == MEDIA_MANAGEMENT_OPTIONS.page {
+        return None;
+    }
+    MEDIA_MANAGEMENT_OPTIONS
+        .groups
+        .iter()
+        .flat_map(|group| group.settings)
+        .find(|setting| setting.name.eq_ignore_ascii_case(property))
+        .map(|setting| setting.label)
+}
+
 /// Whether `part` shows `name`.
 fn shows(part: &Part, name: &str) -> bool {
     part.groups
@@ -408,7 +425,7 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
             settings: &[setting(
                 "deleteEmptyFolders",
                 "Delete Empty Folders",
-                "Delete empty series and season folders during disk scan and when episode files are deleted",
+                "Delete empty series, season, movie and album folders during disk scan and when files are deleted",
                 Kind::Toggle,
             )],
         },
@@ -495,7 +512,7 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
                 setting(
                     "recycleBin",
                     "Recycling Bin",
-                    "Episode files will go here when deleted instead of being permanently deleted",
+                    "Deleted files go here instead of being permanently deleted",
                     Kind::Text,
                 ),
                 setting(
@@ -1214,10 +1231,16 @@ async fn save_part(
                     .any(|setting| setting.name.eq_ignore_ascii_case(property))
             };
             let unplaced = {
-                let messages: Vec<&str> = failures
+                let messages: Vec<String> = failures
                     .iter()
                     .filter(|failure| !known(&failure.property))
-                    .map(|failure| failure.message.as_str())
+                    .map(|failure| match shared_setting(section, &failure.property) {
+                        Some(label) => format!(
+                            "{} ({label}, on Media Management's All tab)",
+                            failure.message
+                        ),
+                        None => failure.message.clone(),
+                    })
                     .collect();
                 (!messages.is_empty()).then(|| messages.join(" "))
             };

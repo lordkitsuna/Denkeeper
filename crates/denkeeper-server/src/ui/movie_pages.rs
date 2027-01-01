@@ -1436,7 +1436,10 @@ pub async fn save_metadata(
     {
         Ok(_) => Redirect::to(&format!("{}/settings/metadata?notice=movies", ui.url_base))
             .into_response(),
-        Err(error) => settings_page(&ui, &viewer, None, Some(error.summary()), String::new()).await,
+        // Back on Metadata, where the form is (D269).
+        Err(error) => {
+            crate::ui::metadata_pages::page(&ui, &viewer, None, Some(error.summary())).await
+        }
     }
 }
 

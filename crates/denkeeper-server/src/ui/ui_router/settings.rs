@@ -1,6 +1,7 @@
 //! The Settings section's shared and series pages (`/settings`).
 
 use axum::Router;
+use axum::extract::RawQuery;
 use axum::response::Redirect;
 use axum::routing;
 
@@ -69,8 +70,13 @@ fn media_management() -> Router<UiState> {
         // (D269); the old address still saves, and opens it.
         .route(
             "/settings/mediamanagement/options",
-            routing::get(|| async { Redirect::permanent("../mediamanagement") })
-                .post(options_pages::save_media_management_options),
+            routing::get(|RawQuery(query): RawQuery| async move {
+                Redirect::permanent(&match query {
+                    Some(query) => format!("../mediamanagement?{query}"),
+                    None => "../mediamanagement".to_owned(),
+                })
+            })
+            .post(options_pages::save_media_management_options),
         )
         .route(
             "/settings/mediamanagement/reflinks",
