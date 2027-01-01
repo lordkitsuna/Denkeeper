@@ -279,8 +279,6 @@ struct RescanMovieArguments {
 /// Radarr's `RescanMovieCommand` (D144): one movie, or every movie; the
 /// metadata files' images come from `folders`' covers.
 async fn rescan_movies(pool: &PgPool, folders: &Folders, command: &Command) -> HandlerResult {
-    // Not beside a rename or move half done (D181).
-    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let database =
         |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let arguments =
@@ -300,7 +298,9 @@ async fn rescan_movies(pool: &PgPool, folders: &Folders, command: &Command) -> H
     // end if any did, naming them.
     let mut failures = Vec::new();
     for id in ids {
-        match crate::import::movie_disk_scan::scan_movie(pool, folders, id).await {
+        // Not beside a rename or move half done (D181); one movie at a
+        // time (D267).
+        match scan_movie_locked(pool, folders, id).await {
             Ok(result) => {
                 added += result.added;
                 removed += result.removed;

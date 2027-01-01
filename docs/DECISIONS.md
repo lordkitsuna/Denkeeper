@@ -292,6 +292,7 @@ Decisions:
 - D264. Performance audit: locks kept short, unchanged rows not rewritten (2027-01-01)
 - D265. Manual Import placements kept by scans (2027-01-01)
 - D266. A part title naming no season decides only when it is the only one (2027-01-01)
+- D267. Rescans lock per item; RSS judging off the runtime (2027-01-01)
 
 ## Gotchas
 
@@ -9763,3 +9764,30 @@ decide only when unambiguous.
 Match audit on the owner's names: no change. Test: two "Part 2" seasons
 leave `S01 Part 2` to season 1's second block (it went to season 2
 before); one "Part 2" still names it.
+
+## D267. Rescans lock per item; RSS judging off the runtime (2027-01-01)
+
+The performance items of the D264 audit users notice, chosen by the
+owner.
+
+- **`RescanSeries` and `RescanMovie` of everything take the disk lock
+  per series or movie** (as a refresh's scan does, D182), not for the
+  whole run: an episode or movie file delete, the recycle bin, Manual
+  Import and the poll's imports waited for every folder to be scanned.
+  A series' metadata files are written after its scan, outside the lock,
+  as after a refresh.
+- **RSS judging runs on the blocking pool.** Matching every feed release
+  to its series and deciding each one (parsing, episode matching, custom
+  formats) ran on a runtime thread, thousands of releases a sync; both
+  now run on the blocking pool, as the versions' judging already did
+  (D192). A panic there fails the sync instead of being lost.
+- **An RSS sync reads the shared settings once** (`SharedSettings`:
+  custom formats, delay and release profiles, media management, naming)
+  rather than once per series judged.
+- **Music Manual Import's album picker** reads one slim query
+  (`album_choices`) instead of every artist and album resource, with
+  their statistics, releases and covers, on each render and submit.
+
+Left, as not worth the rewrite: the movie Wanted lists still load the
+slim rows of every movie and page them in Rust (resources are built for
+the page only; tens of milliseconds for thousands of movies).

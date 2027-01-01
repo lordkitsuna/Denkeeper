@@ -6,7 +6,7 @@
 //! alone, on its own schedule, whatever the RSS interval (D192).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use denkeeper_db::commands::{CommandError, HandlerResult};
 use denkeeper_db::downloads::{self, TrackedDownload};
@@ -232,7 +232,7 @@ async fn judge_and_process(
     if releases.is_empty() {
         return Ok((0, Processed::default()));
     }
-    let judging = RssJudging::load(pool, &releases).await?;
+    let judging = Arc::new(RssJudging::load(pool, &releases).await?);
     let decisions = judging.decide(pool, &releases).await?;
     let judges = judging.judges();
     let mut processed = process_decisions(
@@ -273,7 +273,7 @@ pub async fn rss_releases(
     if releases.is_empty() {
         return Ok(Vec::new());
     }
-    let judging = RssJudging::load(pool, &releases).await?;
+    let judging = Arc::new(RssJudging::load(pool, &releases).await?);
     let mut decisions = judging.decide(pool, &releases).await?;
     prioritize(&mut decisions, DecisionOrder::Upstream);
     Ok(decisions)
@@ -295,13 +295,31 @@ impl RssJudging {
     ) -> Result<Self, denkeeper_db::sqlx::Error> {
         let identities = library::series_identities(pool).await?;
         let queue = downloads::queue_downloads(pool).await?;
-        let series_ids: HashSet<i32> = releases
-            .iter()
-            .filter_map(|(_, release)| release_series(&identities, release))
-            .collect();
+        // Parsing and matching every release is the costly part: off the
+        // runtime (D267).
+        let (identities, series_ids) = {
+            let feed: Vec<ReleaseInfo> = releases
+                .iter()
+                .map(|(_, release)| release.clone())
+                .collect();
+            crate::blocking::run("RSS releases matched to series", move || {
+                let series_ids: HashSet<i32> = feed
+                    .iter()
+                    .filter_map(|release| release_series(&identities, release))
+                    .collect();
+                (identities, series_ids)
+            })
+            .await
+            .ok_or_else(|| {
+                denkeeper_db::sqlx::Error::Protocol("RSS releases not matched".to_owned())
+            })?
+        };
+        let shared = crate::search::series_judge::SharedSettings::load(pool).await?;
         let mut loaded = Vec::new();
         for &series_id in &series_ids {
-            if let Some(judge) = SeriesJudge::load(pool, series_id, &queue).await? {
+            if let Some(judge) =
+                SeriesJudge::load_shared(pool, series_id, &queue, None, &shared).await?
+            {
                 loaded.push(judge);
             }
         }
@@ -321,27 +339,35 @@ impl RssJudging {
     }
 
     /// Upstream's `GetRssDecision`: each release decided in [`Mode::Rss`],
-    /// in their order.
+    /// in their order, on the blocking pool (parsing, matching and the
+    /// custom formats of thousands of releases; D267).
     async fn decide(
-        &self,
+        self: &Arc<Self>,
         pool: &PgPool,
         releases: &[(Source, ReleaseInfo)],
     ) -> Result<Vec<ReleaseDecision>, denkeeper_db::sqlx::Error> {
-        let judges = self.judges();
-        let context = DecisionContext {
-            identities: &self.identities,
-            target: None,
-            judges: &judges,
-            search: None,
-            mode: Mode::Rss,
-            pushed: false,
-            now: chrono::Utc::now(),
-            indexer_settings: denkeeper_db::client_settings::indexer_settings(pool).await?,
-        };
-        Ok(releases
-            .iter()
-            .map(|(source, release)| decide(&context, source.clone(), release.clone()))
-            .collect())
+        let indexer_settings = denkeeper_db::client_settings::indexer_settings(pool).await?;
+        let judging = Arc::clone(self);
+        let releases = releases.to_vec();
+        crate::blocking::run("RSS releases decided", move || {
+            let judges = judging.judges();
+            let context = DecisionContext {
+                identities: &judging.identities,
+                target: None,
+                judges: &judges,
+                search: None,
+                mode: Mode::Rss,
+                pushed: false,
+                now: chrono::Utc::now(),
+                indexer_settings,
+            };
+            releases
+                .into_iter()
+                .map(|(source, release)| decide(&context, source, release))
+                .collect()
+        })
+        .await
+        .ok_or_else(|| denkeeper_db::sqlx::Error::Protocol("RSS releases not decided".to_owned()))
     }
 }
 

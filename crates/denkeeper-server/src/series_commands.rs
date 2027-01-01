@@ -342,8 +342,6 @@ async fn rescan(
     tmdb: Option<&TmdbClient>,
     command: &Command,
 ) -> HandlerResult {
-    // Not beside a rename or move half done (D181).
-    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let database =
         |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let mut ids = series_to_refresh(&command.body)?;
@@ -354,9 +352,10 @@ async fn rescan(
     }
     let (mut added, mut removed) = (0, 0);
     for id in ids {
-        let result = crate::import::disk_scan::scan_series(pool, id)
-            .await
-            .map_err(database)?;
+        // Not beside a rename or move half done (D181); one series at a
+        // time, as a refresh's scan, so a scan of every series doesn't
+        // keep imports, deletes and the recycle bin waiting (D267).
+        let result = scan_series_locked(pool, id).await.map_err(database)?;
         added += result.added;
         removed += result.removed;
         // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).

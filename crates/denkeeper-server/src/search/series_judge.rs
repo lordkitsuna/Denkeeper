@@ -83,6 +83,30 @@ pub struct EpisodeTitleRule {
     pub naming: denkeeper_organizer::naming_config::NamingConfig,
 }
 
+/// The settings every series' judge reads (D267), read once for a run
+/// that loads many.
+pub struct SharedSettings {
+    formats: Vec<CustomFormat>,
+    delay_profiles: Vec<profiles::DelayProfile>,
+    release_profiles: Vec<denkeeper_profiles::release_profile::ReleaseProfile>,
+    media: denkeeper_api::MediaManagementSettingsResource,
+    naming: denkeeper_organizer::NamingConfig,
+}
+
+impl SharedSettings {
+    /// # Errors
+    /// The database's.
+    pub async fn load(pool: &PgPool) -> Result<Self, denkeeper_db::sqlx::Error> {
+        Ok(Self {
+            formats: profiles::custom_formats(pool).await?,
+            delay_profiles: profiles::delay_profiles(pool).await?,
+            release_profiles: profiles::release_profiles(pool).await?,
+            media: crate::media_settings::media_management(pool).await?,
+            naming: denkeeper_db::naming_settings::naming_config(pool).await?,
+        })
+    }
+}
+
 impl SeriesJudge {
     /// Whether a release of `quality` scoring `score` in `languages` loses
     /// nothing against the files of `episode_ids` (D257, D260): for each,
@@ -154,6 +178,22 @@ impl SeriesJudge {
         queue: &[TrackedDownload],
         version: Option<library::SeriesVersionRow>,
     ) -> Result<Option<Self>, denkeeper_db::sqlx::Error> {
+        let shared = SharedSettings::load(pool).await?;
+        Self::load_shared(pool, series_id, queue, version, &shared).await
+    }
+
+    /// [`Self::load_for`] with the settings every series shares read once
+    /// (D267): an RSS sync loads a judge for each series its feeds name.
+    ///
+    /// # Errors
+    /// As [`Self::load_for`].
+    pub async fn load_shared(
+        pool: &PgPool,
+        series_id: i32,
+        queue: &[TrackedDownload],
+        version: Option<library::SeriesVersionRow>,
+        shared: &SharedSettings,
+    ) -> Result<Option<Self>, denkeeper_db::sqlx::Error> {
         let Some(mut info) = library::series_search_info(pool, series_id).await? else {
             return Ok(None);
         };
@@ -176,7 +216,7 @@ impl SeriesJudge {
         .into_iter()
         .map(|episode| (episode.id, episode))
         .collect::<HashMap<i32, EpisodeView>>();
-        let formats = profiles::custom_formats(pool).await?;
+        let formats = shared.formats.clone();
         let files = match &version {
             None => library::episode_file_qualities(pool, series_id).await?,
             Some(version) => {
@@ -301,9 +341,8 @@ impl SeriesJudge {
             })
             .collect();
         let blocklist = denkeeper_db::blocklist::series_blocklist(pool, series_id).await?;
-        let delay_profiles = profiles::delay_profiles(pool).await?;
         // Profile 1 always applies when no other does.
-        let delay_profile = profiles::DelayProfile::best_for(&delay_profiles, &info.tags)
+        let delay_profile = profiles::DelayProfile::best_for(&shared.delay_profiles, &info.tags)
             .cloned()
             .ok_or(denkeeper_db::sqlx::Error::RowNotFound)?;
         let pending = if version.is_some() {
@@ -311,8 +350,8 @@ impl SeriesJudge {
         } else {
             denkeeper_db::downloads::series_pending_releases(pool, series_id).await?
         };
-        let release_profiles = profiles::release_profiles(pool).await?;
-        let media = crate::media_settings::media_management(pool).await?;
+        let release_profiles = shared.release_profiles.clone();
+        let media = shared.media.clone();
         let propers = crate::media_settings::propers(&media);
         let season_pack_upgrade = crate::media_settings::season_pack_upgrade(&media);
         let free_space = if media.skip_free_space_check_when_grabbing {
@@ -342,7 +381,7 @@ impl SeriesJudge {
             }
             None => None,
         };
-        let naming = denkeeper_db::naming_settings::naming_config(pool).await?;
+        let naming = shared.naming.clone();
         let absolute_number_required =
             denkeeper_organizer::file_name_builder::requires_absolute_episode_number(&naming);
         let episode_title = match media.episode_title_required.as_str() {

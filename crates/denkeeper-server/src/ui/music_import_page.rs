@@ -139,56 +139,48 @@ fn row_of(index: usize, item: &Value) -> ImportRow {
     }
 }
 
-/// The library's albums by artist, and each album's artist.
+/// The library's albums by artist, and each album's artist: one slim
+/// query, not the whole artist and album resources (D267).
 async fn library_albums(ui: &UiState) -> Result<(Vec<ArtistAlbums>, HashMap<i64, i64>), Response> {
-    let artists: Vec<Value> = ui
-        .api()
-        .get("/api/v1/artist")
-        .await
-        .map_err(|error| page_frame::server_error(&error))?;
-    let albums: Vec<Value> = ui
-        .api()
-        .get("/api/v1/album")
+    let rows = denkeeper_db::music::album_choices(&ui.pool)
         .await
         .map_err(|error| page_frame::server_error(&error))?;
     let mut owners = HashMap::new();
-    let mut grouped: Vec<ArtistAlbums> = Vec::new();
-    let mut artists: Vec<&Value> = artists.iter().collect();
-    artists.sort_by_key(|artist| {
-        artist["sortName"]
-            .as_str()
-            .or(artist["artistName"].as_str())
-            .unwrap_or_default()
-            .to_lowercase()
-    });
-    for artist in artists {
-        let artist_id = artist["id"].as_i64().unwrap_or_default();
-        let mut choices: Vec<(String, Choice)> = albums
-            .iter()
-            .filter(|album| album["artistId"].as_i64() == Some(artist_id))
-            .map(|album| {
-                let id = album["id"].as_i64().unwrap_or_default();
-                owners.insert(id, artist_id);
-                let date = album["releaseDate"].as_str().unwrap_or_default().to_owned();
-                let year = date.get(..4).unwrap_or_default().to_owned();
-                let title = album["title"].as_str().unwrap_or_default();
-                let label = if year.is_empty() {
-                    title.to_owned()
-                } else {
-                    format!("{title} ({year})")
-                };
-                (date, Choice { value: id, label })
-            })
-            .collect();
-        if choices.is_empty() {
-            continue;
+    type Albums = Vec<(Option<chrono::NaiveDate>, Choice)>;
+    let mut by_artist: Vec<(i32, String, String, Albums)> = Vec::new();
+    for row in rows {
+        owners.insert(i64::from(row.album_id), i64::from(row.artist_id));
+        let label = match row.release_date {
+            Some(date) => format!("{} ({})", row.title, date.format("%Y")),
+            None => row.title,
+        };
+        let choice = Choice {
+            value: i64::from(row.album_id),
+            label,
+        };
+        match by_artist.last_mut() {
+            Some((artist_id, _, _, choices)) if *artist_id == row.artist_id => {
+                choices.push((row.release_date, choice));
+            }
+            _ => by_artist.push((
+                row.artist_id,
+                row.artist_name,
+                row.artist_sort_name.to_lowercase(),
+                vec![(row.release_date, choice)],
+            )),
         }
-        choices.sort_by(|a, b| a.0.cmp(&b.0));
-        grouped.push(ArtistAlbums {
-            artist: artist["artistName"].as_str().unwrap_or_default().to_owned(),
-            albums: choices.into_iter().map(|(_, choice)| choice).collect(),
-        });
     }
+    by_artist.sort_by(|a, b| a.2.cmp(&b.2));
+    let grouped = by_artist
+        .into_iter()
+        .map(|(_, artist, _, mut choices)| {
+            choices.sort_by_key(|(date, _)| *date);
+            ArtistAlbums {
+                artist,
+                albums: choices.into_iter().map(|(_, choice)| choice).collect(),
+            }
+        })
+        .collect();
     Ok((grouped, owners))
 }
 

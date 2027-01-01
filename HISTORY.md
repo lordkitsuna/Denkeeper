@@ -4164,3 +4164,9 @@ marked, and scans no longer move it back to another numbering's reading.
 
 A season titled only "Part N" decides a part pack only when no other
 season is titled as the same part.
+
+## 2027-01-01: Rescan locks per item, RSS judging off the runtime (D267)
+
+Rescans of every series or movie lock one folder at a time; RSS syncs
+match and decide releases on the blocking pool and read the shared
+settings once; the music import picker reads one slim query.

@@ -426,3 +426,33 @@ pub async fn set_album_any_release_ok(
     .await?;
     Ok(())
 }
+
+/// An album as a picker lists it (D267).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumChoice {
+    pub artist_id: i32,
+    pub artist_name: String,
+    /// The artist's own sort name, lowercased by the caller.
+    pub artist_sort_name: String,
+    pub album_id: i32,
+    pub title: String,
+    pub release_date: Option<NaiveDate>,
+}
+
+/// Every album of the library's artists, with only what a picker shows:
+/// Manual Import read the whole artist and album resources for it.
+pub async fn album_choices(pool: &PgPool) -> Result<Vec<AlbumChoice>, sqlx::Error> {
+    sqlx::query_as!(
+        AlbumChoice,
+        r#"
+        SELECT ar.id AS artist_id, m.name AS artist_name, ar.sort_name AS artist_sort_name,
+               al.id AS album_id, al.title, al.release_date
+        FROM albums al
+        JOIN artists ar ON ar.artist_metadata_id = al.artist_metadata_id
+        JOIN artist_metadata m ON m.id = ar.artist_metadata_id
+        ORDER BY ar.id, al.id
+        "#
+    )
+    .fetch_all(pool)
+    .await
+}
