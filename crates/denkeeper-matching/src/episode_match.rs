@@ -53,6 +53,11 @@ pub enum Decision {
     /// A file's number reads one episode and its title names another of
     /// the season, the alternative (D254).
     TitleDisagrees,
+    /// Readings differ, no ordering the user chose reads it, and the
+    /// scene numbering (XEM) reads it as the display ordering does, no
+    /// other reading being XEM's: the display's default is confirmed
+    /// (D268).
+    SceneNumbering,
 }
 
 /// One ordering's reading of the release.
@@ -539,6 +544,39 @@ fn choose(
         .collect();
     if let [only] = titled.as_slice() {
         return finish(*only, Decision::EpisodeTitle);
+    }
+
+    // XEM as a tie-break only (D268): never over an ordering the user
+    // chose, and only confirming the display ordering's reading, when one
+    // reading alone is the scene numbering's. Against the display it
+    // decides nothing: on the owner's names every such file was wrong
+    // both ways (a season's later parts), and is better held.
+    let chosen_reads = groups.iter().any(|(_, orderings)| {
+        orderings
+            .iter()
+            .any(|id| ordering(*id).is_some_and(|o| o.is_display && o.is_chosen))
+    });
+    if !chosen_reads {
+        let scene: Vec<usize> = groups
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, orderings))| {
+                orderings
+                    .iter()
+                    .any(|id| ordering(*id).is_some_and(|o| o.provider == "scene"))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let display = groups.iter().position(|(_, orderings)| {
+            orderings
+                .iter()
+                .any(|id| ordering(*id).is_some_and(|o| o.is_display))
+        });
+        if let [only] = scene.as_slice()
+            && Some(*only) == display
+        {
+            return finish(*only, Decision::SceneNumbering);
+        }
     }
 
     let with = |test: fn(&OrderingData) -> bool| {

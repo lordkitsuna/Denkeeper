@@ -524,7 +524,8 @@ When two numberings read a file name differently (`S03E01` is episode
 decides it, the aired order included, and scans and imports link the
 file. Picking one scans the series. Until you pick one (**Not picked**,
 the aired order shown), such a file is left alone instead of guessed:
-scans leave it unmatched. Manual Import on the series page lists the
+scans leave it unmatched, unless the series' scene numbering (XEM)
+reads it as the aired order does, which settles it. Manual Import on the series page lists the
 series folder's files: such a file comes unchecked, with the episodes
 the aired order reads it as filled in and what each numbering reads it
 as, so you check them and import. Files already stored come unchecked

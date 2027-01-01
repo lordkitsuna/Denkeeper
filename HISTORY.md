@@ -4170,3 +4170,9 @@ season is titled as the same part.
 Rescans of every series or movie lock one folder at a time; RSS syncs
 match and decide releases on the blocking pool and read the shared
 settings once; the music import picker reads one slim query.
+
+## 2027-01-01: XEM confirms the display ordering (D268)
+
+A held file whose XEM scene numbering reads it as the displayed
+numbering does is settled; XEM against the display decides nothing.
+186 of the owner's held files are settled, none moved.

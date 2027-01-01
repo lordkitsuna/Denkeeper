@@ -293,6 +293,7 @@ Decisions:
 - D265. Manual Import placements kept by scans (2027-01-01)
 - D266. A part title naming no season decides only when it is the only one (2027-01-01)
 - D267. Rescans lock per item; RSS judging off the runtime (2027-01-01)
+- D268. XEM confirms the display ordering's reading (2027-01-01)
 
 ## Gotchas
 
@@ -9791,3 +9792,25 @@ owner.
 Left, as not worth the rewrite: the movie Wanted lists still load the
 slim rows of every movie and page them in Rust (resources are built for
 the page only; tens of milliseconds for thousands of movies).
+
+## D268. XEM confirms the display ordering's reading (2027-01-01)
+
+XEM's scene numbering (D248) maps scene numbers onto TVDB's episodes,
+and Denkeeper's episodes are TMDB's, whose seasons often differ for
+anime; so XEM never wins over an ordering. The D262 audit asked whether
+it should break ties; the owner chose a tie-break only, measured first.
+
+- When the readings differ and no ordering the user chose reads the
+  name (the display is TMDB's aired order by default), and the scene
+  numbering reads it as the display does, with no other reading being
+  XEM's, the display's reading is taken and the file isn't held
+  (`SceneNumbering`).
+- Against the display, XEM decides nothing: the file stays held, as
+  before.
+
+Match audit on the owner's names: XEM alone (taking its reading when the
+only one) settled 193 held files, 186 on the episode already shown, all
+right on inspection, and 7 on another, all wrong (a franchise's later
+arcs numbered 13–15 read as another arc; the display was wrong too).
+Confirming only: 186 settled, none moved. Test: confirming settles;
+against the display stays held; a chosen ordering stands.

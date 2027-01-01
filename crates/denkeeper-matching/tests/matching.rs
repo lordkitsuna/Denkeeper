@@ -827,3 +827,45 @@ fn an_episode_title_inside_a_longer_word_decides_nothing() {
         "{glued:?} {joined:?}"
     );
 }
+
+/// D268: XEM's scene numbering breaks a tie only by confirming the
+/// display ordering's reading, and never over one the user chose.
+#[test]
+fn scene_numbering_confirms_the_default_only() {
+    let scene = |entries: Vec<Entry>| OrderingData {
+        provider: "scene".to_owned(),
+        ..ordering(30, "scene", false, entries)
+    };
+    let title = "Possible.Agents.S01E02.720p.HDTV.x264-GRP";
+    // The aired order (shown, not chosen) reads 2, the DVD order 3.
+    let mut confirming = two_parter(false);
+    confirming
+        .orderings
+        .push(scene(vec![entry(1, 1, 1), entry(2, 1, 2), entry(3, 1, 3)]));
+    let settled = matched(title, &confirming);
+    assert_eq!(
+        (ids(&settled), settled.decided_by, settled.is_ambiguous()),
+        (vec![2], Decision::SceneNumbering, false),
+        "{settled:?}"
+    );
+    let mut against = two_parter(false);
+    against
+        .orderings
+        .push(scene(vec![entry(1, 1, 1), entry(3, 1, 2)]));
+    let held = matched(title, &against);
+    assert_eq!(
+        (ids(&held), held.decided_by, held.is_ambiguous()),
+        (vec![2], Decision::DisplayOrdering, true),
+        "against the display, XEM decides nothing: {held:?}"
+    );
+    let mut chosen = two_parter(true);
+    chosen
+        .orderings
+        .push(scene(vec![entry(1, 1, 1), entry(2, 1, 2), entry(3, 1, 3)]));
+    let picked = matched(title, &chosen);
+    assert_eq!(
+        (ids(&picked), picked.decided_by),
+        (vec![3], Decision::ChosenOrdering),
+        "the user's choice stands: {picked:?}"
+    );
+}
