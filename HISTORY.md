@@ -4085,3 +4085,12 @@ than the first group's.
 Removing more than ten items from Activity > Cleanup now queues a
 `CleanUpDownloads` command and shows its progress on the page, which
 can be left; it goes on after a restart too.
+
+## 2026-12-31: Issue forms
+
+GitHub issue forms for bug reports, matching problems (exact file names,
+the series' numbering, what it matched and what is right), download and
+import problems, client apps and feature requests, each asking for
+System > Status > About, the commit and the log, with a reminder to
+strip keys, passkeys and passwords. Blank issues are off; setup
+questions go to the guides.

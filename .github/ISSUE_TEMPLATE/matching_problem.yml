@@ -1,0 +1,101 @@
+name: Matching problem
+description: A file or release matched to the wrong episode, movie or album, not matched at all, or held in Manual Import when it shouldn't be.
+labels: ["bug", "matching"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Matching depends on the exact file and folder names, and on how the series is numbered (TMDB's aired order, an episode group, XEM scene numbering). Please give the names **exactly as they are**: a changed dot, dash or number can change the result. Titles can stay; they are part of what is matched.
+  - type: dropdown
+    id: library
+    attributes:
+      label: Library
+      options:
+        - TV (series)
+        - Anime series
+        - Movies
+        - Music
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happened
+      multiple: true
+      options:
+        - Importing a finished download
+        - Manual Import
+        - Library Import (adding existing folders)
+        - A disk scan or rescan
+        - Search results (a release matched to the wrong item, or rejected)
+        - Importing a Sonarr, Radarr or Lidarr database
+    validations:
+      required: true
+  - type: textarea
+    id: names
+    attributes:
+      label: File and folder names
+      description: |
+        The full paths of the files involved, or the release title from the search. For a season pack or album, the whole folder: `tree "<folder>"` or `find "<folder>" -type f`.
+      render: text
+      placeholder: |
+        /downloads/tv/Some.Show.S02.1080p.WEB-DL-GROUP/
+        ├── Some.Show.S02E01.Pilot.Part.Two.1080p.WEB-DL-GROUP.mkv
+        └── Some.Show.S02E02.1080p.WEB-DL-GROUP.mkv
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What Denkeeper matched, and what is right
+      description: For each file, what it was matched to (or the message Manual Import or the queue shows, word for word) and what it should be.
+      placeholder: |
+        S02E01 was matched to 1x13; it is 2x01 "Part Two" on TMDB.
+        Manual Import says: "…"
+    validations:
+      required: true
+  - type: input
+    id: item
+    attributes:
+      label: Series, movie or album in Denkeeper
+      description: Its name, year and TMDB or MusicBrainz link, so the numbering can be looked up.
+      placeholder: Some Show (2019), https://www.themoviedb.org/tv/12345
+    validations:
+      required: true
+  - type: input
+    id: ordering
+    attributes:
+      label: The series' numbering
+      description: For TV, the ordering the series shows (TMDB aired order, an episode group, scene numbering), and whether you changed it.
+      placeholder: TMDB aired order, not changed
+  - type: input
+    id: upstream
+    attributes:
+      label: What Sonarr, Radarr or Lidarr did with it
+      description: If you know; "the same" is useful too.
+      placeholder: Sonarr matched it to 2x01
+  - type: textarea
+    id: about
+    attributes:
+      label: System > Status > About, and the commit you built from
+      description: Copy the About section, and in your clone `git log -1 --format='%h %cd'`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: Lines about these files from System > Log Files or `journalctl -u denkeeper`, if any.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: The names above are exactly as they are on disk or in the search.
+          required: true
+        - label: I refreshed the series, movie or artist, so its episode list and numbering are current.
+          required: true
+        - label: I searched the open and closed issues for this problem.
+          required: true

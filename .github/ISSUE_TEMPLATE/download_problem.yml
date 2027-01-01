@@ -1,0 +1,97 @@
+name: Download or import problem
+description: A release that isn't grabbed or is grabbed wrongly, a download stuck in the queue, a finished download that doesn't import, or Activity > Cleanup going wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The queue and Manual Import usually say why something was held; please copy those words exactly. For a file matched to the wrong episode or movie, use **Matching problem** instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, what happened instead, and the message the queue, history or Manual Import shows, word for word.
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Stage
+      multiple: true
+      options:
+        - Searching or RSS (not found, rejected, wrong release grabbed)
+        - Sending to the download client
+        - In the queue (stuck, wrong status, stalled)
+        - Importing a finished download
+        - Renaming, hardlinks or reflinks
+        - Removing from the client afterwards
+        - Activity > Cleanup
+        - Blocklist
+    validations:
+      required: true
+  - type: dropdown
+    id: library
+    attributes:
+      label: Library
+      multiple: true
+      options:
+        - TV (series)
+        - Movies
+        - Music
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Download client
+      multiple: true
+      options:
+        - qBittorrent
+        - Transmission
+        - Deluge
+        - rTorrent
+        - SABnzbd
+        - NZBGet
+        - Torrent blackhole
+        - Usenet blackhole
+        - None involved
+  - type: input
+    id: client-version
+    attributes:
+      label: Client version, and indexer or Prowlarr/Jackett
+      placeholder: qBittorrent 5.1 / Prowlarr 2.0 with Torznab
+  - type: textarea
+    id: paths
+    attributes:
+      label: Paths
+      description: |
+        Where the client saves the download, where Denkeeper sees it (different with containers or remote path mappings), the root folder it should go to, and whether they are on the same filesystem.
+      render: text
+      placeholder: |
+        Client saves to /data/downloads/tv/Some.Show.S01E01…
+        Denkeeper sees /mnt/downloads/tv/… (remote path mapping set)
+        Root folder /mnt/tv, same filesystem
+  - type: textarea
+    id: about
+    attributes:
+      label: System > Status > About, and the commit you built from
+      description: Copy the About section, and in your clone `git log -1 --format='%h %cd'`. Mention any health warnings shown there too.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: |
+        The lines for this download from System > Log Files or `journalctl -u denkeeper`. For more detail set `level = "debug"` under `[log]`, or `RUST_LOG=debug`, and try again.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the open and closed issues for this problem.
+          required: true
+        - label: I removed API keys, indexer passkeys and tokens in URLs (`apikey=…`, `passkey=…`, `/rss/…`), download client passwords and anything else private from what I pasted.
+          required: true

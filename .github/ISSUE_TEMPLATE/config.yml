@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installing and setting up
+    url: https://github.com/lordkitsuna/Denkeeper/blob/main/docs/install.md
+    about: PostgreSQL, the config file, systemd, nginx, the first sign-in, upgrades and backups.
+  - name: Using Denkeeper
+    url: https://github.com/lordkitsuna/Denkeeper/blob/main/docs/usage.md
+    about: Every page and setting, importing from Sonarr, Radarr and Lidarr, and "Logs and troubleshooting".
+  - name: What Denkeeper doesn't do
+    url: https://github.com/lordkitsuna/Denkeeper#what-it-doesnt-do
+    about: Things left out on purpose (TVDB, other databases, some integrations) before you report one as missing.

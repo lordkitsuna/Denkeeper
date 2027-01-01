@@ -1,0 +1,66 @@
+name: Client app problem
+description: Ombi, Overseerr, Jellyseerr, Prowlarr, Recyclarr, a mobile app or a script fails to connect to Denkeeper or gets wrong answers from its API.
+labels: ["bug", "api"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Denkeeper serves Sonarr's API v5 at `/api/v5` (and v3 at `/sonarr/api/v3`), Radarr's v3 at `/api/v3` and Lidarr's v1 at `/api/v1`. Apps that expect Sonarr's v3 must be given the `/sonarr` base URL. Only Ombi's calls have been checked so far; reports about other apps are very welcome.
+  - type: input
+    id: app
+    attributes:
+      label: App and version
+      placeholder: Overseerr 1.34
+    validations:
+      required: true
+  - type: dropdown
+    id: as
+    attributes:
+      label: The app is set up as
+      options:
+        - Sonarr
+        - Radarr
+        - Lidarr
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: Address the app uses
+      description: Scheme, port and base URL, with the host replaced. Leave the API key out.
+      placeholder: http://denkeeper.example:8989/sonarr
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What the app says or does, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: requests
+    attributes:
+      label: Failing requests
+      description: |
+        The request lines from Denkeeper's log (`journalctl -u denkeeper`, or with `level = "debug"` for more) or your reverse proxy's access log: method, path and status code. The app's own error or log helps too.
+      render: text
+      placeholder: |
+        GET /sonarr/api/v3/series/lookup?term=… 404
+  - type: textarea
+    id: about
+    attributes:
+      label: System > Status > About, and the commit you built from
+      description: Copy the About section, and in your clone `git log -1 --format='%h %cd'`.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the open and closed issues for this app.
+          required: true
+        - label: I removed the API key (`apikey=…`, `X-Api-Key`) and any other secret from what I pasted.
+          required: true

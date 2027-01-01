@@ -1085,6 +1085,9 @@ file updates its line here. Decision numbers (`D186`) point into
 - `tools/db-perf/`: synthetic library seed (`seed.sql`) and the bench runner (D34).
 - `tools/compare/`: timing and memory scripts (`bench.py`, `mem.py`) against upstream Sonarr
   (`docs/upstream-comparison.md`).
+- `.github/ISSUE_TEMPLATE/`: the issue forms (bug, matching, download
+  or import, client app, feature request) and `config.yml`, which sends
+  setup questions to the guides.
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
 - `docs/feature-research.md`: what upstream users ask for, with links and
   votes, and the gaps the D183 UX pass found (the order chosen: D184).

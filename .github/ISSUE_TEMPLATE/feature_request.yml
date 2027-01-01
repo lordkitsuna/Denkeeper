@@ -1,0 +1,52 @@
+name: Feature request
+description: Suggest something new, or a change to how something works.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Some things are settled and won't change, with the reasons in [docs/DECISIONS.md](https://github.com/lordkitsuna/Denkeeper/blob/main/docs/DECISIONS.md): PostgreSQL as the only database, pages rendered on the server, metadata from TMDB and MusicBrainz (no TVDB), Linux only. See [What it doesn't do](https://github.com/lordkitsuna/Denkeeper#what-it-doesnt-do).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The problem or the situation, more than the solution. "When I …, I want to …, because …".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Your idea, if you have one. How Sonarr, Radarr, Lidarr or another program does it is useful too, with a link.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - TV (series)
+        - Movies
+        - Music
+        - Web pages (UI)
+        - Searching and indexers
+        - Downloads and importing
+        - Matching and numbering
+        - Notifications (connections)
+        - Import lists
+        - Compatibility with an app (Ombi, Overseerr, Prowlarr, …)
+        - Installation and packaging
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do now
+      description: Any workaround you use today.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the open and closed issues for this request.
+          required: true

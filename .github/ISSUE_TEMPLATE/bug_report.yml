@@ -1,0 +1,94 @@
+name: Bug report
+description: Something in Denkeeper doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Pick the form that fits best:
+        - a file matched to the wrong episode, movie or album, or not matched at all: **Matching problem**;
+        - a grab, download, import or cleanup that goes wrong: **Download or import problem**;
+        - Ombi, Overseerr, Prowlarr, Recyclarr or another app that talks to Denkeeper: **Client app problem**.
+
+        Some things are left out on purpose, see [What it doesn't do](https://github.com/lordkitsuna/Denkeeper#what-it-doesnt-do).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected instead. A screenshot helps for anything on a page.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings > …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - TV (series)
+        - Movies
+        - Music
+        - Web pages (UI)
+        - Settings
+        - Importing a Sonarr, Radarr or Lidarr database
+        - Indexers and searching
+        - Notifications (connections)
+        - Import lists
+        - Backups and restoring
+        - Dry run mode
+        - Start-up, tasks or the database
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: about
+    attributes:
+      label: System > Status > About
+      description: Copy the whole About section (version, database, migration, OS).
+      render: text
+      placeholder: |
+        Version  Denkeeper 0.1.0 (API v5)
+        Runtime  Rust 1.9x
+        Database PostgreSQL 19.0 (migration 146)
+        OS       …
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit you built from
+      description: In your clone, `git log -1 --format='%h %cd'`.
+      placeholder: 45a93528 Thu Dec 31 2026
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      description: For problems on a page.
+      placeholder: Firefox 147 on Windows
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: |
+        The lines from around the time it happened: System > Log Files, `journalctl -u denkeeper`, or the `[log] directory`. For more detail set `level = "debug"` under `[log]`, or `RUST_LOG=debug`, and do it again.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the open and closed issues for this problem.
+          required: true
+        - label: I removed passwords, API keys (`apikey=…`, `X-Api-Key`, the TMDB key), indexer passkeys in URLs, download client passwords, database connection strings and anything else private from what I pasted.
+          required: true
