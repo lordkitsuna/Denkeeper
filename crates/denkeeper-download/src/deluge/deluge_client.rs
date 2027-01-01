@@ -335,8 +335,9 @@ fn client_items(
         };
         let message = (torrent.state == torrent_state::ERROR)
             .then(|| "Deluge is reporting an error".to_owned());
-        let can_be_removed = remove_completed_downloads
-            && torrent.is_auto_managed
+        // The seed goal alone (D261); moving files also needs Remove
+        // Completed, as upstream's.
+        let can_be_removed = torrent.is_auto_managed
             && torrent.stop_at_ratio
             && torrent.ratio >= torrent.stop_ratio
             && torrent.state == torrent_state::PAUSED;
@@ -358,7 +359,7 @@ fn client_items(
             status,
             message,
             can_be_removed,
-            can_move_files: can_be_removed,
+            can_move_files: remove_completed_downloads && can_be_removed,
             has_post_import_category: settings.imported_category().is_some(),
             on_hold: false,
         });

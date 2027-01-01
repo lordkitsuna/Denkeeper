@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, is_exclusive FROM commands\n        WHERE status = 'queued'\n          AND (NOT $1 OR NOT requires_disk_access)\n          AND ($1 OR NOT $2 OR NOT is_exclusive)\n        ORDER BY priority DESC, queued_at, id\n        LIMIT 1\n        ",
+  "query": "\n        SELECT id, is_exclusive FROM commands\n        WHERE status = 'queued'\n          AND (NOT $1 OR NOT requires_disk_access)\n          AND ($1 OR NOT $2 OR NOT is_exclusive)\n          AND priority >= $3\n        ORDER BY priority DESC, queued_at, id\n        LIMIT 1\n        ",
   "describe": {
     "columns": [
       {
@@ -29,7 +29,8 @@
     "parameters": {
       "Left": [
         "Bool",
-        "Bool"
+        "Bool",
+        "Int2"
       ]
     },
     "nullable": [
@@ -37,5 +38,5 @@
       false
     ]
   },
-  "hash": "dcb4a8dd11468635b1c9407d1f8499dc02753f5f527a038a3c56c992d5e67845"
+  "hash": "8ebab1f2c8794961664db26e0df9294d7f415541043da34018b49f158a85bb27"
 }

@@ -416,9 +416,27 @@ async fn download_list_for(
         library.extend(deleted.files.iter().cloned());
     }
     library.extend(downloads::library_file_paths(pool).await?);
+    let roots: Vec<String> = denkeeper_db::library::root_folders(pool)
+        .await?
+        .into_iter()
+        .chain(denkeeper_db::library::movie_root_folders(pool).await?)
+        .map(|root| root.path)
+        .chain(
+            denkeeper_db::music::music_root_folders(pool)
+                .await?
+                .into_iter()
+                .map(|root| root.path),
+        )
+        .collect();
     let reflinked = downloads::reflinked_sources(pool).await?;
     let checked = tokio::task::spawn_blocking(move || {
-        check_on_disk(&found, &library, &reflinked, deleted_downloads.as_ref())
+        check_on_disk(
+            &found,
+            &library,
+            &roots,
+            &reflinked,
+            deleted_downloads.as_ref(),
+        )
     })
     .await
     .unwrap_or_else(|error| CleanupList {
@@ -438,6 +456,9 @@ pub struct RemoveReport {
     pub failed: Vec<String>,
     /// Keys no longer on the list (already gone, or now in use).
     pub skipped: usize,
+    /// Planned in dry run mode instead (D178), counted: a run of
+    /// thousands would otherwise name each in its message.
+    pub planned: usize,
 }
 
 /// Removes the items of the current list whose [`CleanupItem::key`] is in
@@ -461,11 +482,49 @@ async fn remove_items_of(
     keys: &[String],
     progress: Option<i32>,
 ) -> Result<RemoveReport, denkeeper_db::sqlx::Error> {
-    forget_gone_reflinks(pool).await?;
-    let mut list = download_list_for(pool, None).await?;
-    list.items
-        .extend(music_leftover_items(pool, Leftovers::Prune).await?);
-    remove_listed(pool, &list, keys, progress).await
+    let mut left: Vec<String> = Vec::with_capacity(keys.len());
+    for key in keys {
+        if !left.contains(key) {
+            left.push(key.clone());
+        }
+    }
+    let total = left.len();
+    let mut report = RemoveReport::default();
+    loop {
+        forget_gone_reflinks(pool).await?;
+        let mut list = download_list_for(pool, None).await?;
+        list.items
+            .extend(music_leftover_items(pool, Leftovers::Prune).await?);
+        // A long run reads the list again now and then, acting only on
+        // what is still on it: a download imported or grabbed again
+        // meanwhile isn't removed from under it (D261).
+        let until = progress.map(|_| std::time::Instant::now() + RELIST_EVERY);
+        let run = progress.map(|command| (command, total));
+        left = remove_listed(pool, &list, &left, run, until, &mut report).await?;
+        if left.is_empty() {
+            return Ok(report);
+        }
+    }
+}
+
+/// How long a background run acts on one reading of the list.
+const RELIST_EVERY: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The most failures a report names; the rest are counted.
+const FAILURES_NAMED: usize = 20;
+
+/// `failures`, the first [`FAILURES_NAMED`] named.
+fn failures_text(failures: &[String]) -> String {
+    let mut text = failures
+        .iter()
+        .take(FAILURES_NAMED)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("; ");
+    if failures.len() > FAILURES_NAMED {
+        text.push_str(&format!("; and {} more", failures.len() - FAILURES_NAMED));
+    }
+    text
 }
 
 /// Items between two progress messages of [`clean_up_downloads`]: each
@@ -529,11 +588,17 @@ pub fn report_message(report: &RemoveReport) -> String {
             report.skipped
         ));
     }
+    if report.planned > 0 {
+        message.push_str(&format!(
+            "; dry run: {} planned, on System > Dry Run",
+            report.planned
+        ));
+    }
     if !report.failed.is_empty() {
         message.push_str(&format!(
             "; not removed ({}): {}",
             report.failed.len(),
-            report.failed.join("; ")
+            failures_text(&report.failed)
         ));
     }
     message
@@ -630,15 +695,19 @@ pub async fn remove_deleted_downloads(pool: &PgPool, command: &Command) -> Handl
         .filter(|item| item.download_id.is_some())
         .map(CleanupItem::key)
         .collect();
-    let report = remove_listed(pool, &list, &keys, None)
+    let mut report = RemoveReport::default();
+    remove_listed(pool, &list, &keys, None, None, &mut report)
         .await
         .map_err(database)?;
     for problem in &list.problems {
         tracing::warn!(%problem, "removing a deleted item's downloads");
     }
     let mut message = format!("Removed {} download(s)", report.removed.len());
+    if report.planned > 0 {
+        message.push_str(&format!("; dry run: {} planned", report.planned));
+    }
     if !report.failed.is_empty() {
-        message.push_str(&format!("; not removed: {}", report.failed.join("; ")));
+        message.push_str(&format!("; not removed: {}", failures_text(&report.failed)));
     }
     Ok(Some(message))
 }
@@ -682,33 +751,49 @@ pub(crate) async fn queue_deleted_downloads(
     Ok(())
 }
 
-/// Removes the items of `list` whose key is in `keys`. A Library Import
-/// leftover is read again first and skipped unless it may still go
+/// Removes the items of `list` whose key is in `keys` (distinct) into
+/// `report`; a key not on the list is skipped. A Library Import leftover
+/// is read again first and skipped unless it may still go
 /// ([`still_spare`]); it goes to the recycle bin when one is set. With
-/// `progress`, that running command's message says how far it is.
+/// `progress` (the running command and the run's total), its message says
+/// how far the run is. Past `until` it stops, returning the keys it
+/// didn't reach.
 async fn remove_listed(
     pool: &PgPool,
     list: &CleanupList,
     keys: &[String],
-    progress: Option<i32>,
-) -> Result<RemoveReport, denkeeper_db::sqlx::Error> {
-    let mut report = RemoveReport::default();
-    let chosen: Vec<&CleanupItem> = list
-        .items
-        .iter()
-        .filter(|item| keys.contains(&item.key()))
-        .collect();
-    report.skipped = keys.len().saturating_sub(chosen.len());
+    progress: Option<(i32, usize)>,
+    until: Option<std::time::Instant>,
+    report: &mut RemoveReport,
+) -> Result<Vec<String>, denkeeper_db::sqlx::Error> {
+    let wanted: HashSet<&String> = keys.iter().collect();
+    let mut chosen: Vec<(&CleanupItem, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for item in &list.items {
+        let key = item.key();
+        if wanted.contains(&key) && seen.insert(key.clone()) {
+            chosen.push((item, key));
+        }
+    }
+    report.skipped += keys.len().saturating_sub(chosen.len());
     let clients = all_clients(pool).await?;
     let mut kept_folders: Option<KeptFolders> = None;
     let mut bin: Option<LeftoverBin> = None;
-    let total = chosen.len();
-    for (done, item) in chosen.into_iter().enumerate() {
-        if let Some(command) = progress
-            && done % PROGRESS_EVERY == 0
+    for (index, (item, _)) in chosen.iter().enumerate() {
+        // Each reading removes at least one, so a run always ends.
+        if index > 0 && until.is_some_and(|until| std::time::Instant::now() >= until) {
+            return Ok(chosen[index..].iter().map(|(_, key)| key.clone()).collect());
+        }
+        let item = *item;
+        if let Some((command, total)) = progress
+            && index % PROGRESS_EVERY == 0
         {
-            let message = progress_message(done, total, report.failed.len());
-            denkeeper_db::commands::progress(pool, command, &message).await?;
+            let done = report.removed.len() + report.failed.len() + report.skipped + report.planned;
+            let message = progress_message(done.min(total), total, report.failed.len());
+            // A missed update only leaves the bar behind.
+            if let Err(error) = denkeeper_db::commands::progress(pool, command, &message).await {
+                tracing::warn!(%error, "download cleanup progress not posted");
+            }
         }
         if let Some(id) = item.leftover_id
             && !still_spare(pool, id, &item.path).await?
@@ -734,9 +819,7 @@ async fn remove_listed(
             target: "",
         };
         if crate::dry_run::instead(pool, &planned).await {
-            report
-                .failed
-                .push(format!("{}: dry run, kept on System > Dry Run", item.title));
+            report.planned += 1;
             continue;
         }
         let outcome = match (&item.download_id, item.leftover_id) {
@@ -792,7 +875,7 @@ async fn remove_listed(
             }
         }
     }
-    Ok(report)
+    Ok(Vec::new())
 }
 
 async fn remove_download(
@@ -999,10 +1082,22 @@ fn any_listed(found: &[ClientFindings], deleted: Option<&DeletedDownloads>) -> b
 fn check_on_disk(
     found: &[ClientFindings],
     library: &[String],
+    roots: &[String],
     reflinked: &[ReflinkedSource],
     deleted: Option<&DeletedDownloads>,
 ) -> CleanupList {
     let linked = Linked::read(library, reflinked);
+    // A root folder, a library file, and every folder holding one, by
+    // path (D261): a library a download folder holds is never a
+    // leftover, though its files are new to the library or out of reach.
+    let mut held: HashSet<PathBuf> = HashSet::new();
+    for path in roots.iter().chain(library) {
+        for folder in Path::new(path).ancestors() {
+            if !held.insert(folder.to_path_buf()) {
+                break;
+            }
+        }
+    }
     let mut list = CleanupList::default();
     // A download as every library's copy of its client tracked it:
     // listed once, and never as a stranger to one copy because another
@@ -1032,7 +1127,9 @@ fn check_on_disk(
             if !listed.insert((client.link_id, item.download_id.as_str())) {
                 continue;
             }
-            if any_in(Path::new(&item.output_path), &linked) {
+            if held.contains(Path::new(&item.output_path))
+                || any_in(Path::new(&item.output_path), &linked)
+            {
                 continue;
             }
             list.items.push(CleanupItem {
@@ -1093,6 +1190,7 @@ fn check_on_disk(
                     || owned.contains(&path)
                     || names.contains(base)
                     || configured.iter().any(|folder| folder.starts_with(&path))
+                    || held.contains(&path)
                     || any_in(&path, &linked)
                 {
                     continue;
@@ -1294,10 +1392,23 @@ mod tests {
             removed: vec!["A".to_owned(), "B".to_owned()],
             failed: vec!["C: its download client is gone".to_owned()],
             skipped: 1,
+            planned: 0,
         };
         assert_eq!(
             report_message(&report),
             "Removed 2; 1 no longer on the list, left alone; not removed (1): C: its download client is gone"
+        );
+        // D261: a dry run is counted, and a long failure list named in part.
+        let many = RemoveReport {
+            failed: (0..25).map(|n| format!("F{n}: refused")).collect(),
+            planned: 1953,
+            ..RemoveReport::default()
+        };
+        let message = report_message(&many);
+        assert!(
+            message.starts_with("Removed 0; dry run: 1953 planned, on System > Dry Run; not removed (25): F0: refused")
+                && message.ends_with("F19: refused; and 5 more"),
+            "{message}"
         );
         assert_eq!(report_message(&RemoveReport::default()), "Removed 0");
     }
@@ -1433,7 +1544,7 @@ mod tests {
             tracked_paths: Vec::new(),
         }];
         let library = [library.join("e01.mkv").to_string_lossy().into_owned()];
-        let list = check_on_disk(&found, &library, &[], None);
+        let list = check_on_disk(&found, &library, &[], &[], None);
         assert!(list.problems.is_empty(), "{:?}", list.problems);
         let mut shown: Vec<_> = list
             .items
@@ -1543,9 +1654,55 @@ mod tests {
             outcomes: Vec::new(),
             tracked_paths: vec![path("Old.Job")],
         }];
-        let list = check_on_disk(&found, &[], &[], None);
+        let list = check_on_disk(&found, &[], &[], &[], None);
         let shown: Vec<&str> = list.items.iter().map(|item| item.title.as_str()).collect();
         assert_eq!(shown, ["Stray.mkv"], "only the stranger is offered");
+    }
+
+    #[test]
+    fn a_folder_holding_a_library_is_no_leftover() {
+        // D261: a root folder inside the client's folder, its files not
+        // in the library yet, and a folder holding a library file that
+        // can't be read here.
+        let root = tempfile::tempdir().unwrap();
+        let downloads = root.path().join("data");
+        std::fs::create_dir_all(downloads.join("media/tv/Show")).unwrap();
+        std::fs::write(downloads.join("media/tv/Show/e01.mkv"), b"1").unwrap();
+        std::fs::create_dir_all(downloads.join("movies")).unwrap();
+        std::fs::write(downloads.join("Stray.mkv"), b"123").unwrap();
+        let path = |name: &str| downloads.join(name).to_string_lossy().into_owned();
+        let found = [ClientFindings {
+            client_id: 1,
+            link_id: 1,
+            client_name: "qBittorrent".to_owned(),
+            own_category: true,
+            items: Vec::new(),
+            folders: ClientFolders {
+                completed: Some(path("")),
+                ..ClientFolders::default()
+            },
+            outcomes: Vec::new(),
+            tracked_paths: Vec::new(),
+        }];
+        let shown = |library: &[String], roots: &[String]| -> Vec<String> {
+            let mut shown: Vec<String> = check_on_disk(&found, library, roots, &[], None)
+                .items
+                .into_iter()
+                .map(|item| item.title)
+                .collect();
+            shown.sort();
+            shown
+        };
+        assert_eq!(
+            shown(&[], &[]),
+            ["Stray.mkv", "media", "movies"],
+            "without the library, everything is a stranger"
+        );
+        assert_eq!(
+            shown(&[path("movies/Gone (2001)/gone.mkv")], &[path("media/tv")]),
+            ["Stray.mkv"],
+            "a root folder's parent and a library file's folder stay"
+        );
     }
 
     #[test]
@@ -1567,7 +1724,7 @@ mod tests {
             copy(1, Vec::new()),
             copy(2, vec![outcome("M", TrackedState::Imported, true, 1, 1)]),
         ];
-        let list = check_on_disk(&found, &[], &[], None);
+        let list = check_on_disk(&found, &[], &[], &[], None);
         let listed: Vec<(&str, CleanupReason)> = list
             .items
             .iter()
@@ -1605,7 +1762,7 @@ mod tests {
             item("X", "/d/X", 0),
         ];
         let listed = |found: &[ClientFindings]| {
-            check_on_disk(found, &[], &[], None)
+            check_on_disk(found, &[], &[], &[], None)
                 .items
                 .iter()
                 .map(|item| (item.client_id, item.title.clone(), item.reason))
@@ -1645,7 +1802,7 @@ mod tests {
             outcomes: Vec::new(),
             tracked_paths: Vec::new(),
         }];
-        let list = check_on_disk(&found, &[], &[], None);
+        let list = check_on_disk(&found, &[], &[], &[], None);
         assert!(
             list.items.is_empty(),
             "a folder that can't be read lists nothing to clean up"
@@ -1696,7 +1853,7 @@ mod tests {
             any_listed(&found, Some(&deleted)),
             "a deleted item's download that no copy still wants is listed"
         );
-        let list = check_on_disk(&found, &[], &[], Some(&deleted));
+        let list = check_on_disk(&found, &[], &[], &[], Some(&deleted));
         let listed: Vec<(i32, &str, CleanupReason)> = list
             .items
             .iter()
@@ -1743,7 +1900,7 @@ mod tests {
             }];
             let deleted: DeletedDownloads =
                 [(1, "STRANGER".to_owned()), (1, "OWN".to_owned())].into();
-            let list = check_on_disk(&found, &[], &[], Some(&deleted));
+            let list = check_on_disk(&found, &[], &[], &[], Some(&deleted));
             let listed: Vec<&str> = list.items.iter().map(|item| item.title.as_str()).collect();
             assert_eq!(listed, ["OWN"], "the stranger stays when {state:?}");
         }
@@ -1778,9 +1935,9 @@ mod tests {
         }];
         let deleted: DeletedDownloads = [(1, "L".to_owned())].into();
         let files = [kept.join("e01.mkv").to_string_lossy().into_owned()];
-        let list = check_on_disk(&found, &files, &[], Some(&deleted));
+        let list = check_on_disk(&found, &files, &[], &[], Some(&deleted));
         assert!(list.items.is_empty(), "{:?}", list.items);
-        let list = check_on_disk(&found, &[], &[], Some(&deleted));
+        let list = check_on_disk(&found, &[], &[], &[], Some(&deleted));
         let listed: Vec<&str> = list.items.iter().map(|item| item.title.as_str()).collect();
         assert_eq!(listed, ["L"], "no leftovers, only the item's download");
     }
@@ -1826,7 +1983,7 @@ mod tests {
         let recorded =
             |path: &Path, size: u64| recorded_as(path, size, (copy_meta.dev(), copy_meta.ino()));
         let listed_with = |files: &[String], reflinked: &[ReflinkedSource]| -> Vec<String> {
-            check_on_disk(&found, files, reflinked, None)
+            check_on_disk(&found, files, &[], reflinked, None)
                 .items
                 .into_iter()
                 .map(|item| item.title)
@@ -1834,7 +1991,7 @@ mod tests {
         };
         let files = [copy.to_string_lossy().into_owned()];
         let listed = |reflinked: &[ReflinkedSource]| -> Vec<String> {
-            check_on_disk(&found, &files, reflinked, None)
+            check_on_disk(&found, &files, &[], reflinked, None)
                 .items
                 .into_iter()
                 .map(|item| item.title)

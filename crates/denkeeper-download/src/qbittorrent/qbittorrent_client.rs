@@ -69,10 +69,11 @@ impl QBittorrent {
         for torrent in &torrents {
             let mut item = self.item(torrent, version, &config);
             let finished_state = matches!(torrent.state.as_str(), "pausedUP" | "stoppedUP");
-            item.can_be_removed = self.remove_completed_downloads
-                && finished_state
-                && self.has_reached_seed_limit(torrent, &config).await?;
-            item.can_move_files = item.can_be_removed;
+            // The seed goal alone (D261): Remove Completed is asked by
+            // the poll, and a later removal needs the goal whatever it is.
+            item.can_be_removed =
+                finished_state && self.has_reached_seed_limit(torrent, &config).await?;
+            item.can_move_files = self.remove_completed_downloads && item.can_be_removed;
             items.push(item);
         }
         Ok(items)

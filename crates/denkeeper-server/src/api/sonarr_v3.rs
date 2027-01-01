@@ -202,6 +202,46 @@ pub fn v5_path(route: &str, path: &str) -> String {
     format!("/api/v5{rest}")
 }
 
+/// v3's queue removal query (`removeFromClient`, default true;
+/// `blocklist`, `skipRedownload`, `changeCategory`, default false) as
+/// v5's `removalMethod` and `blocklistMethod` (D261), as upstream's v3
+/// `QueueController` reads them; a query already in v5's terms is kept.
+fn v5_queue_removal(query: &str) -> String {
+    let pairs: Vec<(String, String)> = form_urlencoded::parse(query.as_bytes())
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    let flag = |name: &str, default: bool| {
+        pairs
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map_or(default, |(_, value)| value.eq_ignore_ascii_case("true"))
+    };
+    let has = |name: &str| pairs.iter().any(|(key, _)| key.eq_ignore_ascii_case(name));
+    let mut out = form_urlencoded::Serializer::new(String::new());
+    for (key, value) in &pairs {
+        out.append_pair(key, value);
+    }
+    if !has("removalMethod") {
+        let removal = if flag("changeCategory", false) {
+            "changeCategory"
+        } else if flag("removeFromClient", true) {
+            "removeFromClient"
+        } else {
+            "ignore"
+        };
+        out.append_pair("removalMethod", removal);
+    }
+    if !has("blocklistMethod") {
+        let blocklist = match (flag("blocklist", false), flag("skipRedownload", false)) {
+            (false, _) => "doNotBlocklist",
+            (true, true) => "blocklistOnly",
+            (true, false) => "blocklistAndSearch",
+        };
+        out.append_pair("blocklistMethod", blocklist);
+    }
+    out.finish()
+}
+
 /// A v5 `Location` (`/api/v5/series/3`) as the v3 path.
 fn v3_location(location: &str) -> String {
     let Some(rest) = location.strip_prefix("/api/v5") else {
@@ -255,7 +295,10 @@ pub async fn forward(inner: Router, request: Request) -> Response {
         body = Body::from(bytes);
     }
     let target = v5_path(&route, &path);
-    let query = parts.uri.query().map(str::to_owned);
+    let mut query = parts.uri.query().map(str::to_owned);
+    if method == Method::DELETE && route.starts_with("/queue") {
+        query = Some(v5_queue_removal(query.as_deref().unwrap_or("")));
+    }
     let path_and_query = match &query {
         Some(query) => format!("{target}?{query}"),
         None => target,
@@ -331,6 +374,28 @@ pub async fn forward(inner: Router, request: Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v3_queue_removal_reads_as_v5s() {
+        assert_eq!(
+            v5_queue_removal(""),
+            "removalMethod=removeFromClient&blocklistMethod=doNotBlocklist",
+            "v3's defaults"
+        );
+        assert_eq!(
+            v5_queue_removal("removeFromClient=false&blocklist=true&skipRedownload=true"),
+            "removeFromClient=false&blocklist=true&skipRedownload=true&removalMethod=ignore&blocklistMethod=blocklistOnly"
+        );
+        assert_eq!(
+            v5_queue_removal("changeCategory=true&blocklist=true"),
+            "changeCategory=true&blocklist=true&removalMethod=changeCategory&blocklistMethod=blocklistAndSearch"
+        );
+        assert_eq!(
+            v5_queue_removal("removalMethod=ignore&blocklistMethod=blocklistOnly"),
+            "removalMethod=ignore&blocklistMethod=blocklistOnly",
+            "already v5's"
+        );
+    }
 
     #[test]
     fn literal_segments_match_in_any_case_and_with_a_slash() {

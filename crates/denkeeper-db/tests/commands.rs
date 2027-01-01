@@ -531,6 +531,7 @@ async fn status_changes_are_notified(pool: PgPool) {
 fn fast_options() -> WorkerOptions {
     WorkerOptions {
         concurrency: 2,
+        reserved_for_high: 0,
         lease: Duration::from_secs(3),
         poll_interval: Duration::from_millis(200),
         shutdown_grace: Duration::from_millis(300),
@@ -787,4 +788,35 @@ async fn the_ui_hears_of_changes_not_of_leases(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(heard().await.as_deref(), Some("commands"), "a finished one");
+}
+
+/// D261: the worker's kept slot takes only high-priority commands, the
+/// oldest normal one staying queued.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_kept_slot_takes_only_high_priority_commands(pool: PgPool) {
+    let owner = Uuid::new_v4();
+    let normal = push(&pool, &new("Rescan", json!({}))).await;
+    assert!(
+        commands::claim_from(&pool, owner, LEASE, Priority::High)
+            .await
+            .unwrap()
+            .is_none(),
+        "a normal command waits for an ordinary slot"
+    );
+    let high = push(
+        &pool,
+        &NewCommand {
+            priority: Priority::High,
+            ..new("RefreshMonitoredDownloads", json!({}))
+        },
+    )
+    .await;
+    assert_eq!(
+        commands::claim_from(&pool, owner, LEASE, Priority::High)
+            .await
+            .unwrap()
+            .map(|command| command.id),
+        Some(high)
+    );
+    assert_eq!(status(&pool, normal).await, Status::Queued);
 }

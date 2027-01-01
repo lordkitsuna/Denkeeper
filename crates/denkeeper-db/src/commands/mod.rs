@@ -18,8 +18,9 @@ pub use command::{
 };
 pub use command_activity::{CommandActivity, RunningCommand, command_activity};
 pub use queue::{
-    CancelError, NOTIFY_CHANNEL, Recovered, cancel, cancel_queued, claim, finish, get, heartbeat,
-    list_recent, paused, progress, push, push_in, recover_expired, release_owned, set_paused, trim,
+    CancelError, NOTIFY_CHANNEL, Recovered, cancel, cancel_queued, claim, claim_from, finish, get,
+    heartbeat, list_recent, paused, progress, push, push_in, recover_expired, release_owned,
+    set_paused, trim,
 };
 pub use registry::{CommandError, Definition, HandlerResult, Registry, UnknownCommand};
 pub use scheduled_task::{

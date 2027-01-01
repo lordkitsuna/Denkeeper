@@ -4124,3 +4124,12 @@ taken as the season, repacks and languages lost, the import trusting the
 grab's judgement, replacements stuck for ever, singles removed while a
 file still comes from them or shared by a cross-seed, unbounded searches,
 and the pack list's GET open to other sites.
+
+## 2027-01-01: Audit round 2, background work and removal (D261)
+
+The leftover scan no longer offers a folder holding a library; long
+cleanups read the list again as they go; a read-only torrent blackhole
+is never removed; "remove later at the seed goal" works with Remove
+Completed off; rTorrent's missing finish time isn't seed time; Sonarr
+v3 clients can remove queue items; a worker slot is kept for the
+download poll.

@@ -144,7 +144,8 @@ Unavailable and the log says why.
   and leftovers in the download folders, and the music copies Library
   Import left because the library has a better one, for you to pick and
   remove. Anything with a file hardlinked into the library stays off it,
-  and downloads Denkeeper didn't grab are listed only from a client with
+  and so does a root folder, or any folder holding one or a library
+  file, that sits inside a download folder; downloads Denkeeper didn't grab are listed only from a client with
   a category, label or directory set for that library. Leftovers are
   looked for only in a folder the category has to itself (a category
   without its own save path or folder has none), and removed leftovers
@@ -495,9 +496,11 @@ each has three actions:
   - a number of days has passed.
 
   "Never" goes back to waiting until you act. The seed goal is the one
-  the client reports for removing completed downloads, so it is known
-  only for a client with Remove Completed on. A later removal happens
-  whether or not Remove Completed is on.
+  the client reports for removing completed downloads, whether or not
+  Remove Completed is on, and a later removal happens either way. A
+  torrent blackhole with Read Only on has none: another client seeds
+  from its watch folder, so Denkeeper never removes anything from it,
+  even with Remove Completed on.
 
 Settings > Download Clients > Options > "Downloads not imported as
 upgrades: remove after the client's seed goal" gives every new waiting

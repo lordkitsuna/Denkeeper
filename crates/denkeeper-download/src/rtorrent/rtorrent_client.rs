@@ -273,18 +273,22 @@ fn client_items(
         } else {
             Duration::ZERO
         };
-        let can_be_removed = remove_completed_downloads
-            && torrent.is_finished
+        // The seed goal alone (D261); moving files also needs Remove
+        // Completed, as upstream's.
+        let can_be_removed = torrent.is_finished
             && parse_seed_goal(&torrent.seed_goal).is_some_and(|goal| {
                 let ratio_met = goal
                     .ratio
                     .is_some_and(|ratio| torrent.ratio as f64 / 1000.0 >= ratio);
                 let finished = UNIX_EPOCH
                     + Duration::from_secs(u64::try_from(torrent.finished_time).unwrap_or(0));
-                let time_met = goal.idle_minutes.is_some_and(|minutes| {
-                    now.duration_since(finished).unwrap_or_default()
-                        >= Duration::from_secs(u64::try_from(minutes).unwrap_or(0) * 60)
-                });
+                // No finish time recorded (a torrent added complete) is
+                // no seed time (D261).
+                let time_met = torrent.finished_time > 0
+                    && goal.idle_minutes.is_some_and(|minutes| {
+                        now.duration_since(finished).unwrap_or_default()
+                            >= Duration::from_secs(u64::try_from(minutes).unwrap_or(0) * 60)
+                    });
                 ratio_met || time_met
             });
         items.push(DownloadClientItem {
@@ -302,7 +306,7 @@ fn client_items(
             status,
             message: None,
             can_be_removed,
-            can_move_files: can_be_removed,
+            can_move_files: remove_completed_downloads && can_be_removed,
             has_post_import_category: settings.imported_category().is_some(),
             on_hold: false,
         });
@@ -366,6 +370,20 @@ mod tests {
         assert!(
             client_items(&settings, true, &torrents, later)[2].can_be_removed,
             "a torrent seeded past its seed time goal can be removed"
+        );
+        // D261: no finish time recorded is no seed time.
+        let unfinished = [RTorrentTorrent {
+            finished_time: 0,
+            ..torrent(true, false)
+        }];
+        assert!(
+            !client_items(&settings, true, &unfinished, later)[0].can_be_removed,
+            "a finish time of 0 isn't decades of seeding"
+        );
+        assert!(
+            client_items(&settings, false, &torrents, later)[2].can_be_removed
+                && !client_items(&settings, false, &torrents, later)[2].can_move_files,
+            "the goal shows without Remove Completed; files stay"
         );
         assert_eq!(
             seed_goal_text(SeedGoal {

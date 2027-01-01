@@ -497,8 +497,11 @@ async fn removal_follows_seed_limits() {
     }
 }
 
+/// D261: the seed goal is reported whatever Remove Completed says (the
+/// poll asks that setting itself, and a later removal needs the goal);
+/// files are moved only under it, as upstream's.
 #[tokio::test]
-async fn nothing_is_removable_when_removal_is_off() {
+async fn with_removal_off_the_goal_shows_and_files_stay() {
     let mut setup = Setup::new().await;
     setup.remove_completed = false;
     setup.global_seed_limits(Some(1.0), None);
@@ -508,7 +511,11 @@ async fn nothing_is_removable_when_removal_is_off() {
         ..Completed::default()
     })]);
     let item = setup.client().items().await.expect("items").remove(0);
-    assert!(!item.can_be_removed, "{item:?}");
+    assert!(item.can_be_removed, "the goal is met: {item:?}");
+    assert!(
+        !item.can_move_files,
+        "files stay without Remove Completed: {item:?}"
+    );
 }
 
 fn add_request() -> AddRequest {

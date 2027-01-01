@@ -10,7 +10,7 @@ use sqlx::postgres::PgListener;
 use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 
-use crate::commands::command::{Command, Outcome};
+use crate::commands::command::{Command, Outcome, Priority};
 use crate::commands::queue;
 use crate::commands::registry::Registry;
 
@@ -18,6 +18,10 @@ use crate::commands::registry::Registry;
 pub struct WorkerOptions {
     /// Commands run at once (Sonarr's executor uses 3 threads).
     pub concurrency: usize,
+    /// Slots beyond `concurrency` only high-priority commands take (the
+    /// download poll): three long commands, a large cleanup, a library
+    /// import and a rescan, don't stop imports for hours (D261).
+    pub reserved_for_high: usize,
     /// How long a claim lasts without a heartbeat.
     pub lease: Duration,
     /// Check the queue at least this often even without a notification.
@@ -31,6 +35,7 @@ impl Default for WorkerOptions {
     fn default() -> Self {
         Self {
             concurrency: 3,
+            reserved_for_high: 1,
             lease: Duration::from_secs(60),
             poll_interval: Duration::from_secs(5),
             shutdown_grace: Duration::from_secs(10),
@@ -81,8 +86,13 @@ impl Worker {
             if let Err(error) = queue::recover_expired(&self.pool).await {
                 tracing::warn!(%error, "could not recover expired commands");
             }
-            while running.len() < self.options.concurrency {
-                match queue::claim(&self.pool, self.owner, self.options.lease).await {
+            while running.len() < self.options.concurrency + self.options.reserved_for_high {
+                let floor = if running.len() < self.options.concurrency {
+                    Priority::Low
+                } else {
+                    Priority::High
+                };
+                match queue::claim_from(&self.pool, self.owner, self.options.lease, floor).await {
                     Ok(Some(command)) => {
                         running.spawn(run_one(
                             self.pool.clone(),

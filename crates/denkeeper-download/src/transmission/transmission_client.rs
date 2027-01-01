@@ -73,10 +73,9 @@ impl Transmission {
         let supports_labels = self.supports_labels().await?;
         let torrents = self.rpc.torrents().await?;
         let directory = self.download_directory(supports_labels).await?;
-        let needs_config = self.remove_completed_downloads
-            && torrents
-                .iter()
-                .any(|torrent| torrent.seed_ratio_mode == 0 || torrent.seed_idle_mode == 0);
+        let needs_config = torrents
+            .iter()
+            .any(|torrent| torrent.seed_ratio_mode == 0 || torrent.seed_idle_mode == 0);
         let config = if needs_config {
             Some(self.rpc.config().await?)
         } else {
@@ -378,8 +377,9 @@ fn client_items(context: &ItemsContext<'_>) -> Vec<DownloadClientItem> {
             torrent.uploaded_ever as f64 / torrent.downloaded_ever as f64
         };
         let (status, message) = item_status(torrent);
-        let can_be_removed = context.remove_completed_downloads
-            && has_reached_seed_limit(torrent, seed_ratio, context.config);
+        // The seed goal alone (D261); moving files also needs Remove
+        // Completed, as upstream's.
+        let can_be_removed = has_reached_seed_limit(torrent, seed_ratio, context.config);
         items.push(DownloadClientItem {
             download_id: torrent.hash_string.to_uppercase(),
             title: torrent.name.clone(),
@@ -399,7 +399,9 @@ fn client_items(context: &ItemsContext<'_>) -> Vec<DownloadClientItem> {
             status,
             message,
             can_be_removed,
-            can_move_files: can_be_removed && torrent.status == torrent_status::STOPPED,
+            can_move_files: context.remove_completed_downloads
+                && can_be_removed
+                && torrent.status == torrent_status::STOPPED,
             has_post_import_category: settings.imported_category().is_some()
                 && context.supports_labels,
             on_hold: on_hold(torrent),

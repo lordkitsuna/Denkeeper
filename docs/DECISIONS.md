@@ -286,6 +286,7 @@ Decisions:
 - D258. Replace with Season Pack on a season's menu (2026-12-31)
 - D259. An episode title decides between readings from a word's start (2027-01-01)
 - D260. Season pack fill audit: goals, fit, settling, one move per season (2027-01-01)
+- D261. Background work and removal audit (2027-01-01)
 
 ## Gotchas
 
@@ -9515,3 +9516,63 @@ then grabbed (each refusal checked to fail without its rule); settling
 by failure, absence after a day, and another path's import; a
 cross-seeded single removed without data; a single still behind a file
 kept; the specials page not found.
+
+## D261. Background work and removal audit (2027-01-01)
+
+Round 2 of the 2027-01-01 audit: the command queue, Activity > Cleanup's
+background run (D256), and every path that removes a download or its
+data, by two reviewers reading the code, each finding checked. Fixed:
+
+- **A library inside a download folder could be a leftover.** The
+  leftover scan skipped only the client folders' parents and files it
+  could prove linked (by inode), so with a save path of `/data` and a
+  root folder `/data/media/tv` whose files are new or out of reach,
+  `/data/media` was offered and Clean All would recycle it. Now every
+  root folder (all three libraries), every library file, and every
+  folder holding one, by path, is never a leftover or a download to
+  remove.
+- **A long cleanup run worked from one reading of the list.** The
+  background run reads the list again every two minutes
+  (`RELIST_EVERY`) and acts only on what is still on it, so a download
+  imported or grabbed again meanwhile isn't removed from under it; each
+  reading removes at least one item. Keys are taken once each; a failed
+  progress update is logged, not the run's failure; a dry run is
+  counted, not named item by item, and a report names 20 failures, the
+  rest counted.
+- **A read-only torrent blackhole was removed, data and all.** Upstream
+  sets its `CanBeRemoved` from Remove Completed (`TorrentBlackhole.cs`),
+  though Read Only means another client seeds from the watch folder:
+  Denkeeper never removes a read-only torrent watch folder's items.
+- **"Remove later: seed goal" needed Remove Completed.** The clients
+  folded Remove Completed into `can_be_removed`, as upstream's do, so
+  D216's later removal, said to work whatever the setting, never fired
+  with it off. `can_be_removed` is now the seed goal alone; the poll's
+  removal of imported downloads already asks Remove Completed itself,
+  and moving files still needs it (`can_move_files`, as upstream's).
+  Remove Failed, asked by its own setting, now also removes a failed
+  torrent past its seed goal with Remove Completed off.
+- **rTorrent**: a torrent with no finish time recorded (`0`, one added
+  complete) counted as seeded since 1970; it now has no seed time.
+- **Sonarr v3 queue removal** always answered 400: v5 requires
+  `removalMethod` and `blocklistMethod`. The v3 prefix turns v3's
+  `removeFromClient`, `blocklist`, `skipRedownload` and `changeCategory`
+  (upstream's defaults) into them.
+- **Three long commands stopped the download poll for hours.** The
+  worker keeps a fourth slot only high-priority commands take
+  (`reserved_for_high`, `claim_from`): a departure from Sonarr's three
+  threads.
+- Removed `movie_failed::remove_from` and `music_failed::remove_from`:
+  unused, and without the dry run check.
+
+Not changed: removals from the queue API and Remove now don't take the
+disk lock (a user action at the wrong moment); NZBGet's removal ignores
+keep-data as upstream's does for history; Transmission counts a stopped
+torrent as past the global idle limit, as upstream; two overlapping
+cleanups report each other's removals as failures until their next
+reading.
+
+Tests: a root folder's parent and a library file's folder kept off the
+list; the report counting a dry run and naming 20 failures; the
+blackhole read-only rule; rTorrent's missing finish time and the goal
+without Remove Completed; Transmission's goal shown with files kept;
+the v3 queue query; the kept slot taking only high-priority commands.

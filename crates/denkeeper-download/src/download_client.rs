@@ -290,14 +290,12 @@ impl Inner {
             return Ok(Self::Blackhole(Blackhole::new(
                 BlackholeKind::Torrent,
                 settings,
-                remove_completed_downloads,
             )?));
         }
         if implementation.eq_ignore_ascii_case("UsenetBlackhole") {
             return Ok(Self::Blackhole(Blackhole::new(
                 BlackholeKind::Usenet,
                 settings,
-                remove_completed_downloads,
             )?));
         }
         if implementation.eq_ignore_ascii_case("Deluge") {

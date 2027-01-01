@@ -116,6 +116,20 @@ pub async fn claim(
     owner: Uuid,
     lease: Duration,
 ) -> Result<Option<Command>, sqlx::Error> {
+    claim_from(pool, owner, lease, Priority::Low).await
+}
+
+/// [`claim`] among the commands of priority `floor` and above: the
+/// worker's slot kept for high-priority commands (D261).
+///
+/// # Errors
+/// The database's.
+pub async fn claim_from(
+    pool: &PgPool,
+    owner: Uuid,
+    lease: Duration,
+    floor: Priority,
+) -> Result<Option<Command>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query!("SELECT pg_advisory_xact_lock($1)", CLAIM_LOCK_KEY)
         .execute(&mut *tx)
@@ -150,11 +164,13 @@ pub async fn claim(
         WHERE status = 'queued'
           AND (NOT $1 OR NOT requires_disk_access)
           AND ($1 OR NOT $2 OR NOT is_exclusive)
+          AND priority >= $3
         ORDER BY priority DESC, queued_at, id
         LIMIT 1
         "#,
         running.disk,
         running.long_running,
+        floor as i16,
     )
     .fetch_optional(&mut *tx)
     .await?;

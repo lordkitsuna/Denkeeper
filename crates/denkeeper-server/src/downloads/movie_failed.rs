@@ -7,7 +7,7 @@
 use chrono::{DateTime, Utc};
 use denkeeper_db::commands;
 use denkeeper_db::commands::command_names;
-use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload, TrackedState};
+use denkeeper_db::downloads::{self, TrackedDownload, TrackedState};
 use denkeeper_db::movies::{
     self, MovieHistoryEvent, MovieHistoryRow, NewMovieBlocklist, NewMovieHistory,
 };
@@ -18,8 +18,8 @@ use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
 use crate::downloads::failed_common::{
-    failure_message, from_interactive_search, redownload_allowed, remove_download,
-    remove_failed_from_client, search_command, text,
+    failure_message, from_interactive_search, redownload_allowed, remove_failed_from_client,
+    search_command, text,
 };
 use crate::movie_search::movie_specs::flag_bits;
 
@@ -183,14 +183,6 @@ pub async fn mark_movie_failed(
         remove_failed_from_client(pool, tracked, Library::Movies).await;
     }
     Ok(())
-}
-
-/// Removes a download and its data from a movie client.
-///
-/// # Errors
-/// The client's, as text.
-pub async fn remove_from(client: &DownloadClientRow, download_id: &str) -> Result<(), String> {
-    remove_download(client, download_id, Library::Movies).await
 }
 
 /// Radarr's `ProcessFailed`: each of the client's `failedPending`

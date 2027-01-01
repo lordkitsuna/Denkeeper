@@ -31,7 +31,6 @@ pub enum BlackholeKind {
 pub struct Blackhole {
     kind: BlackholeKind,
     settings: BlackholeSettings,
-    remove_completed_downloads: bool,
     /// The last scan (upstream caches it for five minutes; the client
     /// object lives as long as its settings).
     last: Mutex<HashMap<String, WatchItem>>,
@@ -45,14 +44,12 @@ impl Blackhole {
     pub(crate) fn new(
         kind: BlackholeKind,
         stored: &Map<String, Value>,
-        remove_completed_downloads: bool,
     ) -> Result<Self, DownloadClientError> {
         let settings = BlackholeSettings::from_stored(stored)
             .map_err(|error| DownloadClientError::Settings(error.to_string()))?;
         Ok(Self {
             kind,
             settings,
-            remove_completed_downloads,
             last: Mutex::new(HashMap::new()),
         })
     }
@@ -97,6 +94,7 @@ impl Blackhole {
             BlackholeKind::Torrent => !self.settings.read_only,
             BlackholeKind::Usenet => true,
         };
+        let can_be_removed = can_move_files;
         Ok(scanned
             .into_iter()
             .map(|item| DownloadClientItem {
@@ -113,7 +111,10 @@ impl Blackhole {
                 seeding_time: None,
                 status: item.status,
                 message: None,
-                can_be_removed: self.remove_completed_downloads,
+                // A read-only torrent watch folder is another client's to
+                // seed from: never removed (D261; upstream removes it,
+                // data and all, under Remove Completed).
+                can_be_removed,
                 can_move_files,
                 has_post_import_category: false,
                 on_hold: false,
@@ -238,5 +239,48 @@ fn test_folder(folder: &Path) -> Option<&'static str> {
             None
         }
         Err(_) => Some("Unable to write to folder"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_read_only_torrent_watch_folder_is_never_removable() {
+        let watch =
+            std::env::temp_dir().join(format!("denkeeper-blackhole-{}", std::process::id()));
+        std::fs::create_dir_all(&watch).unwrap();
+        std::fs::write(watch.join("Possible.Agents.S01E01.mkv"), b"1").unwrap();
+        let client = |kind, read_only: bool| {
+            let stored = serde_json::json!({
+                "watchFolder": watch.to_string_lossy(),
+                "torrentFolder": watch.to_string_lossy(),
+                "nzbFolder": watch.to_string_lossy(),
+                "readOnly": read_only,
+            });
+            Blackhole::new(kind, stored.as_object().unwrap()).unwrap()
+        };
+        let removable = |client: Blackhole| async move {
+            let items = client.items().await.unwrap();
+            assert_eq!(items.len(), 1, "{items:?}");
+            (items[0].can_be_removed, items[0].can_move_files)
+        };
+        assert_eq!(
+            removable(client(BlackholeKind::Torrent, true)).await,
+            (false, false),
+            "another client seeds from it (D261)"
+        );
+        assert_eq!(
+            removable(client(BlackholeKind::Torrent, false)).await,
+            (true, true)
+        );
+        assert_eq!(
+            removable(client(BlackholeKind::Usenet, true)).await,
+            (true, true)
+        );
+        std::fs::remove_dir_all(&watch).unwrap();
     }
 }
