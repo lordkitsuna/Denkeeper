@@ -282,6 +282,7 @@ Decisions:
 - D254. A file's episode title finds or questions its episode (2026-12-30)
 - D255. With no default reading, the one most orderings share (2026-12-31)
 - D256. A large cleanup runs in the background, its progress shown (2026-12-31)
+- D257. A season missing an episode moves onto its season pack (2026-12-31)
 
 ## Gotchas
 
@@ -9351,3 +9352,57 @@ pixels wide, in a sandboxed copy of a real library without network.
   what is still on it (D15), dry run and all.
 - Test: Clean All's sixty leftovers, queued, followed waiting, part way
   and finished, the second press and a rerun.
+
+## D257. A season missing an episode moves onto its season pack (2026-12-31)
+
+- Asked for by the owner: trackers such as BTN merge a season's singles
+  into its pack once the season ends. A season that missed one single
+  (Denkeeper off, the feed skipped it) then never completes: an episode
+  search refuses packs (upstream's `SingleEpisodeSearchMatchSpecification`)
+  and the pack fails Season Pack Upgrade (1 of 12 upgraded under All).
+- The owner's choices: the season moves onto the pack (not only the
+  missing episode taken from it), automatically under an option, with a
+  manual action to come (D258); the wait is time based, seed based or
+  none; the single downloads are removed only once seeded, with a margin
+  beyond the indexer's seed time (default 7 days), as private trackers
+  punish early removal and their counts lag the client's.
+- Options, Denkeeper's own, beside the media management JSON (D191's
+  way): `seasonPackFill` (`off`, the default; `time`; `seed`;
+  `noLimit`), `seasonPackFillHours` (24), `seedMarginDays` (7), under
+  Media Management > Options > Season Packs.
+- `FillSeasonPacks`, hourly: the gaps are the seasons (not specials) of
+  monitored series, monitored themselves, aired whole, with a file and a
+  missing monitored episode, none of it queued, no replacement under way
+  or failed in the last day, not searched in the last day (trackers limit
+  API calls; `season_pack_searches`). Time based waits from the last
+  missing episode's air time; seed based until every single of the season
+  is done (seeded, gone, or usenet).
+- A pack may move a season when it is a full-season release of that
+  season holding every missing episode, rejected for nothing but
+  `diskNotUpgrade`, and loses nothing against any file it replaces:
+  quality not lower in the profile, custom format score not lower
+  (`SeriesJudge::replaces_without_loss`). The SDTV pack of an HDTV season
+  is never taken.
+- State (D3): `season_replacements` is written with the season's torrents
+  (`season_replacement_downloads`, from `download_files`) in one
+  transaction before the grab; `grabbing` then `grabbed` (the download
+  id), `imported`, or `failed` with why. A grab unanswered for 15 minutes
+  (a stop while it ran) fails. One replacement per season under way.
+- The pack's import passes over the not-an-upgrade checks
+  (`UpgradeCheck::Overridden`, as Import Anyway does), every other check
+  standing, the old files recycled as upgrades are.
+- The singles: each poll of a series client with singles waiting lists
+  it once; a single goes with its data when its seed time reaches its
+  indexer's seed time plus the margin; one the client no longer lists is
+  done. Seed time only: a ratio goal alone never removes. Without a known
+  seed time goal (the indexer sets none, the download wasn't grabbed by
+  Denkeeper, or the client reports no seed time: Deluge and rTorrent) it
+  is never removed on its own, and Activity > Cleanup lists it once the
+  library no longer links it. Dry run plans the removal.
+- Left for later: extra series versions (the main version only), and
+  Remove Completed still follows the client's own seed limit without the
+  margin.
+- Tests: the wait modes, the HDTV pack chosen over an SDTV one, the
+  replacement and its singles, no second search while one is under way,
+  the singles removed one by one as each seeds 5 + 7 days; and the pack's
+  import replacing two equal files and filling the gap.

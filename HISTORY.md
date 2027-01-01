@@ -4094,3 +4094,11 @@ import problems, client apps and feature requests, each asking for
 System > Status > About, the commit and the log, with a reminder to
 strip keys, passkeys and passwords. Blank issues are off; setup
 questions go to the guides.
+
+## 2026-12-31: A season missing an episode moves onto its season pack (D257)
+
+A new Media Management option grabs the season pack for a season that
+lacks an episode the tracker merged into it, after a wait, once the
+season's singles have seeded, or at once. The pack replaces the season's
+files, and each single is removed from its client once it has seeded
+its indexer's seed time plus a margin (7 days by default).

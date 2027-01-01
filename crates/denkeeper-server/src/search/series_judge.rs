@@ -82,6 +82,32 @@ pub struct EpisodeTitleRule {
 }
 
 impl SeriesJudge {
+    /// Whether a release of `quality` scoring `score` loses nothing
+    /// against the files of `episode_ids` (D257): for each, its quality
+    /// is not lower in the profile and its custom format score not lower.
+    /// A file whose quality isn't known counts as a loss.
+    #[must_use]
+    pub fn replaces_without_loss(
+        &self,
+        quality: &QualityModel,
+        score: i32,
+        episode_ids: &[i32],
+    ) -> bool {
+        episode_ids
+            .iter()
+            .filter_map(|id| self.episodes.get(id)?.episode_file_id)
+            .all(|file| {
+                self.file_qualities.get(&file).is_some_and(|current| {
+                    self.profile
+                        .compare_qualities(quality.quality.id, current.quality.id, false)
+                        != std::cmp::Ordering::Less
+                        && score >= self.file_scores.get(&file).copied().unwrap_or(0)
+                })
+            })
+    }
+}
+
+impl SeriesJudge {
     /// The release profiles for the series and `indexer_id` (upstream's
     /// `EnabledForTags`).
     #[must_use]

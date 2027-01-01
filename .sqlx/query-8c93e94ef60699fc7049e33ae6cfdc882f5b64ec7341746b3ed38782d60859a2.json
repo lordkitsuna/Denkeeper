@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT d.replacement_id, d.tracked_download_id, t.download_id, t.title, t.indexer,\n               (t.gone_at IS NOT NULL) AS \"gone!\"\n        FROM season_replacement_downloads d\n        JOIN season_replacements r ON r.id = d.replacement_id\n        JOIN tracked_downloads t ON t.id = d.tracked_download_id\n        WHERE r.state = 'imported' AND d.removed_at IS NULL AND t.download_client_id = $1\n        ORDER BY d.replacement_id, d.tracked_download_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "replacement_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "season_replacement_downloads",
+            "name": "replacement_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tracked_download_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "season_replacement_downloads",
+            "name": "tracked_download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "indexer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "indexer"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "gone!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "8c93e94ef60699fc7049e33ae6cfdc882f5b64ec7341746b3ed38782d60859a2"
+}

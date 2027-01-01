@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO season_pack_searches (series_id, season_number) VALUES ($1, $2)\n        ON CONFLICT (series_id, season_number) DO UPDATE SET searched_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "02f49c5bfd70d686f05d3ff0226a9eb82b34346c9ac72c3bba0f02b125aeaa5f"
+}

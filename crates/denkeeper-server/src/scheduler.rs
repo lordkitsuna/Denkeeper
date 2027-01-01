@@ -28,6 +28,9 @@ const TASKS: &[(&str, i32, Priority)] = &[
     // Delayed and held releases judged again when due, not only at an
     // RSS sync, whose interval may be a day (D192).
     (command_names::PROCESS_PENDING_RELEASES, 15, Priority::Low),
+    // Seasons missing episodes moved onto their pack (D257); each season
+    // is searched at most once a day.
+    (command_names::FILL_SEASON_PACKS, 60, Priority::Low),
     // D33: hourly is plenty; it only acts once a day passes the retention.
     (command_names::ARCHIVE_LOG_FILES, 60, Priority::Low),
     // D34: daily; moves history past `history.archive_after_days`.

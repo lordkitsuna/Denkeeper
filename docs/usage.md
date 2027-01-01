@@ -271,6 +271,34 @@ few of its episodes are already downloading as singles: it's grabbed
 for the episodes it brings, and the singles finish. RSS, episode
 searches and interactive search keep Sonarr's order.
 
+## A season missing an episode its tracker merged into a pack
+
+Some trackers merge a season's single episodes into a season pack once
+the season ends. If one single was missed (Denkeeper was off, or it
+never showed in the feed), the episode can then only come in the pack,
+which Sonarr refuses: an episode search turns packs down, and the pack
+upgrades too few of the season's files. Settings > Media Management >
+Options > Season Packs > Replace a Season Missing Episodes moves such a
+season onto its pack, searching each season at most once a day:
+
+- **After the wait below**: once the missing episode aired Wait Before
+  Replacing hours ago (24 by default), giving the single time to turn
+  up.
+- **Once the season's downloads have seeded**: once every single the
+  season's files came from has seeded its goal (below).
+- **As soon as the pack is found**.
+
+The pack must be at least as good as every file it replaces (quality and
+custom format score). Before it is grabbed, the season's single
+downloads are noted; its import then replaces the season's files though
+they are of the same quality, the old ones going to the recycle bin as
+with any upgrade. Each single stays in its client until it has seeded
+its indexer's seed time plus Extra Seed Time (7 days by default, as a
+tracker's count can lag the client's), and is then removed with its
+data. A single whose indexer sets no seed time, or whose client doesn't
+report seed time (Deluge, rTorrent), is never removed on its own: it
+shows on Activity > Cleanup once nothing in the library links to it.
+
 ## Custom formats by indexer
 
 Besides upstream's conditions, a series or movie custom format can test

@@ -54,6 +54,7 @@ pub mod refresh_rules;
 pub mod rejected_files;
 pub mod scheduler;
 pub mod search;
+pub mod season_packs;
 pub(crate) mod series_adding;
 pub mod series_commands;
 pub mod server;

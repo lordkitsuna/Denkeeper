@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO season_replacements (series_id, season_number, started_by, release_title)\n        VALUES ($1, $2, $3, $4)\n        ON CONFLICT (series_id, season_number) WHERE state IN ('grabbing', 'grabbed') DO NOTHING\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "season_replacements",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "41e53b253534ec32fc0294828da0b569ddb94b6cf44e4e3cdb855460298e402d"
+}

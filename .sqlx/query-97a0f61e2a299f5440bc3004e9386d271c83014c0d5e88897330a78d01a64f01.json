@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO season_replacement_downloads (replacement_id, tracked_download_id)\n        SELECT DISTINCT $1::integer, t.id\n        FROM episodes e\n        JOIN download_files f ON f.episode_file_id = e.episode_file_id\n        JOIN tracked_downloads t ON t.id = f.tracked_download_id\n        WHERE e.series_id = $2 AND e.display_season_number = $3\n          AND t.protocol = 'torrent' AND t.gone_at IS NULL\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "97a0f61e2a299f5440bc3004e9386d271c83014c0d5e88897330a78d01a64f01"
+}

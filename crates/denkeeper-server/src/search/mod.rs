@@ -18,5 +18,6 @@ pub mod release_search;
 pub mod release_specs;
 pub mod rss_sync;
 pub mod search_commands;
+pub mod season_pack_fill;
 pub mod series_judge;
 pub mod series_version_search;

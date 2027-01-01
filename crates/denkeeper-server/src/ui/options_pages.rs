@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
+use crate::season_packs;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::form::{field, posted};
 use crate::ui::page_frame::{self, PageFrame};
@@ -269,6 +270,76 @@ fn holds_hardlinks_only(part: &Part) -> bool {
     part.api == MEDIA_MANAGEMENT_OPTIONS.api
 }
 
+/// The season pack options (D257) stored in `stored`, with their
+/// defaults, into the page's `values`.
+fn season_pack_values(stored: &Value, values: &mut Value) {
+    use season_packs::fill_settings::{
+        DEFAULT_FILL_HOURS, DEFAULT_SEED_MARGIN_DAYS, FILL, FILL_HOURS, SEED_MARGIN_DAYS,
+    };
+    let fill = stored
+        .get(FILL)
+        .and_then(Value::as_str)
+        .filter(|fill| SEASON_PACK_FILL.iter().any(|(value, _)| value == fill))
+        .unwrap_or("off");
+    values[FILL] = json!(fill);
+    values[FILL_HOURS] = stored
+        .get(FILL_HOURS)
+        .cloned()
+        .unwrap_or(json!(DEFAULT_FILL_HOURS));
+    values[SEED_MARGIN_DAYS] = stored
+        .get(SEED_MARGIN_DAYS)
+        .cloned()
+        .unwrap_or(json!(DEFAULT_SEED_MARGIN_DAYS));
+}
+
+/// The season pack options (D257) taken out of the posted resource, each
+/// checked: the wait 1 to 8760 hours (a year), the margin 0 to 365 days.
+fn season_pack_posted(
+    sent: &mut Value,
+) -> Result<serde_json::Map<String, Value>, Vec<(String, String)>> {
+    use season_packs::fill_settings::{FILL, FILL_HOURS, SEED_MARGIN_DAYS};
+    let mut taken = serde_json::Map::new();
+    let mut errors = Vec::new();
+    let Some(object) = sent.as_object_mut() else {
+        return Ok(taken);
+    };
+    if let Some(fill) = object.remove(FILL) {
+        if fill
+            .as_str()
+            .is_some_and(|fill| SEASON_PACK_FILL.iter().any(|(value, _)| *value == fill))
+        {
+            taken.insert(FILL.to_owned(), fill);
+        } else {
+            errors.push((FILL.to_owned(), "Pick one of the choices".to_owned()));
+        }
+    }
+    for (name, range, error) in [
+        (
+            FILL_HOURS,
+            1..=8760,
+            "Must be a whole number of hours from 1 to 8760 (a year)",
+        ),
+        (
+            SEED_MARGIN_DAYS,
+            0..=365,
+            "Must be a whole number of days from 0 to 365",
+        ),
+    ] {
+        if let Some(value) = object.remove(name) {
+            if value.as_i64().is_some_and(|number| range.contains(&number)) {
+                taken.insert(name.to_owned(), value);
+            } else {
+                errors.push((name.to_owned(), error.to_owned()));
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(taken)
+    } else {
+        Err(errors)
+    }
+}
+
 /// Whether `part` holds [`STALLED_MINUTES`], [`REMOVE_DELETED`] and
 /// [`REMOVE_AWAITING_ON_SEED_GOAL`].
 fn holds_stalled(part: &Part) -> bool {
@@ -295,6 +366,14 @@ const FILE_DATE: &[(&str, &str)] = &[
     ("localAirDate", "Local Air Date"),
     ("utcAirDate", "UTC Air Date"),
 ];
+/// Denkeeper's season pack options (D257).
+const SEASON_PACK_FILL: &[(&str, &str)] = &[
+    ("off", "Off"),
+    ("time", "After the wait below"),
+    ("seed", "Once the season's downloads have seeded"),
+    ("noLimit", "As soon as the pack is found"),
+];
+
 const SEASON_PACK_UPGRADE: &[(&str, &str)] = &[
     ("all", "All episodes"),
     ("threshold", "Threshold percentage"),
@@ -321,6 +400,29 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
                     "Delete Empty Folders",
                     "Delete empty series and season folders during disk scan and when episode files are deleted",
                     Kind::Toggle,
+                ),
+            ],
+        },
+        Group {
+            title: "Season Packs",
+            settings: &[
+                setting(
+                    season_packs::fill_settings::FILL,
+                    "Replace a Season Missing Episodes",
+                    "When a season has every episode but some the tracker now only has in its season pack (the singles merged into it), grab the pack and move the season onto it: the pack replaces the season's files, and the single downloads are removed from their client once each has seeded its indexer's seed time and the margin below. Off still leaves Replace with Season Pack on the season's menu.",
+                    Kind::Select(SEASON_PACK_FILL),
+                ),
+                setting(
+                    season_packs::fill_settings::FILL_HOURS,
+                    "Wait Before Replacing",
+                    "With After the wait below: how long after the missing episode aired the pack is grabbed, giving the single time to turn up",
+                    Kind::Number("hours"),
+                ),
+                setting(
+                    season_packs::fill_settings::SEED_MARGIN_DAYS,
+                    "Extra Seed Time",
+                    "Seed time beyond the indexer's seed time before a replaced single is removed, or counts as seeded. Trackers' counts can lag the client's; a download whose indexer sets no seed time, or whose client doesn't report seed time, is never removed on its own.",
+                    Kind::Number("days"),
                 ),
             ],
         },
@@ -852,6 +954,10 @@ async fn show(ui: &UiState, viewer: &Viewer, section: &Section, query: &OptionsQ
                 Ok(on) => saved[USE_REFLINKS] = json!(on),
                 Err(error) => return page_frame::server_error(&error),
             }
+            match denkeeper_db::client_settings::media_management_settings(&ui.pool).await {
+                Ok(stored) => season_pack_values(&stored, &mut saved),
+                Err(error) => return page_frame::server_error(&error),
+            }
         }
         values.push(saved);
     }
@@ -957,6 +1063,13 @@ async fn save_part(
     } else {
         serde_json::Map::new()
     };
+    let mut own_media = own_media;
+    if holds_hardlinks_only(part) {
+        match season_pack_posted(&mut sent) {
+            Ok(values) => own_media.extend(values),
+            Err(errors) => return Some(refused(ui, viewer, section, posted, &errors, None).await),
+        }
+    }
     let remove_deleted = if holds_stalled(part) {
         sent.as_object_mut()
             .and_then(|object| object.remove(REMOVE_DELETED))

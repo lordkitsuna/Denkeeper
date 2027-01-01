@@ -22,6 +22,9 @@ pub const REMOVE_DELETED_DOWNLOADS: &str = "RemoveDeletedDownloads";
 /// Removing what was picked on Activity > Cleanup (D256), Denkeeper's
 /// own.
 pub const CLEAN_UP_DOWNLOADS: &str = "CleanUpDownloads";
+/// Moving seasons missing episodes onto their season pack (D257),
+/// Denkeeper's own.
+pub const FILL_SEASON_PACKS: &str = "FillSeasonPacks";
 pub const IMPORT_LIST_SYNC: &str = "ImportListSync";
 pub const MANUAL_IMPORT: &str = "ManualImport";
 pub const RENAME_FILES: &str = "RenameFiles";

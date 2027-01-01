@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE season_replacements\n        SET state = 'grabbed', download_id = $2, updated_at = now()\n        WHERE id = $1 AND state = 'grabbing'\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e9b60a2595a3bcd5f0db532f69fbee145959a62acc3592def7cf705cb143758a"
+}

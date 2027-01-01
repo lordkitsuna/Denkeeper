@@ -157,7 +157,8 @@ pub(crate) struct Polled {
 /// D53, leaving them for a manual import), announce the blocked, mark the
 /// imported in the client, remove those it is done with when the client
 /// removes completed downloads, remove the downloads waiting for removal
-/// whose later removal is due, and record its folders. `connection` is
+/// whose later removal is due, remove the singles a season pack replaced
+/// once they have seeded (D257), and record its folders. `connection` is
 /// the library's copy of the client, so its own categories are used; the
 /// imports take covers from `folders`.
 pub(crate) async fn after_poll(
@@ -194,6 +195,9 @@ pub(crate) async fn after_poll(
     }
     // Chosen for each download, so whatever Remove Completed says.
     crate::downloads::awaiting_removal::remove_due(pool, library, client.id, connection).await?;
+    // The singles a season pack replaced, once seeded (D257).
+    crate::season_packs::replacement::remove_seeded_singles(pool, library, client.id, connection)
+        .await?;
     monitor::record_folders(pool, client.id, connection).await?;
     Ok(())
 }

@@ -28,6 +28,7 @@ mod push;
 mod queue;
 mod root_folders;
 mod search;
+mod season_packs;
 mod series;
 mod settings;
 mod system;

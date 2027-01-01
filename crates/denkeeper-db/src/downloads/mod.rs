@@ -9,6 +9,8 @@ mod download_file;
 mod pending_release;
 mod reflinked_source;
 mod remote_path_mapping;
+mod season_downloads;
+mod season_replacement;
 mod stalled;
 mod tracked_download;
 mod tracked_state;
@@ -39,6 +41,14 @@ pub use reflinked_source::{
 pub use remote_path_mapping::{
     RemotePathMappingRow, SaveMappingError, delete_remote_path_mapping, insert_remote_path_mapping,
     remote_path_mapping, remote_path_mappings, update_remote_path_mapping,
+};
+pub use season_downloads::{SeasonDownload, season_file_downloads};
+pub use season_replacement::{
+    ReplacedSingle, SeasonGap, SeasonReplacement, grabbed_season_replacement,
+    latest_season_replacement, record_season_pack_search, replaced_singles_of_client,
+    replacement_singles, season_gaps, set_replaced_single_removed, set_season_replacement_failed,
+    set_season_replacement_grabbed, set_season_replacement_imported, stale_season_replacements,
+    start_season_replacement,
 };
 pub use stalled::{
     mark_stalled_downloads, restart_stall_clocks, save_stalled_download_minutes,

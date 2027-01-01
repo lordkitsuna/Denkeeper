@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT tracked_download_id, removed_at FROM season_replacement_downloads\n        WHERE replacement_id = $1 ORDER BY tracked_download_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tracked_download_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "season_replacement_downloads",
+            "name": "tracked_download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "removed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "season_replacement_downloads",
+            "name": "removed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "53a0d0fe1bf11f8ec5990f722bfaf20cb328b34f5f1a7f9a8b261b3a6352dbd0"
+}

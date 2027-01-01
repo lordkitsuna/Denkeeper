@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE season_replacement_downloads SET removed_at = now()\n        WHERE replacement_id = $1 AND tracked_download_id = $2 AND removed_at IS NULL\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7afd7e1c2984b8888dfa93830e1057ca28a8860c4528cce36c7cc739869ffc48"
+}

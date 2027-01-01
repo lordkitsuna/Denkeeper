@@ -75,6 +75,12 @@ file updates its line here. Decision numbers (`D186`) point into
     their settings change (D48).
   - `src/media_settings.rs`: the media management settings over upstream's
     defaults (D54).
+  - `src/season_packs/`: a season missing an episode moved onto its season
+    pack (D257): `fill_settings.rs` (the options, stored beside the media
+    management ones), `seed_status.rs` (the season's downloads' seed time
+    against their indexer's goal and the margin, read from the clients),
+    `replacement.rs` (the replacement written before the grab, the pack's
+    import over equal files, the singles removed once seeded by the poll).
   - `src/outbound_proxy.rs`: the general settings' proxy put in use (D97).
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
@@ -159,6 +165,8 @@ file updates its line here. Decision numbers (`D186`) point into
     `rss_sync.rs` (also every library's feed fetchers, paged to the mark
     or the first page; D192, D200), `indexer_dispatch.rs` (the three
     libraries' indexer lists and searches sent to them; D200),
+    `season_pack_fill.rs` (`FillSeasonPacks`, hourly: each season gap's
+    wait, its search and the pack that loses nothing; D257),
     `search_commands.rs` (episode, season,
     series and missing searches; D10), `cutoff_unmet.rs` (the
     qualities below each profile's cutoff, for the cutoff unmet list and
@@ -1042,7 +1050,10 @@ file updates its line here. Decision numbers (`D186`) point into
     removal, their later removal and its setting (`awaiting_removal.rs`),
     the library files Denkeeper made by a reflink with their sources'
     device, inode and size, for the cleanup (`reflinked_source.rs`,
-    migration 141, D216),
+    migration 141, D216), the downloads a season's files came from
+    (`season_downloads.rs`) and seasons moved onto their pack, with their
+    singles, gaps and the once-a-day search mark (`season_replacement.rs`,
+    migration 147, D257),
     and tracked downloads (one poll per
     transaction, the queue read, state changes, grabs), remote path
     mappings (D41); by file: `tracked_download.rs`, `tracked_state.rs`

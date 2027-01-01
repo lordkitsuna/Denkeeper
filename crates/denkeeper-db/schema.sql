@@ -4190,6 +4190,66 @@ ALTER TABLE public.scheduled_tasks ALTER COLUMN id ADD GENERATED ALWAYS AS IDENT
 
 
 --
+-- Name: season_pack_searches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.season_pack_searches (
+    series_id integer NOT NULL,
+    season_number integer NOT NULL,
+    searched_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: season_replacement_downloads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.season_replacement_downloads (
+    replacement_id integer NOT NULL,
+    tracked_download_id integer NOT NULL,
+    removed_at timestamp with time zone
+);
+
+
+--
+-- Name: season_replacements; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.season_replacements (
+    id integer NOT NULL,
+    series_id integer NOT NULL,
+    season_number integer NOT NULL,
+    state text DEFAULT 'grabbing'::text NOT NULL,
+    started_by text NOT NULL,
+    release_title text NOT NULL,
+    download_id text,
+    message text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT season_replacements_check CHECK (((state = ANY (ARRAY['grabbed'::text, 'imported'::text])) <= (download_id IS NOT NULL))),
+    CONSTRAINT season_replacements_download_id_check CHECK ((download_id <> ''::text)),
+    CONSTRAINT season_replacements_release_title_check CHECK ((release_title <> ''::text)),
+    CONSTRAINT season_replacements_season_number_check CHECK ((season_number >= 0)),
+    CONSTRAINT season_replacements_started_by_check CHECK ((started_by = ANY (ARRAY['automatic'::text, 'manual'::text]))),
+    CONSTRAINT season_replacements_state_check CHECK ((state = ANY (ARRAY['grabbing'::text, 'grabbed'::text, 'imported'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: season_replacements_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.season_replacements ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.season_replacements_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: season_statistics; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -6000,6 +6060,30 @@ ALTER TABLE ONLY public.scheduled_tasks
 
 
 --
+-- Name: season_pack_searches season_pack_searches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.season_pack_searches
+    ADD CONSTRAINT season_pack_searches_pkey PRIMARY KEY (series_id, season_number);
+
+
+--
+-- Name: season_replacement_downloads season_replacement_downloads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.season_replacement_downloads
+    ADD CONSTRAINT season_replacement_downloads_pkey PRIMARY KEY (replacement_id, tracked_download_id);
+
+
+--
+-- Name: season_replacements season_replacements_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.season_replacements
+    ADD CONSTRAINT season_replacements_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: season_statistics season_statistics_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7013,6 +7097,27 @@ CREATE INDEX reflinked_sources_source ON public.reflinked_sources USING btree (s
 --
 
 CREATE INDEX release_profile_tags_tag ON public.release_profile_tags USING btree (tag_id);
+
+
+--
+-- Name: season_replacement_downloads_tracked; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX season_replacement_downloads_tracked ON public.season_replacement_downloads USING btree (tracked_download_id);
+
+
+--
+-- Name: season_replacements_download; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX season_replacements_download ON public.season_replacements USING btree (download_id) WHERE (state = 'grabbed'::text);
+
+
+--
+-- Name: season_replacements_one_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX season_replacements_one_active ON public.season_replacements USING btree (series_id, season_number) WHERE (state = ANY (ARRAY['grabbing'::text, 'grabbed'::text]));
 
 
 --
@@ -8589,6 +8694,38 @@ ALTER TABLE ONLY public.release_profile_tags
 
 ALTER TABLE ONLY public.release_profile_tags
     ADD CONSTRAINT release_profile_tags_tag_id_fkey FOREIGN KEY (tag_id) REFERENCES public.tags(id);
+
+
+--
+-- Name: season_pack_searches season_pack_searches_series_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.season_pack_searches
+    ADD CONSTRAINT season_pack_searches_series_id_fkey FOREIGN KEY (series_id) REFERENCES public.series(id) ON DELETE CASCADE;
+
+
+--
+-- Name: season_replacement_downloads season_replacement_downloads_replacement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.season_replacement_downloads
+    ADD CONSTRAINT season_replacement_downloads_replacement_id_fkey FOREIGN KEY (replacement_id) REFERENCES public.season_replacements(id) ON DELETE CASCADE;
+
+
+--
+-- Name: season_replacement_downloads season_replacement_downloads_tracked_download_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.season_replacement_downloads
+    ADD CONSTRAINT season_replacement_downloads_tracked_download_id_fkey FOREIGN KEY (tracked_download_id) REFERENCES public.tracked_downloads(id) ON DELETE CASCADE;
+
+
+--
+-- Name: season_replacements season_replacements_series_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.season_replacements
+    ADD CONSTRAINT season_replacements_series_id_fkey FOREIGN KEY (series_id) REFERENCES public.series(id) ON DELETE CASCADE;
 
 
 --

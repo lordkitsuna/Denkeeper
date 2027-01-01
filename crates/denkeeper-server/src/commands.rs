@@ -318,6 +318,15 @@ fn register_searches(registry: &mut Registry, context: &CommandContext) {
         CommandFlags::default(),
         |context, _| async move { rss_sync::rss_sync(&context.pool).await },
     );
+    // Denkeeper's: seasons missing episodes moved onto their pack (D257).
+    context.register(
+        registry,
+        command_names::FILL_SEASON_PACKS,
+        CommandFlags::default(),
+        |context, command| async move {
+            crate::search::season_pack_fill::fill_season_packs(&context.pool, &command).await
+        },
+    );
     // Denkeeper's: the held releases on their own schedule, whatever the
     // RSS interval (D192).
     context.register(
