@@ -152,7 +152,9 @@ fn details() -> Router<UiState> {
         )
         .route(
             "/series/{slug}/organize",
-            routing::get(series_organize_page::show).post(series_organize_page::rename),
+            routing::get(series_organize_page::show)
+                .post(series_organize_page::rename)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/series/{slug}/edit",

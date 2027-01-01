@@ -107,7 +107,9 @@ fn add() -> Router<UiState> {
         )
         .route(
             "/movies/discover",
-            routing::get(movie_discover_page::page).post(movie_discover_page::submit),
+            routing::get(movie_discover_page::page)
+                .post(movie_discover_page::submit)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/movies/import",

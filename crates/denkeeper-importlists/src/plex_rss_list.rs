@@ -86,6 +86,12 @@ fn item(node: roxmltree::Node<'_, '_>) -> Option<ImportListItem> {
 
 /// The feed's shows.
 pub(crate) fn parse(xml: &str) -> Result<Vec<ImportListItem>, ImportListError> {
+    // A feed declaring entities is refused, not expanded (D263).
+    if xml.contains("<!ENTITY") {
+        return Err(ImportListError::Parse(
+            "The feed declares XML entities, which aren't read".to_owned(),
+        ));
+    }
     let document = roxmltree::Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {

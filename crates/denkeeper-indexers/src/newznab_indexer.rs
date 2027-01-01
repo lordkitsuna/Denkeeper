@@ -39,6 +39,9 @@ use crate::parse_feed;
 use crate::recent_requests;
 use crate::search_requests;
 
+/// The most of an indexer response read, in bytes (D263).
+const MAX_FEED_BYTES: usize = 32 * 1024 * 1024;
+
 /// How long capabilities are trusted (upstream: seven days).
 const CAPABILITIES_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Requests to one indexer are at least this far apart (upstream's
@@ -467,10 +470,23 @@ impl Indexer {
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let body = response
-            .text()
+        // A page of results is well under a MB; more is refused rather
+        // than read into memory whole (D263).
+        let mut response = response;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|error| IndexerError::Unavailable(describe(error)))?;
+            .map_err(|error| IndexerError::Unavailable(describe(error)))?
+        {
+            if bytes.len() + chunk.len() > MAX_FEED_BYTES {
+                return Err(IndexerError::Unavailable(
+                    "The indexer's response is too large".to_owned(),
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let body = String::from_utf8_lossy(&bytes).into_owned();
         if status == StatusCode::TOO_MANY_REQUESTS {
             let wait = retry_after
                 .map_or_else(String::new, |seconds| format!(", retry after {seconds} s"));

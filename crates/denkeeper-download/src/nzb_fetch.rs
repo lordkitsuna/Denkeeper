@@ -5,6 +5,10 @@ use std::time::Duration;
 
 use crate::FetchError;
 
+/// Far above a season pack's NZB (tens of MB); an indexer sending more is
+/// refused rather than read into memory whole (D263).
+const MAX_NZB_BYTES: usize = 256 * 1024 * 1024;
+
 /// Downloads `url` (redirects followed). A 404 or 410 is
 /// [`FetchError::Gone`]; the error text never holds the URL, which carries
 /// the indexer's key.
@@ -27,11 +31,21 @@ pub async fn fetch_nzb(url: &str) -> Result<Vec<u8>, FetchError> {
             .and_then(|value| value.to_str().ok());
         return Err(FetchError::from_status("nzb", status.as_u16(), retry_after));
     }
-    Ok(response
-        .bytes()
+    let mut response = response;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
         .map_err(|error| FetchError::Failed(error.without_url().to_string()))?
-        .to_vec())
+    {
+        if bytes.len() + chunk.len() > MAX_NZB_BYTES {
+            return Err(FetchError::Failed(
+                "Downloading nzb failed: the file is too large".to_owned(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 /// Upstream's `NzbValidationService`: an `nzb` root with at least one

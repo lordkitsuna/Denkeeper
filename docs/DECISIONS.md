@@ -288,6 +288,7 @@ Decisions:
 - D260. Season pack fill audit: goals, fit, settling, one move per season (2027-01-01)
 - D261. Background work and removal audit (2027-01-01)
 - D262. Matching and import audit: title evidence, daily parts, one file per episode (2027-01-01)
+- D263. Security audit: feed entities, response sizes, guarded previews (2027-01-01)
 
 ## Gotchas
 
@@ -9642,3 +9643,34 @@ further on deciding; two readings' titles left to the orderings; daily
 specials left out and parts by season and episode; a scan importing the
 larger of two files of one episode (failing without the fix); a `..`
 path refused.
+
+## D263. Security audit: feed entities, response sizes, guarded previews (2027-01-01)
+
+Round 4 of the 2027-01-01 audit: access control on every route, and
+untrusted input (indexer, list and metadata data, file names, request
+fields) reaching files, processes, templates, parsers and outbound
+requests. Two reviewers read the code; each finding was checked. No
+route was reachable without sign-in or the API key, and the limited key
+(D199) stayed inside its list.
+
+- **Feeds declaring XML entities are refused.** Newznab/Torznab feeds
+  and capabilities, Plex RSS and the movie RSS lists are parsed with
+  DTDs on (some feeds carry a DOCTYPE), and roxmltree bounds an
+  entity's depth, not how often a top-level one is used: a few entities
+  each repeating the last expand a feed of a few MB into gigabytes. A
+  DOCTYPE alone still reads.
+- **Response sizes.** An indexer's feed is read up to 32 MiB, an NZB up
+  to 256 MiB (torrents already stop at 64 MiB), instead of whole.
+- **Previews guarded against cross-site navigation** (D192, D235 S9):
+  Discover (TMDB and the movie lists on open), and the series Organize
+  and the music Rename and Retag previews (a read of the library).
+- **External sign-in docs**: over TCP anything reaching the port from
+  loopback or a `trusted_networks` address is let in, as the proxy is,
+  and may set `X-Forwarded-For`; `docs/usage.md` said direct clients get
+  the form. Use the socket or keep the port to the proxy.
+
+Not changed: other outbound bodies (list and metadata responses, the
+download clients' replies) are still read whole; release download links
+and fanart.tv image addresses are fetched wherever they point, as
+upstream; `sqlite3 -safe` for the upstream import (needs sqlite 3.37,
+and the file is the admin's choice).

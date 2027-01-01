@@ -84,11 +84,15 @@ fn artists() -> Router<UiState> {
     Router::new()
         .route(
             "/music/{mbid}/rename",
-            routing::get(music_organize_page::show_rename).post(music_organize_page::rename),
+            routing::get(music_organize_page::show_rename)
+                .post(music_organize_page::rename)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route(
             "/music/{mbid}/retag",
-            routing::get(music_organize_page::show_retag).post(music_organize_page::retag),
+            routing::get(music_organize_page::show_retag)
+                .post(music_organize_page::retag)
+                .layer(middleware::from_fn(ui_access::same_origin_navigation)),
         )
         .route("/music/{mbid}", routing::get(music_pages::details))
         .route("/music/{mbid}/monitor", routing::post(music_pages::monitor))

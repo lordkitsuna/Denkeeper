@@ -186,6 +186,12 @@ fn child<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Option<&'a str> {
 }
 
 fn document(xml: &str) -> Result<roxmltree::Document<'_>, ImportListError> {
+    // A feed declaring entities is refused, not expanded (D263).
+    if xml.contains("<!ENTITY") {
+        return Err(ImportListError::Parse(
+            "The feed declares XML entities, which aren't read".to_owned(),
+        ));
+    }
     roxmltree::Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {

@@ -627,8 +627,14 @@ Settings > General > Security:
   So are requests from loopback or `trusted_networks` over TCP, but only
   when every host name they carry (`Host`, `X-Forwarded-Host`) is an IP
   address, `localhost` or listed in `allowed_hosts`: add the name the
-  proxy serves Denkeeper under. Anything else, and anything reaching
-  Denkeeper's port directly, gets the form.
+  proxy serves Denkeeper under. Anything else gets the form. Over TCP
+  Denkeeper can't tell the proxy from any other program on a trusted
+  address, so with External anyone who can reach the port from loopback
+  or a `trusted_networks` address is let in: use the Unix socket, or
+  keep the port closed to everything but the proxy, and list in
+  `trusted_networks` only the proxy's own address. A client on a trusted
+  address can also set `X-Forwarded-For` to any address (for "Disabled
+  for local addresses").
 
 ## Other programs
 

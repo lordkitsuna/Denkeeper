@@ -4141,3 +4141,9 @@ apostrophes dropped: tags and release groups no longer pass for titles.
 Daily parts follow upstream. DownloadedEpisodesScan imports one file per
 episode, the best first. A file delete reads its row again under the
 disk lock. Manual Import refuses `..` paths.
+
+## 2027-01-01: Audit round 4, security (D263)
+
+Feeds that declare XML entities are refused; indexer feeds and NZBs have
+size caps; Discover and the rename and retag previews refuse cross-site
+navigation; the External sign-in docs say what TCP access lets in.

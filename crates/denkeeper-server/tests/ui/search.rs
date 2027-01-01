@@ -138,6 +138,11 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         "/music/libraryimport".to_owned(),
         "/activity/cleanup?list=1".to_owned(),
         "/wanted/import?folder=%2F".to_owned(),
+        // D263: outside work or a library read on open.
+        "/movies/discover".to_owned(),
+        "/series/possible-agents/organize".to_owned(),
+        "/music/00000000-0000-0000-0000-000000000000/rename".to_owned(),
+        "/music/00000000-0000-0000-0000-000000000000/retag".to_owned(),
     ] {
         let mut call = Call::get(&uri);
         call.cookie = Some(&cookie);

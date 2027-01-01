@@ -185,7 +185,15 @@ fn html_decode(text: &str) -> String {
     out
 }
 
+/// DTDs are read, as some feeds carry a DOCTYPE, but a feed declaring
+/// an entity is refused (D263): a few declared entities, each repeating
+/// the one before, expand a small feed into gigabytes.
 pub(crate) fn load_document(content: &str) -> Result<Document<'_>, IndexerError> {
+    if content.contains("<!ENTITY") {
+        return Err(IndexerError::Xml(
+            "The feed declares XML entities, which aren't read".to_owned(),
+        ));
+    }
     let options = roxmltree::ParsingOptions {
         allow_dtd: true,
         ..roxmltree::ParsingOptions::default()
@@ -662,6 +670,17 @@ fn random_guid() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_feed_declaring_entities_is_refused() {
+        let feed = r#"<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY a0 "aaaa"><!ENTITY a1 "&a0;&a0;">]><rss><channel><title>&a1;</title></channel></rss>"#;
+        assert!(
+            load_document(feed).is_err(),
+            "declared entities aren't expanded"
+        );
+        let plain = r#"<?xml version="1.0"?><!DOCTYPE rss><rss><channel/></rss>"#;
+        assert!(load_document(plain).is_ok(), "a DOCTYPE alone is read");
+    }
 
     #[test]
     fn entities_become_numeric_and_unknown_ones_literal() {
